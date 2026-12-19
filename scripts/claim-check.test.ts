@@ -203,11 +203,95 @@ describe("output", () => {
     const root = mkdtempSync(join(tmpdir(), "claim-check-"));
     dirs.push(root);
     mkdirSync(join(root, "docs"));
-    writeFileSync(join(root, "docs/a.md"), "x\nlatest UCP\n");
+    writeFileSync(join(root, "docs/a.md"), "x\n\nlatest UCP\n");
     const res = spawnSync("node", [script, "--root", root], {
       encoding: "utf8",
     });
     expect(res.status).toBe(1);
-    expect(res.stdout).toContain("docs/a.md:2 [latest-version]");
+    expect(res.stdout).toContain("docs/a.md:3 [latest-version]");
+  });
+});
+
+describe("review fixes", () => {
+  const lineOf = (files: Record<string, string>, rule: string) =>
+    run(files).findings.find((f) => f.rule === rule)?.line;
+
+  it("joins hard-wrapped lines: pin on the next line is accepted", () => {
+    good("We build on UCP\n2026-08-25 for checkout.\n");
+  });
+  it("joins wrapped negation", () => {
+    good("There is no real\nmoney anywhere.\n");
+    bad("This moves real\nmoney.", "banned-claim");
+  });
+  it("reports the line where the sentence starts", () => {
+    expect(
+      lineOf(
+        { "docs/a.md": "Intro.\n\nFine text.\nUCP is\nused.\n" },
+        "unpinned-version",
+      ),
+    ).toBe(4);
+  });
+  it("splits several sentences on one line", () => {
+    const r = run({ "docs/a.md": "UCP 2026-08-25 is fine. ACP is not.\n" });
+    expect(r.rules).toEqual(["unpinned-version"]);
+  });
+  it("does not merge list items or headings into one paragraph", () => {
+    bad("- UCP\n- 2026-08-25", "unpinned-version");
+    bad("# UCP\n2026-08-25 here.", "unpinned-version");
+  });
+
+  it.each([
+    "Web Bot Auth -01 is not optional and authorizes the agent.",
+    "RFC 9421 does not hide that it grants permission to the agent.",
+    "We do not hide that we use Rekor.",
+    "x402 is not hard to add, but we ship x402.",
+  ])("negation window: flags %s", (t) => {
+    const r = run({ "docs/a.md": t });
+    expect(r.rules.some((x) => /authority|not-used/.test(x))).toBe(true);
+  });
+  it.each([
+    "RFC 9421 is identity, not authority.",
+    "Web Bot Auth -01 does not authorize anything.",
+    "We do not use Rekor.",
+    "x402 is not implemented.",
+    "WebMCP: we do not currently support it.",
+  ])("negation window: allows %s", (t) => {
+    const r = run({ "docs/a.md": t });
+    expect(r.rules.filter((x) => /authority|not-used/.test(x))).toEqual([]);
+  });
+
+  it.each([
+    "ucp checkout works.",
+    "Mcp is read-only.",
+    "ap2 mandates.",
+    "a2a cards.",
+  ])("case-insensitive acronym: flags %s", (t) => bad(t, "unpinned-version"));
+  it("does not treat identifiers as acronym mentions", () => {
+    good("See ucp_checkout, the /mcp/ route, a2a.json and @mcp/sdk.");
+  });
+
+  it.each([
+    "A2A 1.05 card.",
+    "A2A 11.0 card.",
+    "MVP Profile 0.35 is the target.",
+    "MVP Profile 10.3 is the target.",
+    "UCP 2026-08-250 here.",
+  ])("anchored pins reject %s", (t) => bad(t, "unpinned-version"));
+  it("anchored pins accept exact versions", () => {
+    good("A2A 1.0 card. A2A 1.0.x card. MVP Profile 0.3 target. A2A 1.0.");
+  });
+
+  it("applies acquiring-simulated to README.md", () => {
+    bad("The acquiring leg is live.", "acquiring-simulated", "README.md");
+    good("The acquiring leg is simulated.", "README.md");
+  });
+  it("production-ready payments negation", () => {
+    bad("We offer production-ready payments.", "banned-claim");
+    good("This is not production-ready payments.");
+  });
+  it("ignore-reason for the HTML-comment form", () => {
+    bad("<!-- claim-check-ignore-line: -->", "ignore-reason");
+    bad("<!-- claim-check-ignore-line:   -->", "ignore-reason");
+    good("latest UCP <!-- claim-check-ignore-line: pinned elsewhere -->");
   });
 });

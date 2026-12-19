@@ -1,5 +1,5 @@
 {
-  "$comment": "Pinned protocol versions (hand-off pack section 6). Read by scripts/claim-check.mjs. mentionRegexes identify a mention (flags in 'flags'); requiredVersionPattern must appear in the same sentence when pinRequired is true. status: used | should | not_used.",
+  "$comment": "Acronym mentions (UCP, ACP, MCP, AP2, A2A) are case-insensitive but skip identifier-like uses (ucp_x, /mcp/, a2a.json, @mcp). Pinned protocol versions (hand-off pack section 6). Read by scripts/claim-check.mjs. mentionRegexes identify a mention (flags in 'flags'); requiredVersionPattern must appear in the same sentence when pinRequired is true. status: used | should | not_used.",
   "reviewDates": [
     {
       "item": "Web Bot Auth key directory -00 individual draft expires",
@@ -14,7 +14,7 @@
       "version": "0.3 (c664b0f)",
       "mentionRegexes": ["MVP Profile", "Open Agentic Web spec"],
       "flags": "i",
-      "requiredVersionPattern": "0\\.3|c664b0f",
+      "requiredVersionPattern": "(?<![\\w.])0\\.3(?![\\w]|\\.\\d)|c664b0f",
       "pinRequired": true,
       "status": "used"
     },
@@ -22,9 +22,9 @@
       "id": "ucp",
       "name": "UCP (Universal Commerce Protocol)",
       "version": "2026-08-25",
-      "mentionRegexes": ["\\bUCP\\b"],
-      "flags": "",
-      "requiredVersionPattern": "2026-08-25",
+      "mentionRegexes": ["(?<![\\w./@#$-])UCP(?![\\w/@]|[-_.]\\w)"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\d-])2026-08-25(?!\\d)",
       "pinRequired": true,
       "status": "used"
     },
@@ -32,9 +32,9 @@
       "id": "acp",
       "name": "ACP (Agentic Commerce Protocol, beta, Supplier B only)",
       "version": "2026-04-17",
-      "mentionRegexes": ["\\bACP\\b"],
-      "flags": "",
-      "requiredVersionPattern": "2026-04-17",
+      "mentionRegexes": ["(?<![\\w./@#$-])ACP(?![\\w/@]|[-_.]\\w)"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\d-])2026-04-17(?!\\d)",
       "pinRequired": true,
       "status": "used"
     },
@@ -42,9 +42,9 @@
       "id": "ap2",
       "name": "AP2 (Agent Payments Protocol, now at FIDO)",
       "version": "v0.2",
-      "mentionRegexes": ["\\bAP2\\b"],
-      "flags": "",
-      "requiredVersionPattern": "v0\\.2|2026-08-25",
+      "mentionRegexes": ["(?<![\\w./@#$-])AP2(?![\\w/@]|[-_.]\\w)"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\w.])v0\\.2(?![\\w]|\\.\\d)|(?<![\\d-])2026-08-25(?!\\d)",
       "pinRequired": true,
       "status": "used"
     },
@@ -105,7 +105,7 @@
       "version": "-01 / directory -00",
       "mentionRegexes": ["Web Bot Auth"],
       "flags": "i",
-      "requiredVersionPattern": "-01|-00|draft-?01",
+      "requiredVersionPattern": "(?<!\\d)-0[01](?!\\d)|draft-?01",
       "pinRequired": true,
       "status": "used",
       "identityOnly": true
@@ -114,9 +114,9 @@
       "id": "mcp",
       "name": "MCP (Model Context Protocol)",
       "version": "2026-07-28",
-      "mentionRegexes": ["\\bMCP\\b"],
-      "flags": "",
-      "requiredVersionPattern": "2026-07-28",
+      "mentionRegexes": ["(?<![\\w./@#$-])MCP(?![\\w/@]|[-_.]\\w)"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\d-])2026-07-28(?!\\d)",
       "pinRequired": true,
       "status": "used"
     },
@@ -124,9 +124,9 @@
       "id": "a2a",
       "name": "A2A Agent Card",
       "version": "1.0.x",
-      "mentionRegexes": ["\\bA2A\\b"],
-      "flags": "",
-      "requiredVersionPattern": "1\\.0",
+      "mentionRegexes": ["(?<![\\w./@#$-])A2A(?![\\w/@]|[-_.]\\w)"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\w.])1\\.0(?:\\.(?:x|\\d+))?(?![\\w]|\\.\\d)",
       "pinRequired": true,
       "status": "used"
     },

@@ -32,7 +32,7 @@ Source of truth for every protocol claim in docs, site copy and the Devpost text
 | Stripe Issuing | sandbox | Single-use and velocity cards, authorization webhook | Cards are Stripe Issuing sandbox cards; the acquiring leg is simulated. |
 | QuickBooks Online | sandbox | Vendor, PurchaseOrder, Bill, attachment | Records go to a QuickBooks Online sandbox company. |
 | Slack | free workspace app | Interactive approval card | Approval cards appear in a Slack free workspace. |
-| Cedar | `@cedar-policy/cedar-wasm` 4.16.0, Worker only | Policy language | Policies are Cedar, evaluated server-side by `@cedar-policy/cedar-wasm` 4.16.0 in the Worker. |
+| Cedar | `@cedar-policy/cedar-wasm` 4.16.0, Worker only | Policy language | Policies are Cedar, evaluated server-side by `@cedar-policy/cedar-wasm` 4.16.0 in the Worker (version from the DECISIONS S1 spike, not pack section 6). |
 | Not used | WebMCP, x402, Rekor | Nowhere | We do not use WebMCP, x402 or Rekor. |
 
 ## Wording that always applies
