@@ -14,20 +14,23 @@
 ## In flight
 | WS | Work | PR | State |
 |---|---|---|---|
-| WS0 | Setup | #1 | Waiting for Chris (Tier C) |
-| WS0 | Contracts | #2 | Waiting for Chris (Tier B), stacked on #1 |
-| WS12 | Version matrix + claim-check | #3 | Review, stacked on #1 |
-| WS11 | Conformance acceptance tests (red first) | #7 | Review fixes |
-| WS11 | Section 6 + key-leak E2E specs, selector contract | #8 | Review fixes |
-| WS10 | 30 scenarios, rubric, hold-out plan, eval gate | #6 | Review fixes |
+| WS0 | Setup | #1 | Reviewed and fixed; waiting for Chris (Tier C) |
+| WS0 | Contracts | #2 | Reviewed and fixed (419 tests); waiting for Chris (Tier B), stacked on #1 |
+| WS12 | Version matrix + claim-check | #3 | Passed review, fixes in (64 tests); stacked on #1 |
+| — | Coordinator docs | #5 | Passed review, nits fixed |
+| WS10 | 30 scenarios, rubric, hold-out plan, eval gate | #6 | Passed review, fixes in; stacked on #2 |
+| WS11 | Conformance tests for five origins | #7 | Passed review, fixes in; `tier-b` label for size; stacked on #2 |
+| WS11 | Section 6 + key-leak E2E, selector contract | #8 | Review fixes in; `tier-b` label for size; stacked on #7 |
 
 ## Blocked
-- Nothing can merge until Chris merges #1 and sets up the ruleset (Batch B, Sat 19 Dec).
-- Previews (Day 4) need the Cloudflare tokens in the `preview` and `production` environments (Batch A; to confirm).
+- Nothing can merge until Chris merges #1 and sets up the ruleset (Batch B, Sat 19 Dec). Stacked PRs are rebased onto main after each parent merges.
+- Previews (Day 4) need the Cloudflare tokens in the `preview` and `production` environments (Batch A; to confirm in #4).
 
 ## Next 24 hours
-- WS11 and WS10 first PRs; reviewer verdicts on #1 to #3.
-- Day 2 builders once contracts are approved: WS1 policy (and the Cedar CPU measurement), WS2 mandates. WS10 commits the sealed hold-out hash.
+- **WS10 seals the hold-out hash on Sat 19 Dec.** From Sun 20 Dec the eval gate fails without it.
+- Day 2 builders once the contracts are approved: WS1 policy (with a Cedar CPU measurement on the free plan) and WS2 mandates (must-reject cases F2-03, 05, 07 to 12, 17; also an open-mandate lifetime case).
+- Day 3: WS3 receipts, WS6 Supplier Kit + UCP server on mocks, WS7 buyer skeleton (runtime pin, write-confirm patch, network, manifest; `tests/e2e/SELECTORS.md` is its UI contract).
+- Rebase the stacked PRs as parents merge.
 
 ## Stage One risks
 - The submitted URL must serve `agent-manifest.json`: covered by the e2e-preview job running the official `check_site.mjs` on every preview.
