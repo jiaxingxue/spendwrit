@@ -44,3 +44,22 @@ export function requireEnv(name) {
 export function isMain(metaUrl) {
   return Boolean(process.argv[1]) && metaUrl === pathToFileURL(process.argv[1]).href;
 }
+
+/**
+ * The first JSON array in command output that may carry banner or warning
+ * lines before it (wrangler prints those, and they can contain "[").
+ * @returns {unknown[] | null}
+ */
+export function extractJsonArray(text) {
+  let from = text.indexOf("[");
+  while (from >= 0) {
+    try {
+      const value = JSON.parse(text.slice(from));
+      if (Array.isArray(value)) return value;
+    } catch {
+      // try the next "["
+    }
+    from = text.indexOf("[", from + 1);
+  }
+  return null;
+}

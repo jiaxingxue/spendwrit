@@ -121,6 +121,8 @@ test("URLs and branch aliases", () => {
     { id: "buyer", urlEnv: "SPENDWRIT_BUYER_URL", url: "https://spendwrit-buyer.pages.dev" }
   ]);
   assert.deepEqual([...projectNames('noise\n[{"name":"spendwrit-buyer","domains":["spendwrit-buyer.pages.dev"]}]')].includes("spendwrit-buyer"), true);
+  assert.equal(projectNames('\u25b2 [WARNING] something\n[{"Project Name":"spendwrit-verifier"}]').has("spendwrit-verifier"), true);
+  assert.equal(projectNames("garbage").size, 0);
 });
 
 test("hasPreviewEnv recognises [env.preview] and nested tables", () => {

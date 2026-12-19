@@ -25,6 +25,9 @@ on:
 permissions:
   contents: read
 
+env:
+  WRANGLER_SEND_METRICS: "false"
+
 concurrency:
   group: preview-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

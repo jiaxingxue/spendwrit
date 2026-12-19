@@ -16,7 +16,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { isMain, setOutput, summary } from "./lib/actions.mjs";
+import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
 import { loadTargets, pagesUrl, resolveTargets } from "./lib/targets.mjs";
 
 function parseArgs(argv) {
@@ -82,17 +82,12 @@ function requireCloudflare(env) {
 /** Every string value in `wrangler pages project list --json` output. */
 export function projectNames(stdout) {
   const names = new Set();
-  const start = stdout.indexOf("[");
-  if (start < 0) return names;
-  try {
-    const visit = (v) => {
-      if (typeof v === "string") names.add(v.trim());
-      else if (v && typeof v === "object") Object.values(v).forEach(visit);
-    };
-    visit(JSON.parse(stdout.slice(start)));
-  } catch {
-    // unreadable list: fall back to create-and-tolerate "already exists"
-  }
+  const visit = (v) => {
+    if (typeof v === "string") names.add(v.trim());
+    else if (v && typeof v === "object") Object.values(v).forEach(visit);
+  };
+  // Unreadable list: empty set, so we fall back to create-and-tolerate "already exists".
+  visit(extractJsonArray(stdout) ?? []);
   return names;
 }
 

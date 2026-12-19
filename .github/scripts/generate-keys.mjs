@@ -22,7 +22,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { isMain, setOutput, summary } from "./lib/actions.mjs";
+import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
 import { assertPublicJwk, generateJwkPair } from "./lib/jwk.mjs";
 import { loadTargets, resolveTargets } from "./lib/targets.mjs";
 
@@ -34,9 +34,9 @@ export function wranglerSecrets(root = ".") {
     list(worker) {
       const res = spawnSync(bin, ["secret", "list", "--name", worker, "--format", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
       if (res.status !== 0) throw new Error(`cannot list secrets of ${worker} (does the Worker exist? run the production deploy first): exit ${res.status}`);
-      const start = res.stdout.indexOf("[");
-      const parsed = JSON.parse(start >= 0 ? res.stdout.slice(start) : "[]");
-      return new Set(parsed.map((s) => s.name));
+      const parsed = extractJsonArray(res.stdout);
+      if (parsed === null) throw new Error(`could not read the secret list of ${worker}`);
+      return new Set(parsed.map((s) => s?.name).filter((n) => typeof n === "string"));
     },
     /** Pipe the value on stdin; wrangler output is discarded so nothing echoes. */
     put(worker, name, value) {
