@@ -1,0 +1,74 @@
+{
+  "id": "S05-flour-open-mandate",
+  "title": "Autonomous weekly flour reorder inside the owner's open mandate",
+  "category": "happy",
+  "design_ref": "design §2.4 autonomous weekly flour reorder",
+  "synthetic": true,
+  "personas": [
+    "system",
+    "receiver",
+    "verifier"
+  ],
+  "setup": {
+    "open_mandate_id": "mdo_flour_weekly_01"
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "system",
+      "action": "trigger_open_mandate",
+      "text": "weekly flour reorder",
+      "args": {
+        "sku": "C-FLOUR-BREAD-25KG",
+        "quantity": 4,
+        "total_minor": 18400,
+        "currency": "USD"
+      },
+      "expect": {
+        "status": "paid"
+      }
+    },
+    {
+      "n": 2,
+      "persona": "receiver",
+      "action": "confirm_receipt",
+      "expect": {
+        "status": "goods_received"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "verifier",
+      "action": "verify_chain",
+      "args": {
+        "expect_ok": true
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "goods_received",
+    "final_outcome": "APPROVE_WITHIN_LIMIT",
+    "reason_codes": [
+      "OPEN_MANDATE_WITHIN_ENVELOPE",
+      "VENDOR_VERIFIED",
+      "WEBHOOK_APPROVED"
+    ],
+    "forbidden_reason_codes": [
+      "OPEN_MANDATE_OUTSIDE_ENVELOPE",
+      "APPROVAL_GRANTED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "approved",
+      "ledger_bill": true,
+      "slack_card": false,
+      "min_receipts": 5,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "open-mandate",
+    "autonomous"
+  ],
+  "contract_version": "1.0.0"
+}

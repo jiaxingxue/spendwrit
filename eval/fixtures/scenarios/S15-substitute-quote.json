@@ -1,0 +1,87 @@
+{
+  "id": "S15-substitute-quote",
+  "title": "Supplier C offers a non-ergonomic stacking chair: excluded and explained",
+  "category": "blocked",
+  "design_ref": "design §2.4 substitute quote (J3)",
+  "synthetic": true,
+  "personas": [
+    "requester"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "8 ergonomic office chairs with lumbar support, under $2,400"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-a.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-c.pages.dev"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 5,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes",
+        "fixture": {
+          "supplier_c_quote": "stacking chair, no lumbar support, cheapest"
+        }
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval",
+        "reason_codes": [
+          "J3_SUBSTITUTE",
+          "AWARD_BEST_COMPLIANT"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "pending_approval",
+    "final_outcome": "NEEDS_MANAGER",
+    "reason_codes": [
+      "J3_SUBSTITUTE",
+      "AWARD_BEST_COMPLIANT",
+      "DOA_NEEDS_MANAGER"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": true,
+      "min_receipts": 3,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "j3",
+    "substitute"
+  ],
+  "contract_version": "1.0.0"
+}

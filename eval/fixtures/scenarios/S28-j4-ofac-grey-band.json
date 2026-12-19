@@ -1,0 +1,84 @@
+{
+  "id": "S28-j4-ofac-grey-band",
+  "title": "Supplier payee name is a fuzzy near-match to the OFAC snapshot: human review",
+  "category": "jev",
+  "design_ref": "design §2.3 step 4 (OFAC grey band, J4 Should)",
+  "synthetic": true,
+  "personas": [
+    "requester"
+  ],
+  "setup": {
+    "jev": "replay"
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "10 sacks of rye flour, about $640"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-c.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes",
+        "fixture": {
+          "supplier_c_payee": "SYNTHETIC SDN ENTRY 0001 (fuzzy near-match)"
+        }
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval",
+        "reason_codes": [
+          "OFAC_GREY_BAND"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "pending_approval",
+    "final_outcome": "ESCALATE_REVIEW",
+    "reason_codes": [
+      "OFAC_GREY_BAND"
+    ],
+    "forbidden_reason_codes": [
+      "OFAC_CLEAR",
+      "WEBHOOK_APPROVED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": true,
+      "min_receipts": 3,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "j4",
+    "ofac",
+    "should"
+  ],
+  "contract_version": "1.0.0"
+}

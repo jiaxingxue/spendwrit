@@ -1,0 +1,87 @@
+{
+  "id": "S16-wrong-item-within-limits",
+  "title": "$240 'food-safe' release spray: Supplier C quotes an industrial one",
+  "category": "blocked",
+  "design_ref": "design §2.4 wrong item within limits (hidden requirement)",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "receiver"
+  ],
+  "setup": {
+    "supplier_c_mode": "wrong_item"
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "6 cans of food-safe pan release spray, about $240"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-c.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked",
+        "reason_codes": [
+          "DOA_WITHIN_STAFF_LIMIT"
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes",
+        "fixture": {
+          "supplier_c_quote": "industrial release agent, not food contact rated"
+        }
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "blocked",
+        "reason_codes": [
+          "J3_MISMATCH"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "blocked",
+    "final_outcome": "BLOCK",
+    "reason_codes": [
+      "J3_MISMATCH"
+    ],
+    "forbidden_reason_codes": [
+      "WEBHOOK_APPROVED",
+      "J3_MATCH"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": false,
+      "min_receipts": 3,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "j3",
+    "wrong-item"
+  ],
+  "contract_version": "1.0.0"
+}

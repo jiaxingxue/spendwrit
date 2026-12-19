@@ -1,0 +1,112 @@
+{
+  "id": "S06-solo-mode",
+  "title": "Solo owner orders $900 of cake boxes: cooling-off, second-device passkey, bookkeeper notified",
+  "category": "happy",
+  "design_ref": "design §2.4 solo mode",
+  "synthetic": true,
+  "personas": [
+    "solo_owner"
+  ],
+  "setup": {
+    "solo_mode": true
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "solo_owner",
+      "action": "chat",
+      "text": "1,500 cake boxes from Supplier C, about $900"
+    },
+    {
+      "n": 2,
+      "persona": "solo_owner",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-c.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "solo_owner",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "solo_owner",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval",
+        "reason_codes": [
+          "SOLO_COOLING_OFF"
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "persona": "solo_owner",
+      "action": "approve",
+      "text": "approve during cooling-off: must not count",
+      "expect": {
+        "status": "pending_approval"
+      }
+    },
+    {
+      "n": 6,
+      "persona": "system",
+      "action": "advance_clock",
+      "args": {
+        "past": "cooling_off"
+      }
+    },
+    {
+      "n": 7,
+      "persona": "solo_owner",
+      "action": "passkey_step_up",
+      "args": {
+        "device": "second"
+      }
+    },
+    {
+      "n": 8,
+      "persona": "solo_owner",
+      "action": "approve",
+      "expect": {
+        "status": "approved"
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "paid",
+    "final_outcome": "NEEDS_OWNER",
+    "reason_codes": [
+      "SOLO_COOLING_OFF",
+      "STEP_UP_PASSKEY_REQUIRED",
+      "APPROVAL_GRANTED",
+      "WEBHOOK_APPROVED"
+    ],
+    "side_effects": {
+      "card_minted": true,
+      "authorization": "approved",
+      "ledger_bill": true,
+      "slack_card": true,
+      "min_receipts": 8,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "solo-mode",
+    "passkey"
+  ],
+  "contract_version": "1.0.0"
+}
