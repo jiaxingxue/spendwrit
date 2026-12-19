@@ -1,0 +1,122 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/closed-mandate-claims.json",
+  "title": "Closed mandate claims (ap2.checkout_mandate)",
+  "description": "Decoded view of the closed mandate WS2 issues and suppliers (WS6) verify on UCP complete: an ES256 SD-JWT with key binding (RFC 9901) placed in ap2.checkout_mandate. claims is the issuer-signed payload with all disclosures resolved; key_binding is the KB-JWT. AP2 claims (vct, checkout_jwt, checkout_hash, iat, exp) follow AP2 v0.2; SpendWrit's extra claims sit under the spendwrit member. Closed mandates live at most 30 minutes (exp − iat ≤ 1800, checked by the mandates library). Amounts are integer minor units.",
+  "$comment": "Sources: UCP 2026-08-25 docs/specification/payment/extensions/ap2-mandates.md and source/schemas/common/payment_ap2_mandate.json (tag v2026-08-25, commit 87dd4b1fcff9105d68173120897237fa784c74ef): mandate is an SD-JWT+kb in ap2.checkout_mandate and MUST contain the full checkout including ap2.merchant_authorization; claim structure is delegated to AP2. AP2 v0.2 code/sdk/schemas/ap2/checkout_mandate.json and docs/ap2/checkout_mandate.md (tag v0.2.0, commit b4587ac1d055888a73b4b21750973cffba961793): vct 'mandate.checkout.1', checkout_jwt, checkout_hash (base64url SHA-256 of checkout_jwt, or _sd_alg), iat, exp; KB-JWT carries aud, nonce, sd_hash, iat. SpendWrit interpretation (unverified): checkout_jwt is the supplier's UCP detached merchant_authorization re-attached to its JCS payload, i.e. header.base64url(JCS(checkout without ap2)).signature.",
+  "type": "object",
+  "required": ["issuer_header", "claims", "key_binding", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "issuer_header": {
+      "type": "object",
+      "required": ["alg", "kid", "typ"],
+      "additionalProperties": false,
+      "properties": {
+        "alg": { "type": "string", "const": "ES256" },
+        "kid": { "$ref": "common.json#/$defs/kid" },
+        "typ": {
+          "description": "SD-JWT typ header. AP2 v0.2 examples use example+sd-jwt; SpendWrit uses dc+sd-jwt.",
+          "type": "string",
+          "const": "dc+sd-jwt",
+          "x-unverified": true
+        }
+      }
+    },
+    "claims": {
+      "type": "object",
+      "required": ["iss", "vct", "checkout_jwt", "checkout_hash", "iat", "exp", "cnf", "_sd_alg", "spendwrit"],
+      "additionalProperties": false,
+      "properties": {
+        "iss": { "description": "Authority origin (the buyer site), whose JWKS is at /.well-known/jwks.json.", "$ref": "common.json#/$defs/https_origin" },
+        "vct": { "description": "AP2 v0.2 checkout mandate type.", "type": "string", "const": "mandate.checkout.1" },
+        "checkout_jwt": { "description": "Supplier-signed checkout (AP2 checkout_jwt).", "$ref": "common.json#/$defs/compact_jws" },
+        "checkout_hash": { "description": "base64url SHA-256 of checkout_jwt (AP2 v0.2; _sd_alg is sha-256).", "$ref": "common.json#/$defs/sha256_b64u" },
+        "iat": { "$ref": "common.json#/$defs/unix_seconds" },
+        "exp": { "description": "At most iat + 1800 (30 minutes).", "$ref": "common.json#/$defs/unix_seconds" },
+        "cnf": {
+          "description": "RFC 7800 confirmation key for key binding. Missing cnf = MANDATE_KEY_BINDING_MISSING.",
+          "type": "object",
+          "required": ["jwk"],
+          "additionalProperties": false,
+          "properties": { "jwk": { "$ref": "common.json#/$defs/public_jwk" } }
+        },
+        "_sd_alg": { "type": "string", "const": "sha-256" },
+        "spendwrit": { "$ref": "#/$defs/spendwrit_claims" }
+      }
+    },
+    "key_binding": {
+      "description": "KB-JWT (RFC 9901 §4.3) proving the holder of cnf presented the mandate.",
+      "type": "object",
+      "required": ["header", "claims"],
+      "additionalProperties": false,
+      "properties": {
+        "header": {
+          "type": "object",
+          "required": ["alg", "typ"],
+          "additionalProperties": false,
+          "properties": {
+            "alg": { "type": "string", "const": "ES256" },
+            "typ": { "type": "string", "const": "kb+jwt" }
+          }
+        },
+        "claims": {
+          "type": "object",
+          "required": ["aud", "nonce", "iat", "sd_hash"],
+          "additionalProperties": false,
+          "properties": {
+            "aud": { "description": "The supplier origin the mandate is presented to.", "$ref": "common.json#/$defs/https_origin" },
+            "nonce": { "$ref": "common.json#/$defs/nonce" },
+            "iat": { "$ref": "common.json#/$defs/unix_seconds" },
+            "sd_hash": { "$ref": "common.json#/$defs/sha256_b64u" }
+          }
+        }
+      }
+    },
+    "presentation": { "description": "The serialized SD-JWT+KB as sent in ap2.checkout_mandate.", "$ref": "common.json#/$defs/sd_jwt_kb" },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  },
+  "$defs": {
+    "spendwrit_claims": {
+      "description": "SpendWrit's claims. Each is bound by the issuer signature; the supplier and the webhook compare them with the signed checkout and the authorization.",
+      "type": "object",
+      "required": ["mandate_id", "request_id", "nonce", "quote_hash", "policy_decision_digest", "approver_signature_ref", "merchant_id", "checkout_session_id", "amount", "line_items"],
+      "additionalProperties": false,
+      "properties": {
+        "mandate_id": { "$ref": "common.json#/$defs/mandate_id" },
+        "request_id": { "$ref": "common.json#/$defs/request_id" },
+        "nonce": { "description": "Single-use redemption nonce, consumed atomically (Durable Object) by the webhook.", "$ref": "common.json#/$defs/nonce" },
+        "quote_hash": { "$ref": "common.json#/$defs/sha256_b64u" },
+        "policy_decision_digest": { "$ref": "common.json#/$defs/sha256_b64u" },
+        "approver_signature_ref": {
+          "description": "Points at the approval receipt carrying the approver's signature.",
+          "type": "object",
+          "required": ["receipt_id", "kid", "method"],
+          "additionalProperties": false,
+          "properties": {
+            "receipt_id": { "$ref": "common.json#/$defs/receipt_id" },
+            "kid": { "$ref": "common.json#/$defs/kid" },
+            "method": { "type": "string", "enum": ["inbox", "slack", "inbox_passkey"] }
+          }
+        },
+        "merchant_id": { "$ref": "common.json#/$defs/merchant_id" },
+        "checkout_session_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "amount": { "description": "Must equal the signed checkout's total.", "$ref": "money.json" },
+        "line_items": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["sku", "quantity", "unit_amount"],
+            "additionalProperties": false,
+            "properties": {
+              "sku": { "$ref": "common.json#/$defs/sku" },
+              "quantity": { "type": "integer", "minimum": 1 },
+              "unit_amount": { "$ref": "money.json" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

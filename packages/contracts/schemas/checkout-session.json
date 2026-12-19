@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/checkout-session.json",
+  "title": "Checkout-core session (protocol-neutral)",
+  "description": "The one internal checkout shape (packages/checkout-core). UCP 2026-08-25 and ACP 2026-04-17 (beta) bindings translate to and from it; protocol fields never reach policy logic. Amounts in integer minor units.",
+  "type": "object",
+  "required": ["session_id", "protocol", "protocol_version", "supplier", "status", "currency", "lines", "totals", "award_id", "request_id", "expires_at", "contract_version", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "session_id": { "description": "The protocol's checkout ID (UCP id, ACP id).", "type": "string", "minLength": 1, "maxLength": 128 },
+    "protocol": { "type": "string", "enum": ["ucp", "acp"] },
+    "protocol_version": { "type": "string", "enum": ["2026-08-25", "2026-04-17"] },
+    "supplier": { "$ref": "common.json#/$defs/supplier" },
+    "status": {
+      "description": "Core status. UCP: incomplete→open, requires_escalation→open, ready_for_complete→ready, complete_in_progress→completing, completed, canceled. ACP: ready_for_payment→ready, others likewise; expired→expired.",
+      "type": "string",
+      "enum": ["open", "ready", "completing", "completed", "canceled", "expired"]
+    },
+    "currency": { "$ref": "money.json#/$defs/currency" },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["line_id", "sku", "title", "quantity", "unit_amount", "line_total"],
+        "additionalProperties": false,
+        "properties": {
+          "line_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "sku": { "$ref": "common.json#/$defs/sku" },
+          "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+          "quantity": { "type": "integer", "minimum": 1 },
+          "unit_amount": { "$ref": "money.json" },
+          "line_total": { "$ref": "money.json" }
+        }
+      }
+    },
+    "totals": { "$ref": "signed-quote.json#/$defs/totals" },
+    "signature": {
+      "description": "Present once the supplier has signed the session (UCP ap2.merchant_authorization).",
+      "type": "object",
+      "required": ["merchant_authorization", "kid", "checkout_jwt", "checkout_hash"],
+      "additionalProperties": false,
+      "properties": {
+        "merchant_authorization": { "$ref": "common.json#/$defs/detached_jws" },
+        "kid": { "$ref": "common.json#/$defs/kid" },
+        "checkout_jwt": { "description": "Detached JWS re-attached to its JCS payload.", "$ref": "common.json#/$defs/compact_jws" },
+        "checkout_hash": { "$ref": "common.json#/$defs/sha256_b64u" }
+      }
+    },
+    "award_id": { "$ref": "common.json#/$defs/id" },
+    "request_id": { "$ref": "common.json#/$defs/request_id" },
+    "expires_at": { "$ref": "common.json#/$defs/timestamp" },
+    "contract_version": { "$ref": "common.json#/$defs/contract_version" },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  }
+}

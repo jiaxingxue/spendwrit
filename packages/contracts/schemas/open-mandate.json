@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/open-mandate.json",
+  "title": "Open (standing) mandate",
+  "description": "Owner-signed SD-JWT (RFC 9901, ES256, key binding) carrying one OAuth Rich Authorization Request object (RFC 9396 authorization_details). It lets an agent buy without a human inside a fixed envelope: the weekly flour reorder. Decoded view: header, resolved claims.",
+  "$comment": "The authorization_details member follows RFC 9396 §2 (type required; common fields locations, actions, identifier). The SpendWrit type URI and its fields are ours, shaped after draft-craig-oauth-rar-payment-mandates-00 (not re-checked here). x-mapping records how each field maps to AP2 v0.2 open mandates (code/sdk/schemas/ap2/open_checkout_mandate.json and open_payment_mandate.json at commit b4587ac1d055888a73b4b21750973cffba961793) and to FIDO Verifiable Intent draft 0.1 (not re-checked).",
+  "x-mapping": {
+    "ap2_v0_2": {
+      "vct": "mandate.checkout.open.1 / mandate.payment.open.1 (we use spendwrit.mandate.open.1 and say so)",
+      "authorization_details[0].merchant": "open_checkout_mandate constraints[type=checkout.allowed_merchants].allowed[] (Merchant: id, name, website) and open_payment_mandate $defs.allowed_payees",
+      "authorization_details[0].allowed_items": "open_checkout_mandate constraints[type=checkout.line_items].items[].acceptable_items[] (id, title) + quantity",
+      "authorization_details[0].per_order_max": "open_payment_mandate $defs.amount_range",
+      "authorization_details[0].period": "open_payment_mandate $defs.budget and $defs.agent_recurrence",
+      "authorization_details[0].card": "open_payment_mandate $defs.allowed_payment_instruments",
+      "claims.cnf": "open_checkout_mandate cnf (RFC 7800)"
+    },
+    "fido_verifiable_intent_draft_0_1": {
+      "x-unverified": true,
+      "note": "Intent = authorization_details[0]; constraints = merchant, allowed_items, per_order_max, period; holder binding = cnf. Field-level names not confirmed in this environment."
+    }
+  },
+  "type": "object",
+  "required": ["issuer_header", "claims", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "issuer_header": {
+      "type": "object",
+      "required": ["alg", "kid", "typ"],
+      "additionalProperties": false,
+      "properties": {
+        "alg": { "type": "string", "const": "ES256" },
+        "kid": { "description": "The owner's key (passkey-gated signing service key in judge mode).", "$ref": "common.json#/$defs/kid" },
+        "typ": { "type": "string", "const": "dc+sd-jwt", "x-unverified": true }
+      }
+    },
+    "claims": {
+      "type": "object",
+      "required": ["iss", "sub", "vct", "iat", "nbf", "exp", "cnf", "_sd_alg", "mandate_id", "owner", "authorization_details"],
+      "additionalProperties": false,
+      "properties": {
+        "iss": { "$ref": "common.json#/$defs/https_origin" },
+        "sub": { "description": "The agent allowed to act.", "$ref": "common.json#/$defs/actor_id" },
+        "vct": { "type": "string", "const": "spendwrit.mandate.open.1" },
+        "iat": { "$ref": "common.json#/$defs/unix_seconds" },
+        "nbf": { "$ref": "common.json#/$defs/unix_seconds" },
+        "exp": { "$ref": "common.json#/$defs/unix_seconds" },
+        "cnf": {
+          "type": "object",
+          "required": ["jwk"],
+          "additionalProperties": false,
+          "properties": { "jwk": { "$ref": "common.json#/$defs/public_jwk" } }
+        },
+        "_sd_alg": { "type": "string", "const": "sha-256" },
+        "mandate_id": { "$ref": "common.json#/$defs/mandate_id" },
+        "owner": {
+          "type": "object",
+          "required": ["actor_id", "role"],
+          "additionalProperties": false,
+          "properties": {
+            "actor_id": { "$ref": "common.json#/$defs/actor_id" },
+            "role": { "type": "string", "enum": ["owner", "solo_owner"] }
+          }
+        },
+        "authorization_details": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": { "$ref": "#/$defs/purchase_mandate_rar" }
+        }
+      }
+    },
+    "presentation": { "$ref": "common.json#/$defs/sd_jwt_kb" },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  },
+  "$defs": {
+    "purchase_mandate_rar": {
+      "description": "RFC 9396 authorization details object of SpendWrit type purchase-mandate/v1.",
+      "type": "object",
+      "required": ["type", "actions", "locations", "identifier", "merchant", "category", "allowed_items", "per_order_max", "period", "card", "requires_verified_vendor"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "const": "https://spendwrit.dev/rar/purchase-mandate/v1" },
+        "actions": { "type": "array", "items": { "type": "string", "enum": ["purchase"] }, "minItems": 1, "maxItems": 1 },
+        "locations": { "description": "The only supplier origins the agent may buy from.", "type": "array", "minItems": 1, "maxItems": 1, "items": { "$ref": "common.json#/$defs/https_origin" } },
+        "identifier": { "$ref": "common.json#/$defs/mandate_id" },
+        "merchant": { "$ref": "common.json#/$defs/supplier" },
+        "category": { "$ref": "common.json#/$defs/category" },
+        "allowed_items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10,
+          "items": {
+            "type": "object",
+            "required": ["sku", "title", "max_quantity"],
+            "additionalProperties": false,
+            "properties": {
+              "sku": { "$ref": "common.json#/$defs/sku" },
+              "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+              "max_quantity": { "type": "integer", "minimum": 1, "maximum": 1000 }
+            }
+          }
+        },
+        "per_order_max": { "$ref": "money.json" },
+        "period": {
+          "type": "object",
+          "required": ["interval", "max_amount", "max_orders"],
+          "additionalProperties": false,
+          "properties": {
+            "interval": { "description": "ISO 8601 duration.", "type": "string", "enum": ["P1D", "P7D", "P1M"] },
+            "max_amount": { "$ref": "money.json" },
+            "max_orders": { "type": "integer", "minimum": 1, "maximum": 31 }
+          }
+        },
+        "card": {
+          "type": "object",
+          "required": ["kind", "card_ref", "merchant_locked"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "type": "string", "const": "velocity" },
+            "card_ref": { "$ref": "common.json#/$defs/card_ref" },
+            "merchant_locked": { "type": "boolean", "const": true }
+          }
+        },
+        "requires_verified_vendor": { "type": "boolean", "const": true }
+      }
+    }
+  }
+}

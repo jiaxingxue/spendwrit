@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/webhook-decision.json",
+  "title": "Authorization webhook decision record",
+  "description": "What the issuing_authorization.request webhook (WS5) decided and why; WS3 appends it to the receipt chain. Decline by default: approve only when every check passed in time. Nothing slow (no Jev) runs in the 2-second path.",
+  "type": "object",
+  "required": ["record_id", "authorization_ref", "card_ref", "mandate_id", "decision", "reason_code", "default_applied", "checks", "amount", "merchant", "received_at", "decided_at", "latency_ms", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "record_id": { "$ref": "common.json#/$defs/id" },
+    "authorization_ref": { "description": "Stripe Issuing authorization ID (iauth_...).", "type": "string", "pattern": "^iauth_[A-Za-z0-9_]{6,64}$" },
+    "card_ref": { "$ref": "common.json#/$defs/card_ref" },
+    "mandate_id": {
+      "description": "Mandate found for the card, or null when none was found.",
+      "anyOf": [{ "$ref": "common.json#/$defs/mandate_id" }, { "type": "null" }]
+    },
+    "request_id": { "$ref": "common.json#/$defs/request_id" },
+    "decision": { "type": "string", "enum": ["approve", "decline"] },
+    "reason_code": { "$ref": "reason-codes.json#/$defs/code" },
+    "default_applied": { "description": "True when the decline came from the default (error or timeout) rather than a failed check.", "type": "boolean" },
+    "checks": {
+      "type": "object",
+      "required": ["amount", "merchant", "mandate", "nonce", "kill_switch"],
+      "additionalProperties": false,
+      "properties": {
+        "amount": { "$ref": "#/$defs/check_result" },
+        "merchant": { "$ref": "#/$defs/check_result" },
+        "mandate": { "$ref": "#/$defs/check_result" },
+        "nonce": { "$ref": "#/$defs/check_result" },
+        "kill_switch": { "$ref": "#/$defs/check_result" }
+      }
+    },
+    "amount": { "description": "Amount on the authorization request.", "$ref": "money.json" },
+    "mandate_amount": { "$ref": "money.json" },
+    "merchant": {
+      "type": "object",
+      "required": ["network_id", "name", "category_code"],
+      "additionalProperties": false,
+      "properties": {
+        "network_id": { "type": "string", "pattern": "^SYNTH[0-9A-Z]{4,20}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 22 },
+        "category_code": { "type": "string", "pattern": "^[0-9]{4}$" }
+      }
+    },
+    "received_at": { "$ref": "common.json#/$defs/timestamp" },
+    "decided_at": { "$ref": "common.json#/$defs/timestamp" },
+    "latency_ms": { "type": "integer", "minimum": 0, "maximum": 60000 },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "decision": { "const": "approve" } } },
+      "then": {
+        "properties": {
+          "reason_code": { "const": "WEBHOOK_APPROVED" },
+          "default_applied": { "const": false },
+          "latency_ms": { "type": "integer", "maximum": 2000 },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "amount": { "const": "pass" },
+              "merchant": { "const": "pass" },
+              "mandate": { "const": "pass" },
+              "nonce": { "const": "pass" },
+              "kill_switch": { "const": "pass" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": { "properties": { "decision": { "const": "decline" } } },
+      "then": {
+        "properties": {
+          "reason_code": {
+            "enum": ["WEBHOOK_DECLINE_AMOUNT_MISMATCH", "WEBHOOK_DECLINE_MERCHANT_MISMATCH", "WEBHOOK_DECLINE_MANDATE_INVALID", "WEBHOOK_DECLINE_NONCE_REPLAYED", "WEBHOOK_DECLINE_UNKNOWN_CARD", "WEBHOOK_DECLINE_KILL_SWITCH", "WEBHOOK_DECLINE_TIMEOUT", "WEBHOOK_DECLINE_ERROR"]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "check_result": {
+      "description": "not_run: an earlier failure or the deadline stopped checking (still a decline).",
+      "type": "string",
+      "enum": ["pass", "fail", "not_run"]
+    }
+  }
+}

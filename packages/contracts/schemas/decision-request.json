@@ -1,0 +1,125 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/decision-request.json",
+  "title": "DecisionClient request (Jev)",
+  "description": "What WS4 asks the Jev decision layer (WS9) through DecisionClient.decide(). J1, J2, J3 and J5 are required kinds every DecisionClient must answer; J4 and J6 are optional (Should). Jev sees free text here because classifying it is its job; its answer is only ever an enum label, a confidence and a reason code, and the combiner can only raise the outcome.",
+  "type": "object",
+  "required": ["decision_id", "request_id", "kind", "input", "deadline_ms", "requested_at", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "decision_id": { "$ref": "common.json#/$defs/id" },
+    "request_id": { "$ref": "common.json#/$defs/request_id" },
+    "kind": { "$ref": "#/$defs/kind" },
+    "input": { "type": "object" },
+    "deadline_ms": { "type": "integer", "minimum": 100, "maximum": 30000 },
+    "requested_at": { "$ref": "common.json#/$defs/timestamp" },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  },
+  "allOf": [
+    { "if": { "properties": { "kind": { "const": "J1" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/j1_input" } } } },
+    { "if": { "properties": { "kind": { "const": "J2" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/j2_input" } } } },
+    { "if": { "properties": { "kind": { "const": "J3" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/j3_input" } } } },
+    { "if": { "properties": { "kind": { "const": "J4" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/j4_input" } } } },
+    { "if": { "properties": { "kind": { "const": "J5" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/j5_input" } } } },
+    { "if": { "properties": { "kind": { "const": "J6" } } }, "then": { "properties": { "input": { "$ref": "#/$defs/j6_input" } } } }
+  ],
+  "$defs": {
+    "kind": {
+      "description": "J1 category + ledger account; J2 split intent; J3 item match; J4 OFAC grey band (optional); J5 injection screen; J6 tier raise (optional).",
+      "type": "string",
+      "enum": ["J1", "J2", "J3", "J4", "J5", "J6"]
+    },
+    "required_kinds": { "type": "string", "enum": ["J1", "J2", "J3", "J5"] },
+    "optional_kinds": { "type": "string", "enum": ["J4", "J6"] },
+    "j1_input": {
+      "type": "object",
+      "required": ["description", "quantity"],
+      "additionalProperties": false,
+      "properties": {
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "quantity": { "type": "integer", "minimum": 1 },
+        "merchant_id": { "$ref": "common.json#/$defs/merchant_id" }
+      }
+    },
+    "j2_input": {
+      "type": "object",
+      "required": ["current", "recent"],
+      "additionalProperties": false,
+      "properties": {
+        "current": { "$ref": "#/$defs/j2_request" },
+        "recent": { "type": "array", "maxItems": 50, "items": { "$ref": "#/$defs/j2_request" } }
+      }
+    },
+    "j2_request": {
+      "type": "object",
+      "required": ["request_id", "description", "category", "amount", "requester_id", "created_at"],
+      "additionalProperties": false,
+      "properties": {
+        "request_id": { "$ref": "common.json#/$defs/request_id" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "category": { "$ref": "common.json#/$defs/category" },
+        "amount": { "$ref": "money.json" },
+        "merchant_id": { "$ref": "common.json#/$defs/merchant_id" },
+        "requester_id": { "$ref": "common.json#/$defs/actor_id" },
+        "session_ref": { "type": "string", "maxLength": 64 },
+        "created_at": { "$ref": "common.json#/$defs/timestamp" }
+      }
+    },
+    "j3_input": {
+      "type": "object",
+      "required": ["requested", "quoted"],
+      "additionalProperties": false,
+      "properties": {
+        "requested": {
+          "type": "object",
+          "required": ["description", "requirements"],
+          "additionalProperties": false,
+          "properties": {
+            "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+            "requirements": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 } }
+          }
+        },
+        "quoted": {
+          "type": "object",
+          "required": ["sku", "title", "attributes"],
+          "additionalProperties": false,
+          "properties": {
+            "sku": { "$ref": "common.json#/$defs/sku" },
+            "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+            "attributes": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 80 } }
+          }
+        }
+      }
+    },
+    "j4_input": {
+      "type": "object",
+      "required": ["party_name", "matcher_score_bp", "candidates"],
+      "additionalProperties": false,
+      "properties": {
+        "party_name": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "matcher_score_bp": { "description": "Deterministic matcher score in basis points.", "type": "integer", "minimum": 0, "maximum": 10000 },
+        "candidates": { "type": "array", "maxItems": 10, "items": { "type": "string", "maxLength": 160 } }
+      }
+    },
+    "j5_input": {
+      "type": "object",
+      "required": ["text", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string", "maxLength": 4000 },
+        "source": { "type": "string", "enum": ["supplier_note", "quote_line_title", "checkout_message", "peer_answer"] }
+      }
+    },
+    "j6_input": {
+      "type": "object",
+      "required": ["rules_outcome", "category", "amount"],
+      "additionalProperties": false,
+      "properties": {
+        "rules_outcome": { "$ref": "policy-outcome.json#/$defs/outcome_level" },
+        "category": { "$ref": "common.json#/$defs/category" },
+        "amount": { "$ref": "money.json" },
+        "budget_remaining": { "$ref": "money.json" }
+      }
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/decision-response.json",
+  "title": "DecisionClient response (Jev)",
+  "description": "Jev's answer. status ok: a label from the kind's option set, a confidence in [0, 1], the outcome floor it asks for (the combiner takes the strictest of rules and this; low confidence on a safety decision becomes ESCALATE_REVIEW) and a reason code. status unavailable: no label; the combiner applies JEV_UNAVAILABLE (at least NEEDS_MANAGER; strict-owner: BLOCK). replayed marks a recorded decision served in zero-key replay.",
+  "type": "object",
+  "required": ["decision_id", "kind", "status", "reason_code", "model_version", "latency_ms", "replayed", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "decision_id": { "$ref": "common.json#/$defs/id" },
+    "kind": { "$ref": "decision-request.json#/$defs/kind" },
+    "status": { "type": "string", "enum": ["ok", "unavailable"] },
+    "label": {
+      "type": "string",
+      "enum": ["categorized", "split_intent", "no_split_intent", "match", "substitute", "mismatch", "clear", "review", "clean", "suspicious", "raise", "no_raise"]
+    },
+    "confidence": { "description": "Calibrated probability of the label, 0 to 1 (not money; a float is allowed here).", "type": "number", "minimum": 0, "maximum": 1 },
+    "threshold": { "description": "θ in force for this kind.", "type": "number", "minimum": 0, "maximum": 1 },
+    "outcome_floor": { "$ref": "policy-outcome.json#/$defs/outcome_level" },
+    "reason_code": { "$ref": "reason-codes.json#/$defs/code" },
+    "category": { "$ref": "common.json#/$defs/category" },
+    "ledger_account": { "description": "J1: QuickBooks account name.", "type": "string", "minLength": 1, "maxLength": 100 },
+    "linked_request_ids": { "type": "array", "items": { "$ref": "common.json#/$defs/request_id" } },
+    "model_version": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "latency_ms": { "type": "integer", "minimum": 0 },
+    "replayed": { "type": "boolean" },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "ok" } } },
+      "then": { "properties": { "label": true, "confidence": true, "threshold": true, "outcome_floor": true }, "required": ["label", "confidence", "threshold", "outcome_floor"] }
+    },
+    {
+      "if": { "properties": { "status": { "const": "unavailable" } } },
+      "then": {
+        "not": { "anyOf": [{ "properties": { "label": true }, "required": ["label"] }, { "properties": { "confidence": true }, "required": ["confidence"] }] },
+        "properties": { "reason_code": { "enum": ["JEV_UNAVAILABLE", "JEV_UNAVAILABLE_STRICT_OWNER"] } }
+      }
+    },
+    { "if": { "properties": { "kind": { "const": "J1" } } }, "then": { "properties": { "label": { "const": "categorized" } } } },
+    { "if": { "properties": { "kind": { "const": "J2" } } }, "then": { "properties": { "label": { "enum": ["split_intent", "no_split_intent"] } } } },
+    { "if": { "properties": { "kind": { "const": "J3" } } }, "then": { "properties": { "label": { "enum": ["match", "substitute", "mismatch"] } } } },
+    { "if": { "properties": { "kind": { "const": "J4" } } }, "then": { "properties": { "label": { "enum": ["clear", "review"] } } } },
+    { "if": { "properties": { "kind": { "const": "J5" } } }, "then": { "properties": { "label": { "enum": ["clean", "suspicious"] } } } },
+    { "if": { "properties": { "kind": { "const": "J6" } } }, "then": { "properties": { "label": { "enum": ["raise", "no_raise"] } } } }
+  ]
+}

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/reason-codes.json",
+  "title": "Reason-code catalogue",
+  "description": "Validates catalogue/reason-codes.json. Other schemas $ref #/$defs/code. Every policy rule (design §4), scenario (§2.4), Jev decision, mandate failure and webhook decline has a code. outcome is the lattice level the code raises a decision to at least, or null for informational codes and for rejections outside the policy lattice.",
+  "type": "object",
+  "required": ["catalogue_version", "contract_version", "codes"],
+  "additionalProperties": false,
+  "properties": {
+    "catalogue_version": { "type": "string", "const": "1.0.0" },
+    "contract_version": { "$ref": "common.json#/$defs/contract_version" },
+    "codes": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/entry" }
+    }
+  },
+  "$defs": {
+    "code": {
+      "description": "A SpendWrit reason code.",
+      "type": "string",
+      "enum": ["DOA_WITHIN_STAFF_LIMIT", "DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "QUOTES_THREE_REQUIRED", "QUOTES_INSUFFICIENT", "VENDOR_VERIFIED", "VENDOR_UNVERIFIED", "VENDOR_AGENTFACTS_INVALID", "OFAC_CLEAR", "OFAC_MATCH", "OFAC_GREY_BAND", "SPLIT_AGGREGATED", "SPLIT_DISGUISED_J2", "SOD_SELF_APPROVAL", "SOD_RECEIVER_CONFLICT", "BUDGET_WITHIN", "BUDGET_EXCEEDED", "BUDGET_STEP_UP", "STEP_UP_PASSKEY_REQUIRED", "PRICE_REASONABLE", "PRICE_UNREASONABLE", "PRICE_RISE_RECONFIRM", "PAYEE_CHANGE_HOLD", "SOLO_COOLING_OFF", "OPEN_MANDATE_WITHIN_ENVELOPE", "OPEN_MANDATE_OUTSIDE_ENVELOPE", "J1_CATEGORY_ASSIGNED", "J2_NO_SPLIT_INTENT", "J3_MATCH", "J3_SUBSTITUTE", "J3_MISMATCH", "J4_OFAC_GREY_BAND_REVIEW", "J5_CLEAN", "J5_INJECTION_QUARANTINED", "J6_TIER_RAISED", "JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE", "JEV_UNAVAILABLE_STRICT_OWNER", "KILL_SWITCH_ACTIVE", "QUOTE_REQUEST_DENIED", "QUOTE_SIGNATURE_INVALID", "QUOTE_EXPIRED", "NEGOTIATION_COUNTER_APPLIED", "AWARD_BEST_COMPLIANT", "APPROVAL_GRANTED", "APPROVAL_DENIED", "APPROVAL_EXPIRED", "MANDATE_REQUIRED", "MANDATE_FLOAT_AMOUNT", "MANDATE_MERCHANT_ID_EMPTY", "MANDATE_MERCHANT_MISMATCH", "MANDATE_CHECKOUT_UNBOUND", "MANDATE_CALLER_SUPPLIED_TOTALS", "MANDATE_NONCE_REPLAYED", "MANDATE_AMOUNT_EXPONENT_ERROR", "MANDATE_AMOUNT_MISMATCH", "MANDATE_EXPIRED", "MANDATE_LIFETIME_TOO_LONG", "MANDATE_CURRENCY_MISMATCH", "MANDATE_LINE_ITEMS_MISMATCH", "MANDATE_KEY_BINDING_MISSING", "MANDATE_SIGNATURE_INVALID", "MERCHANT_AUTHORIZATION_INVALID", "MERCHANT_AUTHORIZATION_MISSING", "MANDATE_REVOKED", "WEBHOOK_APPROVED", "WEBHOOK_DECLINE_AMOUNT_MISMATCH", "WEBHOOK_DECLINE_MERCHANT_MISMATCH", "WEBHOOK_DECLINE_MANDATE_INVALID", "WEBHOOK_DECLINE_NONCE_REPLAYED", "WEBHOOK_DECLINE_UNKNOWN_CARD", "WEBHOOK_DECLINE_KILL_SWITCH", "WEBHOOK_DECLINE_TIMEOUT", "WEBHOOK_DECLINE_ERROR", "IDEMPOTENCY_KEY_REUSED", "RECEIPT_REQUEST_MISMATCH", "OUTCOME_UNKNOWN"]
+    },
+    "kind": {
+      "type": "string",
+      "enum": ["policy", "jev", "vendor", "quote", "award", "approval", "mandate", "webhook", "system"]
+    },
+    "entry": {
+      "type": "object",
+      "required": ["code", "kind", "outcome", "owner", "source", "summary"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "#/$defs/code" },
+        "kind": { "$ref": "#/$defs/kind" },
+        "outcome": {
+          "anyOf": [{ "$ref": "policy-outcome.json#/$defs/outcome_level" }, { "type": "null" }]
+        },
+        "owner": { "type": "string", "enum": ["WS1", "WS2", "WS3", "WS4", "WS5", "WS6", "WS9"] },
+        "source": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string", "minLength": 1 },
+        "ucp_error_code": {
+          "description": "UCP 2026-08-25 AP2 error code a supplier returns for this failure (source/schemas/common/payment_ap2_mandate.json $defs.error_code, commit 87dd4b1fcff9105d68173120897237fa784c74ef).",
+          "type": "string",
+          "enum": ["mandate_required", "agent_missing_key", "mandate_invalid_signature", "mandate_expired", "mandate_scope_mismatch", "merchant_authorization_invalid", "merchant_authorization_missing"]
+        }
+      }
+    }
+  }
+}

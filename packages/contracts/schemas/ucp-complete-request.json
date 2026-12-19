@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/ucp-complete-request.json",
+  "title": "UCP complete-checkout request (SpendWrit profile)",
+  "description": "Body of the UCP 2026-08-25 complete call the buyer sends a supplier: payment.instruments[] with the com.spendwrit.issuing_card instrument, and ap2.checkout_mandate (SD-JWT+KB). Totals and line items are NOT accepted from the caller (UCP marks them ucp_request: omit on complete); a body carrying them is rejected as MANDATE_CALLER_SUPPLIED_TOTALS.",
+  "$comment": "Mirrors UCP source/schemas/shopping/checkout.json ucp_request rules (complete: payment required; line_items, totals, buyer, context omitted) and common/payment_ap2_mandate.json $defs.ap2_with_checkout_mandate (checkout_mandate required on complete), tag v2026-08-25 commit 87dd4b1fcff9105d68173120897237fa784c74ef.",
+  "type": "object",
+  "required": ["payment", "ap2"],
+  "additionalProperties": false,
+  "properties": {
+    "payment": {
+      "type": "object",
+      "required": ["instruments"],
+      "additionalProperties": false,
+      "properties": {
+        "instruments": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": { "$ref": "ucp-payment-handler.json#/$defs/instrument" }
+        }
+      }
+    },
+    "ap2": {
+      "type": "object",
+      "required": ["checkout_mandate"],
+      "additionalProperties": false,
+      "properties": {
+        "checkout_mandate": { "$ref": "common.json#/$defs/sd_jwt_kb" }
+      }
+    }
+  }
+}

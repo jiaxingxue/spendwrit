@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/ucp-payment-handler.json",
+  "title": "UCP payment handler com.spendwrit.issuing_card",
+  "description": "SpendWrit's custom UCP payment handler. The buyer pays with a single-use (assisted) or velocity (autonomous) Stripe Issuing card, passed only as a card reference (ic_...), never a PAN. Top level: the handler data the checkout core passes to complete (CompleteInput.handler_data). $defs: the declaration a supplier lists under ucp.payment_handlers in /.well-known/ucp, the instrument placed in payment.instruments[] on complete, and its credential.",
+  "$comment": "Mirrors UCP 2026-08-25 source/schemas/payment_handler.json (entity: version required; id required; spec, schema, config, available_instruments), common/types/payment_instrument.json (id, handler_id, type, credential, display, billing_address), common/types/token_credential.json (type, token) and docs/specification/payment/guide.md (reverse-DNS handler names; token credentials MUST carry an expiry) at tag v2026-08-25 commit 87dd4b1fcff9105d68173120897237fa784c74ef. The credential type name 'spendwrit_issuing_card_ref' and config members are SpendWrit's own.",
+  "type": "object",
+  "required": ["card_ref", "card_kind", "mandate_id", "expires_at", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "card_ref": { "$ref": "common.json#/$defs/card_ref" },
+    "card_kind": { "type": "string", "enum": ["single_use", "velocity"] },
+    "mandate_id": { "$ref": "common.json#/$defs/mandate_id" },
+    "expires_at": { "$ref": "common.json#/$defs/timestamp" },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  },
+  "$defs": {
+    "handler_name": { "type": "string", "const": "com.spendwrit.issuing_card" },
+    "profile_entry": {
+      "description": "Value of ucp.payment_handlers in a supplier's /.well-known/ucp: { \"com.spendwrit.issuing_card\": [declaration] }.",
+      "type": "object",
+      "required": ["com.spendwrit.issuing_card"],
+      "additionalProperties": true,
+      "properties": {
+        "com.spendwrit.issuing_card": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": { "$ref": "#/$defs/declaration" }
+        }
+      }
+    },
+    "declaration": {
+      "description": "UCP payment handler (business_schema) declaration.",
+      "type": "object",
+      "required": ["id", "version", "spec", "schema", "available_instruments", "config"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^spendwrit_issuing_card_[a-z0-9_]{1,32}$" },
+        "version": { "type": "string", "const": "2026-08-25" },
+        "spec": { "type": "string", "format": "uri" },
+        "schema": { "type": "string", "format": "uri" },
+        "available_instruments": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["type"],
+            "additionalProperties": false,
+            "properties": { "type": { "type": "string", "const": "card" } }
+          }
+        },
+        "config": {
+          "type": "object",
+          "required": ["acquirer", "authority_jwks_uri", "requires_ap2_mandate"],
+          "additionalProperties": false,
+          "properties": {
+            "acquirer": { "description": "Always the simulated acquirer (sandbox).", "type": "string", "const": "spendwrit-sim-acquirer" },
+            "authority_jwks_uri": { "type": "string", "format": "uri", "pattern": "^https://[a-z0-9.-]+/\\.well-known/jwks\\.json$" },
+            "requires_ap2_mandate": { "type": "boolean", "const": true }
+          }
+        }
+      }
+    },
+    "instrument": {
+      "description": "Entry of payment.instruments[] in a UCP complete request.",
+      "type": "object",
+      "required": ["id", "handler_id", "type", "selected", "credential"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^instr_[A-Za-z0-9_]{1,64}$" },
+        "handler_id": { "type": "string", "pattern": "^spendwrit_issuing_card_[a-z0-9_]{1,32}$" },
+        "type": { "type": "string", "const": "card" },
+        "selected": { "type": "boolean", "const": true },
+        "display": {
+          "type": "object",
+          "required": ["description"],
+          "additionalProperties": false,
+          "properties": { "description": { "type": "string", "maxLength": 80 } }
+        },
+        "credential": { "$ref": "#/$defs/credential" }
+      }
+    },
+    "credential": {
+      "description": "UCP token credential. token is the Issuing card reference, never a card number; expiry is the card/mandate expiry.",
+      "type": "object",
+      "required": ["type", "token", "expiry", "mandate_id"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "type": "string", "const": "spendwrit_issuing_card_ref" },
+        "token": { "$ref": "common.json#/$defs/card_ref" },
+        "expiry": { "$ref": "common.json#/$defs/timestamp" },
+        "mandate_id": { "$ref": "common.json#/$defs/mandate_id" }
+      }
+    }
+  }
+}

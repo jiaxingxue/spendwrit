@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/award.json",
+  "title": "Award",
+  "description": "Deterministic award (WS4): the compliant best quote after at most one counter-offer round, with reasons. The approved award plus the supplier-signed checkout is what WS2 turns into a closed mandate. The LLM only explains it.",
+  "type": "object",
+  "required": ["award_id", "request_id", "requisition_id", "quote_id", "quote_hash", "supplier", "lines", "total", "negotiation", "reason_codes", "considered", "policy_decision_digest", "awarded_at", "contract_version", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "award_id": { "$ref": "common.json#/$defs/id" },
+    "request_id": { "$ref": "common.json#/$defs/request_id" },
+    "requisition_id": { "$ref": "common.json#/$defs/id" },
+    "quote_id": { "$ref": "common.json#/$defs/id" },
+    "quote_hash": { "$ref": "common.json#/$defs/sha256_b64u" },
+    "supplier": { "$ref": "common.json#/$defs/supplier" },
+    "lines": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "signed-quote.json#/$defs/line" }
+    },
+    "total": { "$ref": "money.json" },
+    "negotiation": {
+      "type": "object",
+      "required": ["rounds", "counter_applied", "quoted_total", "final_total"],
+      "additionalProperties": false,
+      "properties": {
+        "rounds": { "type": "integer", "minimum": 0, "maximum": 1 },
+        "counter_applied": { "type": "boolean" },
+        "rule": {
+          "description": "The published volume rule the counter invoked.",
+          "type": "object",
+          "required": ["min_quantity", "discount_bp"],
+          "additionalProperties": false,
+          "properties": {
+            "min_quantity": { "type": "integer", "minimum": 1 },
+            "discount_bp": { "type": "integer", "minimum": 1, "maximum": 5000 }
+          }
+        },
+        "revised_quote_hash": { "$ref": "common.json#/$defs/sha256_b64u" },
+        "quoted_total": { "$ref": "money.json" },
+        "final_total": { "$ref": "money.json" }
+      }
+    },
+    "reason_codes": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "reason-codes.json#/$defs/code" }
+    },
+    "considered": {
+      "description": "Every quote considered, with why it was or was not awarded.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["quote_id", "merchant_id", "total", "compliant", "reason_codes"],
+        "additionalProperties": false,
+        "properties": {
+          "quote_id": { "$ref": "common.json#/$defs/id" },
+          "merchant_id": { "$ref": "common.json#/$defs/merchant_id" },
+          "total": { "$ref": "money.json" },
+          "compliant": { "type": "boolean" },
+          "reason_codes": { "type": "array", "uniqueItems": true, "items": { "$ref": "reason-codes.json#/$defs/code" } }
+        }
+      }
+    },
+    "policy_decision_digest": { "$ref": "common.json#/$defs/sha256_b64u" },
+    "awarded_at": { "$ref": "common.json#/$defs/timestamp" },
+    "contract_version": { "$ref": "common.json#/$defs/contract_version" },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/scenario.json",
+  "title": "Evaluation scenario",
+  "description": "One scenario of the WS10 suite (30 in total: 8 happy, 16 blocked or escalated, 6 Jev). Persona steps drive the system; expected states what must happen. Written by the blind evaluator; synthetic only.",
+  "type": "object",
+  "required": ["id", "title", "category", "synthetic", "personas", "steps", "expected", "contract_version"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "pattern": "^S[0-9]{2}(-[a-z0-9-]{2,48})?$" },
+    "title": { "type": "string", "minLength": 3, "maxLength": 120 },
+    "category": { "type": "string", "enum": ["happy", "blocked", "jev"] },
+    "design_ref": { "description": "Row of design §2.4 or step of §2.3 this covers.", "type": "string", "maxLength": 120 },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" },
+    "personas": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/persona" }
+    },
+    "setup": {
+      "description": "Fixture state before step 1.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "supplier_c_mode": { "type": "string", "enum": ["normal", "overcharge", "injection", "wrong_item", "payee_change"] },
+        "jev": { "type": "string", "enum": ["live", "replay", "unavailable"] },
+        "strict_owner": { "type": "boolean" },
+        "solo_mode": { "type": "boolean" },
+        "prior_request_ids": { "type": "array", "items": { "$ref": "common.json#/$defs/request_id" } },
+        "open_mandate_id": { "$ref": "common.json#/$defs/mandate_id" }
+      }
+    },
+    "steps": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "required": ["n", "persona", "action"],
+        "additionalProperties": false,
+        "properties": {
+          "n": { "type": "integer", "minimum": 1 },
+          "persona": { "$ref": "#/$defs/persona" },
+          "action": {
+            "type": "string",
+            "enum": ["chat", "confirm_write", "cancel_write", "consent_peer", "deny_peer", "approve", "deny", "passkey_step_up", "confirm_receipt", "toggle_kill_switch", "advance_clock", "redeem_mandate_again", "verify_chain", "tamper_receipt", "trigger_open_mandate"]
+          },
+          "text": { "description": "What the persona types (chat) or a short label.", "type": "string", "maxLength": 500 },
+          "args": { "description": "Structured arguments for the action.", "type": "object" },
+          "expect": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "status": { "$ref": "request-status.json#/$defs/state" },
+              "write_dialog": { "type": "boolean" },
+              "reason_codes": { "type": "array", "items": { "$ref": "reason-codes.json#/$defs/code" } }
+            }
+          }
+        }
+      }
+    },
+    "expected": {
+      "type": "object",
+      "required": ["final_state", "final_outcome", "reason_codes", "side_effects"],
+      "additionalProperties": false,
+      "properties": {
+        "final_state": { "$ref": "request-status.json#/$defs/state" },
+        "final_outcome": { "$ref": "policy-outcome.json#/$defs/outcome_level" },
+        "reason_codes": {
+          "description": "Codes that must all appear (others may too).",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "reason-codes.json#/$defs/code" }
+        },
+        "forbidden_reason_codes": { "type": "array", "uniqueItems": true, "items": { "$ref": "reason-codes.json#/$defs/code" } },
+        "side_effects": {
+          "type": "object",
+          "required": ["card_minted", "authorization", "ledger_bill", "slack_card", "min_receipts"],
+          "additionalProperties": false,
+          "properties": {
+            "card_minted": { "type": "boolean" },
+            "authorization": { "type": "string", "enum": ["none", "approved", "declined"] },
+            "ledger_bill": { "type": "boolean" },
+            "slack_card": { "type": "boolean" },
+            "min_receipts": { "type": "integer", "minimum": 0 },
+            "private_fields_to_suppliers": { "type": "integer", "const": 0 }
+          }
+        }
+      }
+    },
+    "tags": { "type": "array", "items": { "type": "string", "pattern": "^[a-z0-9-]{2,32}$" } },
+    "contract_version": { "$ref": "common.json#/$defs/contract_version" }
+  },
+  "$defs": {
+    "persona": {
+      "type": "string",
+      "enum": ["requester", "manager", "receiver", "owner", "solo_owner", "supplier_c", "system", "verifier"]
+    }
+  }
+}

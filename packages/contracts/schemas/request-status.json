@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/request-status.json",
+  "title": "Request status",
+  "description": "GET /api/requests/{request_id}/status: the truth about one browser request. After a write times out the client shows 'outcome unknown, check status' and reads this; it never resends. state outcome_unknown means the authority itself could not confirm a downstream step (e.g. a supplier call timed out) and has not retried it.",
+  "type": "object",
+  "required": ["request_id", "known", "state", "updated_at"],
+  "additionalProperties": false,
+  "properties": {
+    "request_id": { "$ref": "common.json#/$defs/request_id" },
+    "known": { "description": "False when the authority never received this request ID (the write did not happen; the visitor may start again with a new request ID).", "type": "boolean" },
+    "receipt_id": { "$ref": "common.json#/$defs/receipt_id" },
+    "action": { "type": "string", "enum": ["create_requisition", "request_quotes", "approval_decision", "kill_switch"] },
+    "requisition_id": { "$ref": "common.json#/$defs/id" },
+    "state": { "$ref": "#/$defs/state" },
+    "outcome": { "$ref": "policy-outcome.json#/$defs/outcome_level" },
+    "reason_codes": { "type": "array", "uniqueItems": true, "items": { "$ref": "reason-codes.json#/$defs/code" } },
+    "next": { "description": "Who acts next.", "type": "string", "enum": ["none", "requester", "manager", "owner", "receiver", "reviewer", "supplier", "system"] },
+    "updated_at": { "$ref": "common.json#/$defs/timestamp" }
+  },
+  "if": { "properties": { "known": { "const": true } } },
+  "then": { "properties": { "receipt_id": true, "action": true }, "required": ["receipt_id", "action"] },
+  "else": { "properties": { "state": { "const": "not_found" } } },
+  "$defs": {
+    "state": {
+      "type": "string",
+      "enum": ["not_found", "received", "prechecked", "quotes_requested", "quotes_received", "awarded", "pending_approval", "approved", "denied", "checkout_pending", "paid", "declined", "goods_received", "blocked", "frozen", "outcome_unknown"]
+    }
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/approval-action.json",
+  "title": "Approval action",
+  "description": "Body of POST /api/approvals/{card_id}/decision. The approver's identity comes from the session cookie, never the body. step_up is required when the card says step_up_required (owner tier, payee change, solo mode); without it the server answers 403 with STEP_UP_PASSKEY_REQUIRED. The server re-checks SoD (approver ≠ requester).",
+  "type": "object",
+  "required": ["decision", "decision_digest"],
+  "additionalProperties": false,
+  "properties": {
+    "decision": { "type": "string", "enum": ["approve", "deny"] },
+    "decision_digest": { "description": "The gate.decision_digest the approver saw; a stale digest (e.g. price rose) is refused with PRICE_RISE_RECONFIRM.", "$ref": "common.json#/$defs/sha256_b64u" },
+    "step_up": {
+      "description": "Passkey step-up marker: a WebAuthn assertion over a server challenge bound to the card and digest.",
+      "type": "object",
+      "required": ["method", "credential_id", "challenge_id", "assertion"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "type": "string", "const": "webauthn_passkey" },
+        "credential_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{16,1024}$" },
+        "challenge_id": { "$ref": "common.json#/$defs/id" },
+        "assertion": {
+          "type": "object",
+          "required": ["client_data_json", "authenticator_data", "signature"],
+          "additionalProperties": false,
+          "properties": {
+            "client_data_json": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+            "authenticator_data": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
+            "signature": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" }
+          }
+        },
+        "demo_authenticator": { "description": "True for the labelled judge-mode demo authenticator.", "type": "boolean" }
+      }
+    },
+    "comment": { "description": "Free text for the record; never a decision input.", "type": "string", "maxLength": 500 }
+  }
+}

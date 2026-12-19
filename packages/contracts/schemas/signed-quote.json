@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/signed-quote.json",
+  "title": "Signed quote",
+  "description": "A supplier's binding quote as a JWS (RFC 7515, ES256, compact). This schema describes the decoded protected header, the payload, and the compact token. The payload is JCS-canonicalized (RFC 8785) before signing; quote_hash elsewhere is SHA-256 (base64url) of the compact token. Only payload fields (never supplier_note) feed decisions.",
+  "type": "object",
+  "required": ["protected_header", "payload", "jws", "quote_hash", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "protected_header": {
+      "type": "object",
+      "required": ["alg", "kid", "typ"],
+      "additionalProperties": false,
+      "properties": {
+        "alg": { "type": "string", "const": "ES256" },
+        "kid": { "$ref": "common.json#/$defs/kid" },
+        "typ": { "type": "string", "const": "spendwrit-quote+jws" }
+      }
+    },
+    "payload": { "$ref": "#/$defs/payload" },
+    "jws": { "$ref": "common.json#/$defs/compact_jws" },
+    "quote_hash": { "$ref": "common.json#/$defs/sha256_b64u" },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  },
+  "$defs": {
+    "payload": {
+      "type": "object",
+      "required": ["quote_id", "quote_request_id", "request_id", "supplier", "lines", "totals", "valid_until", "delivery_by", "iat", "contract_version", "synthetic"],
+      "additionalProperties": false,
+      "properties": {
+        "quote_id": { "$ref": "common.json#/$defs/id" },
+        "quote_request_id": { "$ref": "common.json#/$defs/id" },
+        "request_id": { "$ref": "common.json#/$defs/request_id" },
+        "supplier": { "$ref": "common.json#/$defs/supplier" },
+        "lines": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/line" }
+        },
+        "totals": { "$ref": "#/$defs/totals" },
+        "volume_rules": {
+          "description": "Published volume discounts the one deterministic counter-offer round may invoke.",
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": ["min_quantity", "discount_bp"],
+            "additionalProperties": false,
+            "properties": {
+              "min_quantity": { "type": "integer", "minimum": 1 },
+              "discount_bp": { "description": "Discount in basis points (400 = 4%). Integer, never a float.", "type": "integer", "minimum": 1, "maximum": 5000 }
+            }
+          }
+        },
+        "valid_until": { "$ref": "common.json#/$defs/timestamp" },
+        "delivery_by": { "$ref": "common.json#/$defs/date" },
+        "supplier_note": {
+          "description": "Supplier free text. UNTRUSTED: J5 screens it; it is never a decision input and never shown as instructions.",
+          "type": "string",
+          "maxLength": 1000
+        },
+        "iat": { "$ref": "common.json#/$defs/unix_seconds" },
+        "contract_version": { "$ref": "common.json#/$defs/contract_version" },
+        "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+      }
+    },
+    "line": {
+      "type": "object",
+      "required": ["line_id", "requisition_line_id", "sku", "title", "quantity", "unit_amount", "line_total"],
+      "additionalProperties": false,
+      "properties": {
+        "line_id": { "type": "string", "pattern": "^Q[0-9]{1,3}$" },
+        "requisition_line_id": { "type": "string", "pattern": "^L[0-9]{1,3}$" },
+        "sku": { "$ref": "common.json#/$defs/sku" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "attributes": {
+          "description": "Structured catalogue attributes J3 compares with requirements.",
+          "type": "array",
+          "maxItems": 20,
+          "items": { "type": "string", "minLength": 1, "maxLength": 80 }
+        },
+        "quantity": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "unit_amount": { "$ref": "money.json" },
+        "line_total": { "$ref": "money.json" }
+      }
+    },
+    "totals": {
+      "type": "object",
+      "required": ["subtotal", "shipping", "tax", "total"],
+      "additionalProperties": false,
+      "properties": {
+        "subtotal": { "$ref": "money.json" },
+        "shipping": { "$ref": "money.json" },
+        "tax": { "$ref": "money.json" },
+        "total": { "$ref": "money.json" }
+      }
+    }
+  }
+}

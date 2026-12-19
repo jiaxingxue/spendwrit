@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/common.json",
+  "title": "SpendWrit common definitions",
+  "description": "Shared identifiers, hashes, timestamps and parties. A library of $defs: other schemas $ref these. Contract version 1.0.0.",
+  "$comment": "The $id is an identifier only; it is never fetched.",
+  "$defs": {
+    "contract_version": {
+      "description": "SpendWrit contracts version this document was written against.",
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "synthetic": {
+      "description": "Always true: all SpendWrit data is synthetic (sandbox, no real money).",
+      "type": "boolean",
+      "const": true
+    },
+    "request_id": {
+      "description": "Browser-generated request ID (crypto.randomUUID(), UUID v4). Also the Idempotency-Key of the write that created it.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "receipt_id": {
+      "description": "Receipt identifier issued by the authority, bound to exactly one request ID.",
+      "type": "string",
+      "pattern": "^rcpt_[A-Za-z0-9_-]{8,64}$"
+    },
+    "id": {
+      "description": "Opaque server-assigned identifier: lower-case prefix, underscore, then base64url-safe characters.",
+      "type": "string",
+      "pattern": "^[a-z]{2,8}_[A-Za-z0-9_-]{4,64}$"
+    },
+    "actor_id": {
+      "description": "Persona or service identifier (e.g. usr_requester_01, svc_authority).",
+      "type": "string",
+      "pattern": "^(usr|svc|agt)_[a-z0-9_]{2,48}$"
+    },
+    "role": {
+      "description": "Persona role. solo_owner is the owner in solo mode.",
+      "type": "string",
+      "enum": ["requester", "manager", "receiver", "owner", "solo_owner", "bookkeeper", "system"]
+    },
+    "merchant_id": {
+      "description": "Exact, non-empty, ASCII-only merchant identifier. Compared byte-for-byte; Unicode look-alikes cannot match because non-ASCII is rejected here.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$"
+    },
+    "https_origin": {
+      "description": "An https origin with no path, query or fragment.",
+      "type": "string",
+      "pattern": "^https://[a-z0-9.-]+(?::[0-9]{1,5})?$"
+    },
+    "supplier": {
+      "description": "A supplier as named in signed data.",
+      "type": "object",
+      "required": ["merchant_id", "name", "origin"],
+      "additionalProperties": false,
+      "properties": {
+        "merchant_id": { "$ref": "#/$defs/merchant_id" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "origin": { "$ref": "#/$defs/https_origin" }
+      }
+    },
+    "sha256_b64u": {
+      "description": "SHA-256 digest, base64url without padding (43 characters), as AP2 v0.2 uses for checkout_hash.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{43}$"
+    },
+    "timestamp": {
+      "description": "RFC 3339 date-time in UTC (Z).",
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "date": {
+      "description": "Calendar date (YYYY-MM-DD).",
+      "type": "string",
+      "format": "date"
+    },
+    "unix_seconds": {
+      "description": "NumericDate (seconds since the Unix epoch), integer only.",
+      "type": "integer",
+      "minimum": 1700000000,
+      "maximum": 4102444800
+    },
+    "kid": {
+      "description": "JWK key ID.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "compact_jws": {
+      "description": "JWS compact serialization (RFC 7515): header.payload.signature, base64url.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+    },
+    "detached_jws": {
+      "description": "JWS with detached content (RFC 7515 Appendix F): header..signature. Same pattern as UCP merchant_authorization.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+\\.\\.[A-Za-z0-9_-]+$"
+    },
+    "sd_jwt_kb": {
+      "description": "SD-JWT+KB (RFC 9901): issuer-signed JWT, zero or more disclosures, then a KB-JWT. Stricter than UCP's ap2.checkout_mandate pattern (payment_ap2_mandate.json $defs.checkout_mandate): the trailing KB-JWT is required, so a presentation without key binding fails here.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]*\\.[A-Za-z0-9_-]+(~[A-Za-z0-9_-]+)*~[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
+    },
+    "public_jwk": {
+      "description": "A public JWK (RFC 7517). Private members (d, p, q, dp, dq, qi, k) are forbidden.",
+      "type": "object",
+      "required": ["kty"],
+      "additionalProperties": false,
+      "properties": {
+        "kty": { "type": "string", "enum": ["EC", "OKP"] },
+        "crv": { "type": "string", "enum": ["P-256", "Ed25519"] },
+        "x": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+        "y": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$" },
+        "alg": { "type": "string", "enum": ["ES256", "EdDSA", "Ed25519"] },
+        "use": { "type": "string", "const": "sig" },
+        "kid": { "$ref": "#/$defs/kid" }
+      }
+    },
+    "card_ref": {
+      "description": "Stripe Issuing card object ID (ic_...). A reference only: never a PAN, CVC or expiry.",
+      "type": "string",
+      "pattern": "^ic_[A-Za-z0-9_]{6,64}$"
+    },
+    "mandate_id": {
+      "description": "SpendWrit mandate identifier (closed: mdc_, open: mdo_).",
+      "type": "string",
+      "pattern": "^md[co]_[A-Za-z0-9_-]{4,64}$"
+    },
+    "nonce": {
+      "description": "Single-use nonce, base64url, at least 128 bits.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22,86}$"
+    },
+    "category": {
+      "description": "Spend category (J1 assigns; policy aggregates splits per category).",
+      "type": "string",
+      "enum": ["office_furniture", "it_equipment", "general_supplies", "baking_ingredients", "packaging", "services", "other"]
+    },
+    "sku": {
+      "type": "string",
+      "pattern": "^[A-Z0-9][A-Z0-9-]{1,47}$"
+    },
+    "version_tuple": {
+      "description": "The versions a decision or receipt was produced under.",
+      "type": "object",
+      "required": ["policy_version", "model_version", "runtime_version", "contract_version"],
+      "additionalProperties": false,
+      "properties": {
+        "policy_version": { "type": "string", "pattern": "^policy-[0-9]+\\.[0-9]+\\.[0-9]+(\\+[a-f0-9]{7,40})?$" },
+        "model_version": { "description": "Jev decision model/prompt set version, or 'none' when no model ran.", "type": "string", "minLength": 1, "maxLength": 80 },
+        "runtime_version": { "description": "Authority service build (semver + git SHA).", "type": "string", "minLength": 1, "maxLength": 80 },
+        "contract_version": { "$ref": "#/$defs/contract_version" }
+      }
+    }
+  }
+}

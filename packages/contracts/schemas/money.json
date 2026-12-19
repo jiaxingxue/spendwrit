@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/money.json",
+  "title": "Money",
+  "description": "An amount in integer minor units of an ISO 4217 currency. Floats are invalid everywhere. The minor-unit exponent comes from the table in $defs (and catalogue/currency-exponents.json): USD 2 (600000 = $6,000.00), JPY 0 (12000 = ¥12,000), KWD 3. The optional exponent member, when present, must equal the table value, so a JPY amount labelled with exponent 2 is rejected.",
+  "$comment": "Mirrors UCP 2026-08-25 source/schemas/common/types/amount.json (integer minor units, max 2^53-1) and AP2 v0.2 code/sdk/schemas/ap2/types/amount.json (amount integer + currency) at UCP commit 87dd4b1fcff9105d68173120897237fa784c74ef and AP2 commit b4587ac1d055888a73b4b21750973cffba961793. SpendWrit names the field amount_minor so the unit is never ambiguous.",
+  "type": "object",
+  "required": ["amount_minor", "currency"],
+  "additionalProperties": false,
+  "properties": {
+    "amount_minor": { "$ref": "#/$defs/amount_minor" },
+    "currency": { "$ref": "#/$defs/currency" },
+    "exponent": {
+      "description": "Optional echo of the ISO 4217 minor-unit exponent; must match the table.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "currency": { "$ref": "#/$defs/exponent_0_currency" } } },
+      "then": { "properties": { "exponent": { "const": 0 } } }
+    },
+    {
+      "if": { "properties": { "currency": { "$ref": "#/$defs/exponent_3_currency" } } },
+      "then": { "properties": { "exponent": { "const": 3 } } }
+    },
+    {
+      "if": { "properties": { "currency": { "$ref": "#/$defs/exponent_4_currency" } } },
+      "then": { "properties": { "exponent": { "const": 4 } } }
+    },
+    {
+      "if": { "properties": { "currency": { "$ref": "#/$defs/exponent_2_currency" } } },
+      "then": { "properties": { "exponent": { "const": 2 } } }
+    }
+  ],
+  "$defs": {
+    "amount_minor": {
+      "description": "Integer count of minor units. Never a float, never a string.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "currency": {
+      "description": "ISO 4217 alphabetic code, upper case, from the exponent table.",
+      "anyOf": [
+        { "$ref": "#/$defs/exponent_0_currency" },
+        { "$ref": "#/$defs/exponent_2_currency" },
+        { "$ref": "#/$defs/exponent_3_currency" },
+        { "$ref": "#/$defs/exponent_4_currency" }
+      ]
+    },
+    "exponent_0_currency": {
+      "type": "string",
+      "enum": ["BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF"]
+    },
+    "exponent_2_currency": {
+      "type": "string",
+      "enum": ["AED", "AUD", "BRL", "CAD", "CHF", "CNY", "CZK", "DKK", "EUR", "GBP", "HKD", "HUF", "IDR", "ILS", "INR", "MXN", "MYR", "NOK", "NZD", "PHP", "PLN", "RON", "SAR", "SEK", "SGD", "THB", "TRY", "TWD", "USD", "ZAR"]
+    },
+    "exponent_3_currency": {
+      "type": "string",
+      "enum": ["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"]
+    },
+    "exponent_4_currency": {
+      "type": "string",
+      "enum": ["CLF", "UYW"]
+    }
+  }
+}

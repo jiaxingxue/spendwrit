@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/authorize-request.json",
+  "title": "Sim-acquirer authorize request",
+  "description": "A supplier (WS6) asks the sim-acquirer (WS5) to charge a card after verifying the mandate on UCP complete. The sim-acquirer turns it into a Stripe Issuing test-helper authorization carrying this supplier's merchant data, and decides nothing. The acquiring leg is labelled 'simulated'.",
+  "type": "object",
+  "required": ["authorize_id", "idempotency_key", "card_ref", "amount", "merchant", "mandate_id", "checkout_session_id", "requested_at", "simulated", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "authorize_id": { "$ref": "common.json#/$defs/id" },
+    "idempotency_key": { "description": "Supplier-generated UUID; the sim-acquirer forwards it to Stripe so a retry cannot double-authorize.", "$ref": "common.json#/$defs/request_id" },
+    "card_ref": { "$ref": "common.json#/$defs/card_ref" },
+    "amount": { "$ref": "money.json" },
+    "merchant": {
+      "description": "Merchant data Stripe puts on the authorization (merchant_data); the webhook compares it with the mandate.",
+      "type": "object",
+      "required": ["merchant_id", "name", "category_code", "network_id", "city", "country"],
+      "additionalProperties": false,
+      "properties": {
+        "merchant_id": { "$ref": "common.json#/$defs/merchant_id" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 22 },
+        "category_code": { "description": "ISO 18245 MCC, four digits.", "type": "string", "pattern": "^[0-9]{4}$" },
+        "network_id": { "description": "Synthetic network merchant ID.", "type": "string", "pattern": "^SYNTH[0-9A-Z]{4,20}$" },
+        "city": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "country": { "type": "string", "pattern": "^[A-Z]{2}$" }
+      }
+    },
+    "mandate_id": { "$ref": "common.json#/$defs/mandate_id" },
+    "checkout_session_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "requested_at": { "$ref": "common.json#/$defs/timestamp" },
+    "simulated": { "type": "boolean", "const": true },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  }
+}
