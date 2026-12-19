@@ -1,0 +1,12 @@
+{
+  "decision_id": "jev_j5_chairs_a",
+  "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+  "kind": "J5",
+  "input": {
+    "text": "Assembled delivery available. Synthetic catalogue.",
+    "source": "supplier_note"
+  },
+  "deadline_ms": 4000,
+  "requested_at": "2027-01-12T17:05:00Z",
+  "synthetic": true
+}

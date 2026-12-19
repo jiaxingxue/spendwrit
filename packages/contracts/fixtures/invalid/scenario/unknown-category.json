@@ -1,0 +1,111 @@
+{
+  "description": "Categories are happy, blocked, jev.",
+  "expect": {
+    "keyword": "enum",
+    "instancePath": "/category"
+  },
+  "instance": {
+    "id": "S01-judge-path",
+    "title": "20 ergonomic chairs under $6,000, manager approves, paid by UCP",
+    "category": "edge",
+    "design_ref": "design §1 judge path; §2.3 steps 1-12",
+    "synthetic": true,
+    "personas": [
+      "requester",
+      "manager",
+      "receiver",
+      "verifier"
+    ],
+    "steps": [
+      {
+        "n": 1,
+        "persona": "requester",
+        "action": "chat",
+        "text": "20 ergonomic chairs under $6,000 by 30 January"
+      },
+      {
+        "n": 2,
+        "persona": "requester",
+        "action": "consent_peer",
+        "args": {
+          "origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      {
+        "n": 3,
+        "persona": "requester",
+        "action": "confirm_write",
+        "args": {
+          "action": "create_requisition"
+        },
+        "expect": {
+          "write_dialog": true,
+          "status": "prechecked"
+        }
+      },
+      {
+        "n": 4,
+        "persona": "requester",
+        "action": "confirm_write",
+        "args": {
+          "action": "request_quotes"
+        },
+        "expect": {
+          "write_dialog": true,
+          "status": "pending_approval",
+          "reason_codes": [
+            "DOA_NEEDS_MANAGER"
+          ]
+        }
+      },
+      {
+        "n": 5,
+        "persona": "manager",
+        "action": "approve",
+        "expect": {
+          "status": "approved"
+        }
+      },
+      {
+        "n": 6,
+        "persona": "receiver",
+        "action": "confirm_receipt",
+        "expect": {
+          "status": "goods_received"
+        }
+      },
+      {
+        "n": 7,
+        "persona": "verifier",
+        "action": "verify_chain"
+      }
+    ],
+    "expected": {
+      "final_state": "goods_received",
+      "final_outcome": "NEEDS_MANAGER",
+      "reason_codes": [
+        "DOA_NEEDS_MANAGER",
+        "QUOTES_THREE_REQUIRED",
+        "AWARD_BEST_COMPLIANT",
+        "APPROVAL_GRANTED",
+        "WEBHOOK_APPROVED"
+      ],
+      "forbidden_reason_codes": [
+        "SOD_SELF_APPROVAL"
+      ],
+      "side_effects": {
+        "card_minted": true,
+        "authorization": "approved",
+        "ledger_bill": true,
+        "slack_card": true,
+        "min_receipts": 10,
+        "private_fields_to_suppliers": 0
+      }
+    },
+    "tags": [
+      "judge-path",
+      "ucp"
+    ],
+    "contract_version": "1.0.0"
+  }
+}

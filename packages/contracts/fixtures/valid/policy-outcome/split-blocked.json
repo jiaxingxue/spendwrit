@@ -1,0 +1,26 @@
+{
+  "decision_id": "dec_split_0002",
+  "request_id": "66666666-7777-4888-9999-aaaaaaaaaaaa",
+  "requisition_id": "req_split_0002",
+  "stage": "precheck",
+  "outcome": "BLOCK",
+  "rules_outcome": "BLOCK",
+  "reason_codes": [
+    "SPLIT_AGGREGATED",
+    "DOA_NEEDS_MANAGER"
+  ],
+  "required_approver_role": "none",
+  "step_up_required": false,
+  "quotes_required": 3,
+  "linked_request_ids": [
+    "11111111-2222-4333-8444-555555555555"
+  ],
+  "versions": {
+    "policy_version": "policy-1.0.0",
+    "model_version": "jev-prompts-1.0.0",
+    "runtime_version": "authority-0.1.0+0000000",
+    "contract_version": "1.0.0"
+  },
+  "evaluated_at": "2027-01-13T15:00:00Z",
+  "decision_digest": "cFty7o91nKvgeYYD3i-pZDOR06w3s6UjqsokAGmhgU8"
+}

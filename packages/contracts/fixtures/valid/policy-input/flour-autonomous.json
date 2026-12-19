@@ -1,0 +1,65 @@
+{
+  "request_id": "c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f",
+  "requisition_id": "req_flour_0007",
+  "org_id": "org_juniper_bakery",
+  "stage": "autonomous",
+  "requester": {
+    "actor_id": "agt_flour_reorder",
+    "role": "system"
+  },
+  "category": "baking_ingredients",
+  "amount": {
+    "amount_minor": 15600,
+    "currency": "USD"
+  },
+  "payee": {
+    "merchant_id": "spendwrit-supplier-c",
+    "verified_vendor": true,
+    "agentfacts_valid": true,
+    "ofac": "clear",
+    "payout_details_changed": false
+  },
+  "quotes": {
+    "required_count": 0,
+    "compliant_count": 1
+  },
+  "history": {
+    "window_days": 14,
+    "aggregated_amount": {
+      "amount_minor": 15600,
+      "currency": "USD"
+    },
+    "related_request_ids": [
+      "0f0e0d0c-0b0a-4909-8807-060504030201"
+    ]
+  },
+  "budget": {
+    "period": "2027-01",
+    "remaining": {
+      "amount_minor": 180000,
+      "currency": "USD"
+    }
+  },
+  "open_mandate": {
+    "mandate_id": "mdo_flour_weekly_01",
+    "per_order_max": {
+      "amount_minor": 20000,
+      "currency": "USD"
+    },
+    "period_max": {
+      "amount_minor": 20000,
+      "currency": "USD"
+    },
+    "period_spent": {
+      "amount_minor": 0,
+      "currency": "USD"
+    }
+  },
+  "flags": {
+    "kill_switch_active": false,
+    "solo_mode": false,
+    "strict_owner": false
+  },
+  "policy_version": "policy-1.0.0",
+  "evaluated_at": "2027-01-11T06:00:01Z"
+}

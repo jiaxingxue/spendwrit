@@ -1,0 +1,28 @@
+{
+  "decision_id": "jev_j3_chairs_a",
+  "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+  "kind": "J3",
+  "input": {
+    "requested": {
+      "description": "Ergonomic office chairs with lumbar support for the bakery office and front desk",
+      "requirements": [
+        "ergonomic",
+        "lumbar support",
+        "adjustable height"
+      ]
+    },
+    "quoted": {
+      "sku": "A-CHAIR-ERGO-220",
+      "title": "ErgoLine 220 ergonomic chair, lumbar support",
+      "attributes": [
+        "ergonomic",
+        "lumbar support",
+        "adjustable height",
+        "5-year warranty"
+      ]
+    }
+  },
+  "deadline_ms": 4000,
+  "requested_at": "2027-01-12T17:05:00Z",
+  "synthetic": true
+}

@@ -1,0 +1,14 @@
+{
+  "description": "Handler data holds a card reference, never a PAN.",
+  "expect": {
+    "keyword": "pattern",
+    "instancePath": "/card_ref"
+  },
+  "instance": {
+    "card_ref": "0000000000000000",
+    "card_kind": "single_use",
+    "mandate_id": "mdc_chairs_0001",
+    "expires_at": "2027-01-12T18:12:00Z",
+    "synthetic": true
+  }
+}

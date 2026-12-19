@@ -1,0 +1,105 @@
+{
+  "award_id": "awd_chairs_0001",
+  "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+  "requisition_id": "req_chairs_0001",
+  "quote_id": "quo_chairs_a_0001",
+  "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+  "supplier": {
+    "merchant_id": "spendwrit-supplier-a",
+    "name": "Supplier A Office Furniture (synthetic)",
+    "origin": "https://spendwrit-supplier-a.pages.dev"
+  },
+  "lines": [
+    {
+      "line_id": "Q1",
+      "requisition_line_id": "L1",
+      "sku": "A-CHAIR-ERGO-220",
+      "title": "ErgoLine 220 ergonomic chair, lumbar support",
+      "attributes": [
+        "ergonomic",
+        "lumbar support",
+        "adjustable height",
+        "5-year warranty"
+      ],
+      "quantity": 20,
+      "unit_amount": {
+        "amount_minor": 23904,
+        "currency": "USD"
+      },
+      "line_total": {
+        "amount_minor": 478080,
+        "currency": "USD"
+      }
+    }
+  ],
+  "total": {
+    "amount_minor": 478080,
+    "currency": "USD"
+  },
+  "negotiation": {
+    "rounds": 1,
+    "counter_applied": true,
+    "rule": {
+      "min_quantity": 20,
+      "discount_bp": 400
+    },
+    "revised_quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+    "quoted_total": {
+      "amount_minor": 498000,
+      "currency": "USD"
+    },
+    "final_total": {
+      "amount_minor": 478080,
+      "currency": "USD"
+    }
+  },
+  "reason_codes": [
+    "AWARD_BEST_COMPLIANT",
+    "NEGOTIATION_COUNTER_APPLIED"
+  ],
+  "considered": [
+    {
+      "quote_id": "quo_chairs_a_0001",
+      "merchant_id": "spendwrit-supplier-a",
+      "total": {
+        "amount_minor": 478080,
+        "currency": "USD"
+      },
+      "compliant": true,
+      "reason_codes": [
+        "J3_MATCH",
+        "VENDOR_VERIFIED"
+      ]
+    },
+    {
+      "quote_id": "quo_chairs_b_0001",
+      "merchant_id": "spendwrit-supplier-b",
+      "total": {
+        "amount_minor": 524000,
+        "currency": "USD"
+      },
+      "compliant": true,
+      "reason_codes": [
+        "J3_MATCH",
+        "VENDOR_VERIFIED"
+      ]
+    },
+    {
+      "quote_id": "quo_chairs_c_0001",
+      "merchant_id": "spendwrit-supplier-c",
+      "total": {
+        "amount_minor": 542000,
+        "currency": "USD"
+      },
+      "compliant": true,
+      "reason_codes": [
+        "J3_MATCH",
+        "VENDOR_VERIFIED"
+      ]
+    }
+  ],
+  "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+  "awarded_at": "2027-01-12T17:10:00Z",
+  "contract_version": "1.0.0",
+  "synthetic": true
+}

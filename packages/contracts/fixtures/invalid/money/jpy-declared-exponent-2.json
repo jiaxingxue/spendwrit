@@ -1,0 +1,12 @@
+{
+  "description": "JPY has exponent 0; declaring 2 is the ×100 error.",
+  "expect": {
+    "keyword": "const",
+    "instancePath": "/exponent"
+  },
+  "instance": {
+    "amount_minor": 1200000,
+    "currency": "JPY",
+    "exponent": 2
+  }
+}

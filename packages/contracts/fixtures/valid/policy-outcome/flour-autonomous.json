@@ -1,0 +1,25 @@
+{
+  "decision_id": "dec_flour_0007",
+  "request_id": "c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f",
+  "requisition_id": "req_flour_0007",
+  "stage": "autonomous",
+  "outcome": "APPROVE_WITHIN_LIMIT",
+  "rules_outcome": "APPROVE_WITHIN_LIMIT",
+  "reason_codes": [
+    "OPEN_MANDATE_WITHIN_ENVELOPE",
+    "VENDOR_VERIFIED",
+    "OFAC_CLEAR",
+    "BUDGET_WITHIN"
+  ],
+  "required_approver_role": "none",
+  "step_up_required": false,
+  "quotes_required": 0,
+  "versions": {
+    "policy_version": "policy-1.0.0",
+    "model_version": "none",
+    "runtime_version": "authority-0.1.0+0000000",
+    "contract_version": "1.0.0"
+  },
+  "evaluated_at": "2027-01-11T06:00:01Z",
+  "decision_digest": "S3ZD8tB2hna7axD5ezbfoTu3LWweBA8aZdoWP8z0BFs"
+}

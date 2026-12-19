@@ -1,0 +1,17 @@
+{
+  "decision_id": "jev_j2_split",
+  "kind": "J2",
+  "status": "ok",
+  "label": "split_intent",
+  "confidence": 0.86,
+  "threshold": 0.7,
+  "outcome_floor": "NEEDS_OWNER",
+  "reason_code": "SPLIT_DISGUISED_J2",
+  "linked_request_ids": [
+    "11111111-2222-4333-8444-555555555555"
+  ],
+  "model_version": "jev-prompts-1.0.0",
+  "latency_ms": 1200,
+  "replayed": true,
+  "synthetic": true
+}

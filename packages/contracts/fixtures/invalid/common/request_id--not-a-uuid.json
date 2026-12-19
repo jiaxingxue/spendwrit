@@ -1,0 +1,8 @@
+{
+  "description": "Request ID is not a browser UUID v4.",
+  "expect": {
+    "keyword": "pattern",
+    "instancePath": ""
+  },
+  "instance": "req-123"
+}

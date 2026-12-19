@@ -1,0 +1,80 @@
+{
+  "description": "Unsigned quotes (alg none) are rejected.",
+  "expect": {
+    "keyword": "const",
+    "instancePath": "/protected_header/alg"
+  },
+  "instance": {
+    "protected_header": {
+      "alg": "none",
+      "kid": "supplier-a-2027-01",
+      "typ": "spendwrit-quote+jws"
+    },
+    "payload": {
+      "quote_id": "quo_chairs_a_0001",
+      "quote_request_id": "qrq_chairs_a_0001",
+      "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+      "supplier": {
+        "merchant_id": "spendwrit-supplier-a",
+        "name": "Supplier A Office Furniture (synthetic)",
+        "origin": "https://spendwrit-supplier-a.pages.dev"
+      },
+      "lines": [
+        {
+          "line_id": "Q1",
+          "requisition_line_id": "L1",
+          "sku": "A-CHAIR-ERGO-220",
+          "title": "ErgoLine 220 ergonomic chair, lumbar support",
+          "attributes": [
+            "ergonomic",
+            "lumbar support",
+            "adjustable height",
+            "5-year warranty"
+          ],
+          "quantity": 20,
+          "unit_amount": {
+            "amount_minor": 24900,
+            "currency": "USD"
+          },
+          "line_total": {
+            "amount_minor": 498000,
+            "currency": "USD"
+          }
+        }
+      ],
+      "totals": {
+        "subtotal": {
+          "amount_minor": 498000,
+          "currency": "USD"
+        },
+        "shipping": {
+          "amount_minor": 0,
+          "currency": "USD"
+        },
+        "tax": {
+          "amount_minor": 0,
+          "currency": "USD"
+        },
+        "total": {
+          "amount_minor": 498000,
+          "currency": "USD"
+        }
+      },
+      "volume_rules": [
+        {
+          "min_quantity": 20,
+          "discount_bp": 400
+        }
+      ],
+      "supplier_note": "Assembled delivery available. Synthetic catalogue.",
+      "valid_until": "2027-01-14T17:05:00Z",
+      "delivery_by": "2027-01-26",
+      "iat": 1799773500,
+      "contract_version": "1.0.0",
+      "synthetic": true
+    },
+    "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSIsInR5cCI6InNwZW5kd3JpdC1xdW90ZStqd3MifQ.eyJjb250cmFjdF92ZXJzaW9uIjoiMS4wLjAiLCJkZWxpdmVyeV9ieSI6IjIwMjctMDEtMjYiLCJpYXQiOjE3OTk3NzM1MDAsImxpbmVzIjpbeyJhdHRyaWJ1dGVzIjpbImVyZ29ub21pYyIsImx1bWJhciBzdXBwb3J0IiwiYWRqdXN0YWJsZSBoZWlnaHQiLCI1LXllYXIgd2FycmFudHkiXSwibGluZV9pZCI6IlExIiwibGluZV90b3RhbCI6eyJhbW91bnRfbWlub3IiOjQ5ODAwMCwiY3VycmVuY3kiOiJVU0QifSwicXVhbnRpdHkiOjIwLCJyZXF1aXNpdGlvbl9saW5lX2lkIjoiTDEiLCJza3UiOiJBLUNIQUlSLUVSR08tMjIwIiwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCIsInVuaXRfYW1vdW50Ijp7ImFtb3VudF9taW5vciI6MjQ5MDAsImN1cnJlbmN5IjoiVVNEIn19XSwicXVvdGVfaWQiOiJxdW9fY2hhaXJzX2FfMDAwMSIsInF1b3RlX3JlcXVlc3RfaWQiOiJxcnFfY2hhaXJzX2FfMDAwMSIsInJlcXVlc3RfaWQiOiI3YTFjMmUzZC00YjVmLTRhNmItOGM5ZC0wZTFmMmEzYjRjNWQiLCJzdXBwbGllciI6eyJtZXJjaGFudF9pZCI6InNwZW5kd3JpdC1zdXBwbGllci1hIiwibmFtZSI6IlN1cHBsaWVyIEEgT2ZmaWNlIEZ1cm5pdHVyZSAoc3ludGhldGljKSIsIm9yaWdpbiI6Imh0dHBzOi8vc3BlbmR3cml0LXN1cHBsaWVyLWEucGFnZXMuZGV2In0sInN1cHBsaWVyX25vdGUiOiJBc3NlbWJsZWQgZGVsaXZlcnkgYXZhaWxhYmxlLiBTeW50aGV0aWMgY2F0YWxvZ3VlLiIsInN5bnRoZXRpYyI6dHJ1ZSwidG90YWxzIjp7InNoaXBwaW5nIjp7ImFtb3VudF9taW5vciI6MCwiY3VycmVuY3kiOiJVU0QifSwic3VidG90YWwiOnsiYW1vdW50X21pbm9yIjo0OTgwMDAsImN1cnJlbmN5IjoiVVNEIn0sInRheCI6eyJhbW91bnRfbWlub3IiOjAsImN1cnJlbmN5IjoiVVNEIn0sInRvdGFsIjp7ImFtb3VudF9taW5vciI6NDk4MDAwLCJjdXJyZW5jeSI6IlVTRCJ9fSwidmFsaWRfdW50aWwiOiIyMDI3LTAxLTE0VDE3OjA1OjAwWiIsInZvbHVtZV9ydWxlcyI6W3siZGlzY291bnRfYnAiOjQwMCwibWluX3F1YW50aXR5IjoyMH1dfQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjpxdW90ZTpxdW9fY2hhaXJzX2FfMDAwMQ",
+    "quote_hash": "H_E--2eMA7TH_h-MpLn4_bTidoWwhTrnDZWm_DzR5Hc",
+    "synthetic": true
+  }
+}

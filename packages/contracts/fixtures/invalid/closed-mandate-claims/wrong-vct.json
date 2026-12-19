@@ -1,0 +1,76 @@
+{
+  "description": "vct must be AP2 v0.2 mandate.checkout.1.",
+  "expect": {
+    "keyword": "const",
+    "instancePath": "/claims/vct"
+  },
+  "instance": {
+    "issuer_header": {
+      "alg": "ES256",
+      "kid": "authority-mandates-2027-01",
+      "typ": "dc+sd-jwt"
+    },
+    "claims": {
+      "iss": "https://spendwrit-buyer.pages.dev",
+      "vct": "mandate.payment.1",
+      "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+      "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+      "iat": 1799775720,
+      "exp": 1799777520,
+      "cnf": {
+        "jwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "alg": "ES256",
+          "use": "sig",
+          "kid": "buyer-holder-2027-01",
+          "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+          "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+        }
+      },
+      "_sd_alg": "sha-256",
+      "spendwrit": {
+        "mandate_id": "mdc_chairs_0001",
+        "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+        "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+        "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+        "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+        "approver_signature_ref": {
+          "receipt_id": "rcpt_approval_0001",
+          "kid": "approver-mika-2027-01",
+          "method": "inbox"
+        },
+        "merchant_id": "spendwrit-supplier-a",
+        "checkout_session_id": "chk_synthetic_a_0001",
+        "amount": {
+          "amount_minor": 478080,
+          "currency": "USD"
+        },
+        "line_items": [
+          {
+            "sku": "A-CHAIR-ERGO-220",
+            "quantity": 20,
+            "unit_amount": {
+              "amount_minor": 23904,
+              "currency": "USD"
+            }
+          }
+        ]
+      }
+    },
+    "key_binding": {
+      "header": {
+        "alg": "ES256",
+        "typ": "kb+jwt"
+      },
+      "claims": {
+        "aud": "https://spendwrit-supplier-a.pages.dev",
+        "nonce": "c3ludGhldGljLWtiLW5vbmNlLWNoYWlycy0wMDAx",
+        "iat": 1799775725,
+        "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+      }
+    },
+    "presentation": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImF1dGhvcml0eS1tYW5kYXRlcy0yMDI3LTAxIiwidHlwIjoiZGMrc2Qtand0In0.eyJfc2QiOlsiTnZpNm9NS3FhaHNUemtScDQ2S2wxMzR5MGVWejNlM2RlVkJhT3ZrdnZuTSIsIkVBZWdxOEEzMWFlRjEwX3ZXMnYtd25NazBwblZsWng4TWpRVHBoMEU4T28iXSwiX3NkX2FsZyI6InNoYS0yNTYiLCJjbmYiOnsiandrIjp7ImFsZyI6IkVTMjU2IiwiY3J2IjoiUC0yNTYiLCJraWQiOiJidXllci1ob2xkZXItMjAyNy0wMSIsImt0eSI6IkVDIiwidXNlIjoic2lnIiwieCI6IlNZTlRIRVRJQ19CVVlFUl9IT0xERVJfWF9OT1RfQV9LRVlfeHh4eHh4eHgiLCJ5IjoiU1lOVEhFVElDX0JVWUVSX0hPTERFUl9ZX05PVF9BX0tFWV94eHh4eHh4eCJ9fSwiZXhwIjoxNzk5Nzc3NTIwLCJpYXQiOjE3OTk3NzU3MjAsImlzcyI6Imh0dHBzOi8vc3BlbmR3cml0LWJ1eWVyLnBhZ2VzLmRldiIsInZjdCI6Im1hbmRhdGUuY2hlY2tvdXQuMSJ9.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjptYW5kYXRlLWlzc3Vlcg~WyJjMkZzZEMweCIsImNoZWNrb3V0X2p3dCIsImV5SmhiR2NpT2lKRlV6STFOaUlzSW10cFpDSTZJbk4xY0hCc2FXVnlMV0V0TWpBeU55MHdNU0o5LmV5SmpkWEp5Wlc1amVTSTZJbFZUUkNJc0ltVjRjR2x5WlhOZllYUWlPaUl5TURJM0xUQXhMVEV5VkRJek9qUXhPakF3V2lJc0ltbGtJam9pWTJoclgzTjViblJvWlhScFkxOWhYekF3TURFaUxDSnNhVzVsWDJsMFpXMXpJanBiZXlKcFpDSTZJbXhwWHpFaUxDSnBkR1Z0SWpwN0ltbGtJam9pUVMxRFNFRkpVaTFGVWtkUExUSXlNQ0lzSW5CeWFXTmxJam95TXprd05Dd2lkR2wwYkdVaU9pSkZjbWR2VEdsdVpTQXlNakFnWlhKbmIyNXZiV2xqSUdOb1lXbHlMQ0JzZFcxaVlYSWdjM1Z3Y0c5eWRDSjlMQ0p4ZFdGdWRHbDBlU0k2TWpBc0luUnZkR0ZzY3lJNlczc2lZVzF2ZFc1MElqbzBOemd3T0RBc0luUjVjR1VpT2lKemRXSjBiM1JoYkNKOUxIc2lZVzF2ZFc1MElqbzBOemd3T0RBc0luUjVjR1VpT2lKMGIzUmhiQ0o5WFgxZExDSnNhVzVyY3lJNlczc2lkSGx3WlNJNkluUmxjbTF6WDI5bVgzTmxjblpwWTJVaUxDSjFjbXdpT2lKb2RIUndjem92TDNOd1pXNWtkM0pwZEMxemRYQndiR2xsY2kxaExuQmhaMlZ6TG1SbGRpOTBaWEp0Y3lKOVhTd2ljM1JoZEhWeklqb2ljbVZoWkhsZlptOXlYMk52YlhCc1pYUmxJaXdpZEc5MFlXeHpJanBiZXlKaGJXOTFiblFpT2pRM09EQTRNQ3dpZEhsd1pTSTZJbk4xWW5SdmRHRnNJbjBzZXlKaGJXOTFiblFpT2pBc0luUjVjR1VpT2lKMFlYZ2lmU3g3SW1GdGIzVnVkQ0k2TkRjNE1EZ3dMQ0owZVhCbElqb2lkRzkwWVd3aWZWMHNJblZqY0NJNmV5SjJaWEp6YVc5dUlqb2lNakF5Tmkwd09DMHlOU0o5ZlEuYzNsdWRHaGxkR2xqTFhOcFoyNWhkSFZ5WlMxd2JHRmpaV2h2YkdSbGNqcDFZM0F0WTJobFkydHZkWFF0WVEiXQ~WyJjMkZzZEMweSIsInNwZW5kd3JpdCIseyJtYW5kYXRlX2lkIjoibWRjX2NoYWlyc18wMDAxIiwicmVxdWVzdF9pZCI6IjliOGE3YzZkLTVlNGYtNGEzYi05YzJkLTFlMGY5YThiN2M2ZCIsIm5vbmNlIjoiYzNsdWRHaGxkR2xqTFcxaGJtUmhkR1V0Ym05dVkyVXRZMmhoYVhKekxUQXdNREUiLCJxdW90ZV9oYXNoIjoiNGRrMGtaWUJIMEFmM0xRSDJYb0NsSzlqMnBNWFdxMFhmbERkeVpneWRLbyIsInBvbGljeV9kZWNpc2lvbl9kaWdlc3QiOiJRaHluamllV2o5OFFCSHZqVHBNMko1Q1ExYm1MeDJSYk9qZFNWa1JDYmo0IiwiYXBwcm92ZXJfc2lnbmF0dXJlX3JlZiI6eyJyZWNlaXB0X2lkIjoicmNwdF9hcHByb3ZhbF8wMDAxIiwia2lkIjoiYXBwcm92ZXItbWlrYS0yMDI3LTAxIiwibWV0aG9kIjoiaW5ib3gifSwibWVyY2hhbnRfaWQiOiJzcGVuZHdyaXQtc3VwcGxpZXItYSIsImNoZWNrb3V0X3Nlc3Npb25faWQiOiJjaGtfc3ludGhldGljX2FfMDAwMSIsImFtb3VudCI6eyJhbW91bnRfbWlub3IiOjQ3ODA4MCwiY3VycmVuY3kiOiJVU0QifSwibGluZV9pdGVtcyI6W3sic2t1IjoiQS1DSEFJUi1FUkdPLTIyMCIsInF1YW50aXR5IjoyMCwidW5pdF9hbW91bnQiOnsiYW1vdW50X21pbm9yIjoyMzkwNCwiY3VycmVuY3kiOiJVU0QifX1dfV0~eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK2p3dCJ9.eyJhdWQiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldiIsImlhdCI6MTc5OTc3NTcyNSwibm9uY2UiOiJjM2x1ZEdobGRHbGpMV3RpTFc1dmJtTmxMV05vWVdseWN5MHdNREF4Iiwic2RfaGFzaCI6IkVjdFVfUnhMNy16VG4wSElZWk44REg2VjViSVlWcnB4Z0o4WEtRV21jNEkifQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjptYW5kYXRlLWti",
+    "synthetic": true
+  }
+}

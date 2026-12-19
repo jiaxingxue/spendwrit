@@ -1,0 +1,6 @@
+{
+  "policy_version": "policy-1.0.0",
+  "model_version": "jev-prompts-1.0.0",
+  "runtime_version": "authority-0.1.0+0000000",
+  "contract_version": "1.0.0"
+}

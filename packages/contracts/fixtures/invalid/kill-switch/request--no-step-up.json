@@ -1,0 +1,10 @@
+{
+  "description": "Engaging the kill switch needs a passkey step-up.",
+  "expect": {
+    "keyword": "required",
+    "instancePath": ""
+  },
+  "instance": {
+    "action": "engage"
+  }
+}

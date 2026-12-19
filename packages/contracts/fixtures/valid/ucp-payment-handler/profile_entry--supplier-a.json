@@ -1,0 +1,20 @@
+{
+  "com.spendwrit.issuing_card": [
+    {
+      "id": "spendwrit_issuing_card_a",
+      "version": "2026-08-25",
+      "spec": "https://spendwrit-buyer.pages.dev/docs/ucp/com.spendwrit.issuing_card",
+      "schema": "https://spendwrit.dev/contracts/v1/ucp-payment-handler.json",
+      "available_instruments": [
+        {
+          "type": "card"
+        }
+      ],
+      "config": {
+        "acquirer": "spendwrit-sim-acquirer",
+        "authority_jwks_uri": "https://spendwrit-buyer.pages.dev/.well-known/jwks.json",
+        "requires_ap2_mandate": true
+      }
+    }
+  ]
+}

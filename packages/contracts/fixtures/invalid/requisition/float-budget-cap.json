@@ -1,0 +1,39 @@
+{
+  "description": "Budget cap as dollars with cents.",
+  "expect": {
+    "keyword": "type",
+    "instancePath": "/budget_cap/amount_minor"
+  },
+  "instance": {
+    "requisition_id": "req_chairs_0001",
+    "request_id": "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60",
+    "receipt_id": "rcpt_chairs_0001",
+    "org_id": "org_juniper_bakery",
+    "requester": {
+      "actor_id": "usr_requester_rowan",
+      "role": "requester"
+    },
+    "source": "assisted",
+    "items": [
+      {
+        "line_id": "L1",
+        "description": "Ergonomic office chairs with lumbar support for the bakery office and front desk",
+        "quantity": 20,
+        "requirements": [
+          "ergonomic",
+          "lumbar support",
+          "adjustable height"
+        ]
+      }
+    ],
+    "budget_cap": {
+      "amount_minor": 6000.0001,
+      "currency": "USD"
+    },
+    "need_by": "2027-01-30",
+    "category": "office_furniture",
+    "created_at": "2027-01-12T17:00:00Z",
+    "contract_version": "1.0.0",
+    "synthetic": true
+  }
+}

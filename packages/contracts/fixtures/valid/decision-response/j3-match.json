@@ -1,0 +1,14 @@
+{
+  "decision_id": "jev_j3_chairs_a",
+  "kind": "J3",
+  "status": "ok",
+  "label": "match",
+  "confidence": 0.94,
+  "threshold": 0.8,
+  "outcome_floor": "APPROVE_WITHIN_LIMIT",
+  "reason_code": "J3_MATCH",
+  "model_version": "jev-prompts-1.0.0",
+  "latency_ms": 850,
+  "replayed": false,
+  "synthetic": true
+}
