@@ -12,6 +12,6 @@
     "kid": "buyer-holder-2027-01",
     "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
     "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx",
-    "d": "SYNTHETIC_PRIVATE_PART_MUST_BE_REJECTED_xxxx"
+    "d": "synthetic-not-a-key"
   }
 }
