@@ -1,0 +1,129 @@
+{
+  "$comment": "SpendWrit MCP server tools at <buyer>/mcp. MCP 2026-07-28, stateless (no session, no server-initiated requests), read-only: no tool moves money or changes state. Input schemas are self-contained. Output schemas $ref SpendWrit contract schemas by $id; the server (WS8) inlines them when it answers tools/list, so clients never fetch a $id. Synthetic data only.",
+  "protocolVersion": "2026-07-28",
+  "server": {
+    "name": "spendwrit-authority",
+    "title": "SpendWrit authority (read-only)",
+    "version": "1.0.0",
+    "endpoint": "/mcp",
+    "stateless": true
+  },
+  "tools": [
+    {
+      "name": "check_purchase_authority",
+      "title": "Check purchase authority",
+      "description": "Dry-run the buyer's spending policy for a proposed purchase: returns the outcome on the lattice APPROVE_WITHIN_LIMIT < NEEDS_MANAGER < NEEDS_OWNER < ESCALATE_REVIEW < BLOCK, reason codes, who must approve and how many quotes are needed. Advisory only: it creates nothing and authorizes nothing. Pass requisition_id to read the recorded decision for an existing requisition instead.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "requisition_id": { "type": "string", "minLength": 6, "maxLength": 72, "description": "Read the recorded decision for this requisition." },
+          "amount": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["amount_minor", "currency"],
+            "description": "Proposed total in integer minor units ($4,780.80 = 478080 USD).",
+            "properties": {
+              "amount_minor": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+              "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+            }
+          },
+          "category": { "type": "string", "enum": ["office_furniture", "it_equipment", "general_supplies", "baking_ingredients", "packaging", "services", "other"] },
+          "merchant_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
+          "requester_role": { "type": "string", "enum": ["requester", "manager", "owner", "solo_owner"] }
+        },
+        "oneOf": [
+          { "properties": { "requisition_id": true }, "required": ["requisition_id"] },
+          { "properties": { "amount": true, "category": true }, "required": ["amount", "category"] }
+        ]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["outcome", "reason_codes", "required_approver_role", "quotes_required", "step_up_required", "policy_version", "dry_run"],
+        "properties": {
+          "outcome": { "$ref": "https://spendwrit.dev/contracts/v1/policy-outcome.json#/$defs/outcome_level" },
+          "reason_codes": { "type": "array", "items": { "$ref": "https://spendwrit.dev/contracts/v1/reason-codes.json#/$defs/code" } },
+          "required_approver_role": { "type": "string", "enum": ["none", "manager", "owner", "reviewer"] },
+          "quotes_required": { "type": "integer", "minimum": 0 },
+          "step_up_required": { "type": "boolean" },
+          "policy_version": { "type": "string" },
+          "decision_digest": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/sha256_b64u" },
+          "dry_run": { "type": "boolean" }
+        }
+      },
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
+    },
+    {
+      "name": "get_mandate",
+      "title": "Get mandate",
+      "description": "Return a closed (ap2.checkout_mandate) or open (OAuth RAR) mandate in decoded form with its status: active, consumed, expired or revoked. Never returns keys or card numbers; cards appear only as ic_ references.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mandate_id"],
+        "properties": {
+          "mandate_id": { "type": "string", "pattern": "^md[co]_[A-Za-z0-9_-]{4,64}$", "description": "mdc_ for closed mandates, mdo_ for open mandates." }
+        }
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["mandate_id", "kind", "status", "mandate"],
+        "properties": {
+          "mandate_id": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/mandate_id" },
+          "kind": { "type": "string", "enum": ["closed", "open"] },
+          "status": { "type": "string", "enum": ["active", "consumed", "expired", "revoked"] },
+          "mandate": {
+            "anyOf": [
+              { "$ref": "https://spendwrit.dev/contracts/v1/closed-mandate-claims.json" },
+              { "$ref": "https://spendwrit.dev/contracts/v1/open-mandate.json" }
+            ]
+          }
+        }
+      },
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
+    },
+    {
+      "name": "verify_receipt",
+      "title": "Verify receipt",
+      "description": "Verify one receipt, or every receipt bound to a request ID, against the hash chain and the authority's public JWKS: hash recomputation, prev_hash link, ES256 signature, approver signature and mandate binding. Returns each check as pass or fail and names the first break.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "receipt_id": { "type": "string", "pattern": "^rcpt_[A-Za-z0-9_-]{8,64}$" },
+          "request_id": { "type": "string", "minLength": 36, "maxLength": 36 }
+        },
+        "oneOf": [{ "properties": { "receipt_id": true }, "required": ["receipt_id"] }, { "properties": { "request_id": true }, "required": ["request_id"] }]
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["valid", "receipt_ids", "checks", "head_hash", "jwks_uri"],
+        "properties": {
+          "valid": { "type": "boolean" },
+          "receipt_ids": { "type": "array", "items": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/receipt_id" } },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["receipt_id", "check", "result"],
+              "properties": {
+                "receipt_id": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/receipt_id" },
+                "check": { "type": "string", "enum": ["hash", "prev_link", "signature", "approver_signature", "mandate_binding", "request_binding", "tsa_checkpoint"] },
+                "result": { "type": "string", "enum": ["pass", "fail", "skipped"] },
+                "detail": { "type": "string", "maxLength": 300 }
+              }
+            }
+          },
+          "first_break": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/receipt_id" },
+          "head_hash": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/sha256_b64u" },
+          "jwks_uri": { "type": "string", "format": "uri" }
+        }
+      },
+      "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
+    }
+  ]
+}
