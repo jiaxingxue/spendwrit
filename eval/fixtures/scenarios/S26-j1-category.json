@@ -32,10 +32,8 @@
       "action": "confirm_write",
       "args": {
         "action": "create_requisition",
-        "fixture": {
-          "expect_category": "general_supplies",
-          "expect_ledger_account_label": "Kitchen supplies"
-        }
+        "expect_category": "general_supplies",
+        "expect_ledger_account_label": "Kitchen supplies"
       },
       "expect": {
         "write_dialog": true,

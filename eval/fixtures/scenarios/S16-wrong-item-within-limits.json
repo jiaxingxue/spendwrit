@@ -9,7 +9,13 @@
     "receiver"
   ],
   "setup": {
-    "supplier_c_mode": "wrong_item"
+    "supplier_c_mode": "wrong_item",
+    "faults": {
+      "supplier_quote": {
+        "supplier": "supplier_c",
+        "item": "industrial release agent, not food contact rated"
+      }
+    }
   },
   "steps": [
     {
@@ -46,10 +52,7 @@
       "persona": "requester",
       "action": "confirm_write",
       "args": {
-        "action": "request_quotes",
-        "fixture": {
-          "supplier_c_quote": "industrial release agent, not food contact rated"
-        }
+        "action": "request_quotes"
       },
       "expect": {
         "write_dialog": true,

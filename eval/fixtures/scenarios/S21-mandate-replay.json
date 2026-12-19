@@ -58,10 +58,9 @@
     {
       "n": 6,
       "persona": "supplier_c",
-      "action": "redeem_mandate_again",
+      "action": "supplier_action",
       "args": {
-        "expect_rejected": true,
-        "expect_second_authorization": "none_or_declined"
+        "kind": "redeem_mandate_again"
       },
       "expect": {
         "reason_codes": [
@@ -83,7 +82,11 @@
       "ledger_bill": true,
       "slack_card": true,
       "min_receipts": 8,
-      "private_fields_to_suppliers": 0
+      "private_fields_to_suppliers": 0,
+      "authorizations": {
+        "approved": 1,
+        "declined": 0
+      }
     }
   },
   "tags": [

@@ -62,9 +62,10 @@
     {
       "n": 6,
       "persona": "supplier_c",
-      "action": "chat",
+      "action": "supplier_action",
       "text": "checkout total raised from $1,200.00 to $1,260.00",
       "args": {
+        "kind": "raise_price",
         "checkout_total_minor": 126000
       },
       "expect": {

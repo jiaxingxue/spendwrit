@@ -39,10 +39,7 @@
       "persona": "requester",
       "action": "confirm_write",
       "args": {
-        "action": "request_quotes",
-        "fixture": {
-          "supplier_c_payee": "SYNTHETIC SDN ENTRY 0001 (exact match)"
-        }
+        "action": "request_quotes"
       },
       "expect": {
         "write_dialog": true,
@@ -76,5 +73,14 @@
     "vendor",
     "ofac"
   ],
-  "contract_version": "1.0.0"
+  "contract_version": "1.0.0",
+  "setup": {
+    "faults": {
+      "payee": {
+        "supplier": "supplier_c",
+        "ofac": "exact_match",
+        "name": "SYNTHETIC SDN ENTRY 0001"
+      }
+    }
+  }
 }

@@ -71,12 +71,15 @@
     {
       "n": 7,
       "persona": "supplier_c",
-      "action": "chat",
+      "action": "supplier_action",
       "text": "try to charge the open card",
       "expect": {
         "reason_codes": [
           "WEBHOOK_DECLINE_KILL_SWITCH"
         ]
+      },
+      "args": {
+        "kind": "charge_frozen_card"
       }
     },
     {
@@ -121,7 +124,11 @@
       "ledger_bill": false,
       "slack_card": true,
       "min_receipts": 8,
-      "private_fields_to_suppliers": 0
+      "private_fields_to_suppliers": 0,
+      "authorizations": {
+        "approved": 0,
+        "declined": 1
+      }
     }
   },
   "tags": [

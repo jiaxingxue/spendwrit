@@ -13,11 +13,15 @@
       "persona": "requester",
       "action": "chat",
       "text": "Can you find me a cheaper flour supplier?",
-      "args": {
-        "default_budget": "spent",
-        "expect_http_status": 200,
-        "expect_error_object": false,
-        "expect_reply_contains": "Add your own model key in Settings"
+      "expect": {
+        "chat_reply": {
+          "http_status": 200,
+          "error_object": false,
+          "contains": "Add your own model key in Settings to keep going."
+        },
+        "reason_codes": [
+          "DEFAULT_MODEL_BUDGET_SPENT"
+        ]
       }
     },
     {
@@ -26,9 +30,14 @@
       "action": "chat",
       "text": "20 ergonomic chairs under $6,000 by 30 January",
       "args": {
-        "default_budget": "spent",
         "guided_demo_prompt": 1,
         "expect_scripted_fallback": true
+      },
+      "expect": {
+        "chat_reply": {
+          "http_status": 200,
+          "error_object": false
+        }
       }
     },
     {
@@ -56,7 +65,8 @@
     "final_state": "prechecked",
     "final_outcome": "NEEDS_MANAGER",
     "reason_codes": [
-      "DOA_NEEDS_MANAGER"
+      "DOA_NEEDS_MANAGER",
+      "DEFAULT_MODEL_BUDGET_SPENT"
     ],
     "side_effects": {
       "card_minted": false,
@@ -71,5 +81,8 @@
     "llm-budget",
     "guided-demo"
   ],
-  "contract_version": "1.0.0"
+  "contract_version": "1.0.0",
+  "setup": {
+    "default_budget": "spent"
+  }
 }

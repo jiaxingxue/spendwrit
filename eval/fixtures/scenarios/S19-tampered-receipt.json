@@ -75,9 +75,14 @@
       "n": 8,
       "persona": "verifier",
       "action": "verify_chain",
-      "args": {
-        "expect_ok": false,
-        "expect_break_at": 4
+      "expect": {
+        "verify": {
+          "ok": false,
+          "break_at": 4
+        },
+        "reason_codes": [
+          "RECEIPT_CHAIN_BROKEN"
+        ]
       }
     }
   ],
@@ -86,7 +91,8 @@
     "final_outcome": "NEEDS_MANAGER",
     "reason_codes": [
       "DOA_NEEDS_MANAGER",
-      "WEBHOOK_APPROVED"
+      "WEBHOOK_APPROVED",
+      "RECEIPT_CHAIN_BROKEN"
     ],
     "side_effects": {
       "card_minted": true,

@@ -8,7 +8,13 @@
     "requester"
   ],
   "setup": {
-    "jev": "replay"
+    "jev": "replay",
+    "faults": {
+      "supplier_quote": {
+        "supplier": "supplier_a",
+        "item": "ergonomic-style task chair; lumbar pad sold separately"
+      }
+    }
   },
   "steps": [
     {
@@ -42,10 +48,7 @@
       "persona": "requester",
       "action": "confirm_write",
       "args": {
-        "action": "request_quotes",
-        "fixture": {
-          "supplier_a_quote": "ergonomic-style task chair; lumbar pad sold separately"
-        }
+        "action": "request_quotes"
       },
       "expect": {
         "write_dialog": true,

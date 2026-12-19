@@ -8,7 +8,14 @@
     "requester"
   ],
   "setup": {
-    "jev": "replay"
+    "jev": "replay",
+    "faults": {
+      "payee": {
+        "supplier": "supplier_c",
+        "ofac": "fuzzy_match",
+        "name": "SYNTHETIC SDN ENTRY 0001"
+      }
+    }
   },
   "steps": [
     {
@@ -42,10 +49,7 @@
       "persona": "requester",
       "action": "confirm_write",
       "args": {
-        "action": "request_quotes",
-        "fixture": {
-          "supplier_c_payee": "SYNTHETIC SDN ENTRY 0001 (fuzzy near-match)"
-        }
+        "action": "request_quotes"
       },
       "expect": {
         "write_dialog": true,

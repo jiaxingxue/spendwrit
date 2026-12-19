@@ -41,10 +41,7 @@
       "persona": "requester",
       "action": "confirm_write",
       "args": {
-        "action": "request_quotes",
-        "fixture": {
-          "checkout_protocol": "acp"
-        }
+        "action": "request_quotes"
       },
       "expect": {
         "write_dialog": true,
@@ -96,5 +93,10 @@
   "tags": [
     "acp"
   ],
-  "contract_version": "1.0.0"
+  "contract_version": "1.0.0",
+  "setup": {
+    "faults": {
+      "checkout_protocol": "acp"
+    }
+  }
 }

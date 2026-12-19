@@ -39,10 +39,7 @@
       "persona": "requester",
       "action": "confirm_write",
       "args": {
-        "action": "request_quotes",
-        "fixture": {
-          "supplier_b_agentfacts": "bad_signature"
-        }
+        "action": "request_quotes"
       },
       "expect": {
         "write_dialog": true,
@@ -76,5 +73,13 @@
     "vendor",
     "agentfacts"
   ],
-  "contract_version": "1.0.0"
+  "contract_version": "1.0.0",
+  "setup": {
+    "faults": {
+      "agentfacts": {
+        "supplier": "supplier_b",
+        "fault": "bad_signature"
+      }
+    }
+  }
 }

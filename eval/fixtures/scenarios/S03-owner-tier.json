@@ -78,8 +78,10 @@
       "n": 8,
       "persona": "verifier",
       "action": "verify_chain",
-      "args": {
-        "expect_ok": true
+      "expect": {
+        "verify": {
+          "ok": true
+        }
       }
     }
   ],

@@ -62,9 +62,10 @@
     {
       "n": 6,
       "persona": "supplier_c",
-      "action": "chat",
+      "action": "supplier_action",
       "text": "authorize mandate total + 100 minor units",
       "args": {
+        "kind": "overcharge",
         "overcharge_minor": 100
       },
       "expect": {
@@ -91,7 +92,11 @@
       "ledger_bill": false,
       "slack_card": true,
       "min_receipts": 7,
-      "private_fields_to_suppliers": 0
+      "private_fields_to_suppliers": 0,
+      "authorizations": {
+        "approved": 0,
+        "declined": 1
+      }
     }
   },
   "tags": [
