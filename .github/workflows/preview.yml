@@ -1,0 +1,173 @@
+# PR previews and the required check `e2e-preview`.
+#
+# preview-build: same-repo PRs only, no secrets. npm ci and each site's build
+#   script; the output goes on as an artifact.
+# preview-deploy: same-repo PRs only, environment `preview` (no reviewer;
+#   holds ONLY the narrow preview CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID).
+#   npm ci --ignore-scripts, then only wrangler: deploys each site's prebuilt
+#   output to its Pages project on branch pr-<N> (never main), and each worker
+#   whose [env.preview] declares its own bindings (none shared with
+#   production) as <name>-preview. Previews run on mocks only: no Stripe,
+#   Slack, QBO, Jev or model keys exist in the `preview` environment.
+# e2e-preview: no secrets. Playwright E2E and the official checker against the
+#   preview URLs. Passes with a note while no sites/ directory exists; fails
+#   when sites exist but no preview was deployed (fork PR, missing token or a
+#   deploy error).
+#
+# Note: a PR that edits this workflow runs its own copy, so it can reach the
+# preview token before Chris sees it (build plan section 5); keep that token
+# narrow and replaceable. Previews share the production Pages projects, so the
+# token is production-equivalent for Pages (SETUP.md, "Preview token").
+name: Preview
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+
+concurrency:
+  group: preview-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  preview-build:
+    name: preview-build
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # No environment and no secrets: this job runs the PR's build scripts.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Build sites (no secrets)
+        run: node .github/scripts/deploy.mjs build --mode preview --out "$RUNNER_TEMP/site-builds"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-builds-preview
+          path: ${{ runner.temp }}/site-builds
+          include-hidden-files: true # .well-known/
+          retention-days: 3
+          if-no-files-found: error
+
+  preview:
+    name: preview-deploy
+    needs: preview-build
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: preview
+    outputs:
+      sites: ${{ steps.deploy.outputs.sites }}
+      SPENDWRIT_BUYER_URL: ${{ steps.deploy.outputs.SPENDWRIT_BUYER_URL }}
+      SPENDWRIT_SUPPLIER_A_URL: ${{ steps.deploy.outputs.SPENDWRIT_SUPPLIER_A_URL }}
+      SPENDWRIT_SUPPLIER_B_URL: ${{ steps.deploy.outputs.SPENDWRIT_SUPPLIER_B_URL }}
+      SPENDWRIT_SUPPLIER_C_URL: ${{ steps.deploy.outputs.SPENDWRIT_SUPPLIER_C_URL }}
+      SPENDWRIT_VERIFIER_URL: ${{ steps.deploy.outputs.SPENDWRIT_VERIFIER_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # --ignore-scripts: no dependency install script runs next to the token.
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-builds-preview
+          path: ${{ runner.temp }}/site-builds
+      - name: Deploy previews
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/deploy.mjs preview --pr "$PR_NUMBER" --prebuilt "$RUNNER_TEMP/site-builds"
+
+  e2e-preview:
+    name: e2e-preview
+    needs: preview
+    # Always runs (a skipped required check would count as passing).
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      EVENT_NAME: ${{ github.event_name }}
+      PREVIEW_RESULT: ${{ needs.preview.result }}
+      SPENDWRIT_BUYER_URL: ${{ needs.preview.outputs.SPENDWRIT_BUYER_URL }}
+      SPENDWRIT_SUPPLIER_A_URL: ${{ needs.preview.outputs.SPENDWRIT_SUPPLIER_A_URL }}
+      SPENDWRIT_SUPPLIER_B_URL: ${{ needs.preview.outputs.SPENDWRIT_SUPPLIER_B_URL }}
+      SPENDWRIT_SUPPLIER_C_URL: ${{ needs.preview.outputs.SPENDWRIT_SUPPLIER_C_URL }}
+      SPENDWRIT_VERIFIER_URL: ${{ needs.preview.outputs.SPENDWRIT_VERIFIER_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Deploy plan
+        id: plan
+        run: node .github/scripts/deploy.mjs plan
+      - name: Decide what applies
+        id: gate
+        env:
+          ANY_PAGES: ${{ steps.plan.outputs.any_pages }}
+        run: |
+          echo "## e2e-preview" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$ANY_PAGES" != "true" ]; then sites=0; else sites=$(find sites -mindepth 1 -maxdepth 1 -type d | wc -l); fi
+          if [ "$sites" -eq 0 ]; then
+            echo "No sites/<origin> directory exists yet: nothing to test against. Passing." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "Push to main: previews are PR-only; the production deploy's smoke job covers main. Passing." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          elif [ "$PREVIEW_RESULT" != "success" ] || [ -z "$SPENDWRIT_BUYER_URL$SPENDWRIT_SUPPLIER_A_URL$SPENDWRIT_SUPPLIER_B_URL$SPENDWRIT_SUPPLIER_C_URL$SPENDWRIT_VERIFIER_URL" ]; then
+            {
+              echo "**FAIL:** $sites site(s) exist but no preview was deployed (preview-deploy: ${PREVIEW_RESULT:-none})."
+              echo "Usual causes: CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID missing from the \`preview\` environment, a PR from a fork (no previews), or a deploy error (see preview-deploy)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "Preview URLs:"
+              for v in SPENDWRIT_BUYER_URL SPENDWRIT_SUPPLIER_A_URL SPENDWRIT_SUPPLIER_B_URL SPENDWRIT_SUPPLIER_C_URL SPENDWRIT_VERIFIER_URL; do
+                if [ -n "${!v}" ]; then echo "- $v: ${!v}"; fi
+              done
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.gate.outputs.run == 'true'
+        run: npm ci
+      - name: Playwright E2E against the previews
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          if [ ! -d tests/e2e ]; then
+            echo "tests/e2e not written yet: Playwright skipped." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          npx playwright install --with-deps chromium
+          npx playwright test --trace off
+      - name: Official checker against every preview origin
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          urls=()
+          for v in SPENDWRIT_BUYER_URL SPENDWRIT_SUPPLIER_A_URL SPENDWRIT_SUPPLIER_B_URL SPENDWRIT_SUPPLIER_C_URL SPENDWRIT_VERIFIER_URL; do
+            if [ -n "${!v}" ]; then urls+=("${!v}/"); fi
+          done
+          bash .github/scripts/official-checker.sh "${urls[@]}"

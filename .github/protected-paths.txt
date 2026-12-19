@@ -1,0 +1,88 @@
+# Protected paths (build plan section 5, hand-off pack section 10).
+#
+# A PR that changes, adds, deletes or renames any path matching a line below is
+# Tier B: the required check `tier-b-approval` waits until Chris approves the
+# `tier-b` environment. The check reads THIS file from main, never the PR's
+# copy, so a PR cannot loosen it for itself.
+#
+# Syntax: gitignore-style globs, implemented in .github/scripts/lib/globs.mjs.
+#   dir/        the directory and everything below it
+#   *           any characters except "/";   **/  any number of directories
+#   a pattern with a "/" (other than a trailing one) is anchored at the repo root;
+#   one without matches that file or directory name at any depth.
+#   "!" (negation) is refused, so this list can only widen protection.
+# Keep .github/CODEOWNERS in step with this file (same globs, owner @jiaxingxue).
+#
+# Also Tier B, but decided by data rather than a glob (lib/deps.mjs, parsed as
+# JSON, never executed), comparing each file with its OWN version on main:
+#   - a package.json that gains a dependency name (except a workspace package
+#     on main), or changes "scripts", "workspaces", "overrides", "resolutions",
+#     "pnpm", "dependenciesMeta" or "bin" (a new package.json counts as gaining
+#     everything in it);
+#   - a package-lock.json / npm-shrinkwrap.json that adds an installed package,
+#     or changes the "resolved" host or the "integrity" of an existing one
+#     (a version bump changes integrity, so it is Tier B too);
+#   - a package.json or lockfile the PR doesn't delete but that can't be read;
+#   - any PR labelled `tier-b`.
+# Removing packages from a lockfile is Tier A.
+
+# Frozen Day 1 contracts: schemas, OpenAPI, interfaces, golden fixtures and the F2 must-reject file.
+packages/contracts/
+
+# Pinned skill runtime plus the write-confirm patch and duplicate-name check, on every origin.
+sites/*/runtime/
+
+# Consent UI (peer-load consent cards). Concrete location chosen for WS7/WS6: sites/<origin>/src/consent/
+# (or a single file sites/<origin>/src/consent.<ext>).
+sites/*/src/consent/
+sites/*/src/consent.*
+
+# Default-model LLM proxy (site key, budget, per-visitor limit, scripted fallback).
+sites/buyer/functions/llm/
+
+# Site-action dispatch and write confirmation. Concrete location chosen: sites/<origin>/src/actions/
+# (or a single file sites/<origin>/src/actions.<ext>).
+sites/*/src/actions/
+sites/*/src/actions.*
+
+# Mandates: closed (UCP AP2) and open (RAR) issue/verify, nonce ledger.
+packages/mandates/
+
+# Receipts: hash chain, ES256 signing, JWKS, verification library.
+packages/receipts/
+
+# Payments: Issuing cards, authorization webhook, spending controls, kill switch.
+services/authority/payments/
+
+# Sim-acquirer Worker (holds the restricted Stripe key).
+services/sim-acquirer/
+
+# Policy: Cedar policies and policy-guard rules.
+packages/policy-guard/
+
+# Stricter-only decision combiner (file or directory named combiner*).
+packages/decisions/combiner*
+
+# Agent manifests on every origin, including sites/supplier/configs/<x>/public/agent-manifest.json.
+sites/**/agent-manifest.json
+**/agent-manifest*.json
+# Agent cards (A2A) at any depth.
+**/agent-card*.json
+
+# peer_policy (whichever file or directory carries it, at any depth).
+peer_policy*
+
+# CSP and other response headers for Pages (_headers at any depth).
+**/_headers
+
+# Wrangler deploy configuration at any depth (wrangler.toml, wrangler.<x>.toml, JSON variants).
+**/wrangler*.toml
+**/wrangler*.json
+**/wrangler*.jsonc
+
+# Published public signing keys (written by the Generate keys workflow; part of secret handling).
+**/.well-known/jwks.json
+**/.well-known/http-message-signatures-directory
+
+# CI, CODEOWNERS, this list, deploy targets, scripts and templates.
+.github/

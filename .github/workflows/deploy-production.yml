@@ -1,0 +1,221 @@
+# Production deploy from main only, through the `production` environment
+# (required reviewer: Chris; deployment branches: main). Order:
+#   plan   (no secrets) what exists under sites/ and services/
+#   build  (no secrets) npm ci + each site's build script; the output goes on
+#          as an artifact. Builds run code a Tier A PR can change, so they
+#          never run where a secret is present (SETUP.md, "Why builds have no secrets").
+#   deploy (production) npm ci --ignore-scripts, then only wrangler: deploy
+#          each worker, push runtime secrets into the right worker, create
+#          missing Pages projects, deploy each site from the build artifact
+#   smoke  (no secrets) official checker + conformance against production URLs
+#   tag    deploy-<UTC timestamp> on success (the only job with contents: write)
+#   on-failure  (any of plan, build, deploy, smoke failed) summary says to open a revert PR
+# Nothing runs (and no approval is requested) while no target exists yet.
+name: Deploy production
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  WRANGLER_SEND_METRICS: "false"
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      any: ${{ steps.plan.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - id: plan
+        run: node .github/scripts/deploy.mjs plan
+
+  build:
+    name: build
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # No environment and no secrets: this job runs site build scripts.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci
+      - name: Build sites (no secrets)
+        run: node .github/scripts/deploy.mjs build --mode production --out "$RUNNER_TEMP/site-builds"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-builds-production
+          path: ${{ runner.temp }}/site-builds
+          include-hidden-files: true # .well-known/
+          retention-days: 3
+          if-no-files-found: error
+
+  deploy:
+    name: deploy
+    needs: [plan, build]
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No dependency cache in jobs that hold production secrets.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # --ignore-scripts: no install script of any dependency runs next to the
+      # production token. Only wrangler (pinned in package-lock.json) runs here.
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-builds-production
+          path: ${{ runner.temp }}/site-builds
+      - name: Deploy workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node .github/scripts/deploy.mjs production --phase workers
+      - name: Push runtime secrets into workers
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          LLM_DEFAULT_KEY: ${{ secrets.LLM_DEFAULT_KEY }}
+          LLM_DEFAULT_BASE_URL: ${{ secrets.LLM_DEFAULT_BASE_URL || vars.LLM_DEFAULT_BASE_URL }}
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
+          SLACK_SIGNING_SECRET: ${{ secrets.SLACK_SIGNING_SECRET }}
+          QBO_CLIENT_ID: ${{ secrets.QBO_CLIENT_ID }}
+          QBO_CLIENT_SECRET: ${{ secrets.QBO_CLIENT_SECRET }}
+          JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
+          STRIPE_SIM_ACQUIRER_KEY: ${{ secrets.STRIPE_SIM_ACQUIRER_KEY }}
+        run: |
+          set -euo pipefail
+          # Mapping (from .github/deploy/targets.json): the nine integration secrets go to
+          # spendwrit-authority; STRIPE_SIM_ACQUIRER_KEY goes to spendwrit-sim-acquirer only.
+          allowed=" LLM_DEFAULT_KEY LLM_DEFAULT_BASE_URL STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET JEV_API_KEY STRIPE_SIM_ACQUIRER_KEY "
+          echo "## Runtime secrets" >> "$GITHUB_STEP_SUMMARY"
+          node .github/scripts/deploy.mjs secret-plan > "$RUNNER_TEMP/secret-plan.txt"
+          if [ ! -s "$RUNNER_TEMP/secret-plan.txt" ]; then
+            echo "No worker that takes runtime secrets exists yet." >> "$GITHUB_STEP_SUMMARY"
+          fi
+          while read -r worker name; do
+            case "$allowed" in *" $name "*) ;; *) echo "unexpected secret name in targets.json: $name" >&2; exit 1 ;; esac
+            value="${!name:-}"
+            if [ -z "$value" ]; then
+              echo "- $worker: $name not set in production, skipped" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            # Value goes on stdin only; never echoed, never in argv.
+            printf '%s' "$value" | npx wrangler secret put "$name" --name "$worker" > /dev/null
+            echo "- $worker: $name updated" >> "$GITHUB_STEP_SUMMARY"
+          done < "$RUNNER_TEMP/secret-plan.txt"
+          unset value
+      - name: Deploy sites
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node .github/scripts/deploy.mjs production --phase pages --prebuilt "$RUNNER_TEMP/site-builds"
+
+  smoke:
+    name: smoke
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci
+      - name: Production URLs
+        id: urls
+        run: node .github/scripts/deploy.mjs urls --mode production
+      - name: Official checker against production
+        env:
+          SPENDWRIT_BUYER_URL: ${{ steps.urls.outputs.SPENDWRIT_BUYER_URL }}
+          SPENDWRIT_SUPPLIER_A_URL: ${{ steps.urls.outputs.SPENDWRIT_SUPPLIER_A_URL }}
+          SPENDWRIT_SUPPLIER_B_URL: ${{ steps.urls.outputs.SPENDWRIT_SUPPLIER_B_URL }}
+          SPENDWRIT_SUPPLIER_C_URL: ${{ steps.urls.outputs.SPENDWRIT_SUPPLIER_C_URL }}
+          SPENDWRIT_VERIFIER_URL: ${{ steps.urls.outputs.SPENDWRIT_VERIFIER_URL }}
+        run: |
+          urls=()
+          for v in SPENDWRIT_BUYER_URL SPENDWRIT_SUPPLIER_A_URL SPENDWRIT_SUPPLIER_B_URL SPENDWRIT_SUPPLIER_C_URL SPENDWRIT_VERIFIER_URL; do
+            if [ -n "${!v}" ]; then urls+=("${!v}/"); fi
+          done
+          if [ "${#urls[@]}" -eq 0 ]; then
+            echo "No sites deployed (workers only): checker skipped." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          bash .github/scripts/official-checker.sh "${urls[@]}"
+      - name: Conformance against production
+        env:
+          SPENDWRIT_BUYER_URL: ${{ steps.urls.outputs.SPENDWRIT_BUYER_URL }}
+          SPENDWRIT_SUPPLIER_A_URL: ${{ steps.urls.outputs.SPENDWRIT_SUPPLIER_A_URL }}
+          SPENDWRIT_SUPPLIER_B_URL: ${{ steps.urls.outputs.SPENDWRIT_SUPPLIER_B_URL }}
+          SPENDWRIT_SUPPLIER_C_URL: ${{ steps.urls.outputs.SPENDWRIT_SUPPLIER_C_URL }}
+          SPENDWRIT_VERIFIER_URL: ${{ steps.urls.outputs.SPENDWRIT_VERIFIER_URL }}
+          SPENDWRIT_TARGET: production
+        run: npm run test:conformance
+
+  tag:
+    name: tag
+    needs: smoke
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the deployed commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="deploy-$(date -u +%Y%m%dT%H%M%SZ)"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" > /dev/null
+          echo "## Production deploy tagged \`$tag\` at \`${GITHUB_SHA:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  on-failure:
+    name: on-failure
+    needs: [plan, build, deploy, smoke]
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Say what to do
+        run: |
+          {
+            echo "## Production plan, build, deploy or smoke test FAILED"
+            echo ""
+            echo "Commit \`${GITHUB_SHA:0:12}\` is not tagged. Next steps:"
+            echo "1. Coordinator: open a revert PR for the change that caused this (same tier as the original)."
+            echo "2. If production is broken now: Cloudflare dashboard > Workers & Pages > the project > Deployments > roll back to the previous deployment (one step)."
+            echo "3. Re-run this workflow after the revert merges."
+          } >> "$GITHUB_STEP_SUMMARY"

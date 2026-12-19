@@ -1,0 +1,289 @@
+# Required checks that run the repository's own tests (build plan section 5).
+# Every job reports on every PR to main: there are no workflow-level `paths:`
+# filters; each job decides inside itself what applies and says so in its
+# summary. No secrets are used here.
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  FORCE_COLOR: "1"
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      # WS12's version-matrix / claim guard; a no-op until it lands.
+      - run: npm run claim-check --if-present
+
+  typecheck:
+    name: typecheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+
+  unit:
+    name: unit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run test:unit
+      # Tests for the CI scripts themselves (path matcher, size check, deploy plan, keys).
+      - run: npm run test:ci-scripts
+
+  contracts:
+    name: contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Contract tests
+        run: |
+          report="$RUNNER_TEMP/contracts.json"
+          npm run test:contracts -- --reporter=default --reporter=json --outputFile.json="$report"
+          total=$(node .github/scripts/vitest-summary.mjs "$report" --passed)
+          if [ ! -d packages/contracts ]; then
+            echo "## contracts" >> "$GITHUB_STEP_SUMMARY"
+            echo "packages/contracts not built yet: nothing to test ($total test(s) passed)." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "## contracts" >> "$GITHUB_STEP_SUMMARY"
+          echo "$total contract test(s) passed." >> "$GITHUB_STEP_SUMMARY"
+          if [ "$total" -eq 0 ]; then
+            echo "packages/contracts exists but has no tests: failing (schemas must compile and fixtures must validate)." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+  mandate-must-reject:
+    name: mandate-must-reject
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      MUST_REJECT_DIR: packages/contracts/fixtures/must-reject
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: F2 must-reject cases
+        run: |
+          if [ -f packages/mandates/package.json ]; then
+            has_script=$(node -e 'const p=JSON.parse(require("fs").readFileSync("packages/mandates/package.json","utf8"));process.stdout.write(p.scripts&&p.scripts["test:must-reject"]?"yes":"no")')
+            if [ "$has_script" != "yes" ]; then
+              echo "packages/mandates exists but has no \"test:must-reject\" script: failing." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            if [ ! -d "$MUST_REJECT_DIR" ]; then
+              echo "$MUST_REJECT_DIR is missing: failing." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            echo "## mandate-must-reject" >> "$GITHUB_STEP_SUMMARY"
+            echo "Running packages/mandates \`test:must-reject\` against \`$MUST_REJECT_DIR\` (binding)." >> "$GITHUB_STEP_SUMMARY"
+            npm run test:must-reject --workspace packages/mandates
+          elif [ -d packages/contracts ]; then
+            node .github/scripts/check-must-reject.mjs "$MUST_REJECT_DIR"
+          else
+            echo "## mandate-must-reject" >> "$GITHUB_STEP_SUMMARY"
+            echo "packages/contracts and packages/mandates not built yet: nothing to check." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  conformance:
+    name: conformance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      # Red-first groups run (and must pass) once their sites/<origin> exists
+      # (DECISIONS.md D5); the tests themselves report "not built yet" groups.
+      - name: Conformance tests
+        run: |
+          report="$RUNNER_TEMP/conformance.json"
+          status=0
+          npm run test:conformance -- --reporter=default --reporter=json --outputFile.json="$report" || status=$?
+          {
+            echo "## conformance"
+            if [ -f "$report" ]; then
+              node .github/scripts/vitest-summary.mjs "$report"
+            fi
+            if [ ! -d tests/conformance ]; then echo "tests/conformance not written yet."; fi
+            for origin in buyer supplier supplier-a supplier-b supplier-c verifier; do
+              if [ -d "sites/$origin" ]; then echo "- sites/$origin exists: its group is binding."; fi
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  eval-gate:
+    name: eval-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Eval gate (binding once it exists)
+        run: |
+          has_script() {
+            node -e 'const p=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));process.exit(p.scripts&&p.scripts["eval:gate"]?0:1)' "$1"
+          }
+          echo "## eval-gate" >> "$GITHUB_STEP_SUMMARY"
+          if has_script package.json; then
+            echo "Running root \`eval:gate\` (binding)." >> "$GITHUB_STEP_SUMMARY"
+            npm run eval:gate
+          elif [ -f eval/package.json ] && has_script eval/package.json; then
+            echo "Running eval/ \`eval:gate\` (binding)." >> "$GITHUB_STEP_SUMMARY"
+            npm run eval:gate --prefix eval
+          else
+            echo "eval suite not built yet: no \`eval:gate\` script in package.json or eval/package.json." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      # sha256 of gitleaks_8.30.1_linux_x64.tar.gz from the release's checksums file.
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+      EVENT_NAME: ${{ github.event_name }}
+      PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      PUSH_BEFORE: ${{ github.event.before }}
+      PUSH_AFTER: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          # Scan the PR's own commits, not the merge commit.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Work out the commit range
+        id: range
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            base="$PR_BASE_SHA"; head="$PR_HEAD_SHA"
+          else
+            head="$PUSH_AFTER"
+            if [ -n "$PUSH_BEFORE" ] && ! [[ "$PUSH_BEFORE" =~ ^0+$ ]] && git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null; then
+              base="$PUSH_BEFORE"
+            else
+              base=$(git rev-parse "$head^" 2>/dev/null || git hash-object -t tree /dev/null)
+            fi
+          fi
+          if ! [[ "$base" =~ ^[0-9a-f]{40}$ && "$head" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Could not work out a commit range." >&2
+            exit 1
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "head=$head" >> "$GITHUB_OUTPUT"
+      - name: Install gitleaks (pinned, checksum-verified)
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -sSfL -o gitleaks.tar.gz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf gitleaks.tar.gz gitleaks
+          ./gitleaks version
+      - name: gitleaks over the PR or push range
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD: ${{ steps.range.outputs.head }}
+        run: |
+          # shellcheck disable=SC2016 # single-quoted text is JavaScript
+          # The config lives under .github/ (protected), not in a root .gitleaks.toml a PR could add.
+          "$RUNNER_TEMP/gitleaks" git . \
+            --config .github/gitleaks.toml \
+            --log-opts="$BASE..$HEAD" \
+            --redact --no-banner --exit-code 1 \
+            --report-format json --report-path "$RUNNER_TEMP/gitleaks.json" || {
+              echo "## secret-scan: gitleaks found secrets" >> "$GITHUB_STEP_SUMMARY"
+              node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))) console.log(`- ${f.RuleID} in \`${f.File}\` line ${f.StartLine} (commit ${String(f.Commit).slice(0,12)})`)' "$RUNNER_TEMP/gitleaks.json" >> "$GITHUB_STEP_SUMMARY" || true
+              exit 1
+            }
+          echo "## secret-scan: gitleaks clean for \`${BASE:0:12}..${HEAD:0:12}\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Key-pattern grep over added lines
+        env:
+          BASE: ${{ steps.range.outputs.base }}
+          HEAD: ${{ steps.range.outputs.head }}
+        run: node .github/scripts/scan-secrets.mjs "$BASE" "$HEAD"
+
+  dependency-review:
+    name: dependency-review
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Not a pull request
+        if: github.event_name != 'pull_request'
+        run: echo "Push to main - dependency review runs on pull requests only." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fail-on-severity: moderate
+          comment-summary-in-pr: never

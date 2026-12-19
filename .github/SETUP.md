@@ -1,0 +1,264 @@
+# Repository setup: Chris's Batch B steps (Sat 19 Dec)
+
+These are the build plan's section 4 Batch B and section 5 settings, plus what
+the workflows in this PR expect. About 30 minutes in the GitHub web UI. Do the
+steps in order: the ruleset (step 5) comes after this PR merges, because
+`tier-b-approval` only exists once it is on `main`.
+
+## 1. Merge this PR (Tier C)
+
+Review and squash-merge the setup PR yourself. While it is open, its
+`tier-b-approval` check doesn't run (that workflow runs from `main`, which
+doesn't have it yet). That's expected.
+
+## 2. Settings > General
+
+- Tick **Allow auto-merge**.
+- Tick **Automatically delete head branches**.
+- Pull requests: allow **squash merging** only (untick merge commits and rebase merging).
+
+## 3. Settings > Actions > General
+
+- Workflow permissions: **Read repository contents and packages permissions**.
+- Untick **Allow GitHub Actions to create and approve pull requests**.
+- Fork pull request workflows: **Require approval for first-time contributors**.
+
+## 4. Settings > Environments
+
+Create four environments. In every one with a reviewer, leave **Prevent
+self-review** unticked: agent pushes run under your identity, so with it ticked
+you couldn't approve your own gate.
+
+| Environment | Required reviewer | Deployment branches | Secrets |
+|---|---|---|---|
+| `tier-b` | you | No restriction | none |
+| `preview` | none | No restriction | `CLOUDFLARE_API_TOKEN` (the narrow **preview** token), `CLOUDFLARE_ACCOUNT_ID` |
+| `production` | you | Selected branches: `main` only | every secret in build plan section 4 (list below) |
+| `keys` | you | Selected branches: `main` only | `CLOUDFLARE_API_TOKEN` (the production token), `CLOUDFLARE_ACCOUNT_ID` |
+
+- **`tier-a` (no action needed):** `tier-b-approval` uses an environment named
+  `tier-a` for Tier A PRs so the job passes at once. GitHub creates it
+  automatically the first time it is used. Leave it with no rules and no secrets.
+- **`production` secrets:** `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
+  `LLM_DEFAULT_KEY`, `LLM_DEFAULT_BASE_URL` (a secret or an environment
+  variable, either works), and from Batch C: `STRIPE_SECRET_KEY`,
+  `STRIPE_WEBHOOK_SECRET`, `STRIPE_SIM_ACQUIRER_KEY`, `SLACK_BOT_TOKEN`,
+  `SLACK_SIGNING_SECRET`, `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `JEV_API_KEY`.
+  The production deploy pushes each one into its Worker only when it is set, so
+  missing Batch C secrets don't break a deploy.
+- **Preview token scope:** Account > Cloudflare Pages: Edit, and Workers
+  Scripts: Edit (preview Workers are named `<name>-preview`). A PR that edits a
+  workflow can reach this token before you see it, so keep it narrow and
+  replaceable.
+- **Preview token = production for Pages (accepted risk).** Previews deploy to
+  the SAME Pages projects as production (branch `pr-<N>`), and Cloudflare
+  can't scope a token to one branch or project. So anyone holding the preview
+  token could run `wrangler pages deploy --branch main` and replace a
+  production site. Our scripts refuse any preview branch but `pr-<N>`, but a
+  PR that edits `preview.yml` runs its own copy, so treat this token as
+  production-equivalent for Pages. It is accepted under build plan section 5
+  because the token is narrow (Pages + Workers Scripts, no D1/KV/secrets
+  access to production data) and replaceable: if it leaks, roll it in
+  Cloudflare and re-set the `preview` secret, then roll back any Pages
+  deployment from the dashboard. It can't read any Worker secret.
+
+## 5. Settings > Rules > Rulesets > New branch ruleset `main`
+
+- Enforcement: **Active**. Target: **Include default branch**.
+- Tick **Restrict deletions** and **Block force pushes**.
+- Tick **Require linear history**.
+- Tick **Require a pull request before merging**: required approvals **0**
+  (agents act as you); tick **Dismiss stale pull request approvals when new
+  commits are pushed**; tick **Require conversation resolution before merging**.
+- Tick **Require status checks to pass**, tick **Require branches to be up to
+  date before merging**, and add these 13 checks (source: GitHub Actions). Type
+  each name exactly:
+  `lint`, `typecheck`, `unit`, `contracts`, `mandate-must-reject`,
+  `conformance`, `e2e-preview`, `eval-gate`, `secret-scan`,
+  `dependency-review`, `codeql`, `size-check`, `tier-b-approval`.
+- Bypass list: only you (for emergencies).
+
+## 6. Settings > Code security
+
+- **Secret scanning**: on, with **Push protection** on.
+- **Dependency graph**: on. The `dependency-review` check gets HTTP 403 until it is, so it stays red on every PR.
+- **Dependabot alerts**: on. Leave **Dependabot security updates** off; version
+  updates come from `.github/dependabot.yml` (GitHub Actions only).
+- **CodeQL: do NOT turn on "default setup".** The `codeql` check is the
+  advanced workflow `.github/workflows/codeql.yml` (DECISIONS.md D6). GitHub
+  rejects advanced uploads while default setup is on, which would break the check.
+
+## 7. Label and issue
+
+- Create the label `tier-b` (the command is below). Adding it to any PR makes
+  `tier-b-approval` wait for you and lets `size-check` pass a PR over 400 lines
+  (DECISIONS.md D7). Labels can only make a PR stricter.
+- **Pin the "Needs Chris" issue** (open it > Pin issue, in the right sidebar).
+  The coordinator creates it but can't pin it (no REST endpoint).
+
+## 8. Identity check (build plan step 11)
+
+Look at who GitHub names as the author of the first agent PR and note it in
+"Needs Chris". If it is the Claude app rather than you, edit the `main` ruleset
+and also tick **Require review from Code Owners** (`.github/CODEOWNERS` gives
+you every protected path). That is a second, independent lock.
+
+## What fails until a step is done
+
+- `e2e-preview` fails on every PR once any `sites/<origin>` exists, until the
+  `preview` environment has `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`.
+  PRs from forks and from Dependabot get no preview (no secrets), so they fail
+  `e2e-preview` once sites exist; merge those yourself if needed.
+- Until something exists under `sites/` or `services/`, the production deploy
+  does nothing and doesn't ask for approval. After that, every push to `main`
+  waits for you to approve `production`.
+- **Generate keys** must run after the first production deploy (the Workers
+  must exist). It pushes a branch `keys/jwks-<run id>`; the coordinator opens
+  the PR, which is Tier B, and its checks run then (see "Keys").
+
+## Why builds have no secrets (and what counts as Tier B)
+
+Site build scripts, bundler configs, dependency install scripts and the
+dependency tree itself can all be changed by a Tier A PR that merges without
+you seeing it. So nothing like that ever runs in a job that holds a secret:
+
+- **Builds run in a separate job with no secrets.** `deploy-production.yml`
+  and `preview.yml` each have a `build` job (no environment, no secrets) that
+  runs `npm ci` and each site's `build` script, then passes the output to the
+  deploy job as an artifact. `deploy.mjs build` refuses to start if any
+  `CLOUDFLARE_*` variable is set and strips secret-looking variables from
+  each build's environment as a second guard.
+- **Secret-holding jobs install with `npm ci --ignore-scripts`** (production
+  `deploy`, `preview-deploy`, Generate keys `generate`). The only code they run
+  is our scripts in `.github/` (Tier B) and wrangler, pinned in
+  `package-lock.json`. Worker bundling is done by wrangler/esbuild without
+  running project code; a `[build]` command in a wrangler config would run,
+  but wrangler configs are protected paths.
+- **What a Tier A PR can't do to the installed code** (`tier-b-approval`
+  decides these from the files as JSON data, comparing each file with its own
+  version on `main`, never running anything):
+  - a package.json change to `scripts`, `workspaces`, `overrides`,
+    `resolutions`, `pnpm`, `dependenciesMeta` or `bin` is Tier B;
+  - a dependency name new to that package.json is Tier B (a brand-new
+    package.json counts as adding all its names; depending on a workspace
+    package that is on `main` doesn't count);
+  - a lockfile that adds an installed package, or changes the `resolved` host
+    or the `integrity` of an existing one, is Tier B (so version bumps are
+    Tier B); removing packages is Tier A;
+  - a package.json or lockfile the PR doesn't delete but that can't be read
+    (for example a fork commit) is Tier B.
+- **Remaining exposure, accepted:** the preview workflow runs the PR's own
+  copy of `preview.yml`, so a PR can reach the preview token (see "Preview
+  token" above).
+
+## Keys (Generate keys workflow)
+
+| Worker | Secret | Algorithm | Public key published at |
+|---|---|---|---|
+| `spendwrit-authority` | `MANDATE_SIGNING_JWK` | ES256 | `sites/buyer/public/.well-known/jwks.json` |
+| `spendwrit-authority` | `RECEIPT_SIGNING_JWK` | ES256 | `sites/buyer/public/.well-known/jwks.json` |
+| `spendwrit-authority` | `WEB_BOT_AUTH_SIGNING_JWK` | Ed25519 (RFC 9421, Web Bot Auth) | `sites/buyer/public/.well-known/http-message-signatures-directory` |
+| `spendwrit-supplier-kit-a` / `-b` / `-c` | `QUOTE_SIGNING_JWK` | ES256 | each supplier site's `public/.well-known/jwks.json` |
+
+Mandates and receipts use separate keys (separate `kid`s, one buyer JWKS), so
+a receipt key can never mint a mandate. The verifier signs nothing and has no
+key. Each secret holds a private JWK (with `kid`); ES256 `kid`s look like
+`buyer-mandate-20261219-ab12cd34`; the Ed25519 `kid` is its RFC 7638 thumbprint,
+as Web Bot Auth expects.
+
+The generate job asserts every public JWK has no private member (`d` etc.)
+before the private half is stored. Each key is handled on its own: if one
+`wrangler secret put` fails, the others go on, and `public-keys.json` is
+always written (even after an error) so every key that reached a Worker gets
+its public JWK published. The run then fails after publish-jwks, telling you
+what to re-run.
+
+**The keys PR and CI.** publish-jwks pushes `keys/jwks-<run id>` with
+`GITHUB_TOKEN`, which starts no workflow. That's fine: the required checks run
+when the coordinator opens the PR, because that `pull_request` event comes from
+the coordinator's identity, not `GITHUB_TOKEN`. If checks are ever missing on
+it, close and reopen the PR.
+
+### Rotating a key
+
+One run can't publish the new public key before the Worker starts signing
+with the new private key (the private key is put first, and the public half
+only reaches the site when the keys PR merges and deploys). So:
+
+1. Run **Generate keys** with `rotate` ticked. The Workers now sign with the
+   new keys.
+2. The coordinator opens the PR from `keys/jwks-<run id>`; you merge it
+   (Tier B) and approve the production deploy.
+3. From that deploy on, signatures from the new keys verify. Between step 1
+   and step 3, new signatures don't verify, so rotate when no demo is running.
+
+Old public keys are never removed from the JWKS, so mandates and receipts
+signed earlier keep verifying. `kid` overlap: each ES256 `kid` is
+`<purpose>-<yyyymmdd>-<8 chars of the key's thumbprint>` and each Ed25519
+`kid` is the full thumbprint, so a new key never reuses an old `kid`; the JWKS
+merge skips a key whose `kid` is already present, so a `kid` collision could
+never replace a published key. Verifiers must select by `kid`, not take the
+first key.
+
+## Terminal alternative (one command per line)
+
+Each `gh secret set` prompts for the value. Run from any directory.
+
+```
+gh label create tier-b --repo jiaxingxue/spendwrit --color B60205 --description "Force Chris's review (tier-b-approval) and allow >400 lines"
+gh secret set CLOUDFLARE_API_TOKEN --env preview --repo jiaxingxue/spendwrit
+gh secret set CLOUDFLARE_ACCOUNT_ID --env preview --repo jiaxingxue/spendwrit
+gh secret set CLOUDFLARE_API_TOKEN --env keys --repo jiaxingxue/spendwrit
+gh secret set CLOUDFLARE_ACCOUNT_ID --env keys --repo jiaxingxue/spendwrit
+gh secret set CLOUDFLARE_API_TOKEN --env production --repo jiaxingxue/spendwrit
+gh secret set CLOUDFLARE_ACCOUNT_ID --env production --repo jiaxingxue/spendwrit
+gh secret set LLM_DEFAULT_KEY --env production --repo jiaxingxue/spendwrit
+gh secret set LLM_DEFAULT_BASE_URL --env production --repo jiaxingxue/spendwrit
+gh secret set STRIPE_SECRET_KEY --env production --repo jiaxingxue/spendwrit
+gh secret set STRIPE_WEBHOOK_SECRET --env production --repo jiaxingxue/spendwrit
+gh secret set STRIPE_SIM_ACQUIRER_KEY --env production --repo jiaxingxue/spendwrit
+gh secret set SLACK_BOT_TOKEN --env production --repo jiaxingxue/spendwrit
+gh secret set SLACK_SIGNING_SECRET --env production --repo jiaxingxue/spendwrit
+gh secret set QBO_CLIENT_ID --env production --repo jiaxingxue/spendwrit
+gh secret set QBO_CLIENT_SECRET --env production --repo jiaxingxue/spendwrit
+gh secret set JEV_API_KEY --env production --repo jiaxingxue/spendwrit
+```
+
+The environments themselves (reviewers, branch rules) and the ruleset are
+easiest in the web UI as above.
+
+## Conventions the workflows rely on (for builders)
+
+- Deploy mapping: `.github/deploy/targets.json` (Tier C to change). A target
+  deploys only when its directory exists.
+- Pages sites deploy from inside `sites/<origin>` (so `functions/` and the
+  site's `wrangler.toml` apply), output dir `public` unless targets.json says
+  otherwise; a `build` script in the site's package.json runs first, in a job
+  with no secrets (its output, including `.well-known/`, is passed on as an
+  artifact). Deploy jobs install with `--ignore-scripts`, so nothing a deploy
+  needs may depend on an install script.
+- Workers: `name` in each wrangler config must match targets.json
+  (`spendwrit-authority`, `spendwrit-sim-acquirer`, `spendwrit-supplier-kit-a/b/c`
+  from `services/supplier-kit/wrangler.{a,b,c}.toml`). A worker gets a PR
+  preview (deployed as `<name>-preview`, mocks only) only if its config has an
+  `[env.preview]` section that declares its own bindings: every binding kind
+  the top level has (D1, KV, R2, Durable Objects, queues, ...) must be
+  declared again under `[env.preview]` with different identities (D1
+  `database_name`/`database_id`, KV `id`, R2 bucket, ...), no Durable Object
+  `script_name` and no service binding may name a production Worker, and no
+  route may equal a production route. Otherwise the preview is refused (the
+  summary says why) and the worker is not deployed. The buyer site's
+  `[env.preview]` service binding should point `AUTHORITY` at
+  `spendwrit-authority-preview`.
+- `size-check` counts every changed line except fixtures and
+  `package-lock.json` files (`docs/handoff/` counts); a binary file counts as
+  1 line and is listed in the summary. If `main` has no
+  `.github/protected-paths.txt`, every PR is Tier B (a PR's own copy is never
+  used).
+- Consent UI lives in `sites/<origin>/src/consent/` and site-action dispatch
+  and write confirmation in `sites/<origin>/src/actions/` (both protected).
+- `packages/mandates` must have a `test:must-reject` script; it reads the
+  fixtures from `MUST_REJECT_DIR` (`packages/contracts/fixtures/must-reject`).
+- The eval gate is an `eval:gate` script in the root or `eval/` package.json.
+- Test signing keys are generated at test time, never committed (the
+  secret-scan check fails on private JWKs and PEM private keys).

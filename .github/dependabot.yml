@@ -1,0 +1,18 @@
+# Dependabot version updates: GitHub Actions only (pinned SHAs + version
+# comments), weekly. No npm version-update PRs: dependency changes are made
+# deliberately (a new dependency is Tier B). Dependabot *alerts* stay on in
+# Settings > Code security; those don't open version PRs.
+# Dependabot PRs touch .github/workflows/, so they are Tier B/C for Chris.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      github-actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci

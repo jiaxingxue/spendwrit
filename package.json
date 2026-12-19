@@ -1,0 +1,40 @@
+{
+  "name": "spendwrit",
+  "private": true,
+  "description": "SpendWrit: written authority for AI purchasing agents (Open Agentic Web Challenge entry). Sandbox only; all sample data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "workspaces": [
+    "packages/*",
+    "services/*",
+    "sites/*"
+  ],
+  "scripts": {
+    "lint": "eslint .",
+    "format:check": "prettier --check \"**/*.{ts,mjs,js,json}\"",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:contracts": "vitest run --project contracts",
+    "test:conformance": "vitest run --project conformance",
+    "test:e2e": "playwright test",
+    "test:ci-scripts": "node --test \".github/scripts/**/*.test.mjs\""
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.63.0",
+    "@types/node": "22.20.8",
+    "ajv": "8.20.0",
+    "ajv-formats": "3.0.1",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.176.0",
+    "yaml": "2.9.1"
+  }
+}

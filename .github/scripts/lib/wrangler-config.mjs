@@ -1,0 +1,363 @@
+// Reads a wrangler config (TOML, JSON or JSONC) as data and decides whether its
+// [env.preview] is safe to deploy with the preview token. Nothing is executed.
+//
+// The TOML reader covers what wrangler configs use: [tables], [[array
+// tables]], dotted and quoted keys, basic and literal strings, numbers,
+// booleans, inline arrays and inline tables. Anything else throws, and a
+// config that can't be read is never deployed as a preview (fail closed).
+
+import { existsSync, readFileSync } from "node:fs";
+
+/** Binding tables whose identity says which data or route a Worker uses. */
+export const BINDING_KINDS = {
+  d1_databases: ["database_id", "database_name"],
+  kv_namespaces: ["id"],
+  r2_buckets: ["bucket_name"],
+  durable_objects: ["script_name"],
+  queues: ["queue"],
+  vectorize: ["index_name"],
+  hyperdrive: ["id"],
+  analytics_engine_datasets: ["dataset"]
+};
+
+function fail(msg, lineNo) {
+  throw new Error(`TOML line ${lineNo}: ${msg}`);
+}
+
+class Cursor {
+  constructor(text, lineNo) {
+    this.s = text;
+    this.i = 0;
+    this.lineNo = lineNo;
+  }
+  ws() {
+    while (this.i < this.s.length && /[ \t]/.test(this.s[this.i])) this.i += 1;
+  }
+  peek() {
+    return this.s[this.i];
+  }
+  eat(ch) {
+    this.ws();
+    if (this.s[this.i] !== ch) fail(`expected "${ch}"`, this.lineNo);
+    this.i += 1;
+  }
+  rest() {
+    return this.s.slice(this.i);
+  }
+}
+
+function parseString(c) {
+  const q = c.peek();
+  if (c.s.startsWith(q.repeat(3), c.i)) fail("multi-line strings are not supported", c.lineNo);
+  c.i += 1;
+  let out = "";
+  while (c.i < c.s.length) {
+    const ch = c.s[c.i];
+    if (ch === q) {
+      c.i += 1;
+      return out;
+    }
+    if (ch === "\\" && q === '"') {
+      const n = c.s[c.i + 1];
+      const map = { n: "\n", t: "\t", r: "\r", '"': '"', "\\": "\\", b: "\b", f: "\f" };
+      if (n in map) {
+        out += map[n];
+        c.i += 2;
+        continue;
+      }
+      if (n === "u" || n === "U") {
+        const len = n === "u" ? 4 : 8;
+        const hex = c.s.slice(c.i + 2, c.i + 2 + len);
+        if (!/^[0-9a-fA-F]+$/.test(hex) || hex.length !== len) fail("bad unicode escape", c.lineNo);
+        out += String.fromCodePoint(parseInt(hex, 16));
+        c.i += 2 + len;
+        continue;
+      }
+      fail("bad escape", c.lineNo);
+    }
+    out += ch;
+    c.i += 1;
+  }
+  return fail("unterminated string", c.lineNo);
+}
+
+function parseKey(c) {
+  const parts = [];
+  for (;;) {
+    c.ws();
+    const ch = c.peek();
+    if (ch === '"' || ch === "'") parts.push(parseString(c));
+    else {
+      const m = /^[A-Za-z0-9_-]+/.exec(c.rest());
+      if (!m) fail("bad key", c.lineNo);
+      parts.push(m[0]);
+      c.i += m[0].length;
+    }
+    c.ws();
+    if (c.peek() !== ".") return parts;
+    c.i += 1;
+  }
+}
+
+function parseValue(c) {
+  c.ws();
+  const ch = c.peek();
+  if (ch === '"' || ch === "'") return parseString(c);
+  if (ch === "[") {
+    c.i += 1;
+    const arr = [];
+    for (;;) {
+      skipBlank(c);
+      if (c.peek() === "]") {
+        c.i += 1;
+        return arr;
+      }
+      arr.push(parseValue(c));
+      skipBlank(c);
+      if (c.peek() === ",") c.i += 1;
+      else if (c.peek() !== "]") fail("expected , or ] in array", c.lineNo);
+    }
+  }
+  if (ch === "{") {
+    c.i += 1;
+    const obj = {};
+    c.ws();
+    if (c.peek() === "}") {
+      c.i += 1;
+      return obj;
+    }
+    for (;;) {
+      const key = parseKey(c);
+      c.eat("=");
+      setPath(obj, key, parseValue(c), c.lineNo);
+      c.ws();
+      if (c.peek() === ",") c.i += 1;
+      else if (c.peek() === "}") {
+        c.i += 1;
+        return obj;
+      } else fail("expected , or } in inline table", c.lineNo);
+    }
+  }
+  const m = /^(true|false|[+-]?(?:\d[\d_]*)(?:\.\d+)?(?:[eE][+-]?\d+)?|\d{4}-\d{2}-\d{2}[^\s,\]}#]*)/.exec(c.rest());
+  if (!m) fail("unsupported value", c.lineNo);
+  c.i += m[0].length;
+  if (m[0] === "true") return true;
+  if (m[0] === "false") return false;
+  if (/^\d{4}-\d{2}-\d{2}/.test(m[0])) return m[0];
+  return Number(m[0].replace(/_/g, ""));
+}
+
+// Multi-line arrays: the caller joins lines before parsing, so blanks here are
+// spaces, tabs, newlines and comments.
+function skipBlank(c) {
+  for (;;) {
+    while (c.i < c.s.length && /[ \t\r\n]/.test(c.s[c.i])) c.i += 1;
+    if (c.peek() === "#") {
+      while (c.i < c.s.length && c.s[c.i] !== "\n") c.i += 1;
+    } else return;
+  }
+}
+
+function setPath(obj, keys, value, lineNo) {
+  let o = obj;
+  for (const k of keys.slice(0, -1)) {
+    if (o[k] === undefined) o[k] = {};
+    if (typeof o[k] !== "object" || Array.isArray(o[k])) fail(`key ${keys.join(".")} conflicts`, lineNo);
+    o = o[k];
+  }
+  const last = keys[keys.length - 1];
+  if (Object.prototype.hasOwnProperty.call(o, last)) fail(`duplicate key ${keys.join(".")}`, lineNo);
+  o[last] = value;
+}
+
+function tableAt(root, keys, isArray, lineNo) {
+  let o = root;
+  keys.forEach((k, idx) => {
+    const lastKey = idx === keys.length - 1;
+    if (lastKey && isArray) {
+      if (o[k] === undefined) o[k] = [];
+      if (!Array.isArray(o[k])) fail(`${keys.join(".")} is not an array of tables`, lineNo);
+      o[k].push({});
+      o = o[k][o[k].length - 1];
+      return;
+    }
+    if (o[k] === undefined) o[k] = {};
+    if (Array.isArray(o[k])) o = o[k][o[k].length - 1];
+    else if (typeof o[k] === "object") o = o[k];
+    else fail(`${keys.join(".")} is not a table`, lineNo);
+  });
+  return o;
+}
+
+/** Brackets still open (outside strings and comments) in a line. */
+function openBrackets(line) {
+  let depth = 0;
+  let q = null;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (q) {
+      if (ch === "\\" && q === '"') i += 1;
+      else if (ch === q) q = null;
+    } else if (ch === '"' || ch === "'") q = ch;
+    else if (ch === "#") {
+      while (i + 1 < line.length && line[i + 1] !== "\n") i += 1;
+    } else if (ch === "[" || ch === "{") depth += 1;
+    else if (ch === "]" || ch === "}") depth -= 1;
+  }
+  return depth;
+}
+
+/** Parse the TOML subset wrangler configs use. Throws on anything else. */
+export function parseToml(text) {
+  const root = {};
+  let current = root;
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  for (let n = 0; n < lines.length; n += 1) {
+    const lineNo = n + 1;
+    let line = lines[n];
+    const trimmed = line.trim();
+    if (trimmed === "" || trimmed.startsWith("#")) continue;
+    if (/^\[\[/.test(trimmed) || /^\[/.test(trimmed)) {
+      const isArray = trimmed.startsWith("[[");
+      const c = new Cursor(trimmed, lineNo);
+      c.i = isArray ? 2 : 1;
+      const keys = parseKey(c);
+      c.eat("]");
+      if (isArray) c.eat("]");
+      c.ws();
+      if (c.i < c.s.length && c.peek() !== "#") fail("text after table header", lineNo);
+      current = tableAt(root, keys, isArray, lineNo);
+      continue;
+    }
+    // A value may span lines (multi-line arrays / inline tables).
+    let depth = openBrackets(line);
+    while (depth > 0 && n + 1 < lines.length) {
+      n += 1;
+      line += `\n${lines[n]}`;
+      depth = openBrackets(line);
+    }
+    const c = new Cursor(line, lineNo);
+    const key = parseKey(c);
+    c.eat("=");
+    const value = parseValue(c);
+    skipBlank(c);
+    if (c.i < c.s.length) fail("text after value", lineNo);
+    setPath(current, key, value, lineNo);
+  }
+  return root;
+}
+
+/** Strip // and /* *\/ comments and trailing commas from JSONC, respecting strings. */
+export function stripJsonc(text) {
+  let out = "";
+  let q = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (q) {
+      out += ch;
+      if (ch === "\\") {
+        out += text[i + 1] ?? "";
+        i += 1;
+      } else if (ch === '"') q = false;
+    } else if (ch === '"') {
+      q = true;
+      out += ch;
+    } else if (ch === "/" && text[i + 1] === "/") {
+      while (i < text.length && text[i] !== "\n") i += 1;
+      out += "\n";
+    } else if (ch === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      if (end < 0) throw new Error("unterminated comment");
+      i = end + 1;
+    } else out += ch;
+  }
+  return out.replace(/,(\s*[}\]])/g, "$1");
+}
+
+/** Parse a wrangler config by file name. */
+export function parseWranglerConfig(text, fileName) {
+  if (/\.jsonc?$/.test(fileName)) {
+    const v = JSON.parse(stripJsonc(text));
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error("config is not an object");
+    return v;
+  }
+  return parseToml(text);
+}
+
+function routeKeys(cfg) {
+  const out = new Set();
+  const add = (r) => {
+    if (typeof r === "string") out.add(r);
+    else if (r && typeof r === "object" && typeof r.pattern === "string") out.add(r.pattern);
+  };
+  add(cfg.route);
+  for (const r of Array.isArray(cfg.routes) ? cfg.routes : []) add(r);
+  return out;
+}
+
+/** "kind field=value" strings identifying the data each binding points at. */
+function bindingIdentities(cfg) {
+  const out = new Set();
+  for (const [kind, fields] of Object.entries(BINDING_KINDS)) {
+    const list = kind === "durable_objects" ? cfg.durable_objects?.bindings : cfg[kind];
+    if (!Array.isArray(list)) continue;
+    for (const b of list) {
+      for (const f of fields) if (b && typeof b[f] === "string" && b[f] !== "") out.add(`${kind} ${f}=${b[f]}`);
+    }
+  }
+  return out;
+}
+
+function bindingKinds(cfg) {
+  return Object.keys(BINDING_KINDS).filter((kind) => {
+    const list = kind === "durable_objects" ? cfg.durable_objects?.bindings : cfg[kind];
+    return Array.isArray(list) && list.length > 0;
+  });
+}
+
+/**
+ * Whether [env.preview] may be deployed with the preview token.
+ * Wrangler does not inherit bindings into an environment, so a preview has
+ * only the bindings [env.preview] declares. Rules:
+ *   - [env.preview] must exist;
+ *   - every binding kind the top level declares (D1, KV, R2, Durable Objects,
+ *     queues, ...) must be declared again under [env.preview];
+ *   - no preview binding may point at the same data as production (same D1
+ *     database_id/name, KV id, R2 bucket, queue, ...), and no Durable Object
+ *     may name a production Worker as its script_name;
+ *   - no service binding may point at a production Worker;
+ *   - no preview route may equal a production route.
+ * @param {Record<string, any>} cfg  parsed config
+ * @param {Set<string>} [productionWorkers]  production Worker names (targets.json)
+ * @returns {{ ok: boolean, reason: string | null }}
+ */
+export function previewSafety(cfg, productionWorkers = new Set()) {
+  const preview = cfg?.env?.preview;
+  if (!preview || typeof preview !== "object") return { ok: false, reason: "no [env.preview] in its wrangler config, so a preview would overwrite production" };
+  const missing = bindingKinds(cfg).filter((k) => !bindingKinds(preview).includes(k));
+  if (missing.length > 0) return { ok: false, reason: `[env.preview] does not declare its own ${missing.join(", ")}` };
+  const prod = bindingIdentities(cfg);
+  const shared = [...bindingIdentities(preview)].filter((id) => prod.has(id));
+  if (shared.length > 0) return { ok: false, reason: `[env.preview] shares production data: ${shared.join("; ")}` };
+  const prodScripts = new Set([...productionWorkers, ...(typeof cfg.name === "string" ? [cfg.name] : [])]);
+  if (preview.name !== undefined && (typeof preview.name !== "string" || prodScripts.has(preview.name) || !preview.name.endsWith("-preview")))
+    return { ok: false, reason: `[env.preview] name ${JSON.stringify(preview.name)} must end in -preview and must not be a production Worker` };
+  const doScripts = (preview.durable_objects?.bindings ?? []).map((b) => b?.script_name).filter((s) => typeof s === "string" && prodScripts.has(s));
+  if (doScripts.length > 0) return { ok: false, reason: `[env.preview] Durable Objects use production Worker ${doScripts.join(", ")}` };
+  const services = (Array.isArray(preview.services) ? preview.services : []).map((b) => b?.service).filter((s) => typeof s === "string" && prodScripts.has(s));
+  if (services.length > 0) return { ok: false, reason: `[env.preview] service binding points at production Worker ${services.join(", ")} (use <name>-preview)` };
+  const prodRoutes = routeKeys(cfg);
+  const sameRoutes = [...routeKeys(preview)].filter((r) => prodRoutes.has(r));
+  if (sameRoutes.length > 0) return { ok: false, reason: `[env.preview] reuses production route ${sameRoutes.join(", ")}` };
+  return { ok: true, reason: null };
+}
+
+/** previewSafety for a config file; unreadable or unparseable configs are refused. */
+export function previewSafetyOfFile(configPath, productionWorkers) {
+  if (!existsSync(configPath)) return { ok: false, reason: "config file missing" };
+  try {
+    return previewSafety(parseWranglerConfig(readFileSync(configPath, "utf8"), configPath), productionWorkers);
+  } catch (err) {
+    return { ok: false, reason: `config could not be read (${err.message}), so no preview` };
+  }
+}
