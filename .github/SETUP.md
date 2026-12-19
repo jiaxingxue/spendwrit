@@ -81,6 +81,7 @@ you couldn't approve your own gate.
 ## 6. Settings > Code security
 
 - **Secret scanning**: on, with **Push protection** on.
+- **Dependency graph**: on. The `dependency-review` check gets HTTP 403 until it is, so it stays red on every PR.
 - **Dependabot alerts**: on. Leave **Dependabot security updates** off; version
   updates come from `.github/dependabot.yml` (GitHub Actions only).
 - **CodeQL: do NOT turn on "default setup".** The `codeql` check is the
