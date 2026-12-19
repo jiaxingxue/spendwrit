@@ -1,0 +1,14 @@
+node_modules/
+dist/
+coverage/
+.wrangler/
+.dev.vars
+.env
+.env.*
+*.pem
+*.key
+private-jwk*.json
+test-results/
+playwright-report/
+blob-report/
+.DS_Store
