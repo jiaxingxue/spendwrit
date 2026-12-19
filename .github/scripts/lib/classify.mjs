@@ -115,6 +115,7 @@ export async function classify({ files, labels, protectedPathsText, readBase, re
 /** Escape text for a Markdown table cell or inline code. */
 export function md(text) {
   return String(text)
+    .replace(/\\/g, "\\\\")
     .replace(/[\r\n]+/g, " ")
     .replace(/\|/g, "\\|")
     .replace(/`/g, "'")

@@ -9,7 +9,7 @@
 // Usage: node publish-jwks.mjs <public-keys.json>
 // Prints the changed file paths (one per line) to stdout.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isMain, summary } from "./lib/actions.mjs";
 import { assertPublicJwk, mergeJwks } from "./lib/jwk.mjs";
@@ -38,7 +38,13 @@ export function publish(entries, root = ".") {
   const changed = [];
   for (const [rel, keys] of byFile) {
     const full = path.join(root, rel);
-    const { text, added } = mergeJwks(existsSync(full) ? readFileSync(full, "utf8") : null, keys);
+    let existing = null;
+    try {
+      existing = readFileSync(full, "utf8");
+    } catch (err) {
+      if (err.code !== "ENOENT") throw err;
+    }
+    const { text, added } = mergeJwks(existing, keys);
     // Belt and braces: the file we are about to write must not hold a private member.
     if (/"(?:d|p|q|dp|dq|qi|k)"\s*:/.test(text)) throw new Error(`refusing to write ${rel}: private member found`);
     if (added.length === 0) continue;

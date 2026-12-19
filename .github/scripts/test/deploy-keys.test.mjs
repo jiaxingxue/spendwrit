@@ -121,7 +121,7 @@ test("preview dry run: build without secrets, then deploy only preview-safe work
 });
 
 test("build refuses to run with Cloudflare credentials and strips secret-looking variables", () => {
-  assert.throws(() => buildPages(makeRunner({ dryRun: true }), ".", [], { mode: "production", out: os.tmpdir(), env: { CLOUDFLARE_API_TOKEN: "t" } }), /refusing to build with CLOUDFLARE_API_TOKEN/);
+  assert.throws(() => buildPages(makeRunner({ dryRun: true }), ".", [], { mode: "production", out: mkdtempSync(path.join(os.tmpdir(), "build-")), env: { CLOUDFLARE_API_TOKEN: "t" } }), /refusing to build with CLOUDFLARE_API_TOKEN/);
   const env = scrubEnv({
     PATH: "/bin",
     HOME: "/h",

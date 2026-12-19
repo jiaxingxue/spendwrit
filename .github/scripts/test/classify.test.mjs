@@ -198,7 +198,7 @@ test("touchedPaths includes previous names", () => {
 
 test("summary escapes untrusted file names", () => {
   const md = summaryMarkdown({ tier: "B", reasons: ["x"], matched: [{ path: "a|b`<script>", patterns: [".github/"] }], newDependencies: [], label: false, errors: [] });
-  assert.doesNotMatch(md, /<script>/);
+  assert.doesNotMatch(md, /<script>/i);
   assert.match(md, /a\\\|b'&lt;script&gt;/);
 });
 
