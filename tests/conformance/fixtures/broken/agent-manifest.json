@@ -2,7 +2,7 @@
  "networks": [
   {
    "name": "spendwrit_buyer",
-   "front_man": "front_desk",
+   "front_man": "cedar",
    "hocon": "./buyer.json"
   },
   {

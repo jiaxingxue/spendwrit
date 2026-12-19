@@ -2,8 +2,9 @@
 // problems ([] = conforming); proven against fixtures by tests/conformance/support.test.ts.
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { envVar, type OriginName } from "./origins";
+import { envVar, ORIGINS, type OriginName } from "./origins";
 import buyerActions from "../../packages/contracts/site-actions/buyer-actions.json" with { type: "json" };
+import expected from "../conformance/fixtures/expected.json" with { type: "json" };
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type J = any;
@@ -36,8 +37,9 @@ export function spendwritOrigins(o: OriginName, env = process.env): string[] {
   if (env[envVar(o)]) out.push(new URL(env[envVar(o)] as string).origin);
   return out;
 }
-const ours = (u: URL, base: string) =>
-  u.origin === new URL(base).origin || isLoopback(u) || /(^|\.)spendwrit[-.]/.test(u.hostname);
+/** Exact configured SpendWrit origins (the site under test plus every configured origin). */
+const ours = (u: URL, base: string, env = process.env) =>
+  [new URL(base).origin, ...ORIGINS.flatMap((o) => spendwritOrigins(o, env))].includes(u.origin);
 export function checkManifest(s: Site): string[] {
   const p: string[] = [];
   const base = new URL(s.base);
@@ -75,8 +77,10 @@ export function networkProblems(net: J, frontMan: string, agentTools: string[]):
   const p: string[] = [];
   const tools: J[] = net.tools;
   const names = tools.map((t) => t?.name);
-  if (names[0] !== frontMan) p.push(`first agent is ${names[0]}, not front_man ${frontMan}`);
-  if (!tools[0]?.instructions) p.push("front agent has no instructions");
+  // As the official checker's network.front_agent: front_man names an agent, not a coded or toolbox tool.
+  const front = tools.find((t) => t?.name === frontMan);
+  if (!front || "class" in front || front.toolbox !== undefined) p.push(`front_man ${frontMan} is not an agent in the network`);
+  else if (!front.instructions) p.push("front agent has no instructions");
   for (const n of new Set(names.filter((n, i) => names.indexOf(n) !== i))) p.push(`duplicate name ${n}`);
   for (const t of tools) {
     if (typeof t?.name !== "string") { p.push("entry without a name"); continue; }
@@ -85,7 +89,9 @@ export function networkProblems(net: J, frontMan: string, agentTools: string[]):
       if (!t.name.startsWith("website_") || !agentTools.includes(t.name.slice(8))) p.push(`${t.name} is a toolbox entry that is not a declared site action`);
       continue;
     }
-    if (!t.function?.description) p.push(`${t.name} has no function.description`);
+    // The checker's isDescribed: function.description, or a top-level description with no stray top-level parameters.
+    if (!(t.function?.description ?? (("parameters" in t) ? "" : t.description))) p.push(`${t.name} has no function.description`);
+    if ("parameters" in t) p.push(`${t.name} has top-level parameters outside function`);
     if (!isObj(t.function?.parameters)) p.push(`${t.name} has no function.parameters`);
     for (const ref of Array.isArray(t.tools) ? t.tools : []) {
       const ok = typeof ref === "string"
@@ -105,6 +111,9 @@ export function networkProblems(net: J, frontMan: string, agentTools: string[]):
   walk(net, "$");
   return p;
 }
+/** SpendWrit design §2.2 (not a spec MUST; the reference runtime starts at the first agent): front agent first. */
+export const checkFrontFirst = (s: Site): string[] => s.nets.flatMap((n) =>
+  n.res.json?.tools?.[0]?.name === n.entry.front_man ? [] : [`${n.entry.name}: first agent is ${n.res.json?.tools?.[0]?.name}, not front_man ${n.entry.front_man}`]);
 export function checkNetworks(s: Site): string[] {
   return s.nets.flatMap((n) => {
     if (n.res.status !== 200) return [`${n.url}: status ${n.res.status}`];
@@ -119,7 +128,10 @@ export function checkLinks(s: Site): string[] {
   for (const [net, map] of Object.entries(j.networks)) {
     if (!s.nets.some((n) => n.entry.name === net)) p.push(`links.json names unknown network ${net}`);
     for (const [k, v] of Object.entries(isObj(map) ? map : {})) {
-      if (typeof v !== "string" || !/^https?:\/\/.+\/[a-z0-9_]+$/.test(v)) p.push(`links.json ${net}.${k} is not a peer-network URL`);
+      // §3.3: a concrete peer-network URL (full http(s), as the checker's peerProblem; http only on loopback).
+      let u: URL | undefined;
+      try { u = new URL(String(v)); } catch { /* not absolute */ }
+      if (typeof v !== "string" || !u || !(u.protocol === "https:" || (u.protocol === "http:" && isLoopback(u)))) p.push(`links.json ${net}.${k} is not a peer-network URL`);
     }
   }
   return p;
@@ -177,16 +189,19 @@ export async function checkCsp(s: Site): Promise<string[]> {
   }
   return p;
 }
-/** Design §2.2: published instructions carry no budgets, limits or approver identities. */
+/** Design §2.2: published instructions and descriptions carry no budgets, limits or approver identities. */
 export function checkInstructions(s: Site): string[] {
   const p: string[] = [];
-  const bad = [/[$€£]\s?\d/, /\b\d[\d,.]*\s?(usd|dollars?|cents?)\b/i, /\b(limit|threshold|cap)\b[^.\n]{0,20}\d/i,
-    /[\w.+-]+@[\w-]+\.[\w.]+/, /\bapprov(er|ed by|es)\b[^.\n]{0,15}\b[A-Z][a-z]+ [A-Z][a-z]+/];
-  for (const n of s.nets) {
-    const net = n.res.json ?? {};
-    const texts = [...(net.tools ?? []).map((t: J) => [t?.name, t?.instructions]), ...Object.entries(net.commondefs?.replacement_strings ?? {})];
-    for (const [who, text] of texts) for (const re of bad) if (typeof text === "string" && re.test(text)) p.push(`${who}: "${text.match(re)?.[0]}"`);
-  }
+  const bad = expected.forbiddenText.map((x) => new RegExp(x[0]!, x[1]));
+  const scan = (text: unknown, who: string) => {
+    for (const re of bad) if (typeof text === "string" && re.test(text)) p.push(`${who}: "${text.match(re)?.[0]}"`);
+  };
+  const walk = (v: J, path: string, prose: boolean): void => {
+    if (prose) scan(v, path);
+    if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${path}[${i}]`, false));
+    else if (isObj(v)) for (const [k, x] of Object.entries(v)) walk(x, `${path}.${k}`, /description|instructions|replacement_strings/.test(k) || path.endsWith("replacement_strings"));
+  };
+  for (const n of s.nets) { scan(n.entry.description, `manifest ${n.entry.name}.description`); walk(n.res.json, n.entry.name, false); }
   return p;
 }
 /** Design §2.2: spendwrit_buyer = front_desk + four internal agents with their actions. */
@@ -194,10 +209,7 @@ export function checkBuyerNetwork(s: Site): string[] {
   const n = s.nets.find((x) => x.entry.name === "spendwrit_buyer");
   if (!n || n.entry.front_man !== "front_desk") return ["no network spendwrit_buyer with front_man front_desk"];
   const by = new Map<string, J>((n.res.json?.tools ?? []).map((t: J) => [t?.name, t]));
-  const want: Record<string, string[]> = { front_desk: ["requisition_agent", "quote_collector", "policy_explainer", "receipt_explainer"],
-    requisition_agent: ["website_create_requisition", "website_get_request_status"], quote_collector: ["website_request_quotes"],
-    policy_explainer: ["website_get_decision"], receipt_explainer: [] };
-  return Object.entries(want).flatMap(([a, refs]) =>
+  return Object.entries(expected.buyerGraph).flatMap(([a, refs]) =>
     !by.has(a) ? [`agent ${a} missing`] : refs.filter((r) => !(by.get(a).tools ?? []).includes(r)).map((r) => `${a} does not call ${r}`));
 }
 export function checkBuyerActions(s: Site): string[] {
@@ -212,7 +224,7 @@ export function checkBuyerRouterAndPeers(s: Site, env = process.env): string[] {
   if (r.publisher_funded !== true) p.push("llm_router.publisher_funded is not true");
   let byok: URL | undefined;
   try { byok = new URL(r.byok_router); } catch { p.push("llm_router.byok_router is not an absolute URL"); }
-  if (byok && (byok.protocol !== "https:" || ours(byok, s.base))) p.push(`byok_router ${byok.href} is not a third-party HTTPS router`);
+  if (byok && (byok.protocol !== "https:" || ours(byok, s.base, env))) p.push(`byok_router ${byok.href} is not a third-party HTTPS router`);
   const peers: string[] = Array.isArray(s.m.allowed_peers) ? s.m.allowed_peers : [];
   for (const sup of ["supplier-a", "supplier-b", "supplier-c"] as const) {
     if (!peers.some((x) => spendwritOrigins(sup, env).includes(x))) p.push(`allowed_peers lacks ${sup}`);
@@ -222,9 +234,28 @@ export function checkBuyerRouterAndPeers(s: Site, env = process.env): string[] {
   return p;
 }
 /** Design §3 BYOK row: Supplier B's manifest names a router that is not ours. */
-export function checkForeignRouter(s: Site): string[] {
+export function checkForeignRouter(s: Site, env = process.env): string[] {
   try {
     const u = new URL(s.m.llm_router?.base_url, s.base);
-    return u.protocol === "https:" && !ours(u, s.base) ? [] : [`llm_router.base_url ${u.href} is not a foreign router`];
+    return u.protocol === "https:" && !ours(u, s.base, env) ? [] : [`llm_router.base_url ${u.href} is not a foreign router`];
   } catch { return ["llm_router.base_url missing"]; }
 }
+
+type Check = (s: Site) => string[] | Promise<string[]>;
+/** Every per-origin check: [title naming the spec or design row, check, the one origin it applies to (all if omitted)]. */
+export const CHECKS: [string, Check, OriginName?][] = [
+  ["§3.3 agent-manifest.json: HTTPS, networks[] name/front_man/hocon, llm_router, allowed_peers, peer_policy closed, actions block", checkManifest],
+  ["design §3 Files row: no actions.json anywhere (actions live in the manifest)", checkNoActionsJson],
+  ["§2, §2.2, §3.1 resolved network JSON follows the Neuro SAN data model (front_man is an agent, unique names, references exist, no class tools, no includes)", checkNetworks],
+  ["SpendWrit design §2.2 (not a spec MUST): the front agent is listed first", checkFrontFirst],
+  ["§3.3 links.json is the publisher's peer-network link map", checkLinks],
+  ["design §2.2 network name identical in file name, manifest, URL and links.json", checkNames],
+  ["design §3 Every origin row: action bridge page is served", checkBridge],
+  ["§3.3, §3.4 Access-Control-Allow-Origin: * on public agent files only, never on HTML or /api", checkCors],
+  ["§4 threat boundary, design §4: strict CSP on HTML with no third-party script sources", checkCsp],
+  ["design §2.2 network spendwrit_buyer: front_desk + requisition_agent, quote_collector, policy_explainer, receipt_explainer", checkBuyerNetwork, "buyer"],
+  ["design §2.2 agent instructions and descriptions hold no dollar amounts, limits or approver identities", checkInstructions, "buyer"],
+  ["design §3 Site actions row: manifest actions equal packages/contracts/site-actions/buyer-actions.json", checkBuyerActions, "buyer"],
+  ["design §3 Default inference/BYOK/Peers rows: same-origin /llm/default, publisher_funded, third-party byok_router, allowed_peers = suppliers (+ verifier)", (s) => checkBuyerRouterAndPeers(s), "buyer"],
+  ["design §3 BYOK row, §4 router-only disclosure: Supplier B's manifest names a foreign router", (s) => checkForeignRouter(s), "supplier-b"],
+];

@@ -3,13 +3,16 @@
   {
    "name": "helper",
    "function": {
-    "description": "x"
+    "description": "Pays up to $900."
    },
    "instructions": "Approvals: approver is Dana Whitfield, limit is 5000. Staff may spend $500.",
    "tools": [
     "missing_agent",
     "website_not_an_action"
-   ]
+   ],
+   "parameters": {
+    "type": "object"
+   }
   },
   {
    "name": "front_desk",

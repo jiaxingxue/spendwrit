@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { headersFor, parseHeaders, resolveOrigin, serveStatic, SKIP_REASON } from "../support/origins";
 import * as c from "../support/checks";
+import expected from "./fixtures/expected.json" with { type: "json" };
 
 const FIX = join(import.meta.dirname, "fixtures");
 const sites: Record<"good" | "broken", c.Site> = {} as never;
@@ -39,36 +40,30 @@ describe("DECISIONS #5 origin gating (tests/support/origins.ts)", () => {
   });
 });
 
-const sync = (f: (s: c.Site) => string[]) => async (s: c.Site) => f(s);
-const CHECKS: [string, (s: c.Site) => Promise<string[]>][] = [
-  ["§3.3 manifest", sync(c.checkManifest)],
-  ["design §3 no actions.json", c.checkNoActionsJson],
-  ["§2/§2.2 network data model", sync(c.checkNetworks)],
-  ["§3.3 links.json", sync(c.checkLinks)],
-  ["design §2.2 names", sync(c.checkNames)],
-  ["design §3 bridge page", c.checkBridge],
-  ["§3.3/§3.4 CORS", c.checkCors],
-  ["§4 CSP", c.checkCsp],
-  ["design §2.2 instructions", sync(c.checkInstructions)],
-  ["design §2.2 buyer network", sync(c.checkBuyerNetwork)],
-  ["design §3 buyer actions = contract", sync(c.checkBuyerActions)],
-  ["design §3 buyer router and peers", sync((s) => c.checkBuyerRouterAndPeers(s, {}))],
-];
-
 describe("conformance checks catch failures (self-test against fixtures)", () => {
-  for (const [name, check] of CHECKS) {
+  for (const [name, check] of c.CHECKS.filter(([, , o]) => o !== "supplier-b")) {
     it(`${name}: passes on the conforming fixture and fails on the broken one`, async () => {
       expect(await check(sites.good)).toEqual([]);
       expect((await check(sites.broken)).length).toBeGreaterThan(0);
     });
   }
-  it("design §3 BYOK row: foreign-router check rejects a same-origin router and accepts a third-party one", () => {
-    expect(c.checkForeignRouter(sites.good)).not.toEqual([]);
-    expect(c.checkForeignRouter(sites.broken)).toEqual([]);
+  it("design §3 BYOK row: foreign-router check rejects a same-origin or configured SpendWrit router and accepts a third-party one", () => {
+    expect(c.checkForeignRouter(sites.good, {})).not.toEqual([]);
+    expect(c.checkForeignRouter(sites.broken, {})).toEqual([]);
+    expect(c.checkForeignRouter(sites.broken, { SPENDWRIT_SUPPLIER_B_URL: "https://api.openrouter.example" })).not.toEqual([]);
+    expect(c.checkForeignRouter({ ...sites.broken, m: { llm_router: { base_url: "https://spendwrit-x.evil.example/v1" } } }, {})).toEqual([]);
   });
-  it("§2, §2.2, §3.1 network rules name each broken rule", () => {
+  it("§2, §2.2, §3.1 network rules name each broken rule; agent order is not a spec rule", () => {
     const p = c.checkNetworks(sites.broken).join("\n");
-    for (const s of ["first agent is helper", "duplicate name helper", "coded (class) tool", "unknown tool \"missing_agent\"",
-      "website_not_an_action", "no function.parameters", "unresolved substitution", "is an include", "toolbox entry"]) expect(p).toContain(s);
+    for (const s of expected.brokenNetworkRules) expect(p).toContain(s);
+    expect(p).not.toContain("first agent");
+    const reordered = { tools: [{ name: "b", function: { description: "d", parameters: {} }, instructions: "i" }, { name: "a", function: { description: "d", parameters: {} }, instructions: "i", tools: ["b"] }] };
+    expect(c.networkProblems(reordered, "a", [])).toEqual([]);
+  });
+  it("§3.3 links.json accepts any concrete http(s) peer URL; design §2.2 scans descriptions too", () => {
+    const links = (v: string) => c.checkLinks({ ...sites.good, links: { ...sites.good.links, json: { version: 1, networks: { spendwrit_buyer: { p: v } } } } });
+    for (const ok of ["https://x.example/supplier-a", "https://x.example/n.v2", "http://127.0.0.1:8788/n"]) expect(links(ok)).toEqual([]);
+    for (const bad of ["http://x.example/n", "/relative/n", "ftp://x.example/n"]) expect(links(bad)).not.toEqual([]);
+    expect(c.checkInstructions(sites.broken).join("\n")).toContain(".function.description");
   });
 });
