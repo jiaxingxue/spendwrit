@@ -39,6 +39,12 @@ These are the shapes every workstream builds against from Day 1. After approval,
 
 UCP 2026-08-25 (tag `v2026-08-25`, commit `87dd4b1`) and AP2 v0.2 (tag `v0.2.0`, commit `b4587ac`) field names were checked against their repositories. Not confirmed: the Web Bot Auth `tag` value and `Signature-Agent` use; the SD-JWT `typ` value `dc+sd-jwt`; our reading that AP2's `checkout_jwt` is UCP's detached supplier signature re-attached to the checkout; the FIDO Verifiable Intent mapping; the RAR payment-mandate draft's exact shape; Stripe ID prefixes. ACP names come from the ACP repository's `spec/2026-04-17` folder on main (`7fdd78d`), not a tag.
 
+## Checks the schemas can't express (owners must test them)
+
+- WS3 Verifier and WS5 webhook: authorized amount equals `mandate_amount`, and observed `merchant.merchant_id` equals `expected_merchant_id`.
+- WS2, WS4 and WS5: open-mandate lifetime is at most 90 days. WS2 adds a must-reject case for it with the mandates library.
+- WS2 and WS6: closed-mandate `exp − iat` is at most 1800 s (F2-10).
+
 ## Your decisions
 
 1. **Pre-check tier.** Pre-check runs on the $6,000 cap, so it says "needs owner" until the award ($4,780.80) settles it at "needs manager". Design §2.3 says the pre-check shows manager. Keep "provisional at pre-check, final at award"?
