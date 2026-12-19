@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spendwrit.dev/contracts/v1/open-mandate.json",
   "title": "Open (standing) mandate",
-  "description": "Owner-signed SD-JWT (RFC 9901, ES256, key binding) carrying one OAuth Rich Authorization Request object (RFC 9396 authorization_details). It lets an agent buy without a human inside a fixed envelope: the weekly flour reorder. Decoded view: header, resolved claims.",
+  "description": "Owner-signed SD-JWT (RFC 9901, ES256, key binding) carrying one OAuth Rich Authorization Request object (RFC 9396 authorization_details). It lets an agent buy without a human inside a fixed envelope: the weekly flour reorder. Decoded view: header, resolved claims. Currency: contract 1.0.0 open mandates are in the organisation's ledger currency, USD, so per_order_max and period.max_amount are both USD (no cross-currency envelope). Lifetime: nbf ≥ iat, exp > nbf and exp − nbf ≤ 7,776,000 s (90 days); JSON Schema cannot compare two claims, so WS2 checks this on issue and WS4/WS5 on every use, together with merchant.origin = locations[0] and merchant.merchant_id = the authorization's merchant (library checks, not schema).",
   "$comment": "The authorization_details member follows RFC 9396 §2 (type required; common fields locations, actions, identifier). The SpendWrit type URI and its fields are ours, shaped after draft-craig-oauth-rar-payment-mandates-00 (not re-checked here). x-mapping records how each field maps to AP2 v0.2 open mandates (code/sdk/schemas/ap2/open_checkout_mandate.json and open_payment_mandate.json at commit b4587ac1d055888a73b4b21750973cffba961793) and to FIDO Verifiable Intent draft 0.1 (not re-checked).",
   "x-mapping": {
     "ap2_v0_2": {
@@ -28,7 +28,7 @@
       "required": ["alg", "kid", "typ"],
       "additionalProperties": false,
       "properties": {
-        "alg": { "type": "string", "const": "ES256" },
+        "alg": { "$ref": "common.json#/$defs/jws_alg" },
         "kid": { "description": "The owner's key (passkey-gated signing service key in judge mode).", "$ref": "common.json#/$defs/kid" },
         "typ": { "type": "string", "const": "dc+sd-jwt", "x-unverified": true }
       }
@@ -43,7 +43,7 @@
         "vct": { "type": "string", "const": "spendwrit.mandate.open.1" },
         "iat": { "$ref": "common.json#/$defs/unix_seconds" },
         "nbf": { "$ref": "common.json#/$defs/unix_seconds" },
-        "exp": { "$ref": "common.json#/$defs/unix_seconds" },
+        "exp": { "description": "At most nbf + 90 days (7,776,000 s); checked by WS2, WS4 and WS5.", "$ref": "common.json#/$defs/unix_seconds" },
         "cnf": {
           "type": "object",
           "required": ["jwk"],
@@ -73,6 +73,10 @@
     "synthetic": { "$ref": "common.json#/$defs/synthetic" }
   },
   "$defs": {
+    "usd_money": {
+      "description": "Money in the ledger currency (USD). Both envelope amounts use it, so they can never be in different currencies.",
+      "allOf": [{ "$ref": "money.json" }, { "type": "object", "properties": { "currency": { "const": "USD" } } }]
+    },
     "purchase_mandate_rar": {
       "description": "RFC 9396 authorization details object of SpendWrit type purchase-mandate/v1.",
       "type": "object",
@@ -100,14 +104,14 @@
             }
           }
         },
-        "per_order_max": { "$ref": "money.json" },
+        "per_order_max": { "$ref": "#/$defs/usd_money" },
         "period": {
           "type": "object",
           "required": ["interval", "max_amount", "max_orders"],
           "additionalProperties": false,
           "properties": {
             "interval": { "description": "ISO 8601 duration.", "type": "string", "enum": ["P1D", "P7D", "P1M"] },
-            "max_amount": { "$ref": "money.json" },
+            "max_amount": { "$ref": "#/$defs/usd_money" },
             "max_orders": { "type": "integer", "minimum": 1, "maximum": 31 }
           }
         },

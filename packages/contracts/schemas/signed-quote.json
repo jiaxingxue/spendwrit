@@ -12,7 +12,7 @@
       "required": ["alg", "kid", "typ"],
       "additionalProperties": false,
       "properties": {
-        "alg": { "type": "string", "const": "ES256" },
+        "alg": { "$ref": "common.json#/$defs/jws_alg" },
         "kid": { "$ref": "common.json#/$defs/kid" },
         "typ": { "type": "string", "const": "spendwrit-quote+jws" }
       }

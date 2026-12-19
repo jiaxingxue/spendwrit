@@ -513,6 +513,24 @@
       "ucp_error_code": "mandate_invalid_signature"
     },
     {
+      "code": "MANDATE_ALG_NOT_ALLOWED",
+      "kind": "mandate",
+      "outcome": null,
+      "owner": "WS2",
+      "source": "design §0 (ES256 SD-JWT); F2 alg confusion",
+      "summary": "A mandate or KB-JWT header names an algorithm other than the pinned ES256 (alg none, HS256 with the public key as secret, ...), or carries jku, jwk, x5u, x5c or crit.",
+      "ucp_error_code": "mandate_invalid_signature"
+    },
+    {
+      "code": "MANDATE_KB_NONCE_MISMATCH",
+      "kind": "mandate",
+      "outcome": null,
+      "owner": "WS2",
+      "source": "design §4 Mandates; F2 key binding",
+      "summary": "The KB-JWT nonce differs from the issuer-signed spendwrit.nonce (one nonce per mandate).",
+      "ucp_error_code": "mandate_invalid_signature"
+    },
+    {
       "code": "MERCHANT_AUTHORIZATION_INVALID",
       "kind": "mandate",
       "outcome": null,
@@ -633,6 +651,22 @@
       "owner": "WS4",
       "source": "design §2.3 step 9",
       "summary": "A write timed out after it started; check status, never resend."
+    },
+    {
+      "code": "RECEIPT_CHAIN_BROKEN",
+      "kind": "system",
+      "outcome": null,
+      "owner": "WS3",
+      "source": "design §2.4 tampered receipt; Verifier",
+      "summary": "The Verifier found a receipt whose hash, prev_hash link or signature does not check; the chain is broken at that receipt."
+    },
+    {
+      "code": "DEFAULT_MODEL_BUDGET_SPENT",
+      "kind": "system",
+      "outcome": null,
+      "owner": "WS7",
+      "source": "design §2.4 default budget spent; §4 LLM spend",
+      "summary": "Informational: the site's default model budget is spent; /llm/default answered with the scripted add-your-key reply (HTTP 200, no error object)."
     }
   ]
 }

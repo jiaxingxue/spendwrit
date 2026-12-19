@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spendwrit.dev/contracts/v1/policy-outcome.json",
   "title": "Policy outcome",
-  "description": "The decision WS1 returns and WS4 records (GET /api/requisitions/{id}/decision). Lattice: APPROVE_WITHIN_LIMIT < NEEDS_MANAGER < NEEDS_OWNER < ESCALATE_REVIEW < BLOCK. outcome = strictest(rules_outcome, jev_outcome). Jev can only raise.",
+  "description": "The decision WS1 returns and WS4 records (GET /api/requisitions/{id}/decision). Lattice: APPROVE_WITHIN_LIMIT < NEEDS_MANAGER < NEEDS_OWNER < ESCALATE_REVIEW < BLOCK. outcome = strictest(rules_outcome, jev_outcome). Jev can only raise: the allOf below makes outcome at least rules_outcome and at least jev_outcome on the lattice, so a record where Jev (or anything else) lowered the result fails the schema.",
   "type": "object",
   "required": ["decision_id", "request_id", "requisition_id", "stage", "outcome", "rules_outcome", "reason_codes", "required_approver_role", "step_up_required", "quotes_required", "decision_digest", "versions", "evaluated_at"],
   "additionalProperties": false,
@@ -43,6 +43,46 @@
     "evaluated_at": { "$ref": "common.json#/$defs/timestamp" }
   },
   "allOf": [
+    {
+      "$comment": "Lattice: outcome >= rules_outcome.",
+      "if": { "required": ["rules_outcome"], "properties": { "rules_outcome": { "const": "NEEDS_MANAGER" } } },
+      "then": { "properties": { "outcome": { "enum": ["NEEDS_MANAGER", "NEEDS_OWNER", "ESCALATE_REVIEW", "BLOCK"] } } }
+    },
+    {
+      "$comment": "Lattice: outcome >= rules_outcome.",
+      "if": { "required": ["rules_outcome"], "properties": { "rules_outcome": { "const": "NEEDS_OWNER" } } },
+      "then": { "properties": { "outcome": { "enum": ["NEEDS_OWNER", "ESCALATE_REVIEW", "BLOCK"] } } }
+    },
+    {
+      "$comment": "Lattice: outcome >= rules_outcome.",
+      "if": { "required": ["rules_outcome"], "properties": { "rules_outcome": { "const": "ESCALATE_REVIEW" } } },
+      "then": { "properties": { "outcome": { "enum": ["ESCALATE_REVIEW", "BLOCK"] } } }
+    },
+    {
+      "$comment": "Lattice: outcome >= rules_outcome.",
+      "if": { "required": ["rules_outcome"], "properties": { "rules_outcome": { "const": "BLOCK" } } },
+      "then": { "properties": { "outcome": { "enum": ["BLOCK"] } } }
+    },
+    {
+      "$comment": "Lattice: outcome >= jev_outcome.",
+      "if": { "required": ["jev_outcome"], "properties": { "jev_outcome": { "const": "NEEDS_MANAGER" } } },
+      "then": { "properties": { "outcome": { "enum": ["NEEDS_MANAGER", "NEEDS_OWNER", "ESCALATE_REVIEW", "BLOCK"] } } }
+    },
+    {
+      "$comment": "Lattice: outcome >= jev_outcome.",
+      "if": { "required": ["jev_outcome"], "properties": { "jev_outcome": { "const": "NEEDS_OWNER" } } },
+      "then": { "properties": { "outcome": { "enum": ["NEEDS_OWNER", "ESCALATE_REVIEW", "BLOCK"] } } }
+    },
+    {
+      "$comment": "Lattice: outcome >= jev_outcome.",
+      "if": { "required": ["jev_outcome"], "properties": { "jev_outcome": { "const": "ESCALATE_REVIEW" } } },
+      "then": { "properties": { "outcome": { "enum": ["ESCALATE_REVIEW", "BLOCK"] } } }
+    },
+    {
+      "$comment": "Lattice: outcome >= jev_outcome.",
+      "if": { "required": ["jev_outcome"], "properties": { "jev_outcome": { "const": "BLOCK" } } },
+      "then": { "properties": { "outcome": { "enum": ["BLOCK"] } } }
+    },
     {
       "if": { "properties": { "outcome": { "const": "BLOCK" } } },
       "then": { "properties": { "required_approver_role": { "const": "none" } } }

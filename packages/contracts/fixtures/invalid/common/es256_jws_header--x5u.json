@@ -1,0 +1,12 @@
+{
+  "description": "A header pointing at a certificate URL (x5u) is rejected.",
+  "expect": {
+    "keyword": "additionalProperties",
+    "instancePath": ""
+  },
+  "instance": {
+    "alg": "ES256",
+    "kid": "supplier-a-2027-01",
+    "x5u": "https://attacker.invalid/cert.pem"
+  }
+}

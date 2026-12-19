@@ -84,6 +84,24 @@ describe("golden fixtures", () => {
     expect(mandate.claims.exp - mandate.claims.iat).toBeLessThanOrEqual(1800);
   });
 
+  it("uses one nonce per closed mandate and records it, with both merchants and amounts, on the approve", () => {
+    const mandate = readJson("fixtures/valid/closed-mandate-claims/chairs-supplier-a.json") as {
+      claims: { spendwrit: { nonce: string; merchant_id: string; amount: unknown; mandate_id: string; request_id: string } };
+      key_binding: { claims: { nonce: string } };
+    };
+    expect(mandate.key_binding.claims.nonce).toBe(mandate.claims.spendwrit.nonce);
+    const approved = readJson("fixtures/valid/webhook-decision/chairs-approved.json") as {
+      mandate_id: string; request_id: string; nonce: string; expected_merchant_id: string; merchant: { merchant_id: string }; amount: unknown; mandate_amount: unknown;
+    };
+    expect(approved.mandate_id).toBe(mandate.claims.spendwrit.mandate_id);
+    expect(approved.request_id).toBe(mandate.claims.spendwrit.request_id);
+    expect(approved.nonce).toBe(mandate.claims.spendwrit.nonce);
+    expect(approved.expected_merchant_id).toBe(mandate.claims.spendwrit.merchant_id);
+    expect(approved.merchant.merchant_id).toBe(approved.expected_merchant_id);
+    expect(approved.mandate_amount).toEqual(mandate.claims.spendwrit.amount);
+    expect(approved.amount).toEqual(approved.mandate_amount);
+  });
+
   it("chains receipts: each prev_hash is the previous hash and the head matches", () => {
     const chain = readJson("fixtures/valid/chain-export/chairs-judge-path.json") as { head_hash: string; length: number; receipts: { seq: number; prev_hash: string; hash: string }[] };
     expect(chain.receipts).toHaveLength(chain.length);

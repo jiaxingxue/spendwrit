@@ -15,4 +15,5 @@ export * from "./receipts.js";
 export * from "./decisions.js";
 export * from "./api.js";
 export * from "./scenario.js";
+export * from "./llm.js";
 export * from "./schemas.js";

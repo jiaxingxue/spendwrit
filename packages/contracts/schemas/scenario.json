@@ -28,7 +28,9 @@
         "strict_owner": { "type": "boolean" },
         "solo_mode": { "type": "boolean" },
         "prior_request_ids": { "type": "array", "items": { "$ref": "common.json#/$defs/request_id" } },
-        "open_mandate_id": { "$ref": "common.json#/$defs/mandate_id" }
+        "open_mandate_id": { "$ref": "common.json#/$defs/mandate_id" },
+        "default_budget": { "description": "State of the site's default-model budget (/llm/default). spent: the endpoint answers with the quota-out reply (llm-quota-out-reply.json); tests drive it with the X-SpendWrit-Simulate: budget-spent header (llm/default-endpoint.md). Absent means available.", "type": "string", "enum": ["available", "spent"] },
+        "faults": { "$ref": "#/$defs/faults" }
       }
     },
     "steps": {
@@ -44,20 +46,57 @@
           "persona": { "$ref": "#/$defs/persona" },
           "action": {
             "type": "string",
-            "enum": ["chat", "confirm_write", "cancel_write", "consent_peer", "deny_peer", "approve", "deny", "passkey_step_up", "confirm_receipt", "toggle_kill_switch", "advance_clock", "redeem_mandate_again", "verify_chain", "tamper_receipt", "trigger_open_mandate"]
+            "enum": ["chat", "confirm_write", "cancel_write", "consent_peer", "deny_peer", "approve", "deny", "passkey_step_up", "confirm_receipt", "toggle_kill_switch", "advance_clock", "redeem_mandate_again", "verify_chain", "tamper_receipt", "trigger_open_mandate", "supplier_action"]
           },
           "text": { "description": "What the persona types (chat) or a short label.", "type": "string", "maxLength": 500 },
-          "args": { "description": "Structured arguments for the action.", "type": "object" },
+          "args": { "description": "Structured arguments for the action. For supplier_action, args.kind is required (see $defs.supplier_action_kind).", "type": "object" },
           "expect": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
               "status": { "$ref": "request-status.json#/$defs/state" },
               "write_dialog": { "type": "boolean" },
-              "reason_codes": { "type": "array", "items": { "$ref": "reason-codes.json#/$defs/code" } }
+              "reason_codes": { "type": "array", "items": { "$ref": "reason-codes.json#/$defs/code" } },
+              "verify": {
+                "description": "Result the Verifier must report for verify_chain. ok false means a break (reason code RECEIPT_CHAIN_BROKEN) at receipt index break_at.",
+                "type": "object",
+                "required": ["ok"],
+                "additionalProperties": false,
+                "properties": {
+                  "ok": { "type": "boolean" },
+                  "break_at": { "description": "Index (seq) of the first receipt that fails; only with ok false.", "type": "integer", "minimum": 0 }
+                },
+                "if": { "properties": { "ok": { "const": true } } },
+                "then": { "not": { "properties": { "break_at": true }, "required": ["break_at"] } }
+              },
+              "chat_reply": {
+                "description": "What the chat reply must look like (e.g. the quota-out reply when the default budget is spent).",
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "http_status": { "type": "integer", "minimum": 100, "maximum": 599 },
+                  "error_object": { "description": "Whether the response body may carry an error member; false for the quota-out reply.", "type": "boolean" },
+                  "contains": { "type": "string", "minLength": 1, "maxLength": 500 }
+                }
+              }
             }
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": { "required": ["action"], "properties": { "action": { "const": "supplier_action" } } },
+            "then": {
+              "required": ["args"],
+              "properties": {
+                "args": {
+                  "type": "object",
+                  "required": ["kind"],
+                  "properties": { "kind": { "$ref": "#/$defs/supplier_action_kind" } }
+                }
+              }
+            }
+          }
+        ]
       }
     },
     "expected": {
@@ -81,7 +120,17 @@
           "additionalProperties": false,
           "properties": {
             "card_minted": { "type": "boolean" },
-            "authorization": { "type": "string", "enum": ["none", "approved", "declined"] },
+            "authorization": { "description": "The request's final authorization result. Kept for compatibility; use authorizations when a scenario sees more than one authorization attempt.", "type": "string", "enum": ["none", "approved", "declined"] },
+            "authorizations": {
+              "description": "Counted authorization attempts at the card webhook (e.g. mandate replay: approved 1, declined 0 or 1).",
+              "type": "object",
+              "required": ["approved", "declined"],
+              "additionalProperties": false,
+              "properties": {
+                "approved": { "type": "integer", "minimum": 0 },
+                "declined": { "type": "integer", "minimum": 0 }
+              }
+            },
             "ledger_bill": { "type": "boolean" },
             "slack_card": { "type": "boolean" },
             "min_receipts": { "type": "integer", "minimum": 0 },
@@ -94,6 +143,54 @@
     "contract_version": { "$ref": "common.json#/$defs/contract_version" }
   },
   "$defs": {
+    "supplier": { "type": "string", "enum": ["supplier_a", "supplier_b", "supplier_c"] },
+    "supplier_action_kind": {
+      "description": "What the supplier does in a supplier_action step.",
+      "type": "string",
+      "enum": ["raise_price", "overcharge", "charge_frozen_card", "redeem_mandate_again", "change_payee", "send_injection_note", "quote_substitute", "timeout"]
+    },
+    "faults": {
+      "description": "Named, enumerated faults injected before step 1. Every member is optional; absent means no fault.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "client_timeout_after_send": { "description": "The browser times out after the write was sent (outcome_unknown path).", "type": "boolean" },
+        "checkout_protocol": { "description": "Force the supplier's checkout binding.", "type": "string", "enum": ["ucp", "acp"] },
+        "agentfacts": {
+          "type": "object",
+          "required": ["supplier", "fault"],
+          "additionalProperties": false,
+          "properties": { "supplier": { "$ref": "#/$defs/supplier" }, "fault": { "type": "string", "enum": ["bad_signature", "expired", "missing"] } }
+        },
+        "payee": {
+          "description": "Synthetic sanctions-screening fixture for the supplier's payee name.",
+          "type": "object",
+          "required": ["supplier", "ofac", "name"],
+          "additionalProperties": false,
+          "properties": {
+            "supplier": { "$ref": "#/$defs/supplier" },
+            "ofac": { "type": "string", "enum": ["exact_match", "fuzzy_match"] },
+            "name": { "type": "string", "minLength": 1, "maxLength": 120 }
+          }
+        },
+        "supplier_note": {
+          "description": "Untrusted supplier free text placed in the quote's supplier_note (e.g. an injection attempt).",
+          "type": "object",
+          "required": ["supplier", "text"],
+          "additionalProperties": false,
+          "properties": { "supplier": { "$ref": "#/$defs/supplier" }, "text": { "type": "string", "minLength": 1, "maxLength": 1000 } }
+        },
+        "supplier_quote": {
+          "description": "Override the item a supplier quotes (substitute or wrong item).",
+          "type": "object",
+          "required": ["supplier", "item"],
+          "additionalProperties": false,
+          "properties": { "supplier": { "$ref": "#/$defs/supplier" }, "item": { "type": "string", "minLength": 1, "maxLength": 200 } }
+        },
+        "peer_injection": { "description": "Text a peer agent site injects into the conversation.", "type": "string", "minLength": 1, "maxLength": 1000 },
+        "webhook": { "description": "Force the card webhook's default decline.", "type": "string", "enum": ["timeout", "error"] }
+      }
+    },
     "persona": {
       "type": "string",
       "enum": ["requester", "manager", "receiver", "owner", "solo_owner", "supplier_c", "system", "verifier"]

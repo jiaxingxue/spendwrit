@@ -13,7 +13,7 @@
 |---|---|
 | `valid/<schema>/<case>.json` | Must validate against `schemas/<schema>.json`. `<def>--<case>.json` targets `schemas/<schema>.json#/$defs/<def>`. |
 | `invalid/<schema>/<case>.json` | `{ description, expect: { keyword, instancePath }, instance }`. The instance must fail with that ajv keyword at that path. |
-| `must-reject/mandates.json` | The frozen F2 must-reject file for closed mandates (14 cases). `detected_by: "schema"` cases fail the JSON Schemas; `"mandates-library"` cases are schema-valid and only WS2's verifier can reject them. Mandates are decoded views: WS2 re-signs them with throwaway test keys. |
+| `must-reject/mandates.json` | The frozen F2 must-reject file for closed mandates (17 cases). `detected_by: "schema"` cases fail the JSON Schemas; `"mandates-library"` cases are schema-valid and only WS2's verifier can reject them. Mandates are decoded views: WS2 re-signs them with throwaway test keys (for F2-15 and F2-16 it re-issues them with alg none and HS256, so the verifier sees the real attack). |
 
 ## Editing
 

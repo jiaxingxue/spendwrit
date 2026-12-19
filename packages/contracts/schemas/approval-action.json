@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://spendwrit.dev/contracts/v1/approval-action.json",
   "title": "Approval action",
-  "description": "Body of POST /api/approvals/{card_id}/decision. The approver's identity comes from the session cookie, never the body. step_up is required when the card says step_up_required (owner tier, payee change, solo mode); without it the server answers 403 with STEP_UP_PASSKEY_REQUIRED. The server re-checks SoD (approver ≠ requester).",
+  "description": "Body of POST /api/approvals/{card_id}/decision. The approver's identity comes from the session cookie, never the body. step_up is required when the card says step_up_required (owner tier, payee change, solo mode); without it the server answers 403 with STEP_UP_PASSKEY_REQUIRED. The server re-checks SoD (approver ≠ requester). The client never says which authenticator was used: whether the labelled judge-mode demo authenticator is in play is a server-side deployment setting (StepUpChallenge.demo_authenticator only reports it). The server verifies every assertion against the registered credential in every mode; the demo authenticator is a registered credential, not a bypass, and outside judge mode it is not registered at all, so nothing in this body can relax or skip step-up.",
   "type": "object",
   "required": ["decision", "decision_digest"],
   "additionalProperties": false,
@@ -10,7 +10,7 @@
     "decision": { "type": "string", "enum": ["approve", "deny"] },
     "decision_digest": { "description": "The gate.decision_digest the approver saw; a stale digest (e.g. price rose) is refused with PRICE_RISE_RECONFIRM.", "$ref": "common.json#/$defs/sha256_b64u" },
     "step_up": {
-      "description": "Passkey step-up marker: a WebAuthn assertion over a server challenge bound to the card and digest.",
+      "description": "Passkey step-up: a WebAuthn assertion over a server challenge bound to the card and digest. No caller-supplied mode flags (additionalProperties false).",
       "type": "object",
       "required": ["method", "credential_id", "challenge_id", "assertion"],
       "additionalProperties": false,
@@ -27,8 +27,7 @@
             "authenticator_data": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" },
             "signature": { "type": "string", "pattern": "^[A-Za-z0-9_-]+$" }
           }
-        },
-        "demo_authenticator": { "description": "True for the labelled judge-mode demo authenticator.", "type": "boolean" }
+        }
       }
     },
     "comment": { "description": "Free text for the record; never a decision input.", "type": "string", "maxLength": 500 }

@@ -17,7 +17,7 @@
   "$defs": {
     "handler_name": { "type": "string", "const": "com.spendwrit.issuing_card" },
     "profile_entry": {
-      "description": "Value of ucp.payment_handlers in a supplier's /.well-known/ucp: { \"com.spendwrit.issuing_card\": [declaration] }.",
+      "description": "Value of ucp.payment_handlers in a supplier's /.well-known/ucp: { \"com.spendwrit.issuing_card\": [declaration] }. Other handlers may appear (UCP is open) and are ignored; our own entry, its declaration, instrument and credential are strict (additionalProperties false).",
       "type": "object",
       "required": ["com.spendwrit.issuing_card"],
       "additionalProperties": true,

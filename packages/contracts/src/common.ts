@@ -24,6 +24,14 @@ export type UnixSeconds = number;
 export type Kid = string;
 export type CompactJws = string;
 export type DetachedJws = string;
+/** The only JWS algorithm SpendWrit accepts; verifiers pin it and reject jku, jwk, x5u, x5c and crit headers. */
+export type JwsAlg = "ES256";
+/** common.json#/$defs/es256_jws_header — decoded protected header of a SpendWrit JWS. */
+export interface Es256JwsHeader {
+  alg: JwsAlg;
+  kid: Kid;
+  typ?: string;
+}
 /** SD-JWT+KB serialization: issuer JWT ~ disclosures ~ KB-JWT. */
 export type SdJwtKb = string;
 /** Stripe Issuing card reference; never a PAN. */

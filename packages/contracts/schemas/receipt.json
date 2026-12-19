@@ -73,7 +73,7 @@
       "additionalProperties": false,
       "properties": {
         "kid": { "$ref": "common.json#/$defs/kid" },
-        "alg": { "type": "string", "const": "ES256" },
+        "alg": { "$ref": "common.json#/$defs/jws_alg" },
         "method": { "type": "string", "enum": ["inbox", "slack", "inbox_passkey"] },
         "jws": { "$ref": "common.json#/$defs/detached_jws" },
         "signed_at": { "$ref": "common.json#/$defs/timestamp" }
@@ -87,7 +87,7 @@
       "additionalProperties": false,
       "properties": {
         "kid": { "$ref": "common.json#/$defs/kid" },
-        "alg": { "type": "string", "const": "ES256" },
+        "alg": { "$ref": "common.json#/$defs/jws_alg" },
         "jws": { "$ref": "common.json#/$defs/detached_jws" }
       }
     },

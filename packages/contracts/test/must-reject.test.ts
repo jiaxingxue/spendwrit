@@ -19,7 +19,9 @@ const REQUIRED_KINDS = [
   "MANDATE_LIFETIME_TOO_LONG",
   "MANDATE_CURRENCY_MISMATCH",
   "MANDATE_LINE_ITEMS_MISMATCH",
-  "MANDATE_KEY_BINDING_MISSING"
+  "MANDATE_KEY_BINDING_MISSING",
+  "MANDATE_ALG_NOT_ALLOWED",
+  "MANDATE_KB_NONCE_MISMATCH"
 ];
 
 describe("F2 must-reject file (fixtures/must-reject/mandates.json)", () => {
@@ -75,7 +77,8 @@ describe("F2 must-reject file (fixtures/must-reject/mandates.json)", () => {
       "F2-09-expired",
       "F2-10-lifetime-over-30-minutes",
       "F2-11-wrong-currency",
-      "F2-12-line-item-mismatch"
+      "F2-12-line-item-mismatch",
+      "F2-17-kb-nonce-mismatch"
     ]);
     expect(schemaCases.map((entry) => entry.id)).toEqual([
       "F2-01-float-amount",
@@ -83,7 +86,9 @@ describe("F2 must-reject file (fixtures/must-reject/mandates.json)", () => {
       "F2-04-caller-supplied-totals",
       "F2-06-look-alike-merchant-confusable",
       "F2-13-missing-key-binding-cnf",
-      "F2-14-missing-key-binding-jwt"
+      "F2-14-missing-key-binding-jwt",
+      "F2-15-alg-none",
+      "F2-16-alg-hs256-public-key-as-secret"
     ]);
   });
 });

@@ -1,4 +1,4 @@
-import type { CardRef, CompactJws, ContractVersion, DetachedJws, Id, Kid, MandateId, RequestId, SdJwtKb, Sha256B64u, Sku, Supplier, Timestamp } from "./common.js";
+import type { CardRef, CompactJws, ContractVersion, DetachedJws, Es256JwsHeader, Id, Kid, MandateId, RequestId, SdJwtKb, Sha256B64u, Sku, Supplier, Timestamp } from "./common.js";
 import type { CurrencyCode, Money } from "./money.js";
 import type { Totals } from "./quotes.js";
 
@@ -17,7 +17,7 @@ export interface CheckoutSession {
   currency: CurrencyCode;
   lines: { line_id: string; sku: Sku; title: string; quantity: number; unit_amount: Money; line_total: Money }[];
   totals: Totals;
-  signature?: { merchant_authorization: DetachedJws; kid: Kid; checkout_jwt: CompactJws; checkout_hash: Sha256B64u };
+  signature?: { merchant_authorization: DetachedJws; protected_header: Es256JwsHeader; kid: Kid; checkout_jwt: CompactJws; checkout_hash: Sha256B64u };
   award_id: Id;
   request_id: RequestId;
   expires_at: Timestamp;

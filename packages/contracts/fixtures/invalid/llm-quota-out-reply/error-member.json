@@ -1,0 +1,32 @@
+{
+  "description": "The quota-out reply never carries an error member (the checker would fall back to byok_router).",
+  "expect": {
+    "keyword": "not",
+    "instancePath": ""
+  },
+  "instance": {
+    "id": "chatcmpl-spendwrit-quota-out",
+    "object": "chat.completion",
+    "created": 1799773200,
+    "model": "spendwrit-default",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "The site's free demo budget is used up. Add your own model key in Settings to keep going."
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0
+    },
+    "error": {
+      "message": "quota exceeded",
+      "type": "insufficient_quota"
+    }
+  }
+}

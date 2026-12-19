@@ -27,7 +27,7 @@ export interface ReasonCodeEntry {
   code: string;
   kind: ReasonKind;
   outcome: OutcomeLevel | null;
-  owner: "WS1" | "WS2" | "WS3" | "WS4" | "WS5" | "WS6" | "WS9";
+  owner: "WS1" | "WS2" | "WS3" | "WS4" | "WS5" | "WS6" | "WS7" | "WS9";
   source: string;
   summary: string;
   ucp_error_code?: UcpAp2ErrorCode;
@@ -110,6 +110,8 @@ export const REASON_CODE_CATALOGUE = [
   { code: "MANDATE_LINE_ITEMS_MISMATCH", kind: "mandate", outcome: null, owner: "WS2", source: "design §2.3 step 8; F2", summary: "Line items differ from the signed checkout (SKU, quantity or unit amount).", ucp_error_code: "mandate_scope_mismatch" },
   { code: "MANDATE_KEY_BINDING_MISSING", kind: "mandate", outcome: null, owner: "WS2", source: "design §0 (SD-JWT with key binding); F2", summary: "No cnf key or no KB-JWT; the holder cannot be proven.", ucp_error_code: "agent_missing_key" },
   { code: "MANDATE_SIGNATURE_INVALID", kind: "mandate", outcome: null, owner: "WS2", source: "UCP AP2 extension", summary: "Mandate signature or KB-JWT signature did not verify.", ucp_error_code: "mandate_invalid_signature" },
+  { code: "MANDATE_ALG_NOT_ALLOWED", kind: "mandate", outcome: null, owner: "WS2", source: "design §0 (ES256 SD-JWT); F2 alg confusion", summary: "A mandate or KB-JWT header names an algorithm other than the pinned ES256 (alg none, HS256 with the public key as secret, ...), or carries jku, jwk, x5u, x5c or crit.", ucp_error_code: "mandate_invalid_signature" },
+  { code: "MANDATE_KB_NONCE_MISMATCH", kind: "mandate", outcome: null, owner: "WS2", source: "design §4 Mandates; F2 key binding", summary: "The KB-JWT nonce differs from the issuer-signed spendwrit.nonce (one nonce per mandate).", ucp_error_code: "mandate_invalid_signature" },
   { code: "MERCHANT_AUTHORIZATION_INVALID", kind: "mandate", outcome: null, owner: "WS6", source: "UCP AP2 extension", summary: "Supplier's detached JWS over the checkout did not verify.", ucp_error_code: "merchant_authorization_invalid" },
   { code: "MERCHANT_AUTHORIZATION_MISSING", kind: "mandate", outcome: null, owner: "WS6", source: "UCP AP2 extension", summary: "Checkout response lacks ap2.merchant_authorization.", ucp_error_code: "merchant_authorization_missing" },
   { code: "MANDATE_REVOKED", kind: "mandate", outcome: null, owner: "WS2", source: "design §4 kill switch revokes mandates", summary: "Mandate was revoked (kill switch or owner)." },
@@ -126,7 +128,9 @@ export const REASON_CODE_CATALOGUE = [
   // System / transport
   { code: "IDEMPOTENCY_KEY_REUSED", kind: "system", outcome: null, owner: "WS4", source: "design §2.3 step 1", summary: "Idempotency-Key was reused with a different body; nothing ran." },
   { code: "RECEIPT_REQUEST_MISMATCH", kind: "system", outcome: null, owner: "WS4", source: "design §2.3 step 1; §3 user-owned writes", summary: "The returned receipt is bound to a different request ID; the client treats it as an error." },
-  { code: "OUTCOME_UNKNOWN", kind: "system", outcome: null, owner: "WS4", source: "design §2.3 step 9", summary: "A write timed out after it started; check status, never resend." }
+  { code: "OUTCOME_UNKNOWN", kind: "system", outcome: null, owner: "WS4", source: "design §2.3 step 9", summary: "A write timed out after it started; check status, never resend." },
+  { code: "RECEIPT_CHAIN_BROKEN", kind: "system", outcome: null, owner: "WS3", source: "design §2.4 tampered receipt; Verifier", summary: "The Verifier found a receipt whose hash, prev_hash link or signature does not check; the chain is broken at that receipt." },
+  { code: "DEFAULT_MODEL_BUDGET_SPENT", kind: "system", outcome: null, owner: "WS7", source: "design §2.4 default budget spent; §4 LLM spend", summary: "Informational: the site's default model budget is spent; /llm/default answered with the scripted add-your-key reply (HTTP 200, no error object)." }
 ] as const satisfies readonly ReasonCodeEntry[];
 
 export type ReasonCode = (typeof REASON_CODE_CATALOGUE)[number]["code"];

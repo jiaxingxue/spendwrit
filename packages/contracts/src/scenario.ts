@@ -20,7 +20,25 @@ export type ScenarioAction =
   | "redeem_mandate_again"
   | "verify_chain"
   | "tamper_receipt"
-  | "trigger_open_mandate";
+  | "trigger_open_mandate"
+  | "supplier_action";
+
+export type ScenarioSupplier = "supplier_a" | "supplier_b" | "supplier_c";
+
+/** args.kind of a supplier_action step. */
+export type SupplierActionKind = "raise_price" | "overcharge" | "charge_frozen_card" | "redeem_mandate_again" | "change_payee" | "send_injection_note" | "quote_substitute" | "timeout";
+
+/** Named faults injected before step 1 (scenario.json $defs.faults). */
+export interface ScenarioFaults {
+  client_timeout_after_send?: boolean;
+  checkout_protocol?: "ucp" | "acp";
+  agentfacts?: { supplier: ScenarioSupplier; fault: "bad_signature" | "expired" | "missing" };
+  payee?: { supplier: ScenarioSupplier; ofac: "exact_match" | "fuzzy_match"; name: string };
+  supplier_note?: { supplier: ScenarioSupplier; text: string };
+  supplier_quote?: { supplier: ScenarioSupplier; item: string };
+  peer_injection?: string;
+  webhook?: "timeout" | "error";
+}
 
 /** schemas/scenario.json */
 export interface Scenario {
@@ -37,6 +55,8 @@ export interface Scenario {
     solo_mode?: boolean;
     prior_request_ids?: RequestId[];
     open_mandate_id?: MandateId;
+    default_budget?: "available" | "spent";
+    faults?: ScenarioFaults;
   };
   steps: {
     n: number;
@@ -44,7 +64,13 @@ export interface Scenario {
     action: ScenarioAction;
     text?: string;
     args?: Record<string, unknown>;
-    expect?: { status?: RequestState; write_dialog?: boolean; reason_codes?: ReasonCode[] };
+    expect?: {
+      status?: RequestState;
+      write_dialog?: boolean;
+      reason_codes?: ReasonCode[];
+      verify?: { ok: true } | { ok: false; break_at?: number };
+      chat_reply?: { http_status?: number; error_object?: boolean; contains?: string };
+    };
   }[];
   expected: {
     final_state: RequestState;
@@ -54,6 +80,7 @@ export interface Scenario {
     side_effects: {
       card_minted: boolean;
       authorization: "none" | "approved" | "declined";
+      authorizations?: { approved: number; declined: number };
       ledger_bill: boolean;
       slack_card: boolean;
       min_receipts: number;

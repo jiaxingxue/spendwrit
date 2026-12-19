@@ -1,0 +1,28 @@
+{
+  "description": "The text is exact.",
+  "expect": {
+    "keyword": "const",
+    "instancePath": "/choices/0/message/content"
+  },
+  "instance": {
+    "id": "chatcmpl-spendwrit-quota-out",
+    "object": "chat.completion",
+    "created": 1799773200,
+    "model": "spendwrit-default",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "Quota exceeded."
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0
+    }
+  }
+}

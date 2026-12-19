@@ -1,0 +1,83 @@
+{
+  "description": "per_order_max in EUR while the weekly cap is USD: open mandates are USD only.",
+  "expect": {
+    "keyword": "const",
+    "instancePath": "/claims/authorization_details/0/per_order_max/currency"
+  },
+  "instance": {
+    "issuer_header": {
+      "alg": "ES256",
+      "kid": "owner-jun-2027-01",
+      "typ": "dc+sd-jwt"
+    },
+    "claims": {
+      "iss": "https://spendwrit-buyer.pages.dev",
+      "sub": "agt_flour_reorder",
+      "vct": "spendwrit.mandate.open.1",
+      "iat": 1797868800,
+      "nbf": 1797868800,
+      "exp": 1800316799,
+      "cnf": {
+        "jwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "alg": "ES256",
+          "use": "sig",
+          "kid": "agent-flour-2026-12",
+          "x": "SYNTHETIC_AGENT_FLOUR_X_NOT_A_KEY_xxxxxxxxx",
+          "y": "SYNTHETIC_AGENT_FLOUR_Y_NOT_A_KEY_xxxxxxxxx"
+        }
+      },
+      "_sd_alg": "sha-256",
+      "mandate_id": "mdo_flour_weekly_01",
+      "owner": {
+        "actor_id": "usr_owner_jun",
+        "role": "owner"
+      },
+      "authorization_details": [
+        {
+          "type": "https://spendwrit.dev/rar/purchase-mandate/v1",
+          "actions": [
+            "purchase"
+          ],
+          "locations": [
+            "https://spendwrit-supplier-c.pages.dev"
+          ],
+          "identifier": "mdo_flour_weekly_01",
+          "merchant": {
+            "merchant_id": "spendwrit-supplier-c",
+            "name": "Supplier C General Supplies (synthetic)",
+            "origin": "https://spendwrit-supplier-c.pages.dev"
+          },
+          "category": "baking_ingredients",
+          "allowed_items": [
+            {
+              "sku": "C-FLOUR-BREAD-25KG",
+              "title": "Bread flour, 25 kg sack",
+              "max_quantity": 5
+            }
+          ],
+          "per_order_max": {
+            "amount_minor": 20000,
+            "currency": "EUR"
+          },
+          "period": {
+            "interval": "P7D",
+            "max_amount": {
+              "amount_minor": 20000,
+              "currency": "USD"
+            },
+            "max_orders": 1
+          },
+          "card": {
+            "kind": "velocity",
+            "card_ref": "ic_SYNTHETIC_velocity_flour_01",
+            "merchant_locked": true
+          },
+          "requires_verified_vendor": true
+        }
+      ]
+    },
+    "synthetic": true
+  }
+}

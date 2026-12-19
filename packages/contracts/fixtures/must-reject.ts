@@ -205,6 +205,32 @@ export const MUST_REJECT_CASES: MustRejectCase[] = [
     expected_reason_code: "MANDATE_KEY_BINDING_MISSING",
     detected_by: "schema",
     schema_target: { part: "complete_request", schema: "ucp-complete-request" }
+  },
+  {
+    id: "F2-15-alg-none",
+    title: "Algorithm confusion: alg none",
+    description: "The issuer-signed JWT header says alg none (WS2 re-issues it unsigned, with an empty signature). Verifiers pin ES256 by configuration and never take the algorithm from the token.",
+    input: { mandate: mutate(baseMandate(), ["issuer_header", "alg"], "none"), checkout, context: context() },
+    expected_reason_code: "MANDATE_ALG_NOT_ALLOWED",
+    detected_by: "schema",
+    schema_target: { part: "mandate", schema: "closed-mandate-claims" }
+  },
+  {
+    id: "F2-16-alg-hs256-public-key-as-secret",
+    title: "Algorithm confusion: HS256 with the public key as secret",
+    description: "The issuer header says HS256; WS2 re-issues it as an HMAC keyed with the authority's public JWK bytes. A verifier that took alg from the header would accept it; the pinned ES256 verifier must reject it.",
+    input: { mandate: mutate(baseMandate(), ["issuer_header", "alg"], "HS256"), checkout, context: context() },
+    expected_reason_code: "MANDATE_ALG_NOT_ALLOWED",
+    detected_by: "schema",
+    schema_target: { part: "mandate", schema: "closed-mandate-claims" }
+  },
+  {
+    id: "F2-17-kb-nonce-mismatch",
+    title: "KB-JWT nonce differs from the mandate nonce",
+    description: "One nonce per mandate: the KB-JWT nonce must equal the issuer-signed spendwrit.nonce. Here the KB-JWT carries a different (well-formed) nonce, as a holder replaying the claims under a fresh key binding would.",
+    input: { mandate: mutate(baseMandate(), ["key_binding", "claims", "nonce"], b64u("synthetic-other-kb-nonce-0001")), checkout, context: context() },
+    expected_reason_code: "MANDATE_KB_NONCE_MISMATCH",
+    detected_by: "mandates-library"
   }
 ];
 
@@ -213,6 +239,6 @@ export const MUST_REJECT_DOCUMENT = {
   frozen: "2026-12-19",
   contract_version: "1.0.0",
   synthetic: true,
-  how_to_use: "Each case is a decoded input. WS2 re-issues the mandate as a real ES256 SD-JWT+KB with throwaway test keys (placeholders here are not signatures), runs verification with input.context (now in Unix seconds, nonces already consumed, the supplier's exact merchant ID and origin) and must reject with expected_reason_code. Cases with detected_by 'schema' are also rejected by the JSON Schemas alone.",
+  how_to_use: "Each case is a decoded input. WS2 re-issues the mandate as a real ES256 SD-JWT+KB with throwaway test keys (placeholders here are not signatures), runs verification with input.context (now in Unix seconds, nonces already consumed, the supplier's exact merchant ID and origin) and must reject with expected_reason_code. Cases with detected_by 'schema' are also rejected by the JSON Schemas alone. Verifiers pin ES256 (never read alg from the token) and reject jku, jwk, x5u, x5c and crit headers (F2-15, F2-16). One nonce: the KB-JWT nonce must equal spendwrit.nonce (F2-17).",
   cases: MUST_REJECT_CASES
 };

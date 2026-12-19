@@ -42,6 +42,12 @@ export interface ClosedMandate {
   synthetic: true;
 }
 
+/** Open mandates are in the ledger currency (USD) in contract 1.0.0. */
+export type UsdMoney = Money & { currency: "USD" };
+
+/** Open mandate lifetime cap: exp − nbf ≤ 90 days (library check; JSON Schema cannot compare claims). */
+export const OPEN_MANDATE_MAX_LIFETIME_SECONDS = 7776000 as const;
+
 /** RFC 9396 authorization_details object, SpendWrit type purchase-mandate/v1. */
 export interface PurchaseMandateRar {
   type: "https://spendwrit.dev/rar/purchase-mandate/v1";
@@ -51,8 +57,8 @@ export interface PurchaseMandateRar {
   merchant: Supplier;
   category: Category;
   allowed_items: { sku: Sku; title: string; max_quantity: number }[];
-  per_order_max: Money;
-  period: { interval: "P1D" | "P7D" | "P1M"; max_amount: Money; max_orders: number };
+  per_order_max: UsdMoney;
+  period: { interval: "P1D" | "P7D" | "P1M"; max_amount: UsdMoney; max_orders: number };
   card: { kind: "velocity"; card_ref: CardRef; merchant_locked: true };
   requires_verified_vendor: true;
 }

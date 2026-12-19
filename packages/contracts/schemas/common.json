@@ -91,13 +91,29 @@
       "minLength": 1,
       "maxLength": 128
     },
+    "jws_alg": {
+      "description": "The only JWS algorithm SpendWrit accepts. Verifiers pin ES256 by configuration and never read the algorithm from the token: alg none, HS256 (public key used as an HMAC secret), RS256 and every other value are rejected (MANDATE_ALG_NOT_ALLOWED for mandates). The Web Bot Auth HTTP message signature (quote-request.json) is RFC 9421, not JWS, and is pinned to ed25519 separately.",
+      "type": "string",
+      "const": "ES256"
+    },
+    "es256_jws_header": {
+      "description": "Decoded JWS protected header for every SpendWrit JWS (supplier checkout signature, receipts, approver signature). alg is pinned to ES256 and the key is named only by kid, resolved against a pinned JWKS. additionalProperties false rejects jku, jwk, x5u, x5c and crit: a verifier never fetches or trusts a key the token names itself, and never honours critical extensions.",
+      "type": "object",
+      "required": ["alg", "kid"],
+      "additionalProperties": false,
+      "properties": {
+        "alg": { "$ref": "#/$defs/jws_alg" },
+        "kid": { "$ref": "#/$defs/kid" },
+        "typ": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
     "compact_jws": {
-      "description": "JWS compact serialization (RFC 7515): header.payload.signature, base64url.",
+      "description": "JWS compact serialization (RFC 7515): header.payload.signature, base64url. The pattern cannot see the header: the verifier decodes it, requires es256_jws_header (alg ES256, no jku/jwk/x5u/x5c/crit) and verifies with the pinned key.",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$"
     },
     "detached_jws": {
-      "description": "JWS with detached content (RFC 7515 Appendix F): header..signature. Same pattern as UCP merchant_authorization.",
+      "description": "JWS with detached content (RFC 7515 Appendix F): header..signature. Same pattern as UCP merchant_authorization. The verifier decodes the header and requires es256_jws_header (alg ES256 pinned).",
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]+\\.\\.[A-Za-z0-9_-]+$"
     },
@@ -145,13 +161,18 @@
       "type": "string",
       "pattern": "^[A-Z0-9][A-Z0-9-]{1,47}$"
     },
+    "policy_version": {
+      "description": "Policy bundle version (semver, optional git SHA).",
+      "type": "string",
+      "pattern": "^policy-[0-9]+\\.[0-9]+\\.[0-9]+(\\+[a-f0-9]{7,40})?$"
+    },
     "version_tuple": {
       "description": "The versions a decision or receipt was produced under.",
       "type": "object",
       "required": ["policy_version", "model_version", "runtime_version", "contract_version"],
       "additionalProperties": false,
       "properties": {
-        "policy_version": { "type": "string", "pattern": "^policy-[0-9]+\\.[0-9]+\\.[0-9]+(\\+[a-f0-9]{7,40})?$" },
+        "policy_version": { "$ref": "#/$defs/policy_version" },
         "model_version": { "description": "Jev decision model/prompt set version, or 'none' when no model ran.", "type": "string", "minLength": 1, "maxLength": 80 },
         "runtime_version": { "description": "Authority service build (semver + git SHA).", "type": "string", "minLength": 1, "maxLength": 80 },
         "contract_version": { "$ref": "#/$defs/contract_version" }

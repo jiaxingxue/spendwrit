@@ -51,6 +51,10 @@
     },
     "signature": {
       "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+      "protected_header": {
+        "alg": "ES256",
+        "kid": "supplier-a-2027-01"
+      },
       "kid": "supplier-a-2027-01",
       "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
       "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8"

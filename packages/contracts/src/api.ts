@@ -57,7 +57,6 @@ export interface PasskeyStepUp {
   credential_id: string;
   challenge_id: Id;
   assertion: { client_data_json: string; authenticator_data: string; signature: string };
-  demo_authenticator?: boolean;
 }
 
 /** schemas/approval-action.json */

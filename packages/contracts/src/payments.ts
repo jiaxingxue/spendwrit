@@ -24,28 +24,44 @@ interface WebhookDecisionBase {
   record_id: Id;
   authorization_ref: `iauth_${string}`;
   card_ref: CardRef;
-  mandate_id: MandateId | null;
-  request_id?: RequestId;
   amount: Money;
-  mandate_amount?: Money;
-  merchant: { network_id: string; name: string; category_code: string };
+  merchant: { merchant_id?: MerchantId; network_id: string; name: string; category_code: string };
   received_at: Timestamp;
   decided_at: Timestamp;
   latency_ms: number;
   synthetic: true;
 }
 
-/** schemas/webhook-decision.json — decline by default. */
+/** Decline by default: these two codes, and only these, mean default_applied is true. */
+export type WebhookDefaultDeclineCode = "WEBHOOK_DECLINE_TIMEOUT" | "WEBHOOK_DECLINE_ERROR";
+
+interface WebhookDeclineBase extends WebhookDecisionBase {
+  decision: "decline";
+  mandate_id: MandateId | null;
+  request_id?: RequestId;
+  nonce?: string;
+  expected_merchant_id?: MerchantId;
+  mandate_amount?: Money;
+  checks: { amount: CheckResult; merchant: CheckResult; mandate: CheckResult; nonce: CheckResult; kill_switch: CheckResult };
+}
+
+/**
+ * schemas/webhook-decision.json — decline by default. An approve carries everything the
+ * Verifier needs to recompute each check (mandate, request, nonce, expected and observed
+ * merchant IDs, mandate and authorized amounts).
+ */
 export type WebhookDecision =
   | (WebhookDecisionBase & {
       decision: "approve";
+      mandate_id: MandateId;
+      request_id: RequestId;
+      nonce: string;
+      expected_merchant_id: MerchantId;
+      mandate_amount: Money;
+      merchant: { merchant_id: MerchantId; network_id: string; name: string; category_code: string };
       reason_code: "WEBHOOK_APPROVED";
       default_applied: false;
       checks: { amount: "pass"; merchant: "pass"; mandate: "pass"; nonce: "pass"; kill_switch: "pass" };
     })
-  | (WebhookDecisionBase & {
-      decision: "decline";
-      reason_code: WebhookDeclineCode;
-      default_applied: boolean;
-      checks: { amount: CheckResult; merchant: CheckResult; mandate: CheckResult; nonce: CheckResult; kill_switch: CheckResult };
-    });
+  | (WebhookDeclineBase & { reason_code: WebhookDefaultDeclineCode; default_applied: true })
+  | (WebhookDeclineBase & { reason_code: Exclude<WebhookDeclineCode, WebhookDefaultDeclineCode>; default_applied: false });

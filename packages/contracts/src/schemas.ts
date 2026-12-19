@@ -30,7 +30,8 @@ export const SCHEMA_NAMES = [
   "write-ack",
   "approval-action",
   "kill-switch",
-  "api-error"
+  "api-error",
+  "llm-quota-out-reply"
 ] as const;
 
 export type SchemaName = (typeof SCHEMA_NAMES)[number];
@@ -68,5 +69,6 @@ export const SCHEMA_OWNERS: Record<SchemaName, { producer: string; consumers: st
   "write-ack": { producer: "WS4", consumers: ["WS7"] },
   "approval-action": { producer: "WS7 (inbox)", consumers: ["WS4"] },
   "kill-switch": { producer: "WS5", consumers: ["WS7", "WS4"] },
-  "api-error": { producer: "WS4", consumers: ["WS7"] }
+  "api-error": { producer: "WS4", consumers: ["WS7"] },
+  "llm-quota-out-reply": { producer: "WS7 (/llm/default)", consumers: ["buyer runtime", "Stage One checker", "WS10", "WS11"] }
 };

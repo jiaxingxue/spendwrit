@@ -425,7 +425,12 @@ components:
           minimum: 10000
           maximum: 300000
         demo_authenticator:
-          description: True in judge mode, where a labelled demo authenticator answers.
+          description: >-
+            Read-only report of a server-side deployment setting: true only in judge mode, where a labelled
+            demo authenticator is registered and may answer this challenge. Clients cannot set it (the
+            approval body has no such member). The server verifies the assertion against a registered
+            credential in every mode; outside judge mode the demo authenticator is not registered, so step-up
+            is never relaxed.
           type: boolean
     Jwks:
       type: object

@@ -38,10 +38,11 @@
     "signature": {
       "description": "Present once the supplier has signed the session (UCP ap2.merchant_authorization).",
       "type": "object",
-      "required": ["merchant_authorization", "kid", "checkout_jwt", "checkout_hash"],
+      "required": ["merchant_authorization", "protected_header", "kid", "checkout_jwt", "checkout_hash"],
       "additionalProperties": false,
       "properties": {
         "merchant_authorization": { "$ref": "common.json#/$defs/detached_jws" },
+        "protected_header": { "description": "Decoded header of merchant_authorization (and so of checkout_jwt) as the checkout core verified it: alg pinned to ES256, kid only.", "$ref": "common.json#/$defs/es256_jws_header" },
         "kid": { "$ref": "common.json#/$defs/kid" },
         "checkout_jwt": { "description": "Detached JWS re-attached to its JCS payload.", "$ref": "common.json#/$defs/compact_jws" },
         "checkout_hash": { "$ref": "common.json#/$defs/sha256_b64u" }

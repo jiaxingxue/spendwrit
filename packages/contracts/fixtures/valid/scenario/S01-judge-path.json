@@ -71,7 +71,12 @@
     {
       "n": 7,
       "persona": "verifier",
-      "action": "verify_chain"
+      "action": "verify_chain",
+      "expect": {
+        "verify": {
+          "ok": true
+        }
+      }
     }
   ],
   "expected": {

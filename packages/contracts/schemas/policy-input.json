@@ -98,7 +98,7 @@
         "strict_owner": { "description": "When Jev is unavailable, deny instead of routing to a manager.", "type": "boolean" }
       }
     },
-    "policy_version": { "type": "string", "pattern": "^policy-[0-9]+\\.[0-9]+\\.[0-9]+(\\+[a-f0-9]{7,40})?$" },
+    "policy_version": { "$ref": "common.json#/$defs/policy_version" },
     "evaluated_at": { "$ref": "common.json#/$defs/timestamp" }
   },
   "$defs": {

@@ -3,7 +3,7 @@
  * @ts-expect-error otherwise). Proves the TypeScript contracts reject what the schemas reject.
  */
 import type { ApprovalCard, DecisionResponse, Money, PolicyOutcome, WebhookDecision } from "../src/index.js";
-import { approvalCardChairs, decisionResponseJ3Match, policyOutcomeChairsAward, webhookApproved } from "./golden.js";
+import { approvalCardChairs, decisionResponseJ3Match, policyOutcomeChairsAward, webhookApproved, webhookTimeoutDeclined } from "./golden.js";
 
 // @ts-expect-error currency must come from the ISO 4217 exponent table
 export const badCurrency = { amount_minor: 100, currency: "XXX" } satisfies Money;
@@ -25,3 +25,9 @@ export const approveWithFail = { ...webhookApproved, checks: { ...webhookApprove
 
 // @ts-expect-error a J3 label cannot be a J5 label
 export const wrongLabel = { ...decisionResponseJ3Match, label: "clean" } satisfies DecisionResponse;
+
+// @ts-expect-error an approval names its mandate (never null)
+export const approveWithoutMandate = { ...webhookApproved, mandate_id: null } satisfies WebhookDecision;
+
+// @ts-expect-error a timeout decline is always the default (default_applied true)
+export const timeoutNotDefault = { ...webhookTimeoutDeclined, default_applied: false } satisfies WebhookDecision;

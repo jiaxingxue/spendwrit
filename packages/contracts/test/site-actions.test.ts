@@ -103,10 +103,23 @@ describe("site-actions/buyer-actions.json", () => {
     expect(doc.paths).toBeDefined();
   });
 
+  it("descriptions name other actions only by their runtime tool name website_<action>", () => {
+    const names = file.definitions.map((definition) => definition.register.name);
+    for (const definition of file.definitions) {
+      const text = JSON.stringify(definition.register);
+      for (const match of text.matchAll(/website_([a-z_]+)/g)) {
+        expect(names, `${definition.register.name} mentions ${match[0]}`).toContain(match[1]);
+      }
+      for (const name of names.filter((other) => other !== definition.register.name)) {
+        expect(definition.register.description.replace(/website_[a-z_]+/g, ""), `${definition.register.name} names ${name} without the website_ prefix`).not.toContain(name);
+      }
+    }
+  });
+
   it("never tells the model to resend a write", () => {
     for (const definition of file.definitions.filter((entry) => entry.register.effect === "write")) {
       expect(definition.register.description).toMatch(/do not call it again/i);
-      expect(definition.register.description).toMatch(/website_get_request_status|check status/);
+      expect(definition.register.description).toMatch(/website_get_request_status/);
     }
   });
 });

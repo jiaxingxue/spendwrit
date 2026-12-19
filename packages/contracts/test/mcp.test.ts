@@ -16,7 +16,21 @@ const samples: Record<string, { input: Json[]; output: Json }> = {
   },
   get_mandate: {
     input: [{ mandate_id: "mdc_chairs_0001" }],
-    output: { mandate_id: "mdo_flour_weekly_01", kind: "open", status: "active", mandate: readJson("fixtures/valid/open-mandate/flour-weekly.json") as Json }
+    output: {
+      mandate_id: "mdc_chairs_0001",
+      kind: "closed",
+      status: "active",
+      summary: {
+        iss: "https://spendwrit-buyer.pages.dev",
+        iat: 1799775600,
+        exp: 1799777400,
+        merchant_id: "spendwrit-supplier-a",
+        request_id: "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+        amount: { amount_minor: 478080, currency: "USD" },
+        line_items: [{ sku: "A-CHAIR-ERGO-220", quantity: 20, unit_amount: { amount_minor: 23904, currency: "USD" } }]
+      },
+      presentation_digest: "A".repeat(43)
+    }
   },
   verify_receipt: {
     input: [{ receipt_id: "rcpt_approval_0001" }, { request_id: "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60" }],
@@ -47,12 +61,41 @@ describe("mcp/tools.json", () => {
     }
   });
 
-  it("input schemas are self-contained and compile under ajv strict", () => {
+  it("input schemas $ref only contract $ids (single source) and compile under ajv strict", () => {
     const ajv = createAjv();
     for (const tool of file.tools) {
-      expect(JSON.stringify(tool.inputSchema)).not.toContain("$ref");
+      const refs = [...JSON.stringify(tool.inputSchema).matchAll(/"\$ref":"([^"]+)"/g)].map((match) => match[1] ?? "");
+      for (const ref of refs) {
+        expect(ref, tool.name).toMatch(/^https:\/\/spendwrit\.dev\/contracts\/v1\/[a-z-]+\.json(#\/\$defs\/[a-z_0-9]+)?$/);
+      }
+      expect(JSON.stringify(tool.inputSchema), tool.name).not.toContain('"pattern"');
       expect(() => ajv.compile(tool.inputSchema), tool.name).not.toThrow();
     }
+  });
+
+  it("get_mandate never returns a replayable presentation, and dry_run is always true", () => {
+    const ajv = createAjv();
+    const getMandate = file.tools.find((entry) => entry.name === "get_mandate");
+    const text = JSON.stringify(getMandate?.outputSchema);
+    expect(text).not.toContain("closed-mandate-claims.json");
+    expect(text).not.toContain("open-mandate.json");
+    expect(text).not.toMatch(/"(presentation|nonce|cnf|card_ref)"/);
+    const output = ajv.compile(getMandate?.outputSchema as Json);
+    const sample = samples.get_mandate?.output as Json;
+    expect(output({ ...sample, presentation: "a.b.c~d.e.f" })).toBe(false);
+    expect(output({ ...sample, summary: { ...(sample.summary as Json), nonce: "x".repeat(22) } })).toBe(false);
+    const check = file.tools.find((entry) => entry.name === "check_purchase_authority");
+    const checkOutput = ajv.compile(check?.outputSchema as Json);
+    expect(checkOutput({ ...samples.check_purchase_authority?.output, dry_run: false })).toBe(false);
+  });
+
+  it("check_purchase_authority rejects a lowercase currency and a confusable merchant ID", () => {
+    const ajv = createAjv();
+    const tool = file.tools.find((entry) => entry.name === "check_purchase_authority");
+    const input = ajv.compile(tool?.inputSchema as Json);
+    expect(input({ amount: { amount_minor: 100, currency: "usd" }, category: "office_furniture" })).toBe(false);
+    expect(input({ amount: { amount_minor: 100, currency: "XYZ" }, category: "office_furniture" })).toBe(false);
+    expect(input({ amount: { amount_minor: 100, currency: "USD" }, category: "office_furniture", merchant_id: "spendwrit-supplier-\u0430" })).toBe(false);
   });
 
   it("output schemas resolve their contract $refs and accept sample results", () => {

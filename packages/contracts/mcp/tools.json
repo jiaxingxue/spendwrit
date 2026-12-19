@@ -1,5 +1,5 @@
 {
-  "$comment": "SpendWrit MCP server tools at <buyer>/mcp. MCP 2026-07-28, stateless (no session, no server-initiated requests), read-only: no tool moves money or changes state. Input schemas are self-contained. Output schemas $ref SpendWrit contract schemas by $id; the server (WS8) inlines them when it answers tools/list, so clients never fetch a $id. Synthetic data only.",
+  "$comment": "SpendWrit MCP server tools at <buyer>/mcp. MCP 2026-07-28, stateless (no session, no server-initiated requests), read-only: no tool moves money or changes state. Input and output schemas $ref SpendWrit contract definitions by $id (one source for currency, merchant ID, mandate ID, request and receipt ID patterns, so the MCP rules cannot drift from common.json and money.json); the server (WS8) inlines them when it answers tools/list, so clients never fetch a $id. No tool returns a replayable credential: get_mandate returns a claims summary and a digest, never the SD-JWT+KB presentation. Synthetic data only.",
   "protocolVersion": "2026-07-28",
   "server": {
     "name": "spendwrit-authority",
@@ -17,7 +17,7 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "requisition_id": { "type": "string", "minLength": 6, "maxLength": 72, "description": "Read the recorded decision for this requisition." },
+          "requisition_id": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/id", "description": "Read the recorded decision for this requisition." },
           "amount": {
             "type": "object",
             "additionalProperties": false,
@@ -25,11 +25,11 @@
             "description": "Proposed total in integer minor units ($4,780.80 = 478080 USD).",
             "properties": {
               "amount_minor": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
-              "currency": { "type": "string", "pattern": "^[A-Z]{3}$" }
+              "currency": { "$ref": "https://spendwrit.dev/contracts/v1/money.json#/$defs/currency" }
             }
           },
-          "category": { "type": "string", "enum": ["office_furniture", "it_equipment", "general_supplies", "baking_ingredients", "packaging", "services", "other"] },
-          "merchant_id": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$" },
+          "category": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/category" },
+          "merchant_id": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/merchant_id" },
           "requester_role": { "type": "string", "enum": ["requester", "manager", "owner", "solo_owner"] }
         },
         "oneOf": [
@@ -45,11 +45,11 @@
           "outcome": { "$ref": "https://spendwrit.dev/contracts/v1/policy-outcome.json#/$defs/outcome_level" },
           "reason_codes": { "type": "array", "items": { "$ref": "https://spendwrit.dev/contracts/v1/reason-codes.json#/$defs/code" } },
           "required_approver_role": { "type": "string", "enum": ["none", "manager", "owner", "reviewer"] },
-          "quotes_required": { "type": "integer", "minimum": 0 },
+          "quotes_required": { "type": "integer", "minimum": 0, "maximum": 10 },
           "step_up_required": { "type": "boolean" },
-          "policy_version": { "type": "string" },
+          "policy_version": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/policy_version" },
           "decision_digest": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/sha256_b64u" },
-          "dry_run": { "type": "boolean" }
+          "dry_run": { "description": "Always true: the tool is advisory and never records or authorizes anything.", "type": "boolean", "const": true }
         }
       },
       "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
@@ -57,29 +57,68 @@
     {
       "name": "get_mandate",
       "title": "Get mandate",
-      "description": "Return a closed (ap2.checkout_mandate) or open (OAuth RAR) mandate in decoded form with its status: active, consumed, expired or revoked. Never returns keys or card numbers; cards appear only as ic_ references.",
+      "description": "Return a summary of a closed (ap2.checkout_mandate) or open (OAuth RAR) mandate and its status: active, consumed, expired or revoked. Returns the bound claims (merchant, amounts, items, validity window, request) and a SHA-256 digest of the presentation, never the SD-JWT+KB presentation itself, its nonce, keys or card numbers, so nothing returned can be replayed to pay.",
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
         "required": ["mandate_id"],
         "properties": {
-          "mandate_id": { "type": "string", "pattern": "^md[co]_[A-Za-z0-9_-]{4,64}$", "description": "mdc_ for closed mandates, mdo_ for open mandates." }
+          "mandate_id": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/mandate_id", "description": "mdc_ for closed mandates, mdo_ for open mandates." }
         }
       },
       "outputSchema": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["mandate_id", "kind", "status", "mandate"],
+        "required": ["mandate_id", "kind", "status", "summary", "presentation_digest"],
         "properties": {
           "mandate_id": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/mandate_id" },
           "kind": { "type": "string", "enum": ["closed", "open"] },
           "status": { "type": "string", "enum": ["active", "consumed", "expired", "revoked"] },
-          "mandate": {
-            "anyOf": [
-              { "$ref": "https://spendwrit.dev/contracts/v1/closed-mandate-claims.json" },
-              { "$ref": "https://spendwrit.dev/contracts/v1/open-mandate.json" }
-            ]
-          }
+          "summary": {
+            "description": "Decoded claims a reader needs to check the mandate's scope. Never the presentation, the nonce, the cnf key or a card reference.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["iss", "iat", "exp", "merchant_id"],
+            "properties": {
+              "iss": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/https_origin" },
+              "iat": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/unix_seconds" },
+              "nbf": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/unix_seconds" },
+              "exp": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/unix_seconds" },
+              "merchant_id": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/merchant_id" },
+              "request_id": { "description": "Closed mandates only.", "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/request_id" },
+              "checkout_hash": { "description": "Closed mandates only.", "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/sha256_b64u" },
+              "policy_decision_digest": { "description": "Closed mandates only.", "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/sha256_b64u" },
+              "amount": { "description": "Closed mandates only: the exact amount.", "$ref": "https://spendwrit.dev/contracts/v1/money.json" },
+              "line_items": {
+                "description": "Closed mandates only.",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["sku", "quantity", "unit_amount"],
+                  "properties": {
+                    "sku": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/sku" },
+                    "quantity": { "type": "integer", "minimum": 1 },
+                    "unit_amount": { "$ref": "https://spendwrit.dev/contracts/v1/money.json" }
+                  }
+                }
+              },
+              "per_order_max": { "description": "Open mandates only.", "$ref": "https://spendwrit.dev/contracts/v1/money.json" },
+              "period": {
+                "description": "Open mandates only.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["interval", "max_amount", "max_orders"],
+                "properties": {
+                  "interval": { "type": "string", "enum": ["P1D", "P7D", "P1M"] },
+                  "max_amount": { "$ref": "https://spendwrit.dev/contracts/v1/money.json" },
+                  "max_orders": { "type": "integer", "minimum": 1, "maximum": 31 }
+                }
+              },
+              "allowed_skus": { "description": "Open mandates only.", "type": "array", "items": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/sku" } }
+            }
+          },
+          "presentation_digest": { "description": "base64url SHA-256 of the serialized SD-JWT+KB, so a holder can confirm which presentation this is without the server returning it.", "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/sha256_b64u" }
         }
       },
       "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }
@@ -92,8 +131,8 @@
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "receipt_id": { "type": "string", "pattern": "^rcpt_[A-Za-z0-9_-]{8,64}$" },
-          "request_id": { "type": "string", "minLength": 36, "maxLength": 36 }
+          "receipt_id": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/receipt_id" },
+          "request_id": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/request_id" }
         },
         "oneOf": [{ "properties": { "receipt_id": true }, "required": ["receipt_id"] }, { "properties": { "request_id": true }, "required": ["request_id"] }]
       },
