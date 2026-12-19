@@ -1,0 +1,11 @@
+# Fixture: conforming Cloudflare Pages headers.
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; worker-src 'self' blob:; object-src 'none'; connect-src 'self' https:; base-uri 'none'
+/agent-manifest.json
+  Access-Control-Allow-Origin: *
+/:name.network.json
+  Access-Control-Allow-Origin: *
+/links.json
+  Access-Control-Allow-Origin: *
+/.well-known/*
+  Access-Control-Allow-Origin: *
