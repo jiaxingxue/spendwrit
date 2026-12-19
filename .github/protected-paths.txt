@@ -1,0 +1,73 @@
+# Protected paths (build plan section 5, hand-off pack section 10).
+#
+# A PR that changes, adds, deletes or renames any path matching a line below is
+# Tier B: the required check `tier-b-approval` waits until Chris approves the
+# `tier-b` environment. The check reads THIS file from main, never the PR's
+# copy, so a PR cannot loosen it for itself.
+#
+# Syntax: gitignore-style globs, implemented in .github/scripts/lib/globs.mjs.
+#   dir/        the directory and everything below it
+#   *           any characters except "/";   **/  any number of directories
+#   a pattern with a "/" (other than a trailing one) is anchored at the repo root;
+#   one without matches that file or directory name at any depth.
+#   "!" (negation) is refused, so this list can only widen protection.
+# Keep .github/CODEOWNERS in step with this file (same globs, owner @jiaxingxue).
+#
+# Also Tier B, but decided by data rather than a glob: any package.json that
+# gains a dependency name main doesn't have ("package.json and lockfiles when a
+# dependency is added"), and any PR labelled `tier-b`. Lockfile-only changes
+# are Tier A.
+
+# Frozen Day 1 contracts: schemas, OpenAPI, interfaces, golden fixtures and the F2 must-reject file.
+packages/contracts/
+
+# Pinned skill runtime plus the write-confirm patch and duplicate-name check, on every origin.
+sites/*/runtime/
+
+# Consent UI (peer-load consent cards). Concrete location chosen for WS7/WS6: sites/<origin>/src/consent/.
+sites/*/src/consent/
+
+# Default-model LLM proxy (site key, budget, per-visitor limit, scripted fallback).
+sites/buyer/functions/llm/
+
+# Site-action dispatch and write confirmation. Concrete location chosen: sites/<origin>/src/actions/.
+sites/*/src/actions/
+
+# Mandates: closed (UCP AP2) and open (RAR) issue/verify, nonce ledger.
+packages/mandates/
+
+# Receipts: hash chain, ES256 signing, JWKS, verification library.
+packages/receipts/
+
+# Payments: Issuing cards, authorization webhook, spending controls, kill switch.
+services/authority/payments/
+
+# Sim-acquirer Worker (holds the restricted Stripe key).
+services/sim-acquirer/
+
+# Policy: Cedar policies and policy-guard rules.
+packages/policy-guard/
+
+# Stricter-only decision combiner (file or directory named combiner*).
+packages/decisions/combiner*
+
+# Agent manifests on every origin, including sites/supplier/configs/<x>/public/agent-manifest.json.
+sites/**/agent-manifest.json
+
+# peer_policy (whichever file or directory carries it, at any depth).
+peer_policy*
+
+# CSP and other response headers for Pages (_headers at any depth).
+**/_headers
+
+# Wrangler deploy configuration at any depth (wrangler.toml, wrangler.<x>.toml, JSON variants).
+**/wrangler*.toml
+**/wrangler*.json
+**/wrangler*.jsonc
+
+# Published public signing keys (written by the Generate keys workflow; part of secret handling).
+**/.well-known/jwks.json
+**/.well-known/http-message-signatures-directory
+
+# CI, CODEOWNERS, this list, deploy targets, scripts and templates.
+.github/

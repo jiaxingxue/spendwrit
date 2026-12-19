@@ -20,7 +20,8 @@
     "test:unit": "vitest run --project unit",
     "test:contracts": "vitest run --project contracts",
     "test:conformance": "vitest run --project conformance",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:ci-scripts": "node --test \".github/scripts/**/*.test.mjs\""
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -12,5 +12,12 @@ export default tseslint.config(
       "no-implied-eval": "error",
       "no-new-func": "error"
     }
+  },
+  {
+    // CI scripts: plain Node ESM, no dependencies (Tier C, under .github/).
+    files: [".github/scripts/**/*.mjs"],
+    languageOptions: {
+      globals: { process: "readonly", console: "readonly", URL: "readonly", fetch: "readonly", Buffer: "readonly" }
+    }
   }
 );

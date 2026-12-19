@@ -1,0 +1,251 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { checkMustReject } from "../check-must-reject.mjs";
+import { main as deployMain, projectNames, urlsFor } from "../deploy.mjs";
+import { generateKeys } from "../generate-keys.mjs";
+import { assertPublicJwk, generateJwkPair, mergeJwks, thumbprint, toPublicJwk } from "../lib/jwk.mjs";
+import { branchAlias, hasPreviewEnv, loadTargets, pagesUrl, resolveTargets, validateTargets } from "../lib/targets.mjs";
+import { publish } from "../publish-jwks.mjs";
+
+const REAL_TARGETS = readFileSync(new URL("../../deploy/targets.json", import.meta.url), "utf8");
+
+function tree(files) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "targets-"));
+  const all = { ".github/deploy/targets.json": REAL_TARGETS, ...files };
+  for (const [p, text] of Object.entries(all)) {
+    mkdirSync(path.dirname(path.join(dir, p)), { recursive: true });
+    if (!p.endsWith("/")) writeFileSync(path.join(dir, p), text);
+  }
+  return dir;
+}
+
+test("the real targets.json validates and maps every origin", () => {
+  const t = JSON.parse(REAL_TARGETS);
+  validateTargets(t);
+  assert.deepEqual(t.pages.map((p) => p.project), ["spendwrit-buyer", "spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c", "spendwrit-verifier"]);
+  const authority = t.workers.find((w) => w.name === "spendwrit-authority");
+  assert.ok(!authority.runtimeSecrets.includes("STRIPE_SIM_ACQUIRER_KEY"));
+  assert.deepEqual(t.workers.find((w) => w.name === "spendwrit-sim-acquirer").runtimeSecrets, ["STRIPE_SIM_ACQUIRER_KEY"]);
+  assert.throws(() => validateTargets({ ...t, pages: [{ ...t.pages[0], sources: [{ dir: "../x", output: "p", publicDir: "p" }] }] }), /bad source/);
+});
+
+test("empty repository: nothing resolves", () => {
+  const dir = tree({});
+  try {
+    const r = resolveTargets(loadTargets(dir), dir);
+    assert.equal(r.pages.length + r.workers.length + r.unlisted.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("sources: per-origin dirs or one sites/supplier with configs; workers need their config file", () => {
+  const dir = tree({
+    "sites/buyer/public/index.html": "x",
+    "sites/supplier/configs/a/public/index.html": "x",
+    "services/authority/wrangler.toml": 'name = "spendwrit-authority"\n[env.preview]\nname = "x"\n',
+    "services/supplier-kit/wrangler.b.toml": 'name = "spendwrit-supplier-kit-b"\n',
+    "services/extra/wrangler.toml": 'name = "spendwrit-extra"\n'
+  });
+  try {
+    const r = resolveTargets(loadTargets(dir), dir);
+    assert.deepEqual(r.pages.map((p) => [p.id, p.source.dir, p.source.config ?? null]), [
+      ["buyer", "sites/buyer", null],
+      ["supplier-a", "sites/supplier", "a"],
+      ["supplier-b", "sites/supplier", "b"],
+      ["supplier-c", "sites/supplier", "c"]
+    ]);
+    assert.deepEqual(r.workers.map((w) => [w.name, w.hasPreviewEnv]), [
+      ["spendwrit-authority", true],
+      ["spendwrit-supplier-kit-b", false]
+    ]);
+    assert.deepEqual(r.unlisted.map((u) => u.dir), ["services/extra"]);
+    assert.deepEqual(r.missingPages, ["verifier"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("preview dry run: only preview-safe workers, pages from inside the site dir, pr-N branch", async () => {
+  const dir = tree({
+    "sites/buyer/package.json": JSON.stringify({ name: "@spendwrit/buyer", scripts: { build: "x" } }),
+    "services/authority/wrangler.toml": "[env.preview]\n",
+    "services/sim-acquirer/wrangler.toml": 'name = "spendwrit-sim-acquirer"\n'
+  });
+  const saved = { out: process.env.GITHUB_OUTPUT, sum: process.env.GITHUB_STEP_SUMMARY };
+  process.env.GITHUB_OUTPUT = path.join(dir, "out.txt");
+  process.env.GITHUB_STEP_SUMMARY = path.join(dir, "summary.md");
+  try {
+    const { runner } = await deployMain(["preview", "--pr", "42", "--dry-run"], {}, dir);
+    const cmds = runner.log.map((l) => `${l.cwd === dir ? "." : path.relative(dir, l.cwd)}: ${path.basename(l.cmd)} ${l.args.join(" ")}`);
+    assert.deepEqual(cmds, [
+      "services/authority: wrangler deploy --config wrangler.toml --env preview",
+      ".: wrangler pages project list --json",
+      ".: wrangler pages project create spendwrit-buyer --production-branch main",
+      ".: npm run build --workspace sites/buyer",
+      "sites/buyer: wrangler pages deploy public --project-name spendwrit-buyer --branch pr-42 --commit-dirty=true"
+    ]);
+    const out = readFileSync(process.env.GITHUB_OUTPUT, "utf8");
+    assert.match(out, /^SPENDWRIT_BUYER_URL=https:\/\/pr-42\.spendwrit-buyer\.pages\.dev$/m);
+    assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /sim-acquirer.*not deployed/s);
+  } finally {
+    process.env.GITHUB_OUTPUT = saved.out ?? "";
+    process.env.GITHUB_STEP_SUMMARY = saved.sum ?? "";
+    if (saved.out === undefined) delete process.env.GITHUB_OUTPUT;
+    if (saved.sum === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("preview without a Cloudflare token fails once something exists", async () => {
+  const dir = tree({ "sites/buyer/public/index.html": "x" });
+  const saved = process.env.GITHUB_STEP_SUMMARY;
+  process.env.GITHUB_STEP_SUMMARY = path.join(dir, "summary.md");
+  try {
+    await assert.rejects(() => deployMain(["preview", "--pr", "1"], {}, dir), /CLOUDFLARE_API_TOKEN/);
+  } finally {
+    if (saved === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+    else process.env.GITHUB_STEP_SUMMARY = saved;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("URLs and branch aliases", () => {
+  assert.equal(pagesUrl("spendwrit-buyer"), "https://spendwrit-buyer.pages.dev");
+  assert.equal(pagesUrl("spendwrit-buyer", "pr-7"), "https://pr-7.spendwrit-buyer.pages.dev");
+  assert.equal(branchAlias("Feature/X_y"), "feature-x-y");
+  assert.deepEqual(urlsFor({ pages: [{ id: "buyer", urlEnv: "SPENDWRIT_BUYER_URL", project: "spendwrit-buyer" }] }, { mode: "production" }), [
+    { id: "buyer", urlEnv: "SPENDWRIT_BUYER_URL", url: "https://spendwrit-buyer.pages.dev" }
+  ]);
+  assert.deepEqual([...projectNames('noise\n[{"name":"spendwrit-buyer","domains":["spendwrit-buyer.pages.dev"]}]')].includes("spendwrit-buyer"), true);
+});
+
+test("hasPreviewEnv recognises [env.preview] and nested tables", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "toml-"));
+  try {
+    const f = path.join(dir, "w.toml");
+    writeFileSync(f, "[env.preview.vars]\nX=1\n");
+    assert.equal(hasPreviewEnv(f), true);
+    writeFileSync(f, "[[env.preview.services]]\nbinding='A'\n");
+    assert.equal(hasPreviewEnv(f), true);
+    writeFileSync(f, "# [env.preview] is not here\n[env.production]\n");
+    assert.equal(hasPreviewEnv(f), false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("JWK generation: ES256 and Ed25519, thumbprint kids, public part has no private members", () => {
+  const es = generateJwkPair("ES256", "buyer-mandate", new Date("2026-12-19T00:00:00Z"));
+  assert.equal(es.privateJwk.kty, "EC");
+  assert.ok(es.privateJwk.d);
+  assert.match(es.publicJwk.kid, /^buyer-mandate-20261219-[A-Za-z0-9_-]{8}$/);
+  assert.equal(es.publicJwk.alg, "ES256");
+  assert.equal("d" in es.publicJwk, false);
+
+  const ed = generateJwkPair("Ed25519", "buyer-web-bot-auth");
+  assert.equal(ed.publicJwk.crv, "Ed25519");
+  assert.equal(ed.publicJwk.kid, thumbprint(ed.publicJwk));
+  assert.equal("d" in ed.publicJwk, false);
+
+  assert.throws(() => assertPublicJwk({ ...es.publicJwk, d: "x" }), /private member "d"/);
+  assert.throws(() => assertPublicJwk({ kty: "oct", k: "x", kid: "a" }), /private member "k"/);
+  assert.deepEqual(toPublicJwk(es.privateJwk), es.publicJwk);
+});
+
+test("RFC 7638 thumbprint matches the RFC's example shape", () => {
+  // RFC 8037 appendix A.3 Ed25519 example.
+  const jwk = { kty: "OKP", crv: "Ed25519", x: "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo" };
+  assert.equal(thumbprint(jwk), "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k");
+});
+
+test("mergeJwks keeps old keys and refuses private ones", () => {
+  const a = generateJwkPair("ES256", "a").publicJwk;
+  const b = generateJwkPair("ES256", "b").publicJwk;
+  const first = mergeJwks(null, [a]);
+  const second = mergeJwks(first.text, [a, b]);
+  assert.deepEqual(second.added, [b.kid]);
+  assert.deepEqual(JSON.parse(second.text).keys.map((k) => k.kid), [a.kid, b.kid]);
+  assert.throws(() => mergeJwks(JSON.stringify({ keys: [{ ...a, d: "x" }] }), []), /private/);
+});
+
+test("generateKeys: skips existing secrets unless rotating; private JWK only goes to put()", () => {
+  const dir = tree({ "services/authority/wrangler.toml": "", "services/supplier-kit/wrangler.a.toml": "" });
+  try {
+    const resolved = resolveTargets(loadTargets(dir), dir);
+    const puts = [];
+    const cf = (existing) => ({
+      list: (w) => {
+        if (w === "spendwrit-supplier-kit-a") throw new Error("cannot list secrets of spendwrit-supplier-kit-a");
+        return new Set(existing);
+      },
+      put: (w, n, v) => puts.push({ w, n, v: JSON.parse(v) })
+    });
+    const first = generateKeys({ resolved, rotate: false, cf: cf(["MANDATE_SIGNING_JWK"]) });
+    assert.deepEqual(first.rows.map((r) => [r.secret, r.action.split(" ")[0]]), [
+      ["MANDATE_SIGNING_JWK", "skipped"],
+      ["RECEIPT_SIGNING_JWK", "generated"],
+      ["WEB_BOT_AUTH_SIGNING_JWK", "generated"],
+      ["QUOTE_SIGNING_JWK", "error:"]
+    ]);
+    assert.equal(first.errors.length, 1);
+    assert.deepEqual(puts.map((p) => p.n), ["RECEIPT_SIGNING_JWK", "WEB_BOT_AUTH_SIGNING_JWK"]);
+    assert.ok(puts.every((p) => typeof p.v.d === "string"));
+    assert.ok(first.published.every((p) => !("d" in p.jwk)));
+    assert.deepEqual(first.published.map((p) => [p.site, p.file]), [
+      ["buyer", ".well-known/jwks.json"],
+      ["buyer", ".well-known/http-message-signatures-directory"]
+    ]);
+
+    const rotated = generateKeys({ resolved, rotate: true, cf: cf(["MANDATE_SIGNING_JWK"]) });
+    assert.equal(rotated.rows[0].action, "rotated");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("publish writes public keys into the site's publicDir and keeps old ones", () => {
+  const dir = tree({ "sites/supplier/configs/a/public/index.html": "x" });
+  try {
+    const k1 = generateJwkPair("ES256", "buyer-mandate").publicJwk;
+    const k2 = generateJwkPair("ES256", "supplier-a-quote").publicJwk;
+    const changed = publish(
+      [
+        { site: "buyer", file: ".well-known/jwks.json", jwk: k1 },
+        { site: "supplier-a", file: ".well-known/jwks.json", jwk: k2 }
+      ],
+      dir
+    );
+    assert.deepEqual(changed.map((c) => c.file), ["sites/buyer/public/.well-known/jwks.json", "sites/supplier/configs/a/public/.well-known/jwks.json"]);
+    const k3 = generateJwkPair("ES256", "buyer-mandate").publicJwk;
+    publish([{ site: "buyer", file: ".well-known/jwks.json", jwk: k3 }], dir);
+    const keys = JSON.parse(readFileSync(path.join(dir, "sites/buyer/public/.well-known/jwks.json"), "utf8")).keys;
+    assert.deepEqual(keys.map((k) => k.kid), [k1.kid, k3.kid]);
+    assert.throws(() => publish([{ site: "buyer", file: ".well-known/jwks.json", jwk: { ...k1, d: "x" } }], dir), /private/);
+    assert.throws(() => publish([{ site: "buyer", file: "../../x", jwk: k1 }], dir), /bad file/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("must-reject fixtures: present and parse", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "mr-"));
+  try {
+    assert.equal(checkMustReject(path.join(dir, "missing")).ok, false);
+    mkdirSync(path.join(dir, "mr"));
+    assert.equal(checkMustReject(path.join(dir, "mr")).ok, false, "empty dir");
+    writeFileSync(path.join(dir, "mr/cases.json"), JSON.stringify({ cases: [{ id: "float-amount" }, { id: "empty-merchant" }] }));
+    writeFileSync(path.join(dir, "mr/more.jsonl"), '{"id":"replay"}\n\n{"id":"jpy-x100"}\n');
+    writeFileSync(path.join(dir, "mr/README.md"), "notes");
+    const ok = checkMustReject(path.join(dir, "mr"));
+    assert.equal(ok.ok, true);
+    assert.deepEqual(ok.files.map((f) => f.cases), [2, 2]);
+    writeFileSync(path.join(dir, "mr/bad.json"), "{");
+    assert.equal(checkMustReject(path.join(dir, "mr")).ok, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

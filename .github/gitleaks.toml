@@ -1,0 +1,13 @@
+# gitleaks configuration for the secret-scan check (used with --config).
+# It lives under .github/ so that changing it is a protected (Tier B/C) change;
+# a root .gitleaks.toml added by a PR is ignored because --config is explicit.
+title = "spendwrit"
+
+[extend]
+useDefault = true
+
+# No allowlist yet. Add one ONLY for obviously fake fixture values, by exact
+# path, with a comment saying why. Prefer generating test keys at test time.
+# [[allowlists]]
+# description = "obviously fake keys in <path>"
+# paths = ['''^packages/example/fixtures/fake-keys\.json$''']

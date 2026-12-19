@@ -1,0 +1,134 @@
+{
+  "_doc": [
+    "The one mapping from repository directories to Cloudflare projects, read by .github/scripts/deploy.mjs (preview and production deploys) and .github/scripts/generate-keys.mjs.",
+    "A target is deployed only when one of its sources exists in the repository. Sources are tried in order; the first whose dir (and, for workers, config file) exists wins.",
+    "Pages: build runs `npm run build --workspace <dir>` if that workspace has a build script, with SPENDWRIT_SITE_CONFIG=<config> (when set) and SPENDWRIT_DEPLOY=preview|production. Then, from inside <dir> so its functions/ and wrangler.toml are used, `wrangler pages deploy <output> --project-name <project> --branch pr-<N>|main`.",
+    "publicDir is where committed static files live (generate-keys writes public JWKS there).",
+    "Workers: production runs `wrangler deploy --config <config>` in <dir>. Previews deploy a worker only if its config has an [env.preview] section (`wrangler deploy --env preview`, which wrangler names <name>-preview), so a preview never overwrites a production worker; Pages previews bind to <name>-preview through their own [env.preview] service binding.",
+    "runtimeSecrets: GitHub production-environment secrets pushed into that worker by the production deploy. keys: signing keys generate-keys creates (private part to the worker secret, public JWK to the site file).",
+    "Editing this file is Tier B/C (it is under .github/)."
+  ],
+  "pages": [
+    {
+      "id": "buyer",
+      "project": "spendwrit-buyer",
+      "urlEnv": "SPENDWRIT_BUYER_URL",
+      "sources": [{ "dir": "sites/buyer", "output": "public", "publicDir": "public" }]
+    },
+    {
+      "id": "supplier-a",
+      "project": "spendwrit-supplier-a",
+      "urlEnv": "SPENDWRIT_SUPPLIER_A_URL",
+      "sources": [
+        { "dir": "sites/supplier-a", "output": "public", "publicDir": "public" },
+        { "dir": "sites/supplier", "config": "a", "output": "dist/a", "publicDir": "configs/a/public" }
+      ]
+    },
+    {
+      "id": "supplier-b",
+      "project": "spendwrit-supplier-b",
+      "urlEnv": "SPENDWRIT_SUPPLIER_B_URL",
+      "sources": [
+        { "dir": "sites/supplier-b", "output": "public", "publicDir": "public" },
+        { "dir": "sites/supplier", "config": "b", "output": "dist/b", "publicDir": "configs/b/public" }
+      ]
+    },
+    {
+      "id": "supplier-c",
+      "project": "spendwrit-supplier-c",
+      "urlEnv": "SPENDWRIT_SUPPLIER_C_URL",
+      "sources": [
+        { "dir": "sites/supplier-c", "output": "public", "publicDir": "public" },
+        { "dir": "sites/supplier", "config": "c", "output": "dist/c", "publicDir": "configs/c/public" }
+      ]
+    },
+    {
+      "id": "verifier",
+      "project": "spendwrit-verifier",
+      "urlEnv": "SPENDWRIT_VERIFIER_URL",
+      "sources": [{ "dir": "sites/verifier", "output": "public", "publicDir": "public" }]
+    }
+  ],
+  "workers": [
+    {
+      "name": "spendwrit-authority",
+      "sources": [{ "dir": "services/authority", "config": "wrangler.toml" }],
+      "runtimeSecrets": [
+        "LLM_DEFAULT_KEY",
+        "LLM_DEFAULT_BASE_URL",
+        "STRIPE_SECRET_KEY",
+        "STRIPE_WEBHOOK_SECRET",
+        "SLACK_BOT_TOKEN",
+        "SLACK_SIGNING_SECRET",
+        "QBO_CLIENT_ID",
+        "QBO_CLIENT_SECRET",
+        "JEV_API_KEY"
+      ],
+      "keys": [
+        {
+          "secret": "MANDATE_SIGNING_JWK",
+          "alg": "ES256",
+          "purpose": "buyer-mandate",
+          "publish": { "site": "buyer", "file": ".well-known/jwks.json" }
+        },
+        {
+          "secret": "RECEIPT_SIGNING_JWK",
+          "alg": "ES256",
+          "purpose": "buyer-receipt",
+          "publish": { "site": "buyer", "file": ".well-known/jwks.json" }
+        },
+        {
+          "secret": "WEB_BOT_AUTH_SIGNING_JWK",
+          "alg": "Ed25519",
+          "purpose": "buyer-web-bot-auth",
+          "publish": { "site": "buyer", "file": ".well-known/http-message-signatures-directory" }
+        }
+      ]
+    },
+    {
+      "name": "spendwrit-sim-acquirer",
+      "sources": [{ "dir": "services/sim-acquirer", "config": "wrangler.toml" }],
+      "runtimeSecrets": ["STRIPE_SIM_ACQUIRER_KEY"],
+      "keys": []
+    },
+    {
+      "name": "spendwrit-supplier-kit-a",
+      "sources": [{ "dir": "services/supplier-kit", "config": "wrangler.a.toml" }],
+      "runtimeSecrets": [],
+      "keys": [
+        {
+          "secret": "QUOTE_SIGNING_JWK",
+          "alg": "ES256",
+          "purpose": "supplier-a-quote",
+          "publish": { "site": "supplier-a", "file": ".well-known/jwks.json" }
+        }
+      ]
+    },
+    {
+      "name": "spendwrit-supplier-kit-b",
+      "sources": [{ "dir": "services/supplier-kit", "config": "wrangler.b.toml" }],
+      "runtimeSecrets": [],
+      "keys": [
+        {
+          "secret": "QUOTE_SIGNING_JWK",
+          "alg": "ES256",
+          "purpose": "supplier-b-quote",
+          "publish": { "site": "supplier-b", "file": ".well-known/jwks.json" }
+        }
+      ]
+    },
+    {
+      "name": "spendwrit-supplier-kit-c",
+      "sources": [{ "dir": "services/supplier-kit", "config": "wrangler.c.toml" }],
+      "runtimeSecrets": [],
+      "keys": [
+        {
+          "secret": "QUOTE_SIGNING_JWK",
+          "alg": "ES256",
+          "purpose": "supplier-c-quote",
+          "publish": { "site": "supplier-c", "file": ".well-known/jwks.json" }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,47 @@
+# Code owners: Chris (@jiaxingxue) owns every protected path.
+# Same areas as .github/protected-paths.txt (which the tier-b-approval check
+# reads), except dependency additions, which the check decides from
+# package.json contents. CODEOWNERS syntax differs slightly from gitignore, so anchored paths
+# carry a leading "/" here. Keep the two files in step; both are Tier C.
+#
+# "Require review from Code Owners" is off while agent PRs appear under Chris's
+# own identity (GitHub can't require a review from a PR's author). Turn it on if
+# the identity check shows PRs authored by the Claude app (SETUP.md, step 11).
+
+# Frozen contracts
+/packages/contracts/                @jiaxingxue
+# Pinned runtime + write-confirm patch
+/sites/*/runtime/                   @jiaxingxue
+# Consent UI
+/sites/*/src/consent/               @jiaxingxue
+# Default-model LLM proxy
+/sites/buyer/functions/llm/         @jiaxingxue
+# Site-action dispatch and write confirmation
+/sites/*/src/actions/               @jiaxingxue
+# Mandates
+/packages/mandates/                 @jiaxingxue
+# Receipts
+/packages/receipts/                 @jiaxingxue
+# Payments
+/services/authority/payments/       @jiaxingxue
+# Sim-acquirer
+/services/sim-acquirer/             @jiaxingxue
+# Policy
+/packages/policy-guard/             @jiaxingxue
+# Decision combiner
+/packages/decisions/combiner*       @jiaxingxue
+# Agent manifests
+/sites/**/agent-manifest.json       @jiaxingxue
+# peer_policy
+peer_policy*                        @jiaxingxue
+# CSP and headers
+**/_headers                         @jiaxingxue
+# Wrangler deploy configuration
+**/wrangler*.toml                   @jiaxingxue
+**/wrangler*.json                   @jiaxingxue
+**/wrangler*.jsonc                  @jiaxingxue
+# Published public signing keys
+**/.well-known/jwks.json            @jiaxingxue
+**/.well-known/http-message-signatures-directory @jiaxingxue
+# CI, CODEOWNERS, protected-path list, deploy targets
+/.github/                           @jiaxingxue
