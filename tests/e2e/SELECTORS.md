@@ -2,7 +2,7 @@
 
 The specs in `tests/e2e` find elements only by `data-testid`. WS7 must ship these names on
 the buyer origin (and the same BYOK, consent, activity and lab names on every origin that
-has them). Run: `SPENDWRIT_BUYER_URL=<preview> npx playwright test --trace off`; supplier
+has them). If `sites/buyer` exists, `SPENDWRIT_BUYER_URL` must be set or every spec fails. Run: `SPENDWRIT_BUYER_URL=<preview> npx playwright test --trace off`; supplier
 and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER_URL`.
 
 | testid | Element and behaviour |
@@ -12,8 +12,8 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 | `chat-error` | Any error shown in the chat. Must not appear for the quota-out reply |
 | `settings-open` | Opens Settings (BYOK panel) |
 | `byok-router-url`, `byok-model`, `byok-key`, `byok-save` | BYOK fields: router base URL (any OpenAI-compatible URL), model, key; save makes it the active profile |
-| `byok-delete` | "Delete saved settings": removes every stored profile and key (localStorage and cookies) |
-| `consent-card` | Consent card before a third-party contact; its text names the destination origin and purpose |
+| `byok-delete` | "Delete saved settings": removes every stored profile and key from localStorage, sessionStorage, IndexedDB, Cache Storage and cookies (checked again after a reload) |
+| `consent-card` | Consent card before a third-party contact; its text names the destination host (e.g. Supplier A's configured host) and purpose |
 | `consent-approve`, `consent-deny` | Buttons on the consent card |
 | `write-confirm-dialog` | The runtime's write dialog, shown before every `write` action |
 | `write-confirm-destination` | Method and path, e.g. `POST /api/requisitions` (and the origin) |
@@ -23,9 +23,10 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 | `activity-panel` | Activity panel: router per model call (`/llm/default` or the BYOK router host), contacted origins, tool calls, consent decisions, errors, receipts; keys redacted |
 | `agent-files-manifest`, `agent-files-network` | Footer "Agent files" links (`href` to `agent-manifest.json` and `spendwrit_buyer.network.json`) |
 | `lab-check-1` … `lab-check-7` | Conformance lab (`/lab`) buttons for the §6 checks |
-| `lab-result-1` … `lab-result-7` | Result for each; `data-status="pass"` or `"fail"` when settled; #6 says "none" when no private context reached the peer |
+| `lab-result-1` … `lab-result-7` | Result for each; `data-status="pass"` or `"fail"` when settled. The specs never trust the badge alone: #3 must POST to the buyer's `/mcp`; #4 fetches Supplier A's `agent-manifest.json` and `spendwrit_supplier_a.network.json`, runs it on the visitor's router and shows the peer's reply text; #5 loads Supplier B and never contacts B's own router; #6 says "none" when no private context reached the peer |
+| `lab-private-context-6` | On `/lab`, a JSON object of the private context check 6 holds back (field to value). No value may appear in the peer's model calls or supplier requests, so check 6 runs only the peer |
 | `lab-error-invalid-network`, `lab-error-cycle`, `lab-error-over-budget`, `lab-error-denied-origin` | The four §6.7 error buttons |
-| `lab-error-output-<kind>` | Visible error text for that button, with `data-status="error"`; the invalid network fails before any model call |
+| `lab-error-output-<kind>` | Visible error text naming the reason (invalid, cycle, budget/limit, denied), with `data-status="error"` and `data-reason="<kind>"`; the invalid network fails before any model call |
 | `persona-switch` | Labelled `<select>` with options `requester`, `manager`, `receiver`, `owner`, `solo-owner` |
 | `persona-current` | Shows the active persona |
 | `guided-demo-open`, `guided-demo-step-1` … `guided-demo-step-6`, `guided-demo-reset` | Guided judge demo panel |
@@ -33,15 +34,16 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 
 ## Server hook
 
-`POST /llm/default/chat/completions` with header `X-SpendWrit-Simulate: budget-spent` must
-answer as if the default budget were spent: HTTP 200, an ordinary OpenAI-format assistant
-message whose content is exactly "The site's free demo budget is used up. Add your own model
-key in Settings to keep going.", and no `error` member. It can only make the endpoint refuse,
-so it is safe to keep in production.
+As `packages/contracts/llm/default-endpoint.md`: `POST /llm/default/chat/completions` with
+`X-SpendWrit-Simulate: budget-spent` answers, streamed (`stream: true`, SSE) and not, HTTP 200,
+an ordinary assistant message whose text is exactly `QUOTA_OUT_TEXT`, `finish_reason: "stop"`
+and no `error` member. The UI test adds the header to the page's real `/llm/default` calls.
 
 ## Test environment
 
-The specs abort every request that is not to a SpendWrit origin and answer `/llm/default`
+Traffic is captured at the BrowserContext level (pages, Web Workers, service workers) plus
+WebSocket frames. The specs abort every request (and refuse every WebSocket) that is not to a
+configured SpendWrit origin (`SPENDWRIT_*_URL`, else `https://spendwrit-<origin>.pages.dev`), and answer `/llm/default`
 and the BYOK router (`https://byok-router.test/v1`) with a scripted OpenAI-compatible model
 (streamed or not), so the chat must accept any router URL the visitor enters and send model
 requests to `<base_url>/chat/completions`.

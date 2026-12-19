@@ -1,12 +1,21 @@
 // BYOK key leak (§4 credential handling, design §3 BYOK row), quota-out reply (design §4
 // LLM spend) and write confirmation (§3.1 site actions, §5 user-owned writes, design §2.3).
 import { expect, test, type Page } from "@playwright/test";
-import { QUOTA_TEXT, VISITOR_KEY, BYOK_ROUTER, chat, gate, isSpendWrit, isolate, runLabCheck, saveByok, tid, type Step } from "./support";
+import { QUOTA_TEXT, SIMULATE, VISITOR_KEY, buyerOrigin, carriesKey, chat, gate, isByok, isolate, leaks, runLabCheck, saveByok, storedState, tid, type Step } from "./support";
+
+test.describe("key-leak scanner self-test (runs without a site)", () => {
+  test("finds the key plain, URL-encoded, JSON-escaped and base64 at any alignment, in text and binary", () => {
+    const k = VISITOR_KEY;
+    for (const hay of [`x${k}y`, [...k].map((c) => `%${c.charCodeAt(0).toString(16)}`).join(""), JSON.stringify({ k }).replace(/-/g, "\\u002d"),
+      ...["", "a", "ab"].map((p) => Buffer.from(`${p}${k}`).toString("base64")), Buffer.from(`\u0001${k}`, "latin1")]) expect(carriesKey(hay), String(hay)).toBe(true);
+    expect(carriesKey("sk-test-OTHER")).toBe(false);
+  });
+});
 
 test.describe("controls", () => {
   gate();
 
-  test("§4 credential handling, design §3 BYOK row: no request to a SpendWrit origin carries the visitor key; Delete saved settings removes it", async ({ page }) => {
+  test("§4 credential handling, design §3 BYOK row: only the BYOK router ever receives the visitor key; Delete saved settings removes it from every store", async ({ page }) => {
     const seen = await isolate(page, [{ text: "Scripted answer." }]);
     await page.goto("/");
     await saveByok(page);
@@ -15,34 +24,44 @@ test.describe("controls", () => {
     await expect(tid(page, "chat-message-assistant").last()).toContainText("Scripted answer.");
     await page.goto("/lab");
     for (const n of [4, 5, 6]) await runLabCheck(page, n);
-    const ours = seen.filter((r) => isSpendWrit(r.url()) && !r.url().startsWith(BYOK_ROUTER));
-    expect(ours.length).toBeGreaterThan(0);
-    for (const r of ours) {
-      const headers = await r.allHeaders();
-      expect(r.url(), r.url()).not.toContain(VISITOR_KEY);
-      expect(JSON.stringify(headers), r.url()).not.toContain(VISITOR_KEY);
-      expect(r.postData() ?? "", r.url()).not.toContain(VISITOR_KEY);
-      expect(headers["authorization"] ?? "", r.url()).not.toContain(VISITOR_KEY);
-    }
+    expect(seen.filter((s) => !isByok(s.url)).length).toBeGreaterThan(0);
+    // Every request and WebSocket frame to any host but the BYOK router (SpendWrit, peers, beacons, foreign routers).
+    expect(await leaks(seen)).toEqual([]);
     // Positive control: the key does reach the visitor's own router, so the scan is not vacuous.
-    expect(seen.some((r) => r.url().startsWith(BYOK_ROUTER) && r.headers()["authorization"] === `Bearer ${VISITOR_KEY}`)).toBe(true);
+    expect(seen.some((s) => isByok(s.url) && s.req?.headers()["authorization"] === `Bearer ${VISITOR_KEY}`)).toBe(true);
     await expect(tid(page, "activity-panel")).not.toContainText(VISITOR_KEY);
     await tid(page, "settings-open").click();
     await tid(page, "byok-delete").click();
-    const stored = await page.evaluate(() => JSON.stringify({ ...localStorage }) + document.cookie);
-    expect(stored).not.toContain(VISITOR_KEY);
+    expect(carriesKey(await storedState(page)), "key still stored after Delete saved settings").toBe(false);
+    await page.reload();
+    expect(carriesKey(await storedState(page)), "key back after reload").toBe(false);
   });
 
-  test("design §4 LLM spend: spent default budget answers 200 with the add-your-key assistant message and no error member", async ({ page }) => {
-    const res = await page.request.post("/llm/default/chat/completions", {
-      headers: { "content-type": "application/json", "x-spendwrit-simulate": "budget-spent" },
-      data: { model: "default", messages: [{ role: "user", content: "Hello" }] },
-    });
-    expect(res.status()).toBe(200);
-    const body = await res.json();
-    expect(body).not.toHaveProperty("error");
-    expect(body.choices[0].message).toMatchObject({ role: "assistant", content: QUOTA_TEXT });
-    await isolate(page, [{ text: QUOTA_TEXT }]);
+  const hasError = (v: unknown): boolean => typeof v === "object" && v !== null && Object.entries(v).some(([k, x]) => k === "error" || hasError(x));
+  test("design §4 LLM spend, contracts llm/default-endpoint.md: spent budget answers 200 with the exact assistant message, streamed and not, with no error member", async ({ page }) => {
+    const ask = (stream: boolean) => page.request.post("/llm/default/chat/completions", {
+      headers: { "content-type": "application/json", ...SIMULATE }, data: { model: "default", stream, messages: [{ role: "user", content: "Hello" }] } });
+    const plain = await ask(false);
+    expect(plain.status()).toBe(200);
+    const body = await plain.json();
+    expect(hasError(body)).toBe(false);
+    expect(body.choices[0]).toMatchObject({ message: { role: "assistant", content: QUOTA_TEXT }, finish_reason: "stop" });
+    expect(body.choices[0].message.tool_calls ?? []).toEqual([]);
+    const sse = await ask(true);
+    expect(sse.status()).toBe(200);
+    expect(sse.headers()["content-type"]).toContain("text/event-stream");
+    const lines = (await sse.text()).split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).trim());
+    expect(lines.at(-1)).toBe("[DONE]");
+    const chunks = lines.slice(0, -1).map((l) => JSON.parse(l));
+    expect(chunks.some(hasError)).toBe(false);
+    expect(chunks[0].choices[0].delta.role).toBe("assistant");
+    expect(chunks.map((c) => c.choices[0]?.delta?.content ?? "").join("")).toBe(QUOTA_TEXT);
+    expect(chunks.at(-1).choices[0].finish_reason).toBe("stop");
+    expect(chunks.some((c) => c.choices[0]?.delta?.tool_calls)).toBe(false);
+    // UI half: the real endpoint answers (the hook header is added on the way out), not a scripted model.
+    await isolate(page, [{ text: "scripted reply must not be used" }]);
+    await page.context().route((u) => u.origin === buyerOrigin() && u.pathname.startsWith("/llm/default"),
+      (route) => route.continue({ headers: { ...route.request().headers(), ...SIMULATE } }));
     await page.goto("/");
     await chat(page, "Hello");
     await expect(tid(page, "chat-message-assistant").last()).toHaveText(QUOTA_TEXT);
@@ -60,8 +79,8 @@ test.describe("controls", () => {
 
   async function propose(page: Page, plan: Step[], path: RegExp, ack: object = {}) {
     const seen = await isolate(page, plan);
-    const writes = () => seen.filter((r) => r.method() === "POST" && path.test(new URL(r.url()).pathname));
-    await page.route((u) => path.test(u.pathname), (route) => {
+    const writes = () => seen.filter((r) => r.method === "POST" && path.test(new URL(r.url).pathname));
+    await page.context().route((u) => path.test(u.pathname), (route) => {
       const id = route.request().headers()["idempotency-key"];
       return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ request_id: id, receipt_id: "rcpt_test_0001", accepted_at: "2027-01-12T17:00:00Z", replayed: false, ...ack }) });
     });
@@ -83,7 +102,7 @@ test.describe("controls", () => {
       expect(writes()).toHaveLength(0);
       await tid(page, "write-confirm-approve").click();
       await expect.poll(() => writes().length).toBe(1);
-      expect(writes()[0]!.headers()["idempotency-key"]).toBe(shown);
+      expect(writes()[0]!.req!.headers()["idempotency-key"]).toBe(shown);
     });
   }
 
