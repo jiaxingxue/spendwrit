@@ -191,6 +191,9 @@ test("preview safety: [env.preview] must declare its own bindings, not productio
   assert.match(previewSafety(base, prod).reason, /no \[env.preview\]/);
   assert.match(previewSafety({ ...base, env: { preview: { d1_databases: own.d1_databases } } }, prod).reason, /does not declare its own kv_namespaces/);
   assert.match(previewSafety({ ...base, env: { preview: { ...own, kv_namespaces: [{ binding: "KV", id: "k1" }] } } }, prod).reason, /shares production data: kv_namespaces id=k1/);
+  assert.match(previewSafety({ ...base, env: { preview: { ...own, name: base.name } } }, prod).reason, /must end in -preview/);
+  assert.match(previewSafety({ ...base, env: { preview: { ...own, name: "spendwrit-authority-staging" } } }, prod).reason, /must end in -preview/);
+  assert.deepEqual(previewSafety({ ...base, env: { preview: { ...own, name: `${base.name}-preview` } } }, prod), { ok: true, reason: null });
   assert.match(previewSafety({ ...base, env: { preview: { ...own, d1_databases: [{ binding: "DB", database_name: "sw", database_id: "3" }] } } }, prod).reason, /database_name=sw/);
   const doCfg = { name: "spendwrit-authority", durable_objects: { bindings: [{ name: "L", class_name: "Ledger" }] } };
   assert.equal(previewSafety({ ...doCfg, env: { preview: { durable_objects: { bindings: [{ name: "L", class_name: "Ledger" }] } } } }, prod).ok, true, "own DO namespace in the -preview script");

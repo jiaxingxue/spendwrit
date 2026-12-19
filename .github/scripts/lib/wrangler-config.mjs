@@ -340,6 +340,8 @@ export function previewSafety(cfg, productionWorkers = new Set()) {
   const shared = [...bindingIdentities(preview)].filter((id) => prod.has(id));
   if (shared.length > 0) return { ok: false, reason: `[env.preview] shares production data: ${shared.join("; ")}` };
   const prodScripts = new Set([...productionWorkers, ...(typeof cfg.name === "string" ? [cfg.name] : [])]);
+  if (preview.name !== undefined && (typeof preview.name !== "string" || prodScripts.has(preview.name) || !preview.name.endsWith("-preview")))
+    return { ok: false, reason: `[env.preview] name ${JSON.stringify(preview.name)} must end in -preview and must not be a production Worker` };
   const doScripts = (preview.durable_objects?.bindings ?? []).map((b) => b?.script_name).filter((s) => typeof s === "string" && prodScripts.has(s));
   if (doScripts.length > 0) return { ok: false, reason: `[env.preview] Durable Objects use production Worker ${doScripts.join(", ")}` };
   const services = (Array.isArray(preview.services) ? preview.services : []).map((b) => b?.service).filter((s) => typeof s === "string" && prodScripts.has(s));
