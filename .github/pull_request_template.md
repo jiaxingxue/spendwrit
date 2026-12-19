@@ -3,7 +3,7 @@
 ## Tier (required)
 
 <!-- Pick exactly one. A: auto-merge (no protected path, no new dependency, <= 400 changed lines excluding fixtures and lockfiles).
-     B: Chris reviews (protected path, new dependency, contract change, or the `tier-b` label).
+     B: Chris reviews (protected path, new dependency, a package.json scripts/workspaces/overrides change, a lockfile that adds a package or changes a source or integrity, contract change, or the `tier-b` label).
      C: Chris only (CI workflows, rulesets, CODEOWNERS, deploy configuration, secret handling). -->
 
 Tier: <!-- A / B / C -->
@@ -44,7 +44,7 @@ Brief / issue: <!-- link -->
 
 - [ ] All required checks green (`lint`, `typecheck`, `unit`, `contracts`, `mandate-must-reject`, `conformance`, `e2e-preview`, `eval-gate`, `secret-scan`, `dependency-review`, `codeql`, `size-check`, `tier-b-approval`)
 - [ ] Separate reviewer subagent passed it (link above)
-- [ ] Tier A only: no protected path, no new dependency, <= 400 changed lines (fixtures and lockfiles excluded)
+- [ ] Tier A only: no protected path, no new dependency, no package.json scripts/workspaces/overrides change, no new or re-sourced lockfile package, <= 400 changed lines (fixtures and lockfiles excluded)
 - [ ] Tier B: Chris approved the `tier-b` environment; auto-merge NOT enabled by an agent
 - [ ] Tier C: Chris merges by hand
 - [ ] No secrets, keys or real personal data in the diff (synthetic data only)

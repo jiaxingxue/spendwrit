@@ -1,6 +1,7 @@
 # Required check `size-check`: a Tier A PR may change at most 400 lines
-# (fixtures, package-lock.json files and docs/handoff/ don't count). Tier B
-# PRs (protected path, new dependency or the `tier-b` label) may be larger
+# (fixtures and package-lock.json files don't count; a binary file counts as 1 line). Tier B
+# PRs (protected path, new dependency, package.json script/workspace/override
+# change, lockfile package or source change, or the `tier-b` label) may be larger
 # (DECISIONS.md D7). Re-runs when labels change. No secrets.
 name: Size check
 

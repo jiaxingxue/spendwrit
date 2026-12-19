@@ -1,6 +1,7 @@
 // Resolve .github/deploy/targets.json against the repository tree.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { previewSafetyOfFile } from "./wrangler-config.mjs";
 
 export const TARGETS_FILE = ".github/deploy/targets.json";
 
@@ -56,8 +57,8 @@ export function validateTargets(t) {
  * Which targets exist in the tree at root.
  * @returns {{
  *   pages: { id, project, urlEnv, source: { dir, config?, output, publicDir } }[],
- *   workers: { name, dir, config, runtimeSecrets, keys, hasPreviewEnv }[],
- *   unlisted: { name: null, dir, config, hasPreviewEnv }[],
+ *   workers: { name, dir, config, runtimeSecrets, keys, hasPreviewEnv, preview: { ok, reason } }[],
+ *   unlisted: { name: null, dir, config, hasPreviewEnv, preview: { ok, reason } }[],
  *   missingPages: string[], missingWorkers: string[]
  * }}
  */
@@ -72,6 +73,7 @@ export function resolveTargets(targets, root = ".") {
   const workers = [];
   const missingWorkers = [];
   const referenced = new Set();
+  const productionWorkers = new Set(targets.workers.map((w) => w.name));
   for (const w of targets.workers) {
     for (const s of w.sources) referenced.add(path.join(s.dir, s.config));
     const source = w.sources.find((s) => existsSync(path.join(root, s.dir, s.config)));
@@ -82,7 +84,8 @@ export function resolveTargets(targets, root = ".") {
         config: source.config,
         runtimeSecrets: w.runtimeSecrets ?? [],
         keys: w.keys ?? [],
-        hasPreviewEnv: hasPreviewEnv(path.join(root, source.dir, source.config))
+        hasPreviewEnv: hasPreviewEnv(path.join(root, source.dir, source.config)),
+        preview: previewSafetyOfFile(path.join(root, source.dir, source.config), productionWorkers)
       });
     } else missingWorkers.push(w.name);
   }
@@ -93,7 +96,13 @@ export function resolveTargets(targets, root = ".") {
       if (!entry.isDirectory()) continue;
       const rel = path.join("services", entry.name, "wrangler.toml");
       if (!referenced.has(rel) && existsSync(path.join(root, rel))) {
-        unlisted.push({ name: null, dir: path.join("services", entry.name), config: "wrangler.toml", hasPreviewEnv: hasPreviewEnv(path.join(root, rel)) });
+        unlisted.push({
+          name: null,
+          dir: path.join("services", entry.name),
+          config: "wrangler.toml",
+          hasPreviewEnv: hasPreviewEnv(path.join(root, rel)),
+          preview: previewSafetyOfFile(path.join(root, rel), productionWorkers)
+        });
       }
     }
   }

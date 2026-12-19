@@ -72,38 +72,58 @@ export function generateKeys({ resolved, rotate, cf, mask = () => {} }) {
         rows.push({ worker: worker.name, secret: key.secret, kid: "", action: "skipped (secret exists; run with rotate to replace)" });
         continue;
       }
-      const { privateJwk, publicJwk } = generateJwkPair(key.alg, key.purpose);
-      mask(privateJwk.d);
-      cf.put(worker.name, key.secret, JSON.stringify(privateJwk));
-      assertPublicJwk(publicJwk);
-      published.push({ worker: worker.name, secret: key.secret, purpose: key.purpose, site: key.publish.site, file: key.publish.file, jwk: publicJwk });
-      rows.push({ worker: worker.name, secret: key.secret, kid: publicJwk.kid, action: existing.has(key.secret) ? "rotated" : "generated" });
+      // One key at a time: a failure is recorded and the loop goes on, so
+      // every key already put still gets its public JWK published.
+      try {
+        const { privateJwk, publicJwk } = generateJwkPair(key.alg, key.purpose);
+        mask(privateJwk.d);
+        assertPublicJwk(publicJwk); // before put: never store a key whose public half we can't publish
+        cf.put(worker.name, key.secret, JSON.stringify(privateJwk));
+        published.push({ worker: worker.name, secret: key.secret, purpose: key.purpose, site: key.publish.site, file: key.publish.file, jwk: publicJwk });
+        rows.push({ worker: worker.name, secret: key.secret, kid: publicJwk.kid, action: existing.has(key.secret) ? "rotated" : "generated" });
+      } catch (err) {
+        errors.push(`${worker.name} ${key.secret}: ${err.message}`);
+        rows.push({ worker: worker.name, secret: key.secret, kid: "", action: "error: not stored (see Errors)" });
+      }
     }
   }
   return { rows, published, errors };
 }
 
-export function main(argv = process.argv.slice(2), env = process.env) {
-  const outDir = argv.find((a) => !a.startsWith("--"));
-  if (!outDir) throw new Error("usage: generate-keys.mjs <out-dir>");
-  const rotate = env.ROTATE === "true";
-  const resolved = resolveTargets(loadTargets("."), ".");
-  const skippedWorkers = resolved.missingWorkers;
-  const { rows, published, errors } = generateKeys({
-    resolved,
-    rotate,
-    cf: wranglerSecrets("."),
-    mask: (v) => process.stdout.write(`::add-mask::${v}\n`)
-  });
+/** Write public-keys.json (public JWKs only). */
+export function writePublicKeys(outDir, published) {
   for (const p of published) assertPublicJwk(p.jwk);
   mkdirSync(outDir, { recursive: true });
   writeFileSync(path.join(outDir, "public-keys.json"), `${JSON.stringify(published, null, 2)}\n`);
+}
+
+export function main(argv = process.argv.slice(2), env = process.env, { cf = wranglerSecrets("."), root = "." } = {}) {
+  const outDir = argv.find((a) => !a.startsWith("--"));
+  if (!outDir) throw new Error("usage: generate-keys.mjs <out-dir>");
+  const rotate = env.ROTATE === "true";
+  let result = { rows: [], published: [], errors: [] };
+  let skippedWorkers = [];
+  try {
+    const resolved = resolveTargets(loadTargets(root), root);
+    skippedWorkers = resolved.missingWorkers;
+    result = generateKeys({ resolved, rotate, cf, mask: (v) => process.stdout.write(`::add-mask::${v}\n`) });
+  } catch (err) {
+    result.errors.push(err.message);
+  } finally {
+    // Always written, even after an error, so every key that reached a
+    // Worker secret has its public JWK published by the next job.
+    writePublicKeys(outDir, result.published);
+  }
+  const { rows, published, errors } = result;
 
   const lines = [`## Generate keys${rotate ? " (rotate)" : ""}`, "", "| Worker | Secret | kid | Result |", "|---|---|---|---|"];
   for (const r of rows) lines.push(`| ${r.worker} | ${r.secret} | ${r.kid ? `\`${r.kid}\`` : ""} | ${r.action} |`);
   if (rows.length === 0) lines.push("| (none) | | | no worker with keys exists in the repository yet |");
   if (skippedWorkers.length > 0) lines.push("", `Not in the repository yet, so no keys: ${skippedWorkers.join(", ")}.`);
   if (errors.length > 0) lines.push("", "**Errors**", ...errors.map((e) => `- ${e}`));
+  if (rotate && published.length > 0) {
+    lines.push("", "**Rotation:** the Workers now sign with the new keys. Signatures made with them verify only after the keys PR from publish-jwks merges and deploys; old public keys stay in the JWKS, so earlier signatures keep verifying.");
+  }
   summary(lines.join("\n"));
   // Don't fail here: keys already pushed must still get their public JWKs
   // committed by the next job, which fails the run afterwards.

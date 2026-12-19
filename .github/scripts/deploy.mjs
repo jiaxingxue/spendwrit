@@ -2,9 +2,15 @@
 // Deploys the targets in .github/deploy/targets.json that exist in the tree.
 //
 //   node deploy.mjs plan                       outputs any/any_pages/any_workers, summary
-//   node deploy.mjs preview --pr <N>           Pages previews (branch pr-<N>) + preview workers
+//   node deploy.mjs build --mode preview|production --out <dir>
+//                                             build each site (NO secrets allowed in
+//                                             the environment) and copy its output
+//                                             to <dir>/<page id>/
+//   node deploy.mjs preview --pr <N> --prebuilt <dir>
+//                                             Pages previews (branch pr-<N>) + preview workers
 //   node deploy.mjs production --phase workers wrangler deploy each existing worker
-//   node deploy.mjs production --phase pages   create missing Pages projects, deploy sites
+//   node deploy.mjs production --phase pages --prebuilt <dir>
+//                                             create missing Pages projects, deploy sites
 //   node deploy.mjs secret-plan                "<worker> <SECRET>" lines for runtime secrets
 //   node deploy.mjs urls --mode preview --pr N | --mode production
 //                                             outputs SPENDWRIT_*_URL and summary
@@ -12,9 +18,16 @@
 //
 // Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment for
 // preview/production (wrangler reads them). It never prints either.
+//
+// Security: site build scripts, bundler configs and dependencies can be
+// changed by a Tier A PR, so they never run where a secret is present. The
+// workflows run `build` in a job with no secrets and pass the output as an
+// artifact; `build` refuses to start if a Cloudflare variable is set, and
+// runs each build with secret-looking variables stripped anyway. The deploy
+// jobs only run wrangler (installed with npm ci --ignore-scripts).
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
 import { loadTargets, pagesUrl, resolveTargets } from "./lib/targets.mjs";
@@ -40,12 +53,15 @@ function wranglerBin(root) {
 export function makeRunner({ dryRun = false, log = [] } = {}) {
   return {
     log,
-    run(cmd, args, { cwd, env, allowFail = false, capture = false } = {}) {
-      log.push({ cwd: cwd ?? ".", cmd, args, env: env ? Object.keys(env) : [] });
+    dryRun,
+    /** `env` adds to process.env; `cleanEnv` replaces it entirely. */
+    run(cmd, args, { cwd, env, cleanEnv, allowFail = false, capture = false } = {}) {
+      const fullEnv = cleanEnv ?? { ...process.env, ...(env ?? {}) };
+      log.push({ cwd: cwd ?? ".", cmd, args, env: cleanEnv ? Object.keys(cleanEnv) : env ? Object.keys(env) : [] });
       if (dryRun) return { status: 0, stdout: "", stderr: "" };
       const res = spawnSync(cmd, args, {
         cwd,
-        env: { ...process.env, ...(env ?? {}) },
+        env: fullEnv,
         encoding: "utf8",
         stdio: capture ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"],
         maxBuffer: 64 * 1024 * 1024
@@ -109,23 +125,65 @@ export function ensurePagesProjects(runner, root, pages) {
   return created;
 }
 
-/** Build (if the workspace has a build script) and deploy one Pages target. */
-export function deployPages(runner, root, page, { branch, mode }) {
-  const { dir, config, output } = page.source;
-  const env = { SPENDWRIT_DEPLOY: mode };
-  if (config) env.SPENDWRIT_SITE_CONFIG = config;
-  if (hasBuildScript(root, dir)) runner.run("npm", ["run", "build", "--workspace", dir], { cwd: root, env });
-  runner.run(wranglerBin(root), ["pages", "deploy", output, "--project-name", page.project, "--branch", branch, "--commit-dirty=true"], {
-    cwd: path.join(root, dir),
-    env
+/** Variable names that may hold a credential; never passed to a build. */
+const SECRET_NAME = /^(CLOUDFLARE_|ACTIONS_ID_TOKEN_REQUEST_|ACTIONS_RUNTIME_)|(TOKEN|SECRET|PASSWORD|PRIVATE|CREDENTIALS?|_KEY|_JWK)(_|$)/i;
+
+/** A copy of env without anything that looks like a credential. */
+export function scrubEnv(env) {
+  return Object.fromEntries(Object.entries(env).filter(([k, v]) => typeof v === "string" && !SECRET_NAME.test(k)));
+}
+
+/** Pages branches previews may use. Production ("main") and anything else are refused. */
+export function assertPreviewBranch(branch) {
+  if (!/^pr-\d+$/.test(branch ?? "")) throw new Error(`refusing to deploy a preview to branch "${branch}": previews go to pr-<N> only, never main or another production branch`);
+}
+
+/**
+ * Build every Pages target that has a build script, with no secrets in the
+ * environment, and copy each output dir to <out>/<page id>/.
+ */
+export function buildPages(runner, root, pages, { mode, out, env = process.env }) {
+  const present = Object.keys(env).filter((k) => /^CLOUDFLARE_/.test(k) && env[k]);
+  if (present.length > 0) throw new Error(`refusing to build with ${present.join(", ")} set: builds run PR-changeable code and must not see secrets`);
+  const outAbs = path.resolve(out);
+  mkdirSync(outAbs, { recursive: true });
+  const built = [];
+  for (const page of pages) {
+    const { dir, config, output } = page.source;
+    const buildEnv = { ...scrubEnv(env), SPENDWRIT_DEPLOY: mode };
+    if (config) buildEnv.SPENDWRIT_SITE_CONFIG = config;
+    else delete buildEnv.SPENDWRIT_SITE_CONFIG;
+    if (hasBuildScript(root, dir)) runner.run("npm", ["run", "build", "--workspace", dir], { cwd: root, cleanEnv: buildEnv });
+    const src = path.join(root, dir, output);
+    const dest = path.join(outAbs, page.id);
+    if (!runner.dryRun) {
+      if (!existsSync(src) || !statSync(src).isDirectory()) throw new Error(`${page.id}: output ${dir}/${output} does not exist after the build`);
+      cpSync(src, dest, { recursive: true });
+    }
+    built.push(page.id);
+  }
+  writeFileSync(path.join(outAbs, "manifest.json"), `${JSON.stringify({ mode, pages: built }, null, 2)}\n`);
+  return built;
+}
+
+/** Deploy one Pages target from its prebuilt output (never builds here). */
+export function deployPages(runner, root, page, { branch, mode, prebuilt }) {
+  if (mode === "preview") assertPreviewBranch(branch);
+  if (!prebuilt) throw new Error("--prebuilt <dir> is required: sites are built in a job without secrets");
+  const out = path.resolve(prebuilt, page.id);
+  if (!runner.dryRun && !(existsSync(out) && statSync(out).isDirectory())) throw new Error(`${page.id}: no prebuilt output at ${out}`);
+  // From inside the site dir so its functions/ and wrangler.toml apply.
+  runner.run(wranglerBin(root), ["pages", "deploy", out, "--project-name", page.project, "--branch", branch, "--commit-dirty=true"], {
+    cwd: path.join(root, page.source.dir),
+    env: { SPENDWRIT_DEPLOY: mode }
   });
 }
 
-/** Deploy one worker. In preview mode only workers with [env.preview]. */
+/** Deploy one worker. In preview mode only workers whose [env.preview] is safe. */
 export function deployWorker(runner, root, worker, { mode }) {
   const args = ["deploy", "--config", worker.config];
   if (mode === "preview") {
-    if (!worker.hasPreviewEnv) return { skipped: "no [env.preview] in its wrangler config, so a preview would overwrite production" };
+    if (!worker.preview?.ok) return { skipped: worker.preview?.reason ?? "no [env.preview] in its wrangler config, so a preview would overwrite production" };
     args.push("--env", "preview");
   }
   runner.run(wranglerBin(root), args, { cwd: path.join(root, worker.dir) });
@@ -187,8 +245,18 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
     return { resolved, runner, urls };
   }
 
+  if (command === "build") {
+    if (!["preview", "production"].includes(args.mode)) throw new Error("--mode preview|production is required");
+    if (!args.out) throw new Error("--out <dir> is required");
+    const built = buildPages(runner, root, resolved.pages, { mode: args.mode, out: args.out, env });
+    summary(`## Build (${args.mode}, no secrets)\n\n${built.length ? built.map((b) => `- ${b}`).join("\n") : "No sites to build."}`);
+    return { resolved, runner, built };
+  }
+
   if (command === "preview") {
     if (!/^\d+$/.test(args.pr ?? "")) throw new Error("--pr <number> is required");
+    const branch = args.branch ?? `pr-${args.pr}`;
+    assertPreviewBranch(branch);
     if (!anyTargets(resolved)) {
       summary("## Preview deploy\n\nNothing to deploy yet: no sites/ or services/ targets exist.");
       return { resolved, runner };
@@ -202,8 +270,8 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
     if (resolved.pages.length > 0) ensurePagesProjects(runner, root, resolved.pages);
     const urls = [];
     for (const p of resolved.pages) {
-      deployPages(runner, root, p, { branch: `pr-${args.pr}`, mode: "preview" });
-      const url = pagesUrl(p.project, `pr-${args.pr}`);
+      deployPages(runner, root, p, { branch, mode: "preview", prebuilt: args.prebuilt });
+      const url = pagesUrl(p.project, branch);
       urls.push(`- ${p.id}: ${url}`);
       setOutput(p.urlEnv, url);
     }
@@ -225,7 +293,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
       const created = resolved.pages.length > 0 ? ensurePagesProjects(runner, root, resolved.pages) : [];
       for (const c of created) lines.push(`- Created Pages project ${c}`);
       for (const p of resolved.pages) {
-        deployPages(runner, root, p, { branch: "main", mode: "production" });
+        deployPages(runner, root, p, { branch: "main", mode: "production", prebuilt: args.prebuilt });
         lines.push(`- ${p.id}: ${pagesUrl(p.project)}`);
       }
     } else {

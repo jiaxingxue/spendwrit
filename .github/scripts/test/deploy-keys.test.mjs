@@ -4,8 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { checkMustReject } from "../check-must-reject.mjs";
-import { main as deployMain, projectNames, urlsFor } from "../deploy.mjs";
-import { generateKeys } from "../generate-keys.mjs";
+import { assertPreviewBranch, buildPages, main as deployMain, makeRunner, projectNames, scrubEnv, urlsFor } from "../deploy.mjs";
+import { generateKeys, main as generateMain } from "../generate-keys.mjs";
+import { parseToml, parseWranglerConfig, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
 import { assertPublicJwk, generateJwkPair, mergeJwks, thumbprint, toPublicJwk } from "../lib/jwk.mjs";
 import { branchAlias, hasPreviewEnv, loadTargets, pagesUrl, resolveTargets, validateTargets } from "../lib/targets.mjs";
 import { publish } from "../publish-jwks.mjs";
@@ -69,33 +70,154 @@ test("sources: per-origin dirs or one sites/supplier with configs; workers need 
   }
 });
 
-test("preview dry run: only preview-safe workers, pages from inside the site dir, pr-N branch", async () => {
+function withActionsFiles(dir, fn) {
+  const saved = { out: process.env.GITHUB_OUTPUT, sum: process.env.GITHUB_STEP_SUMMARY };
+  process.env.GITHUB_OUTPUT = path.join(dir, "out.txt");
+  process.env.GITHUB_STEP_SUMMARY = path.join(dir, "summary.md");
+  const restore = () => {
+    for (const [k, v] of [["GITHUB_OUTPUT", saved.out], ["GITHUB_STEP_SUMMARY", saved.sum]]) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  };
+  return Promise.resolve()
+    .then(fn)
+    .finally(restore);
+}
+
+test("preview dry run: build without secrets, then deploy only preview-safe workers and prebuilt pages to pr-N", async () => {
   const dir = tree({
     "sites/buyer/package.json": JSON.stringify({ name: "@spendwrit/buyer", scripts: { build: "x" } }),
     "services/authority/wrangler.toml": "[env.preview]\n",
     "services/sim-acquirer/wrangler.toml": 'name = "spendwrit-sim-acquirer"\n'
   });
-  const saved = { out: process.env.GITHUB_OUTPUT, sum: process.env.GITHUB_STEP_SUMMARY };
-  process.env.GITHUB_OUTPUT = path.join(dir, "out.txt");
-  process.env.GITHUB_STEP_SUMMARY = path.join(dir, "summary.md");
   try {
-    const { runner } = await deployMain(["preview", "--pr", "42", "--dry-run"], {}, dir);
-    const cmds = runner.log.map((l) => `${l.cwd === dir ? "." : path.relative(dir, l.cwd)}: ${path.basename(l.cmd)} ${l.args.join(" ")}`);
-    assert.deepEqual(cmds, [
-      "services/authority: wrangler deploy --config wrangler.toml --env preview",
-      ".: wrangler pages project list --json",
-      ".: wrangler pages project create spendwrit-buyer --production-branch main",
-      ".: npm run build --workspace sites/buyer",
-      "sites/buyer: wrangler pages deploy public --project-name spendwrit-buyer --branch pr-42 --commit-dirty=true"
-    ]);
-    const out = readFileSync(process.env.GITHUB_OUTPUT, "utf8");
-    assert.match(out, /^SPENDWRIT_BUYER_URL=https:\/\/pr-42\.spendwrit-buyer\.pages\.dev$/m);
-    assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /sim-acquirer.*not deployed/s);
+    await withActionsFiles(dir, async () => {
+      const out = path.join(dir, "prebuilt");
+      const built = await deployMain(["build", "--mode", "preview", "--out", out, "--dry-run"], { PATH: "/usr/bin", GH_TOKEN: "x", LLM_DEFAULT_KEY: "y" }, dir);
+      assert.deepEqual(built.runner.log.map((l) => `${path.basename(l.cmd)} ${l.args.join(" ")}`), ["npm run build --workspace sites/buyer"]);
+      assert.deepEqual(built.runner.log[0].env.sort(), ["PATH", "SPENDWRIT_DEPLOY"], "build env is replaced, not merged, and has no secrets");
+      assert.deepEqual(JSON.parse(readFileSync(path.join(out, "manifest.json"), "utf8")).pages, ["buyer"]);
+
+      const { runner } = await deployMain(["preview", "--pr", "42", "--prebuilt", out, "--dry-run"], {}, dir);
+      const cmds = runner.log.map((l) => `${l.cwd === dir ? "." : path.relative(dir, l.cwd)}: ${path.basename(l.cmd)} ${l.args.join(" ")}`);
+      assert.deepEqual(cmds, [
+        "services/authority: wrangler deploy --config wrangler.toml --env preview",
+        ".: wrangler pages project list --json",
+        ".: wrangler pages project create spendwrit-buyer --production-branch main",
+        `sites/buyer: wrangler pages deploy ${path.join(out, "buyer")} --project-name spendwrit-buyer --branch pr-42 --commit-dirty=true`
+      ]);
+      assert.ok(!cmds.some((c) => c.includes("npm")), "the deploy step never builds");
+      assert.match(readFileSync(process.env.GITHUB_OUTPUT, "utf8"), /^SPENDWRIT_BUYER_URL=https:\/\/pr-42\.spendwrit-buyer\.pages\.dev$/m);
+      assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /sim-acquirer.*not deployed/s);
+
+      await assert.rejects(() => deployMain(["preview", "--pr", "42", "--dry-run"], {}, dir), /--prebuilt/);
+      await assert.rejects(() => deployMain(["preview", "--pr", "42", "--branch", "main", "--prebuilt", out, "--dry-run"], {}, dir), /refusing to deploy a preview to branch "main"/);
+      await assert.rejects(() => deployMain(["production", "--phase", "pages", "--dry-run"], {}, dir), /--prebuilt/);
+    });
   } finally {
-    process.env.GITHUB_OUTPUT = saved.out ?? "";
-    process.env.GITHUB_STEP_SUMMARY = saved.sum ?? "";
-    if (saved.out === undefined) delete process.env.GITHUB_OUTPUT;
-    if (saved.sum === undefined) delete process.env.GITHUB_STEP_SUMMARY;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("build refuses to run with Cloudflare credentials and strips secret-looking variables", () => {
+  assert.throws(() => buildPages(makeRunner({ dryRun: true }), ".", [], { mode: "production", out: os.tmpdir(), env: { CLOUDFLARE_API_TOKEN: "t" } }), /refusing to build with CLOUDFLARE_API_TOKEN/);
+  const env = scrubEnv({
+    PATH: "/bin",
+    HOME: "/h",
+    CI: "true",
+    RUNNER_TEMP: "/tmp",
+    CLOUDFLARE_ACCOUNT_ID: "a",
+    GITHUB_TOKEN: "g",
+    ACTIONS_ID_TOKEN_REQUEST_URL: "u",
+    STRIPE_SECRET_KEY: "s",
+    LLM_DEFAULT_KEY: "k",
+    MANDATE_SIGNING_JWK: "j",
+    NPM_CONFIG_PASSWORD: "p"
+  });
+  assert.deepEqual(Object.keys(env).sort(), ["CI", "HOME", "PATH", "RUNNER_TEMP"]);
+});
+
+test("preview branch guard", () => {
+  assertPreviewBranch("pr-7");
+  for (const b of ["main", "master", "production", "pr-", "pr-1x", undefined]) assert.throws(() => assertPreviewBranch(b), /refusing/);
+});
+
+test("TOML subset reader", () => {
+  const cfg = parseToml(`
+name = "spendwrit-authority" # comment
+main = 'src/index.ts'
+compatibility_flags = [
+  "nodejs_compat", # trailing
+]
+workers_dev = false
+limits = { cpu_ms = 50 }
+"quoted.key" = 1
+
+[[d1_databases]]
+binding = "DB"
+database_name = "spendwrit"
+database_id = "1111"
+
+[env.preview]
+name = "spendwrit-authority-preview"
+
+[[env.preview.d1_databases]]
+binding = "DB"
+database_name = "spendwrit-preview"
+database_id = "2222"
+
+[[env.preview.durable_objects.bindings]]
+name = "LEDGER"
+class_name = "Ledger"
+`);
+  assert.equal(cfg.name, "spendwrit-authority");
+  assert.deepEqual(cfg.compatibility_flags, ["nodejs_compat"]);
+  assert.equal(cfg.limits.cpu_ms, 50);
+  assert.equal(cfg["quoted.key"], 1);
+  assert.equal(cfg.env.preview.d1_databases[0].database_id, "2222");
+  assert.equal(cfg.env.preview.durable_objects.bindings[0].class_name, "Ledger");
+  assert.throws(() => parseToml('a = """x"""'), /multi-line/);
+  assert.throws(() => parseToml("a = 1\na = 2"), /duplicate/);
+  assert.throws(() => parseToml("a = @"), /unsupported/);
+  assert.deepEqual(parseWranglerConfig('{ // c\n "name": "x", /* y */ "env": { "preview": {}, }, }', "wrangler.jsonc"), { name: "x", env: { preview: {} } });
+});
+
+test("preview safety: [env.preview] must declare its own bindings, not production's", () => {
+  const prod = new Set(["spendwrit-authority", "spendwrit-sim-acquirer"]);
+  const base = { name: "spendwrit-authority", d1_databases: [{ binding: "DB", database_name: "sw", database_id: "1" }], kv_namespaces: [{ binding: "KV", id: "k1" }] };
+  const own = { d1_databases: [{ binding: "DB", database_name: "sw-preview", database_id: "2" }], kv_namespaces: [{ binding: "KV", id: "k2" }] };
+  assert.deepEqual(previewSafety({ ...base, env: { preview: own } }, prod), { ok: true, reason: null });
+  assert.match(previewSafety(base, prod).reason, /no \[env.preview\]/);
+  assert.match(previewSafety({ ...base, env: { preview: { d1_databases: own.d1_databases } } }, prod).reason, /does not declare its own kv_namespaces/);
+  assert.match(previewSafety({ ...base, env: { preview: { ...own, kv_namespaces: [{ binding: "KV", id: "k1" }] } } }, prod).reason, /shares production data: kv_namespaces id=k1/);
+  assert.match(previewSafety({ ...base, env: { preview: { ...own, d1_databases: [{ binding: "DB", database_name: "sw", database_id: "3" }] } } }, prod).reason, /database_name=sw/);
+  const doCfg = { name: "spendwrit-authority", durable_objects: { bindings: [{ name: "L", class_name: "Ledger" }] } };
+  assert.equal(previewSafety({ ...doCfg, env: { preview: { durable_objects: { bindings: [{ name: "L", class_name: "Ledger" }] } } } }, prod).ok, true, "own DO namespace in the -preview script");
+  assert.match(previewSafety({ ...doCfg, env: { preview: { durable_objects: { bindings: [{ name: "L", class_name: "Ledger", script_name: "spendwrit-authority" }] } } } }, prod).reason, /production Worker/);
+  assert.match(previewSafety({ name: "x", env: { preview: { services: [{ binding: "AUTHORITY", service: "spendwrit-authority" }] } } }, prod).reason, /service binding/);
+  assert.match(previewSafety({ name: "x", routes: [{ pattern: "a.example/*" }], env: { preview: { route: "a.example/*" } } }, prod).reason, /route/);
+
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wcfg-"));
+  try {
+    writeFileSync(path.join(dir, "w.toml"), "this is not toml");
+    assert.match(previewSafetyOfFile(path.join(dir, "w.toml"), prod).reason, /could not be read/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("resolveTargets: a worker whose preview shares production data is not deployed as a preview", async () => {
+  const dir = tree({
+    "services/authority/wrangler.toml": 'name = "spendwrit-authority"\n[[kv_namespaces]]\nbinding = "KV"\nid = "prod"\n[env.preview]\n[[env.preview.kv_namespaces]]\nbinding = "KV"\nid = "prod"\n'
+  });
+  try {
+    await withActionsFiles(dir, async () => {
+      const { runner } = await deployMain(["preview", "--pr", "3", "--dry-run"], {}, dir);
+      assert.equal(runner.log.length, 0);
+      assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /shares production data/);
+    });
+  } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
@@ -204,6 +326,55 @@ test("generateKeys: skips existing secrets unless rotating; private JWK only goe
 
     const rotated = generateKeys({ resolved, rotate: true, cf: cf(["MANDATE_SIGNING_JWK"]) });
     assert.equal(rotated.rows[0].action, "rotated");
+
+    // A failing put for one key doesn't stop the others or lose their public JWKs.
+    const flaky = {
+      list: () => new Set(),
+      put: (w, n) => {
+        if (n === "RECEIPT_SIGNING_JWK") throw new Error("wrangler secret put failed");
+      }
+    };
+    const partial = generateKeys({ resolved, rotate: false, cf: flaky });
+    assert.deepEqual(partial.published.map((p) => p.secret), ["MANDATE_SIGNING_JWK", "WEB_BOT_AUTH_SIGNING_JWK", "QUOTE_SIGNING_JWK"]);
+    assert.equal(partial.errors.length, 1);
+    assert.match(partial.rows.find((r) => r.secret === "RECEIPT_SIGNING_JWK").action, /^error/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("generate-keys main always writes public-keys.json, even when listing or put fails", async () => {
+  const dir = tree({ "services/authority/wrangler.toml": "" });
+  const out = path.join(dir, "out");
+  try {
+    await withActionsFiles(dir, async () => {
+      const silence = process.stdout.write;
+      process.stdout.write = () => true;
+      let res;
+      try {
+        res = generateMain([out], { ROTATE: "false" }, {
+          root: dir,
+          cf: {
+            list: () => new Set(),
+            put: (w, n) => {
+              if (n === "WEB_BOT_AUTH_SIGNING_JWK") throw new Error("boom");
+            }
+          }
+        });
+      } finally {
+        process.stdout.write = silence;
+      }
+      const written = JSON.parse(readFileSync(path.join(out, "public-keys.json"), "utf8"));
+      assert.deepEqual(written.map((p) => p.secret), ["MANDATE_SIGNING_JWK", "RECEIPT_SIGNING_JWK"]);
+      assert.ok(written.every((p) => !("d" in p.jwk)));
+      assert.equal(res.errors.length, 1);
+      assert.match(readFileSync(process.env.GITHUB_OUTPUT, "utf8"), /^errors=true$/m);
+
+      rmSync(path.join(dir, ".github/deploy/targets.json"));
+      const broken = generateMain([out], {}, { root: dir, cf: { list: () => new Set(), put: () => {} } });
+      assert.equal(broken.errors.length, 1);
+      assert.deepEqual(JSON.parse(readFileSync(path.join(out, "public-keys.json"), "utf8")), []);
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

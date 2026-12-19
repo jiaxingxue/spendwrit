@@ -8,8 +8,21 @@ export const DEPENDENCY_FIELDS = [
   "peerDependencies",
   "bundleDependencies",
   "bundledDependencies",
-  "overrides"
+  "overrides",
+  "resolutions"
 ];
+
+/**
+ * package.json fields where any change is Tier B: they decide which code npm
+ * runs (scripts, bin), which packages are installed or linked (workspaces) or
+ * how versions are forced (overrides, resolutions, pnpm, dependenciesMeta).
+ */
+export const SENSITIVE_FIELDS = ["scripts", "workspaces", "overrides", "resolutions", "pnpm", "dependenciesMeta", "bin"];
+
+/** Lockfile names compared entry by entry (any depth, outside node_modules). */
+export function isLockfile(path) {
+  return /(^|\/)(package-lock|npm-shrinkwrap)\.json$/.test(path) && !/(^|\/)node_modules\//.test(path);
+}
 
 /** Version specs that don't come from the npm registry under the same name. */
 const NON_REGISTRY = /^(?:git(?:\+[a-z]+)?:|git@|github:|gitlab:|bitbucket:|gist:|https?:|file:|link:|[^@\s]+\/[^@\s]+(?:#.*)?$)/i;
@@ -77,46 +90,124 @@ export function dependencyNames(text) {
 }
 
 /**
- * Compare one package.json between base and head.
- * A dependency counts as new when its name is in head but not in the same
- * file at base, not declared by any package.json on main, and not the name of
- * a workspace package (on main or added by this PR).
+ * Compare one package.json between base and head (the SAME file at base, not
+ * anything else on main). A dependency counts as new when its name is in head
+ * but not in this file at base, and it is not the name of a workspace package
+ * on main. A new package.json has no base, so every name in it is new.
  *
  * @param {object} args
- * @param {string | null} args.baseText  package.json text at the base SHA (null if absent)
- * @param {string | null} args.headText  package.json text at the head SHA (null if deleted)
- * @param {Set<string>} [args.knownNames] names declared anywhere on main, plus workspace package names
- * @returns {{ added: string[], nonRegistry: string[] }}
+ * @param {string | null} args.baseText  package.json text at the base SHA (null if the file is new)
+ * @param {string | null} args.headText  package.json text at the head SHA
+ * @param {Set<string>} [args.workspaceNames] names of the workspace packages on main
+ * @returns {{ added: string[], nonRegistry: string[], fields: string[] }}
  */
-export function newDependencies({ baseText, headText, knownNames = new Set() }) {
-  if (headText === null || headText === undefined) return { added: [], nonRegistry: [] };
-  const head = dependencyInfo(parsePackageJson(headText));
-  const baseInfo = baseText == null ? { names: new Set(), nonRegistry: new Map() } : dependencyInfo(parsePackageJson(baseText));
-  const added = [...head.names].filter((n) => !baseInfo.names.has(n) && !knownNames.has(n)).sort();
+export function newDependencies({ baseText, headText, workspaceNames = new Set() }) {
+  if (headText === null || headText === undefined) throw new Error("package.json could not be read at the head commit");
+  const headPkg = parsePackageJson(headText);
+  const basePkg = baseText == null ? {} : parsePackageJson(baseText);
+  const head = dependencyInfo(headPkg);
+  const baseInfo = dependencyInfo(basePkg);
+  const added = [...head.names].filter((n) => !baseInfo.names.has(n) && !workspaceNames.has(n)).sort();
   const nonRegistry = [...head.nonRegistry.entries()]
     .filter(([name, spec]) => baseInfo.nonRegistry.get(name) !== spec)
     .map(([name, spec]) => `${name}@${spec}`)
     .sort();
-  return { added, nonRegistry };
+  const fields = SENSITIVE_FIELDS.filter((f) => canonical(headPkg[f]) !== canonical(basePkg[f]));
+  return { added, nonRegistry, fields };
+}
+
+/** Order-independent JSON for objects (arrays keep their order). */
+export function canonical(value) {
+  if (value === undefined) return "undefined";
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  return `{${Object.keys(value)
+    .sort()
+    .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`)
+    .join(",")}}`;
 }
 
 /**
- * Collect known names from many package.json texts (main's tree): every
- * declared dependency name and every package "name".
+ * Workspace package names from many package.json texts (main's tree): each
+ * package's own "name". These are local code, so depending on one is not a new
+ * third-party dependency. Dependency names declared elsewhere on main do NOT
+ * count: each package.json is compared with its own base.
  * @param {Iterable<string>} texts
  */
-export function knownNamesFrom(texts) {
+export function workspaceNamesFrom(texts) {
   const known = new Set();
   for (const text of texts) {
     try {
       const pkg = parsePackageJson(text);
       if (typeof pkg.name === "string") known.add(pkg.name);
-      for (const n of dependencyInfo(pkg).names) known.add(n);
     } catch {
       // A broken package.json on main adds no names (stricter, not looser).
     }
   }
   return known;
+}
+
+/** Host of a lockfile "resolved" value: URL host, or a tag for non-URL forms. */
+export function resolvedHost(resolved) {
+  if (typeof resolved !== "string") return "(none)";
+  try {
+    const u = new URL(resolved);
+    if (u.protocol === "http:" || u.protocol === "https:") return `${u.protocol}//${u.host}`;
+    return `${u.protocol}${u.host}`;
+  } catch {
+    return `(path) ${resolved}`;
+  }
+}
+
+function lockPackages(text, which) {
+  const lock = parsePackageJson(text);
+  if (!lock.packages || typeof lock.packages !== "object" || Array.isArray(lock.packages)) {
+    throw new Error(`${which} lockfile has no "packages" map (lockfileVersion 2 or 3 expected)`);
+  }
+  return lock.packages;
+}
+
+/**
+ * Compare a package-lock.json between base and head, as JSON data only.
+ * Tier B findings:
+ *   - an installed package entry (a key with node_modules/) that base lacks,
+ *     unless it is a workspace link ("link": true to a path inside the repo);
+ *   - an existing entry whose "resolved" host or "integrity" changed (a
+ *     version bump changes integrity too, so it is Tier B as well).
+ * Removed entries are fine.
+ * @param {{ baseText: string | null, headText: string | null }} args
+ * @returns {{ added: string[], changed: string[] }}
+ */
+export function lockfileChanges({ baseText, headText }) {
+  if (headText === null || headText === undefined) throw new Error("lockfile could not be read at the head commit");
+  const head = lockPackages(headText, "head");
+  const base = baseText == null ? {} : lockPackages(baseText, "base");
+  const added = [];
+  const changed = [];
+  for (const [key, entry] of Object.entries(head)) {
+    if (key === "" || !entry || typeof entry !== "object") continue;
+    const installed = /(^|\/)node_modules\//.test(key);
+    const isLink = entry.link === true;
+    if (isLink) {
+      const r = entry.resolved;
+      if (typeof r !== "string" || r.startsWith("/") || r.split("/").includes("..") || /^[a-z][a-z0-9+.-]*:/i.test(r)) {
+        changed.push(`${key}: link to ${String(r)}`);
+      }
+      continue;
+    }
+    if (!installed) continue; // a workspace directory's own entry (local code)
+    const old = base[key];
+    if (!old || typeof old !== "object") {
+      added.push(`${key}${entry.version ? `@${entry.version}` : ""}`);
+      continue;
+    }
+    if (resolvedHost(old.resolved) !== resolvedHost(entry.resolved)) {
+      changed.push(`${key}: resolved ${resolvedHost(old.resolved)} -> ${resolvedHost(entry.resolved)}`);
+    } else if ((old.integrity ?? null) !== (entry.integrity ?? null)) {
+      changed.push(`${key}: integrity changed${old.version !== entry.version ? ` (${old.version} -> ${entry.version})` : " (same version)"}`);
+    }
+  }
+  return { added: added.sort(), changed: changed.sort() };
 }
 
 /** Whether a repository path is a package.json (any depth, not in node_modules). */

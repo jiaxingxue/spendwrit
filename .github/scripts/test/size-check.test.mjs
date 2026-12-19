@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { countChangedLines, parseNameStatusZ, parseNumstatZ, verdict, LIMIT } from "../size-check.mjs";
+import { BINARY_LINES, countChangedLines, parseNameStatusZ, parseNumstatZ, verdict, LIMIT } from "../size-check.mjs";
 
 const SCRIPT = new URL("../size-check.mjs", import.meta.url).pathname;
 const PROTECTED = new URL("../../protected-paths.txt", import.meta.url).pathname;
@@ -28,18 +28,21 @@ test("parseNameStatusZ maps statuses", () => {
   ]);
 });
 
-test("fixtures, lockfiles and docs/handoff don't count", () => {
+test("fixtures and lockfiles don't count; docs/handoff does; binaries count 1 line", () => {
   const entries = [
     { path: "src/a.ts", added: 100, deleted: 50 },
     { path: "packages/contracts/fixtures/golden/q.json", added: 900, deleted: 0 },
     { path: "package-lock.json", added: 3000, deleted: 2000 },
     { path: "services/x/package-lock.json", added: 10, deleted: 0 },
     { path: "docs/handoff/SpendWrit-design-v3.md", added: 500, deleted: 0 },
-    { path: "docs/STATUS.md", added: 5, deleted: 5 }
+    { path: "docs/STATUS.md", added: 5, deleted: 5 },
+    { path: "sites/buyer/public/logo.png", added: 0, deleted: 0, binary: true },
+    { path: "packages/contracts/fixtures/x.bin", added: 0, deleted: 0, binary: true }
   ];
-  const { total, skipped } = countChangedLines(entries);
-  assert.equal(total, 160);
+  const { total, skipped, counted } = countChangedLines(entries);
+  assert.equal(total, 160 + 500 + BINARY_LINES);
   assert.equal(skipped.length, 4);
+  assert.equal(counted.find((c) => c.binary).lines, BINARY_LINES);
 });
 
 test("verdict: limit, Tier B allowance and advice", () => {
@@ -55,11 +58,11 @@ function sh(cwd, ...args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } }).trim();
 }
 
-function repoWith(files) {
+function repoWith(files, { protectedOnMain = true } = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "size-check-"));
   sh(dir, "init", "-q", "-b", "main");
   mkdirSync(path.join(dir, ".github"), { recursive: true });
-  writeFileSync(path.join(dir, ".github/protected-paths.txt"), readFileSync(PROTECTED, "utf8"));
+  if (protectedOnMain) writeFileSync(path.join(dir, ".github/protected-paths.txt"), readFileSync(PROTECTED, "utf8"));
   writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "root", devDependencies: { vitest: "5" } }));
   sh(dir, "add", "-A");
   sh(dir, "commit", "-q", "-m", "base");
@@ -95,15 +98,21 @@ test("end to end on a real git repo", () => {
   const big = repoWith({ "src/a.ts": lines(401) });
   const bigProtected = repoWith({ "src/a.ts": lines(401), "packages/mandates/x.ts": "x\n" });
   const bigNewDep = repoWith({ "src/a.ts": lines(401), "packages/p/package.json": JSON.stringify({ name: "p", dependencies: { "left-pad": "1" } }) });
-  const bigKnownDep = repoWith({ "src/a.ts": lines(401), "packages/p/package.json": JSON.stringify({ name: "p", devDependencies: { vitest: "5" } }) });
+  const bigKnownDep = repoWith({ "src/a.ts": lines(401), "package.json": JSON.stringify({ name: "root", devDependencies: { vitest: "5.1" } }) });
+  const bigOtherFileDep = repoWith({ "src/a.ts": lines(401), "packages/p/package.json": JSON.stringify({ name: "p", devDependencies: { vitest: "5" } }) });
+  const noListOnMain = repoWith({ "src/a.ts": lines(401), ".github/protected-paths.txt": "nothing-here/\n" }, { protectedOnMain: false });
+  const handoff = repoWith({ "docs/handoff/x.md": lines(401) });
   try {
     assert.equal(runScript(small), 0, "400 lines plus fixtures passes");
     assert.equal(runScript(big), 1, "401 lines in Tier A fails");
     assert.equal(runScript(big, ["tier-b"]), 0, "label makes it Tier B");
     assert.equal(runScript(bigProtected), 0, "protected path makes it Tier B");
     assert.equal(runScript(bigNewDep), 0, "new dependency makes it Tier B");
-    assert.equal(runScript(bigKnownDep), 1, "a dependency main already has is not new");
+    assert.equal(runScript(bigKnownDep), 1, "a version bump in the same package.json is not a new dependency");
+    assert.equal(runScript(bigOtherFileDep), 0, "a name used in another package.json is still new for this one");
+    assert.equal(runScript(noListOnMain), 0, "no protected-paths.txt on main: Tier B, never the PR's own copy");
+    assert.equal(runScript(handoff), 1, "docs/handoff counts");
   } finally {
-    for (const r of [small, big, bigProtected, bigNewDep, bigKnownDep]) rmSync(r.dir, { recursive: true, force: true });
+    for (const r of [small, big, bigProtected, bigNewDep, bigKnownDep, bigOtherFileDep, noListOnMain, handoff]) rmSync(r.dir, { recursive: true, force: true });
   }
 });

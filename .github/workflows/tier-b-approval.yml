@@ -89,7 +89,7 @@ jobs:
             const ok = process.env.CLASSIFY_RESULT === "success" && ["A", "B"].includes(process.env.TIER);
             out.push(`## tier-b-approval: Tier ${ok ? process.env.TIER : "B (classification failed)"}`, "");
             if (!ok) out.push(`The classify job ended with "${esc(process.env.CLASSIFY_RESULT)}". This check fails; re-run it once classify works.`);
-            else if (process.env.TIER === "A") out.push("No protected path, no new dependency and no `tier-b` label: passes without approval.");
+            else if (process.env.TIER === "A") out.push("No protected path, no new dependency, no package.json or lockfile change that needs review and no `tier-b` label: passes without approval.");
             else out.push("Approved by Chris through the `tier-b` environment.");
             for (const r of parse(process.env.REASONS)) out.push(`- ${esc(r)}`);
             const matched = parse(process.env.MATCHED);

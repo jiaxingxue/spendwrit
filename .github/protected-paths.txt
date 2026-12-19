@@ -13,10 +13,18 @@
 #   "!" (negation) is refused, so this list can only widen protection.
 # Keep .github/CODEOWNERS in step with this file (same globs, owner @jiaxingxue).
 #
-# Also Tier B, but decided by data rather than a glob: any package.json that
-# gains a dependency name main doesn't have ("package.json and lockfiles when a
-# dependency is added"), and any PR labelled `tier-b`. Lockfile-only changes
-# are Tier A.
+# Also Tier B, but decided by data rather than a glob (lib/deps.mjs, parsed as
+# JSON, never executed), comparing each file with its OWN version on main:
+#   - a package.json that gains a dependency name (except a workspace package
+#     on main), or changes "scripts", "workspaces", "overrides", "resolutions",
+#     "pnpm", "dependenciesMeta" or "bin" (a new package.json counts as gaining
+#     everything in it);
+#   - a package-lock.json / npm-shrinkwrap.json that adds an installed package,
+#     or changes the "resolved" host or the "integrity" of an existing one
+#     (a version bump changes integrity, so it is Tier B too);
+#   - a package.json or lockfile the PR doesn't delete but that can't be read;
+#   - any PR labelled `tier-b`.
+# Removing packages from a lockfile is Tier A.
 
 # Frozen Day 1 contracts: schemas, OpenAPI, interfaces, golden fixtures and the F2 must-reject file.
 packages/contracts/
@@ -24,14 +32,18 @@ packages/contracts/
 # Pinned skill runtime plus the write-confirm patch and duplicate-name check, on every origin.
 sites/*/runtime/
 
-# Consent UI (peer-load consent cards). Concrete location chosen for WS7/WS6: sites/<origin>/src/consent/.
+# Consent UI (peer-load consent cards). Concrete location chosen for WS7/WS6: sites/<origin>/src/consent/
+# (or a single file sites/<origin>/src/consent.<ext>).
 sites/*/src/consent/
+sites/*/src/consent.*
 
 # Default-model LLM proxy (site key, budget, per-visitor limit, scripted fallback).
 sites/buyer/functions/llm/
 
-# Site-action dispatch and write confirmation. Concrete location chosen: sites/<origin>/src/actions/.
+# Site-action dispatch and write confirmation. Concrete location chosen: sites/<origin>/src/actions/
+# (or a single file sites/<origin>/src/actions.<ext>).
 sites/*/src/actions/
+sites/*/src/actions.*
 
 # Mandates: closed (UCP AP2) and open (RAR) issue/verify, nonce ledger.
 packages/mandates/
@@ -53,6 +65,9 @@ packages/decisions/combiner*
 
 # Agent manifests on every origin, including sites/supplier/configs/<x>/public/agent-manifest.json.
 sites/**/agent-manifest.json
+**/agent-manifest*.json
+# Agent cards (A2A) at any depth.
+**/agent-card*.json
 
 # peer_policy (whichever file or directory carries it, at any depth).
 peer_policy*

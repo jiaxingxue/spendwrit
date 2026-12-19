@@ -1,22 +1,27 @@
 #!/usr/bin/env node
 // size-check: a Tier A PR may change at most 400 lines, not counting
-// fixtures, package-lock.json files and docs/handoff/. Tier B PRs (a protected
-// path, a new dependency or the "tier-b" label) may be larger, because Chris
-// reviews them anyway (DECISIONS.md D7).
+// fixtures and package-lock.json files (build plan: only those two are left
+// out). A binary file counts as BINARY_LINES lines. Tier B PRs (a protected
+// path, a new dependency, a package.json script/workspace/override change, a
+// lockfile package or source change, or the "tier-b" label) may be larger,
+// because Chris reviews them anyway (DECISIONS.md D7).
 //
 // Env: EVENT_NAME, BASE_SHA, HEAD_SHA, PR_LABELS (JSON array). Needs full
 // history (actions/checkout fetch-depth: 0).
 
 import { execFileSync } from "node:child_process";
 import { classify, md, summaryMarkdown } from "./lib/classify.mjs";
-import { isPackageJson, knownNamesFrom } from "./lib/deps.mjs";
+import { isPackageJson, workspaceNamesFrom } from "./lib/deps.mjs";
 import { parsePatterns, matchingPatterns } from "./lib/globs.mjs";
 import { envJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
 
 export const LIMIT = 400;
 
 /** Not counted towards the limit (gitignore-style, see lib/globs.mjs). */
-export const EXCLUDED = ["**/fixtures/**", "**/package-lock.json", "docs/handoff/"];
+export const EXCLUDED = ["**/fixtures/**", "**/package-lock.json"];
+
+/** Lines a changed binary file counts as (git reports no line counts for it). */
+export const BINARY_LINES = 1;
 
 /**
  * Parse `git diff --numstat -z -M` output.
@@ -87,7 +92,7 @@ export function countChangedLines(entries, excluded = EXCLUDED) {
   const skipped = [];
   for (const e of entries) {
     const isExcluded = matchingPatterns(patterns, e.path).length > 0 && (!e.oldPath || matchingPatterns(patterns, e.oldPath).length > 0);
-    const lines = e.added + e.deleted;
+    const lines = e.binary ? BINARY_LINES : e.added + e.deleted;
     if (isExcluded) skipped.push({ ...e, lines });
     else {
       counted.push({ ...e, lines });
@@ -106,7 +111,7 @@ export function verdict({ total, tier, limit = LIMIT }) {
     pass: false,
     message:
       `${total} changed line(s) is over the ${limit}-line limit for a Tier A PR. ` +
-      "Split it into smaller PRs (one deliverable each; fixtures, lockfiles and docs/handoff/ don't count), " +
+      "Split it into smaller PRs (one deliverable each; fixtures and lockfiles don't count), " +
       "or, if Chris should review it as one piece, add the label `tier-b` (that also makes tier-b-approval wait for him)."
   };
 }
@@ -136,12 +141,9 @@ export async function main(env = process.env) {
   const { total, counted, skipped } = countChangedLines(parseNumstatZ(git(["diff", "--numstat", "-z", "-M", range])));
   const files = parseNameStatusZ(git(["diff", "--name-status", "-z", "-M", range]));
 
-  let protectedPathsText = gitShow(base, ".github/protected-paths.txt");
-  let ppNote = "";
-  if (protectedPathsText === null) {
-    protectedPathsText = gitShow(head, ".github/protected-paths.txt");
-    ppNote = protectedPathsText === null ? "" : "\n\n_protected-paths.txt is not on main yet; used this PR's copy._";
-  }
+  // Only main's copy counts. If main has none, classify() makes the PR Tier B
+  // (never the PR's own copy: a PR must not choose its own protection).
+  const protectedPathsText = gitShow(base, ".github/protected-paths.txt");
   const mainPkgs = git(["ls-tree", "-r", "-z", "--name-only", base])
     .split("\0")
     .filter((p) => p && isPackageJson(p))
@@ -154,19 +156,21 @@ export async function main(env = process.env) {
     protectedPathsText,
     readBase: async (p) => gitShow(base, p),
     readHead: async (p) => gitShow(head, p),
-    knownNames: knownNamesFrom(mainPkgs)
+    workspaceNames: workspaceNamesFrom(mainPkgs)
   });
   const v = verdict({ total, tier: result.tier });
 
   const lines = [`## size-check: ${v.pass ? "pass" : "FAIL"}`, "", v.message, ""];
-  lines.push(`Counted ${counted.length} file(s); left out ${skipped.length} (fixtures, lockfiles, docs/handoff/).`, "");
+  const binaries = counted.filter((c) => c.binary);
+  lines.push(`Counted ${counted.length} file(s); left out ${skipped.length} (fixtures, lockfiles).`, "");
+  if (binaries.length > 0) lines.push(`${binaries.length} binary file(s) counted as ${BINARY_LINES} line each: ${binaries.slice(0, 15).map((b) => `\`${md(b.path)}\``).join(", ")}${binaries.length > 15 ? ", ..." : ""}.`, "");
   if (counted.length > 0) {
     lines.push("| File | Lines |", "|---|---|");
     for (const c of counted.slice(0, 15)) lines.push(`| \`${md(c.path)}\` | ${c.lines} |`);
     if (counted.length > 15) lines.push(`| ... ${counted.length - 15} more | |`);
     lines.push("");
   }
-  lines.push(summaryMarkdown(result) + ppNote);
+  lines.push(summaryMarkdown(result));
   summary(lines.join("\n"));
   setOutput("lines", total);
   setOutput("tier", result.tier);

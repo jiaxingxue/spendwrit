@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // tier-b-approval classifier. Runs on pull_request_target from a checkout of
 // main ONLY: it never checks out, installs or runs PR code. It reads the PR's
-// changed files and package.json texts through the REST API as data.
+// changed files, package.json and package-lock.json texts through the REST
+// API as data (JSON.parse only).
 //
 // Env (all set by the workflow from the event payload, never inlined):
 //   GITHUB_TOKEN, GITHUB_REPOSITORY, GITHUB_API_URL (optional)
@@ -12,7 +13,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { classify, summaryMarkdown } from "./lib/classify.mjs";
-import { knownNamesFrom } from "./lib/deps.mjs";
+import { workspaceNamesFrom } from "./lib/deps.mjs";
 import { envJsonArray, isMain, requireEnv, setOutput, summary } from "./lib/actions.mjs";
 
 export const PER_PAGE = 100;
@@ -63,18 +64,25 @@ function encodePath(p) {
   return p.split("/").map(encodeURIComponent).join("/");
 }
 
-/** Read a file at a commit through the contents API (as text; never executed). */
+/**
+ * Read a file at a commit through the contents API (as text; never executed).
+ * Tries each repo in turn (base repo, then the fork) on an error OR a 404, so
+ * a fork commit the base repo can't see is still read. Returns null only when
+ * every repo answered 404; throws if any repo failed otherwise.
+ */
 export function contentsReader(client, repos, sha) {
   return async (filePath) => {
     let lastError;
     for (const repo of repos) {
       try {
-        return await client.raw(`repos/${repo}/contents/${encodePath(filePath)}?ref=${encodeURIComponent(sha)}`);
+        const text = await client.raw(`repos/${repo}/contents/${encodePath(filePath)}?ref=${encodeURIComponent(sha)}`);
+        if (text !== null && text !== undefined) return text;
       } catch (err) {
         lastError = err;
       }
     }
-    throw lastError ?? new Error(`cannot read ${filePath}`);
+    if (lastError) throw lastError;
+    return null;
   };
 }
 
@@ -113,7 +121,7 @@ export async function main(env = process.env) {
     protectedPathsText,
     readBase: contentsReader(client, [repo], baseSha),
     readHead: contentsReader(client, headRepo === repo ? [repo] : [repo, headRepo], headSha),
-    knownNames: knownNamesFrom(packageJsonTexts(".")),
+    workspaceNames: workspaceNamesFrom(packageJsonTexts(".")),
     incomplete
   });
 

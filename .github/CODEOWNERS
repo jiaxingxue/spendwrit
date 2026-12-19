@@ -1,7 +1,7 @@
 # Code owners: Chris (@jiaxingxue) owns every protected path.
 # Same areas as .github/protected-paths.txt (which the tier-b-approval check
-# reads), except dependency additions, which the check decides from
-# package.json contents. CODEOWNERS syntax differs slightly from gitignore, so anchored paths
+# reads), except package.json / lockfile changes, which the check decides from
+# their contents. CODEOWNERS syntax differs slightly from gitignore, so anchored paths
 # carry a leading "/" here. Keep the two files in step; both are Tier C.
 #
 # "Require review from Code Owners" is off while agent PRs appear under Chris's
@@ -14,10 +14,12 @@
 /sites/*/runtime/                   @jiaxingxue
 # Consent UI
 /sites/*/src/consent/               @jiaxingxue
+/sites/*/src/consent.*              @jiaxingxue
 # Default-model LLM proxy
 /sites/buyer/functions/llm/         @jiaxingxue
 # Site-action dispatch and write confirmation
 /sites/*/src/actions/               @jiaxingxue
+/sites/*/src/actions.*              @jiaxingxue
 # Mandates
 /packages/mandates/                 @jiaxingxue
 # Receipts
@@ -32,6 +34,9 @@
 /packages/decisions/combiner*       @jiaxingxue
 # Agent manifests
 /sites/**/agent-manifest.json       @jiaxingxue
+**/agent-manifest*.json             @jiaxingxue
+# Agent cards
+**/agent-card*.json                 @jiaxingxue
 # peer_policy
 peer_policy*                        @jiaxingxue
 # CSP and headers

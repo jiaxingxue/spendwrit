@@ -2,7 +2,7 @@
 // code) and size-check (git). Fails closed: anything it cannot decide is Tier B.
 
 import { parsePatterns, matchPaths } from "./globs.mjs";
-import { isPackageJson, newDependencies } from "./deps.mjs";
+import { isLockfile, isPackageJson, lockfileChanges, newDependencies } from "./deps.mjs";
 
 export const TIER_B_LABEL = "tier-b";
 
@@ -12,7 +12,8 @@ export const TIER_B_LABEL = "tier-b";
  *   tier: "A" | "B",
  *   reasons: string[],
  *   matched: { path: string, patterns: string[] }[],
- *   newDependencies: { file: string, added: string[], nonRegistry: string[] }[],
+ *   newDependencies: { file: string, added: string[], nonRegistry: string[], fields: string[] }[],
+ *   lockfiles: { file: string, added: string[], changed: string[] }[],
  *   label: boolean,
  *   errors: string[]
  * }} Classification
@@ -38,15 +39,16 @@ export function touchedPaths(files) {
  * @param {string | null} args.protectedPathsText  contents of protected-paths.txt from main (null if missing)
  * @param {(path: string) => Promise<string | null>} args.readBase  file text at base, null if absent
  * @param {(path: string) => Promise<string | null>} args.readHead  file text at head, null if absent
- * @param {Set<string>} args.knownNames  dependency and package names already on main
+ * @param {Set<string>} [args.workspaceNames]  workspace package names on main (local code, not new dependencies)
  * @param {boolean} [args.incomplete]  the file list may be truncated
  * @returns {Promise<Classification>}
  */
-export async function classify({ files, labels, protectedPathsText, readBase, readHead, knownNames, incomplete = false }) {
+export async function classify({ files, labels, protectedPathsText, readBase, readHead, workspaceNames = new Set(), incomplete = false }) {
   const reasons = [];
   const errors = [];
   let matched = [];
   const deps = [];
+  const locks = [];
 
   const label = labels.includes(TIER_B_LABEL);
   if (label) reasons.push(`label "${TIER_B_LABEL}" is set`);
@@ -67,30 +69,47 @@ export async function classify({ files, labels, protectedPathsText, readBase, re
     }
   }
 
+  // package.json and lockfiles are read through readBase/readHead as text and
+  // parsed as JSON data. Nothing is installed or executed. A file the PR does
+  // not remove must be readable at head; otherwise this fails closed.
   for (const f of files) {
-    if (!isPackageJson(f.filename) || f.status === "removed") continue;
-    const basePath = f.previous_filename && isPackageJson(f.previous_filename) ? f.previous_filename : f.filename;
+    const pkgJson = isPackageJson(f.filename);
+    const lock = isLockfile(f.filename);
+    if ((!pkgJson && !lock) || f.status === "removed") continue;
+    const sameKind = (p) => (pkgJson ? isPackageJson(p) : isLockfile(p));
+    const basePath = f.previous_filename && sameKind(f.previous_filename) ? f.previous_filename : f.filename;
     try {
       const [baseText, headText] = await Promise.all([
-        f.status === "added" ? Promise.resolve(null) : readBase(basePath),
+        f.status === "added" || (f.previous_filename && !sameKind(f.previous_filename)) ? Promise.resolve(null) : readBase(basePath),
         readHead(f.filename)
       ]);
-      const { added, nonRegistry } = newDependencies({ baseText, headText, knownNames });
-      if (added.length > 0 || nonRegistry.length > 0) {
-        deps.push({ file: f.filename, added, nonRegistry });
+      if (headText === null || headText === undefined) throw new Error("not readable at the head commit (and the PR does not remove it)");
+      if (pkgJson) {
+        const { added, nonRegistry, fields } = newDependencies({ baseText, headText, workspaceNames });
+        if (added.length > 0 || nonRegistry.length > 0 || fields.length > 0) deps.push({ file: f.filename, added, nonRegistry, fields });
+      } else {
+        const { added, changed } = lockfileChanges({ baseText, headText });
+        if (added.length > 0 || changed.length > 0) locks.push({ file: f.filename, added, changed });
       }
     } catch (err) {
       errors.push(`${f.filename}: ${err.message}`);
       reasons.push(`${f.filename} could not be compared, so this PR is Tier B`);
     }
   }
-  if (deps.length > 0) {
-    const names = deps.flatMap((d) => [...d.added, ...d.nonRegistry]);
-    reasons.push(`new dependencies: ${names.join(", ")}`);
+  const names = deps.flatMap((d) => [...d.added, ...d.nonRegistry]);
+  if (names.length > 0) reasons.push(`new dependencies: ${names.join(", ")}`);
+  for (const d of deps) {
+    if (d.fields.length > 0) reasons.push(`${d.file} changes ${d.fields.map((x) => `"${x}"`).join(", ")}`);
+  }
+  for (const l of locks) {
+    const parts = [];
+    if (l.added.length > 0) parts.push(`${l.added.length} new package(s)`);
+    if (l.changed.length > 0) parts.push(`${l.changed.length} changed resolved host / integrity`);
+    reasons.push(`${l.file}: ${parts.join(", ")}`);
   }
 
-  const tier = label || incomplete || errors.length > 0 || matched.length > 0 || deps.length > 0 ? "B" : "A";
-  return { tier, reasons, matched, newDependencies: deps, label, errors };
+  const tier = label || incomplete || errors.length > 0 || matched.length > 0 || deps.length > 0 || locks.length > 0 ? "B" : "A";
+  return { tier, reasons, matched, newDependencies: deps, lockfiles: locks, label, errors };
 }
 
 /** Escape text for a Markdown table cell or inline code. */
@@ -113,7 +132,7 @@ export function summaryMarkdown(result, limit = 100) {
   lines.push(`### Tier ${result.tier}`);
   lines.push("");
   if (result.reasons.length === 0) {
-    lines.push("No protected path, no new dependency and no `tier-b` label: Tier A, no approval needed.");
+    lines.push("No protected path, no new dependency, no package.json script/workspace/override change, no lockfile package or source change and no `tier-b` label: Tier A, no approval needed.");
   } else {
     for (const r of result.reasons) lines.push(`- ${md(r)}`);
   }
@@ -125,10 +144,17 @@ export function summaryMarkdown(result, limit = 100) {
     if (result.matched.length > limit) lines.push(`| ... ${result.matched.length - limit} more | |`);
   }
   if (result.newDependencies.length > 0) {
-    lines.push("", "| package.json | New dependency names |", "|---|---|");
+    lines.push("", "| package.json | New dependency names | Changed fields |", "|---|---|---|");
     for (const d of result.newDependencies) {
-      lines.push(`| \`${md(d.file)}\` | ${[...d.added, ...d.nonRegistry].map((n) => `\`${md(n)}\``).join(", ")} |`);
+      const names = [...d.added, ...d.nonRegistry].map((n) => `\`${md(n)}\``).join(", ");
+      lines.push(`| \`${md(d.file)}\` | ${names} | ${(d.fields ?? []).map((n) => `\`${md(n)}\``).join(", ")} |`);
     }
+  }
+  for (const l of result.lockfiles ?? []) {
+    lines.push("", `Lockfile \`${md(l.file)}\`:`);
+    for (const a of l.added.slice(0, limit)) lines.push(`- new: \`${md(a)}\``);
+    for (const c of l.changed.slice(0, limit)) lines.push(`- changed: \`${md(c)}\``);
+    if (l.added.length + l.changed.length > 2 * limit) lines.push("- ...");
   }
   if (result.errors.length > 0) {
     lines.push("", "Errors (fail closed to Tier B):");

@@ -1,11 +1,15 @@
 # Production deploy from main only, through the `production` environment
 # (required reviewer: Chris; deployment branches: main). Order:
 #   plan   (no secrets) what exists under sites/ and services/
-#   deploy (production) wrangler deploy each worker, push runtime secrets into
-#          the right worker, create missing Pages projects, deploy each site
+#   build  (no secrets) npm ci + each site's build script; the output goes on
+#          as an artifact. Builds run code a Tier A PR can change, so they
+#          never run where a secret is present (SETUP.md, "Why builds have no secrets").
+#   deploy (production) npm ci --ignore-scripts, then only wrangler: deploy
+#          each worker, push runtime secrets into the right worker, create
+#          missing Pages projects, deploy each site from the build artifact
 #   smoke  (no secrets) official checker + conformance against production URLs
 #   tag    deploy-<UTC timestamp> on success (the only job with contents: write)
-#   on-failure  summary says to open a revert PR
+#   on-failure  (any of plan, build, deploy, smoke failed) summary says to open a revert PR
 # Nothing runs (and no approval is requested) while no target exists yet.
 name: Deploy production
 
@@ -42,9 +46,35 @@ jobs:
       - id: plan
         run: node .github/scripts/deploy.mjs plan
 
+  build:
+    name: build
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # No environment and no secrets: this job runs site build scripts.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - run: npm ci
+      - name: Build sites (no secrets)
+        run: node .github/scripts/deploy.mjs build --mode production --out "$RUNNER_TEMP/site-builds"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: site-builds-production
+          path: ${{ runner.temp }}/site-builds
+          include-hidden-files: true # .well-known/
+          retention-days: 3
+          if-no-files-found: error
+
   deploy:
     name: deploy
-    needs: plan
+    needs: [plan, build]
     if: needs.plan.outputs.any == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -58,7 +88,13 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - run: npm ci
+      # --ignore-scripts: no install script of any dependency runs next to the
+      # production token. Only wrangler (pinned in package-lock.json) runs here.
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: site-builds-production
+          path: ${{ runner.temp }}/site-builds
       - name: Deploy workers
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -104,7 +140,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: node .github/scripts/deploy.mjs production --phase pages
+        run: node .github/scripts/deploy.mjs production --phase pages --prebuilt "$RUNNER_TEMP/site-builds"
 
   smoke:
     name: smoke
@@ -168,7 +204,7 @@ jobs:
 
   on-failure:
     name: on-failure
-    needs: [deploy, smoke]
+    needs: [plan, build, deploy, smoke]
     if: failure()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -176,7 +212,7 @@ jobs:
       - name: Say what to do
         run: |
           {
-            echo "## Production deploy or smoke test FAILED"
+            echo "## Production plan, build, deploy or smoke test FAILED"
             echo ""
             echo "Commit \`${GITHUB_SHA:0:12}\` is not tagged. Next steps:"
             echo "1. Coordinator: open a revert PR for the change that caused this (same tier as the original)."

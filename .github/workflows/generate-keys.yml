@@ -12,7 +12,15 @@
 #   `rotate` is ticked. Only public JWKs (checked to have no "d") go on.
 # Job publish-jwks (contents: write, no secrets): writes the public JWKs into
 #   the sites' .well-known files on a new branch keys/jwks-<run id>, keeping
-#   old public keys on rotation. It opens no PR; the coordinator does.
+#   old public keys on rotation. It opens no PR; the coordinator does. The
+#   push uses GITHUB_TOKEN, so no workflow runs on the push itself; the
+#   required checks run when the coordinator opens the PR (pull_request
+#   events from the coordinator's identity do trigger workflows).
+#
+# Rotation order (SETUP.md, "Rotating a key"): run with rotate -> merge the
+#   keys PR (production deploy publishes the new public key) -> signatures from
+#   the new key verify. Between the run and that deploy, new signatures don't
+#   verify. Old public keys are never removed, so earlier signatures still do.
 #
 # Key layout (see .github/SETUP.md, "Keys"):
 #   spendwrit-authority  MANDATE_SIGNING_JWK (ES256), RECEIPT_SIGNING_JWK (ES256)
@@ -60,7 +68,8 @@ jobs:
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-      - run: npm ci
+      # --ignore-scripts: no dependency install script runs next to the token.
+      - run: npm ci --ignore-scripts
       - name: Generate keys into Worker secrets
         id: keys
         env:
@@ -124,7 +133,7 @@ jobs:
             {
               echo ""
               echo "## Next step for the coordinator"
-              echo "Open a PR from \`${branch}\` to \`main\` (Tier B: published keys are protected paths). Merge it promptly: the Workers already sign with the new keys."
+              echo "Open a PR from \`${branch}\` to \`main\` (Tier B: published keys are protected paths). The required checks run when you open it. Merge it promptly: the Workers already sign with the new keys, which verify only once this PR is deployed."
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "No new public keys, so no branch was pushed." >> "$GITHUB_STEP_SUMMARY"
