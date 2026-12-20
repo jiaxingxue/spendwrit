@@ -1,0 +1,34 @@
+namespace SpendWrit {
+  entity Org = {
+    staff_max_minor: Long,
+    manager_max_minor: Long,
+  };
+  entity Actor = {
+    role: String,
+  };
+  entity Purchase in [Org] = {
+    org: Org,
+    stage: String,
+    amount_minor: Long,
+  };
+  type Payee = {
+    verified_vendor: Bool,
+    agentfacts_valid: Bool,
+    ofac: String,
+  };
+  action "proceed" appliesTo {
+    principal: [Actor],
+    resource: [Purchase],
+    context: {
+      kill_switch_active: Bool,
+      solo_mode: Bool,
+      requester_id: String,
+      approver_id?: String,
+      approver_role?: String,
+      receiver_id?: String,
+      receiver_role?: String,
+      payee_required: Bool,
+      payee?: Payee,
+    },
+  };
+}
