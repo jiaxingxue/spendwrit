@@ -1,0 +1,11 @@
+{
+  "description": "Currency must be an upper-case ISO 4217 code from the table.",
+  "expect": {
+    "keyword": "anyOf",
+    "instancePath": "/currency"
+  },
+  "instance": {
+    "amount_minor": 100,
+    "currency": "usd"
+  }
+}

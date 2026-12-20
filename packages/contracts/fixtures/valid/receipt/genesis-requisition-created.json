@@ -1,0 +1,43 @@
+{
+  "receipt_id": "rcpt_chairs_0001",
+  "request_id": "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60",
+  "event": "requisition_created",
+  "actor": {
+    "actor_id": "usr_requester_rowan",
+    "role": "requester"
+  },
+  "subject": {
+    "requisition_id": "req_chairs_0001"
+  },
+  "amount": {
+    "amount_minor": 600000,
+    "currency": "USD"
+  },
+  "checks": [
+    {
+      "check": "schema.requisition",
+      "result": "pass"
+    },
+    {
+      "check": "idempotency.new_key",
+      "result": "pass"
+    }
+  ],
+  "versions": {
+    "policy_version": "policy-1.0.0",
+    "model_version": "jev-prompts-1.0.0",
+    "runtime_version": "authority-0.1.0+0000000",
+    "contract_version": "1.0.0"
+  },
+  "recorded_at": "2027-01-12T17:00:00Z",
+  "synthetic": true,
+  "chain_id": "chn_juniper_2027",
+  "seq": 0,
+  "prev_hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "hash": "mbdrTs-tayO6I83xYR5VqKA5aJ4imfnbQfyZ0-fNwG4",
+  "signature": {
+    "kid": "authority-receipts-2027-01",
+    "alg": "ES256",
+    "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImF1dGhvcml0eS1yZWNlaXB0cy0yMDI3LTAxIn0..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjpyZWNlaXB0Om1iZHJUcy10YXlPNkk4M3hZUjVWcUtBNWFKNGltZm5iUWZ5WjAtZk53RzQ"
+  }
+}

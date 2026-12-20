@@ -1,0 +1,12 @@
+{
+  "description": "The approver comes from the session, never the body.",
+  "expect": {
+    "keyword": "additionalProperties",
+    "instancePath": ""
+  },
+  "instance": {
+    "decision": "approve",
+    "decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+    "approver_id": "usr_requester_rowan"
+  }
+}

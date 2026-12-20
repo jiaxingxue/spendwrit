@@ -1,0 +1,61 @@
+{
+  "description": "approval_decided must carry the approver's signature.",
+  "expect": {
+    "keyword": "required",
+    "instancePath": ""
+  },
+  "instance": {
+    "receipt_id": "rcpt_approval_0001",
+    "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+    "event": "approval_decided",
+    "actor": {
+      "actor_id": "usr_manager_mika",
+      "role": "manager"
+    },
+    "subject": {
+      "requisition_id": "req_chairs_0001",
+      "award_id": "awd_chairs_0001",
+      "card_id": "apc_chairs_0001"
+    },
+    "amount": {
+      "amount_minor": 478080,
+      "currency": "USD"
+    },
+    "outcome": "NEEDS_MANAGER",
+    "reason_codes": [
+      "APPROVAL_GRANTED"
+    ],
+    "checks": [
+      {
+        "check": "sod.approver_not_requester",
+        "result": "pass"
+      },
+      {
+        "check": "approval.digest_current",
+        "result": "pass"
+      },
+      {
+        "check": "approval.step_up",
+        "result": "skipped"
+      }
+    ],
+    "approved_action_digest": "6omp9Qpo2cP9ryrQqlFLFm2VIOg9VY7ZzdryvHWB-5k",
+    "versions": {
+      "policy_version": "policy-1.0.0",
+      "model_version": "jev-prompts-1.0.0",
+      "runtime_version": "authority-0.1.0+0000000",
+      "contract_version": "1.0.0"
+    },
+    "recorded_at": "2027-01-12T17:40:00Z",
+    "synthetic": true,
+    "chain_id": "chn_juniper_2027",
+    "seq": 2,
+    "prev_hash": "8M4ijm6AXFD1J7jAew44IqRoMNT8htZB6rfe35Nx_r8",
+    "hash": "Btoi2UkiPF92Rs0TXFF1aR6NazGQsRru-GvdEnCI1_0",
+    "signature": {
+      "kid": "authority-receipts-2027-01",
+      "alg": "ES256",
+      "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImF1dGhvcml0eS1yZWNlaXB0cy0yMDI3LTAxIn0..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjpyZWNlaXB0OkJ0b2kyVWtpUEY5MlJzMFRYRkYxYVI2TmF6R1FzUnJ1LUd2ZEVuQ0kxXzA"
+    }
+  }
+}

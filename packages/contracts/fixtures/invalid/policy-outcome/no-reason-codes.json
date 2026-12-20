@@ -1,0 +1,28 @@
+{
+  "description": "Every outcome carries at least one reason code.",
+  "expect": {
+    "keyword": "minItems",
+    "instancePath": "/reason_codes"
+  },
+  "instance": {
+    "decision_id": "dec_chairs_award",
+    "request_id": "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60",
+    "requisition_id": "req_chairs_0001",
+    "stage": "award",
+    "outcome": "NEEDS_MANAGER",
+    "rules_outcome": "NEEDS_MANAGER",
+    "jev_outcome": "APPROVE_WITHIN_LIMIT",
+    "reason_codes": [],
+    "required_approver_role": "manager",
+    "step_up_required": false,
+    "quotes_required": 3,
+    "versions": {
+      "policy_version": "policy-1.0.0",
+      "model_version": "jev-prompts-1.0.0",
+      "runtime_version": "authority-0.1.0+0000000",
+      "contract_version": "1.0.0"
+    },
+    "evaluated_at": "2027-01-12T17:10:00Z",
+    "decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4"
+  }
+}

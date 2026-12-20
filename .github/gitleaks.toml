@@ -11,3 +11,13 @@ useDefault = true
 # [[allowlists]]
 # description = "obviously fake keys in <path>"
 # paths = ['''^packages/example/fixtures/fake-keys\.json$''']
+
+[[allowlists]]
+# Contract golden fixtures carry synthetic, unsigned JWS/SD-JWT placeholders
+# (signature segments decode to "synthetic-signature-placeholder:...") and
+# synthetic UUIDs/base64 strings. No real key material: the contracts tests
+# reject private JWK members and real-looking keys. Scoped to the jwt and
+# generic-api-key rules and to these fixture folders only.
+description = "synthetic contract fixtures (packages/contracts/fixtures)"
+targetRules = ["jwt", "generic-api-key"]
+paths = ['''^packages/contracts/fixtures/(valid|invalid|must-reject)/.+\.json$''']

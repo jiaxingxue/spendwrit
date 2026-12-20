@@ -1,0 +1,10 @@
+{
+  "decision_id": "jev_j1_chairs",
+  "kind": "J1",
+  "status": "unavailable",
+  "reason_code": "JEV_UNAVAILABLE",
+  "model_version": "jev-prompts-1.0.0",
+  "latency_ms": 4000,
+  "replayed": false,
+  "synthetic": true
+}

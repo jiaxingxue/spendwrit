@@ -1,0 +1,9 @@
+{
+  "kty": "EC",
+  "crv": "P-256",
+  "alg": "ES256",
+  "use": "sig",
+  "kid": "buyer-holder-2027-01",
+  "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+  "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+}

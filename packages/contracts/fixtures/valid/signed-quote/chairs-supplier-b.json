@@ -1,0 +1,66 @@
+{
+  "protected_header": {
+    "alg": "ES256",
+    "kid": "supplier-b-2027-01",
+    "typ": "spendwrit-quote+jws"
+  },
+  "payload": {
+    "quote_id": "quo_chairs_b_0001",
+    "quote_request_id": "qrq_chairs_b_0001",
+    "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+    "supplier": {
+      "merchant_id": "spendwrit-supplier-b",
+      "name": "Supplier B IT Equipment (synthetic)",
+      "origin": "https://spendwrit-supplier-b.pages.dev"
+    },
+    "lines": [
+      {
+        "line_id": "Q1",
+        "requisition_line_id": "L1",
+        "sku": "B-SEAT-PRO-9",
+        "title": "ProSeat 9 ergonomic task chair",
+        "attributes": [
+          "ergonomic",
+          "lumbar support",
+          "adjustable height",
+          "5-year warranty"
+        ],
+        "quantity": 20,
+        "unit_amount": {
+          "amount_minor": 26200,
+          "currency": "USD"
+        },
+        "line_total": {
+          "amount_minor": 524000,
+          "currency": "USD"
+        }
+      }
+    ],
+    "totals": {
+      "subtotal": {
+        "amount_minor": 524000,
+        "currency": "USD"
+      },
+      "shipping": {
+        "amount_minor": 0,
+        "currency": "USD"
+      },
+      "tax": {
+        "amount_minor": 0,
+        "currency": "USD"
+      },
+      "total": {
+        "amount_minor": 524000,
+        "currency": "USD"
+      }
+    },
+    "valid_until": "2027-01-14T17:05:00Z",
+    "delivery_by": "2027-01-26",
+    "iat": 1799773500,
+    "contract_version": "1.0.0",
+    "synthetic": true
+  },
+  "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWItMjAyNy0wMSIsInR5cCI6InNwZW5kd3JpdC1xdW90ZStqd3MifQ.eyJjb250cmFjdF92ZXJzaW9uIjoiMS4wLjAiLCJkZWxpdmVyeV9ieSI6IjIwMjctMDEtMjYiLCJpYXQiOjE3OTk3NzM1MDAsImxpbmVzIjpbeyJhdHRyaWJ1dGVzIjpbImVyZ29ub21pYyIsImx1bWJhciBzdXBwb3J0IiwiYWRqdXN0YWJsZSBoZWlnaHQiLCI1LXllYXIgd2FycmFudHkiXSwibGluZV9pZCI6IlExIiwibGluZV90b3RhbCI6eyJhbW91bnRfbWlub3IiOjUyNDAwMCwiY3VycmVuY3kiOiJVU0QifSwicXVhbnRpdHkiOjIwLCJyZXF1aXNpdGlvbl9saW5lX2lkIjoiTDEiLCJza3UiOiJCLVNFQVQtUFJPLTkiLCJ0aXRsZSI6IlByb1NlYXQgOSBlcmdvbm9taWMgdGFzayBjaGFpciIsInVuaXRfYW1vdW50Ijp7ImFtb3VudF9taW5vciI6MjYyMDAsImN1cnJlbmN5IjoiVVNEIn19XSwicXVvdGVfaWQiOiJxdW9fY2hhaXJzX2JfMDAwMSIsInF1b3RlX3JlcXVlc3RfaWQiOiJxcnFfY2hhaXJzX2JfMDAwMSIsInJlcXVlc3RfaWQiOiI3YTFjMmUzZC00YjVmLTRhNmItOGM5ZC0wZTFmMmEzYjRjNWQiLCJzdXBwbGllciI6eyJtZXJjaGFudF9pZCI6InNwZW5kd3JpdC1zdXBwbGllci1iIiwibmFtZSI6IlN1cHBsaWVyIEIgSVQgRXF1aXBtZW50IChzeW50aGV0aWMpIiwib3JpZ2luIjoiaHR0cHM6Ly9zcGVuZHdyaXQtc3VwcGxpZXItYi5wYWdlcy5kZXYifSwic3ludGhldGljIjp0cnVlLCJ0b3RhbHMiOnsic2hpcHBpbmciOnsiYW1vdW50X21pbm9yIjowLCJjdXJyZW5jeSI6IlVTRCJ9LCJzdWJ0b3RhbCI6eyJhbW91bnRfbWlub3IiOjUyNDAwMCwiY3VycmVuY3kiOiJVU0QifSwidGF4Ijp7ImFtb3VudF9taW5vciI6MCwiY3VycmVuY3kiOiJVU0QifSwidG90YWwiOnsiYW1vdW50X21pbm9yIjo1MjQwMDAsImN1cnJlbmN5IjoiVVNEIn19LCJ2YWxpZF91bnRpbCI6IjIwMjctMDEtMTRUMTc6MDU6MDBaIn0.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjpxdW90ZTpxdW9fY2hhaXJzX2JfMDAwMQ",
+  "quote_hash": "zybSjaTi1TA3WPWGGkBIkCt-uiu_Ql3wwJ3yh4P939A",
+  "synthetic": true
+}

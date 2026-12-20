@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/webhook-decision.json",
+  "title": "Authorization webhook decision record",
+  "description": "What the issuing_authorization.request webhook (WS5) decided and why; WS3 appends it to the receipt chain. Decline by default: approve only when every check passed in time. Nothing slow (no Jev) runs in the 2-second path.",
+  "type": "object",
+  "required": ["record_id", "authorization_ref", "card_ref", "mandate_id", "decision", "reason_code", "default_applied", "checks", "amount", "merchant", "received_at", "decided_at", "latency_ms", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "record_id": { "$ref": "common.json#/$defs/id" },
+    "authorization_ref": { "description": "Stripe Issuing authorization ID (iauth_...).", "type": "string", "pattern": "^iauth_[A-Za-z0-9_]{6,64}$" },
+    "card_ref": { "$ref": "common.json#/$defs/card_ref" },
+    "mandate_id": {
+      "description": "Mandate found for the card, or null when none was found.",
+      "anyOf": [{ "$ref": "common.json#/$defs/mandate_id" }, { "type": "null" }]
+    },
+    "request_id": { "description": "Request ID the mandate is bound to (spendwrit.request_id). Required on approve so WS3 can bind the record to the request's receipts.", "$ref": "common.json#/$defs/request_id" },
+    "nonce": { "description": "The mandate's spendwrit.nonce that the webhook consumed (atomic Durable Object check). Required on approve so the Verifier can recompute the nonce check.", "$ref": "common.json#/$defs/nonce" },
+    "expected_merchant_id": { "description": "The mandate's spendwrit.merchant_id: what merchant.merchant_id was compared against, byte for byte. Required on approve.", "$ref": "common.json#/$defs/merchant_id" },
+    "decision": { "type": "string", "enum": ["approve", "decline"] },
+    "reason_code": { "$ref": "reason-codes.json#/$defs/code" },
+    "default_applied": { "description": "True exactly when reason_code is WEBHOOK_DECLINE_TIMEOUT or WEBHOOK_DECLINE_ERROR (decline by default); false for every other code, including approve.", "type": "boolean" },
+    "checks": {
+      "type": "object",
+      "required": ["amount", "merchant", "mandate", "nonce", "kill_switch"],
+      "additionalProperties": false,
+      "properties": {
+        "amount": { "$ref": "#/$defs/check_result" },
+        "merchant": { "$ref": "#/$defs/check_result" },
+        "mandate": { "$ref": "#/$defs/check_result" },
+        "nonce": { "$ref": "#/$defs/check_result" },
+        "kill_switch": { "$ref": "#/$defs/check_result" }
+      }
+    },
+    "amount": { "description": "Authorized (requested) amount on the authorization, integer minor units plus currency.", "$ref": "money.json" },
+    "mandate_amount": { "description": "The mandate's spendwrit.amount the authorized amount was compared against. Required on approve.", "$ref": "money.json" },
+    "merchant": {
+      "type": "object",
+      "description": "Merchant data observed on the authorization. merchant_id is the SpendWrit merchant ID resolved from the network merchant (sim-acquirer metadata); required on approve.",
+      "required": ["network_id", "name", "category_code"],
+      "additionalProperties": false,
+      "properties": {
+        "merchant_id": { "$ref": "common.json#/$defs/merchant_id" },
+        "network_id": { "type": "string", "pattern": "^SYNTH[0-9A-Z]{4,20}$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 22 },
+        "category_code": { "type": "string", "pattern": "^[0-9]{4}$" }
+      }
+    },
+    "received_at": { "$ref": "common.json#/$defs/timestamp" },
+    "decided_at": { "$ref": "common.json#/$defs/timestamp" },
+    "latency_ms": { "type": "integer", "minimum": 0, "maximum": 60000 },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "decision": { "const": "approve" } } },
+      "then": {
+        "$comment": "An approve must carry everything the Verifier needs to recompute each check: the non-null mandate, the request, the consumed nonce, the expected and observed merchant IDs, and both amounts. Equality of amount and mandate_amount, and of merchant.merchant_id and expected_merchant_id, is checked by the Verifier (JSON Schema cannot compare two values).",
+        "required": ["request_id", "nonce", "expected_merchant_id", "mandate_amount"],
+        "properties": {
+          "mandate_id": { "$ref": "common.json#/$defs/mandate_id" },
+          "request_id": true,
+          "nonce": true,
+          "expected_merchant_id": true,
+          "mandate_amount": true,
+          "merchant": { "type": "object", "required": ["merchant_id"], "properties": { "merchant_id": true } },
+          "reason_code": { "const": "WEBHOOK_APPROVED" },
+          "default_applied": { "const": false },
+          "latency_ms": { "type": "integer", "maximum": 2000 },
+          "checks": {
+            "type": "object",
+            "properties": {
+              "amount": { "const": "pass" },
+              "merchant": { "const": "pass" },
+              "mandate": { "const": "pass" },
+              "nonce": { "const": "pass" },
+              "kill_switch": { "const": "pass" }
+            }
+          }
+        }
+      }
+    },
+    {
+      "$comment": "default_applied is true if and only if the decline is the timeout or error default.",
+      "if": { "required": ["reason_code"], "properties": { "reason_code": { "enum": ["WEBHOOK_DECLINE_TIMEOUT", "WEBHOOK_DECLINE_ERROR"] } } },
+      "then": { "properties": { "default_applied": { "const": true } } },
+      "else": { "properties": { "default_applied": { "const": false } } }
+    },
+    {
+      "if": { "properties": { "decision": { "const": "decline" } } },
+      "then": {
+        "properties": {
+          "reason_code": {
+            "enum": ["WEBHOOK_DECLINE_AMOUNT_MISMATCH", "WEBHOOK_DECLINE_MERCHANT_MISMATCH", "WEBHOOK_DECLINE_MANDATE_INVALID", "WEBHOOK_DECLINE_NONCE_REPLAYED", "WEBHOOK_DECLINE_UNKNOWN_CARD", "WEBHOOK_DECLINE_KILL_SWITCH", "WEBHOOK_DECLINE_TIMEOUT", "WEBHOOK_DECLINE_ERROR"]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "check_result": {
+      "description": "not_run: an earlier failure or the deadline stopped checking (still a decline).",
+      "type": "string",
+      "enum": ["pass", "fail", "not_run"]
+    }
+  }
+}

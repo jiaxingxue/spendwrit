@@ -1,0 +1,12 @@
+{
+  "description": "A header naming its own key source (jku) is rejected.",
+  "expect": {
+    "keyword": "additionalProperties",
+    "instancePath": ""
+  },
+  "instance": {
+    "alg": "ES256",
+    "kid": "supplier-a-2027-01",
+    "jku": "https://attacker.invalid/jwks.json"
+  }
+}

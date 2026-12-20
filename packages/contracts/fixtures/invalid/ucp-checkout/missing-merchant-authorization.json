@@ -1,0 +1,57 @@
+{
+  "description": "With AP2 negotiated, every checkout response carries ap2.merchant_authorization.",
+  "expect": {
+    "keyword": "required",
+    "instancePath": ""
+  },
+  "instance": {
+    "ucp": {
+      "version": "2026-08-25"
+    },
+    "id": "chk_synthetic_a_0001",
+    "status": "ready_for_complete",
+    "currency": "USD",
+    "line_items": [
+      {
+        "id": "li_1",
+        "item": {
+          "id": "A-CHAIR-ERGO-220",
+          "title": "ErgoLine 220 ergonomic chair, lumbar support",
+          "price": 23904
+        },
+        "quantity": 20,
+        "totals": [
+          {
+            "type": "subtotal",
+            "amount": 478080
+          },
+          {
+            "type": "total",
+            "amount": 478080
+          }
+        ]
+      }
+    ],
+    "totals": [
+      {
+        "type": "subtotal",
+        "amount": 478080
+      },
+      {
+        "type": "tax",
+        "amount": 0
+      },
+      {
+        "type": "total",
+        "amount": 478080
+      }
+    ],
+    "links": [
+      {
+        "type": "terms_of_service",
+        "url": "https://spendwrit-supplier-a.pages.dev/terms"
+      }
+    ],
+    "expires_at": "2027-01-12T23:41:00Z"
+  }
+}

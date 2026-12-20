@@ -1,0 +1,53 @@
+{
+  "body": {
+    "quote_request_id": "qrq_chairs_a_0001",
+    "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+    "requisition_id": "req_chairs_0001",
+    "buyer": {
+      "org_id": "org_juniper_bakery",
+      "origin": "https://spendwrit-buyer.pages.dev"
+    },
+    "supplier": {
+      "merchant_id": "spendwrit-supplier-a",
+      "origin": "https://spendwrit-supplier-a.pages.dev"
+    },
+    "items": [
+      {
+        "line_id": "L1",
+        "description": "Ergonomic office chairs with lumbar support for the bakery office and front desk",
+        "quantity": 20,
+        "requirements": [
+          "ergonomic",
+          "lumbar support",
+          "adjustable height"
+        ]
+      }
+    ],
+    "currency": "USD",
+    "need_by": "2027-01-30",
+    "reply_by": "2027-01-12T17:08:00Z",
+    "contract_version": "1.0.0"
+  },
+  "http_signature": {
+    "method": "POST",
+    "target_uri": "https://spendwrit-supplier-a.pages.dev/api/quotes",
+    "content_digest": "sha-256=:43dten2Jq/xp6/LL3KOGAbZ62pLUtltFpYXb6/5DkO8=:",
+    "label": "sig1",
+    "covered_components": [
+      "@method",
+      "@authority",
+      "@path",
+      "content-digest",
+      "signature-agent"
+    ],
+    "created": 1799773380,
+    "expires": 1799773680,
+    "keyid": "SYNTHETIC_BUYER_ED25519_THUMBPRINT_NOT_A_KE",
+    "alg": "ed25519",
+    "nonce": "c3ludGhldGljLW5vbmNlLXF1b3RlLXJlcXVlc3QtYQ",
+    "tag": "web-bot-auth",
+    "signature_agent": "https://spendwrit-buyer.pages.dev",
+    "signature": "sig1=:c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjpxdW90ZS1yZXF1ZXN0LWE=:"
+  },
+  "synthetic": true
+}
