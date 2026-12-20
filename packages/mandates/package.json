@@ -1,0 +1,27 @@
+{
+  "name": "@spendwrit/mandates",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit mandates (WS2): closed ap2.checkout_mandate and open RAR mandates as ES256 SD-JWT+KB, JCS checkout hashing, and the NonceLedger Durable Object. WebCrypto only; runs on Cloudflare Workers and Node 22. All sample data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "MAPPING.md"
+  ],
+  "scripts": {
+    "test": "vitest run --root ../.. --project unit packages/mandates",
+    "test:must-reject": "vitest run --config vitest.must-reject.config.ts"
+  },
+  "dependencies": {
+    "@spendwrit/contracts": "1.0.0"
+  }
+}
