@@ -1,0 +1,17 @@
+{
+  "description": "A JWK carrying a private member (d) must never appear.",
+  "expect": {
+    "keyword": "additionalProperties",
+    "instancePath": ""
+  },
+  "instance": {
+    "kty": "EC",
+    "crv": "P-256",
+    "alg": "ES256",
+    "use": "sig",
+    "kid": "buyer-holder-2027-01",
+    "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+    "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx",
+    "d": "synthetic-not-a-key"
+  }
+}

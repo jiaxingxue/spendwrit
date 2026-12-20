@@ -1,0 +1,444 @@
+openapi: 3.1.1
+jsonSchemaDialect: https://json-schema.org/draft/2020-12/schema
+info:
+  title: SpendWrit authority API
+  version: 1.0.0
+  summary: Buyer-side authority service, served same-origin at /api/* on the buyer site (Pages Functions + service bindings).
+  description: |
+    Contract version 1.0.0 (frozen Day 1). Producer WS4 (services/authority); consumers WS7 (buyer site actions,
+    approver inbox), WS8 (MCP server reads), the Verifier (JWKS, chain export). Sandbox only; all data is synthetic.
+
+    **Request IDs and idempotency.** Every write (POST) requires an `Idempotency-Key` header whose value is the
+    browser-generated request ID (UUID v4) the runtime showed in the write dialog. The response is a `WriteAck` whose
+    `request_id` echoes that key and whose `receipt_id` is bound to it. The client checks they match; a mismatch is
+    an error (RECEIPT_REQUEST_MISMATCH). A repeat of the same key with the same body returns the same ack
+    (`replayed: true`, nothing runs twice); the same key with a different body is refused with 409
+    (IDEMPOTENCY_KEY_REUSED).
+
+    **Timeouts after a write.** If a write times out or the connection drops after it was sent, the outcome is
+    unknown. The client shows "outcome unknown, check status", calls `GET /api/requests/{request_id}/status`
+    with the same request ID, and **never resends the write**. `known: false` means the write never arrived; the
+    visitor may start again with a new request ID. The authority itself never retries a downstream write whose
+    outcome is unknown; it records state `outcome_unknown` instead.
+
+    **Authentication.** Judge-mode persona sessions use an HttpOnly, SameSite=Strict signed cookie. The approver's
+    identity always comes from the session, never from a request body. Public files (JWKS) are fetched without cookies.
+
+    Pinned versions: Open Agentic Web spec MVP Profile 0.3 (c664b0f); UCP 2026-08-25; AP2 v0.2; RFC 9421 with Web
+    Bot Auth -01; MCP 2026-07-28. JSON Schemas are draft 2020-12 files in ../schemas, referenced by relative path.
+  license:
+    name: Apache-2.0
+    identifier: Apache-2.0
+servers:
+  - url: /
+    description: Same origin as the buyer site (e.g. https://spendwrit-buyer.pages.dev).
+tags:
+  - name: requisitions
+  - name: status
+  - name: approvals
+  - name: controls
+  - name: receipts
+  - name: keys
+security:
+  - personaSession: []
+paths:
+  /api/requisitions:
+    post:
+      tags: [requisitions]
+      operationId: createRequisition
+      summary: Create a requisition (site action create_requisition, effect write).
+      description: Runs the pre-check (Cedar + policy-guard, Jev J1/J2, strictest combiner) before answering. Timeout → check status, never resend.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRequisitionBody"
+      responses:
+        "201":
+          $ref: "#/components/responses/WriteAccepted"
+        "200":
+          $ref: "#/components/responses/WriteReplayed"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+        "422":
+          $ref: "#/components/responses/Problem"
+  /api/requisitions/{requisition_id}/quote-requests:
+    post:
+      tags: [requisitions]
+      operationId: requestQuotes
+      summary: Ask suppliers for binding quotes (site action request_quotes, effect write).
+      description: The back end sends RFC 9421-signed quote requests (Web Bot Auth -01) to each named supplier, verifies the signed quote JWS, runs AgentFacts, OFAC, J3 and J5, one counter-offer round and the deterministic award. Answers once the requests are sent; progress is read with get_request_status. Timeout → check status, never resend.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/RequisitionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RequestQuotesBody"
+      responses:
+        "202":
+          $ref: "#/components/responses/WriteAccepted"
+        "200":
+          $ref: "#/components/responses/WriteReplayed"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+  /api/requisitions/{requisition_id}/decision:
+    get:
+      tags: [requisitions]
+      operationId: getDecision
+      summary: Most recent policy decision for a requisition (site action get_decision, effect read).
+      parameters:
+        - $ref: "#/components/parameters/RequisitionId"
+      responses:
+        "200":
+          description: The decision with its reason codes.
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/policy-outcome.json"
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/requests/{request_id}/status:
+    get:
+      tags: [status]
+      operationId: getRequestStatus
+      summary: The truth about one browser request (site action get_request_status, effect read).
+      description: Call this after any write timeout instead of resending. Returns 200 with known false (state not_found) for an ID the authority never received.
+      parameters:
+        - name: request_id
+          in: path
+          required: true
+          schema:
+            $ref: "../schemas/common.json#/$defs/request_id"
+      responses:
+        "200":
+          description: Current state.
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/request-status.json"
+  /api/approvals:
+    get:
+      tags: [approvals]
+      operationId: listApprovals
+      summary: Approver inbox for the session's persona.
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [pending, approved, denied, expired]
+            default: pending
+      responses:
+        "200":
+          description: Cards the persona may act on, built only from signed fields and gate data (same fields Slack renders).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalInbox"
+  /api/approvals/{card_id}:
+    get:
+      tags: [approvals]
+      operationId: getApprovalCard
+      summary: One approval card.
+      parameters:
+        - $ref: "#/components/parameters/CardId"
+      responses:
+        "200":
+          description: The card.
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/approval-card.json"
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/approvals/{card_id}/decision:
+    post:
+      tags: [approvals]
+      operationId: decideApproval
+      summary: Approve or deny a card (inbox; Slack calls the same handler).
+      description: Enforces requester ≠ approver ≠ receiver. When the card has step_up_required (owner tier, payee change, solo mode) the body must carry a passkey step_up; without it the answer is 403 with STEP_UP_PASSKEY_REQUIRED. A stale decision_digest (the price rose) is refused with 409 PRICE_RISE_RECONFIRM. Timeout → check status, never resend.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/CardId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/approval-action.json"
+      responses:
+        "201":
+          $ref: "#/components/responses/WriteAccepted"
+        "200":
+          $ref: "#/components/responses/WriteReplayed"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+  /api/approvals/{card_id}/step-up-challenge:
+    get:
+      tags: [approvals]
+      operationId: getStepUpChallenge
+      summary: WebAuthn challenge for a passkey step-up bound to this card and its decision digest.
+      parameters:
+        - $ref: "#/components/parameters/CardId"
+      responses:
+        "200":
+          description: Challenge for navigator.credentials.get().
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StepUpChallenge"
+  /api/kill-switch:
+    get:
+      tags: [controls]
+      operationId: getKillSwitch
+      summary: Kill switch state.
+      responses:
+        "200":
+          description: Current state.
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/kill-switch.json"
+    post:
+      tags: [controls]
+      operationId: setKillSwitch
+      summary: Engage or release the kill switch (owner only, passkey step-up).
+      description: Engaging freezes every open Issuing card and revokes every open mandate (target under 5 s, drilled). Read the result with GET /api/kill-switch. Timeout → check status, never resend.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "../schemas/kill-switch.json#/$defs/request"
+      responses:
+        "201":
+          $ref: "#/components/responses/WriteAccepted"
+        "200":
+          $ref: "#/components/responses/WriteReplayed"
+        "403":
+          $ref: "#/components/responses/Problem"
+  /api/receipts/{receipt_id}:
+    get:
+      tags: [receipts]
+      operationId: getReceipt
+      summary: One receipt record.
+      parameters:
+        - name: receipt_id
+          in: path
+          required: true
+          schema:
+            $ref: "../schemas/common.json#/$defs/receipt_id"
+      responses:
+        "200":
+          description: The receipt.
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/receipt.json"
+        "404":
+          $ref: "#/components/responses/Problem"
+  /api/receipts/chain:
+    get:
+      tags: [receipts]
+      operationId: exportChain
+      summary: Export the receipt chain for the Verifier and MCP verify_receipt.
+      security: []
+      parameters:
+        - name: from_seq
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+        - name: request_id
+          in: query
+          required: false
+          description: Only the receipts bound to this request ID (plus the links needed to verify them).
+          schema:
+            $ref: "../schemas/common.json#/$defs/request_id"
+      responses:
+        "200":
+          description: Chain export.
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/chain-export.json"
+  /.well-known/jwks.json:
+    get:
+      tags: [keys]
+      operationId: getJwks
+      summary: Public keys (ES256) for receipts, mandates and approvals. Old keys stay after rotation.
+      description: Public file. Served with Access-Control-Allow-Origin "*" and fetched without cookies. Never contains private members.
+      security: []
+      responses:
+        "200":
+          description: JWK Set (RFC 7517).
+          headers:
+            Access-Control-Allow-Origin:
+              schema:
+                type: string
+                const: "*"
+          content:
+            application/jwk-set+json:
+              schema:
+                $ref: "#/components/schemas/Jwks"
+components:
+  securitySchemes:
+    personaSession:
+      type: apiKey
+      in: cookie
+      name: __Host-spendwrit_session
+      description: Signed persona session cookie (HttpOnly, Secure, SameSite=Strict).
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: The browser-generated request ID (UUID v4) shown in the write dialog. Echoed as request_id in the WriteAck; the receipt_id is bound to it.
+      schema:
+        $ref: "../schemas/common.json#/$defs/request_id"
+    RequisitionId:
+      name: requisition_id
+      in: path
+      required: true
+      schema:
+        $ref: "../schemas/common.json#/$defs/id"
+    CardId:
+      name: card_id
+      in: path
+      required: true
+      schema:
+        $ref: "../schemas/common.json#/$defs/id"
+  responses:
+    WriteAccepted:
+      description: Accepted; receipt bound to the Idempotency-Key.
+      content:
+        application/json:
+          schema:
+            $ref: "../schemas/write-ack.json"
+    WriteReplayed:
+      description: Same Idempotency-Key and body seen before; the original ack, with replayed true. Nothing ran again.
+      content:
+        application/json:
+          schema:
+            $ref: "../schemas/write-ack.json"
+    Problem:
+      description: RFC 9457 problem details with a reason code.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "../schemas/api-error.json"
+  schemas:
+    CreateRequisitionBody:
+      description: What create_requisition sends. Mirrors site-actions/buyer-actions.json create_requisition inputSchema.
+      type: object
+      required: [items, budget_cap, need_by]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [description, quantity, requirements]
+            additionalProperties: false
+            properties:
+              description:
+                type: string
+                minLength: 1
+                maxLength: 200
+              quantity:
+                type: integer
+                minimum: 1
+                maximum: 10000
+              requirements:
+                type: array
+                maxItems: 10
+                items:
+                  type: string
+                  minLength: 1
+                  maxLength: 80
+        budget_cap:
+          $ref: "../schemas/money.json"
+        need_by:
+          $ref: "../schemas/common.json#/$defs/date"
+        delivery_postcode:
+          type: string
+          minLength: 3
+          maxLength: 10
+    RequestQuotesBody:
+      type: object
+      required: [supplier_ids]
+      additionalProperties: false
+      properties:
+        supplier_ids:
+          type: array
+          minItems: 1
+          maxItems: 3
+          uniqueItems: true
+          items:
+            type: string
+            enum: [spendwrit-supplier-a, spendwrit-supplier-b, spendwrit-supplier-c]
+    ApprovalInbox:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "../schemas/approval-card.json"
+        next_cursor:
+          type: string
+          maxLength: 200
+    StepUpChallenge:
+      type: object
+      required: [challenge_id, challenge, rp_id, timeout_ms, demo_authenticator]
+      additionalProperties: false
+      properties:
+        challenge_id:
+          $ref: "../schemas/common.json#/$defs/id"
+        challenge:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{22,128}$"
+        rp_id:
+          type: string
+          pattern: "^[a-z0-9.-]+$"
+        timeout_ms:
+          type: integer
+          minimum: 10000
+          maximum: 300000
+        demo_authenticator:
+          description: >-
+            Read-only report of a server-side deployment setting: true only in judge mode, where a labelled
+            demo authenticator is registered and may answer this challenge. Clients cannot set it (the
+            approval body has no such member). The server verifies the assertion against a registered
+            credential in every mode; outside judge mode the demo authenticator is not registered, so step-up
+            is never relaxed.
+          type: boolean
+    Jwks:
+      type: object
+      required: [keys]
+      additionalProperties: false
+      properties:
+        keys:
+          type: array
+          minItems: 1
+          items:
+            $ref: "../schemas/common.json#/$defs/public_jwk"

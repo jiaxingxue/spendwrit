@@ -1,0 +1,33 @@
+{
+  "requisition_id": "req_flour_0007",
+  "request_id": "c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f",
+  "receipt_id": "rcpt_flour_0007",
+  "org_id": "org_juniper_bakery",
+  "requester": {
+    "actor_id": "agt_flour_reorder",
+    "role": "system"
+  },
+  "source": "autonomous",
+  "open_mandate_id": "mdo_flour_weekly_01",
+  "items": [
+    {
+      "line_id": "L1",
+      "description": "Bread flour, 25 kg sack (weekly reorder)",
+      "quantity": 4,
+      "requirements": [
+        "bread flour",
+        "25 kg"
+      ],
+      "sku": "C-FLOUR-BREAD-25KG"
+    }
+  ],
+  "budget_cap": {
+    "amount_minor": 20000,
+    "currency": "USD"
+  },
+  "need_by": "2027-01-15",
+  "category": "baking_ingredients",
+  "created_at": "2027-01-11T06:00:00Z",
+  "contract_version": "1.0.0",
+  "synthetic": true
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/api-error.json",
+  "title": "API error (problem details)",
+  "description": "RFC 9457 problem details with a SpendWrit reason code. Media type application/problem+json. Never contains secrets, keys or stack traces.",
+  "type": "object",
+  "required": ["type", "title", "status", "reason_code"],
+  "additionalProperties": false,
+  "properties": {
+    "type": { "type": "string", "pattern": "^https://spendwrit\\.dev/problems/[a-z0-9-]+$" },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "status": { "type": "integer", "minimum": 400, "maximum": 599 },
+    "detail": { "type": "string", "maxLength": 1000 },
+    "reason_code": { "$ref": "reason-codes.json#/$defs/code" },
+    "request_id": { "$ref": "common.json#/$defs/request_id" }
+  }
+}

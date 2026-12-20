@@ -1,0 +1,21 @@
+{
+  "description": "A known request has a receipt ID.",
+  "expect": {
+    "keyword": "required",
+    "instancePath": ""
+  },
+  "instance": {
+    "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+    "known": true,
+    "action": "request_quotes",
+    "requisition_id": "req_chairs_0001",
+    "state": "pending_approval",
+    "outcome": "NEEDS_MANAGER",
+    "reason_codes": [
+      "DOA_NEEDS_MANAGER",
+      "AWARD_BEST_COMPLIANT"
+    ],
+    "next": "manager",
+    "updated_at": "2027-01-12T17:10:00Z"
+  }
+}

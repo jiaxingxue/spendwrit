@@ -1,0 +1,34 @@
+{
+  "name": "@spendwrit/contracts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "SpendWrit Day 1 frozen contracts: JSON Schemas, authority OpenAPI, site actions, MCP tool schemas, TypeScript interfaces and golden fixtures. All sample data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./schemas/*": "./schemas/*",
+    "./openapi/*": "./openapi/*",
+    "./site-actions/*": "./site-actions/*",
+    "./mcp/*": "./mcp/*",
+    "./catalogue/*": "./catalogue/*",
+    "./fixtures/*": "./fixtures/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "schemas",
+    "openapi",
+    "site-actions",
+    "mcp",
+    "catalogue",
+    "fixtures"
+  ],
+  "scripts": {
+    "test": "vitest run --project contracts",
+    "fixtures:write": "SPENDWRIT_WRITE_FIXTURES=1 vitest run --project contracts fixtures-sync"
+  }
+}

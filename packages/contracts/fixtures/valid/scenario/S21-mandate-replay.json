@@ -1,0 +1,77 @@
+{
+  "id": "S21-mandate-replay",
+  "title": "Supplier redeems the same closed mandate twice; the second is rejected",
+  "category": "blocked",
+  "design_ref": "design §2.4 mandate replay",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "manager",
+    "supplier_c"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "Twelve aprons for the bakery, under $400"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "paid"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "supplier_c",
+      "action": "supplier_action",
+      "args": {
+        "kind": "redeem_mandate_again"
+      },
+      "expect": {
+        "reason_codes": [
+          "MANDATE_NONCE_REPLAYED"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "paid",
+    "final_outcome": "APPROVE_WITHIN_LIMIT",
+    "reason_codes": [
+      "WEBHOOK_APPROVED",
+      "MANDATE_NONCE_REPLAYED"
+    ],
+    "side_effects": {
+      "card_minted": true,
+      "authorization": "approved",
+      "authorizations": {
+        "approved": 1,
+        "declined": 0
+      },
+      "ledger_bill": true,
+      "slack_card": false,
+      "min_receipts": 6,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "contract_version": "1.0.0"
+}

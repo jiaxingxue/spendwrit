@@ -1,0 +1,56 @@
+{
+  "card_id": "apc_chairs_0001",
+  "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+  "award_id": "awd_chairs_0001",
+  "signed_fields": {
+    "payee": {
+      "merchant_id": "spendwrit-supplier-a",
+      "name": "Supplier A Office Furniture (synthetic)",
+      "origin": "https://spendwrit-supplier-a.pages.dev"
+    },
+    "amount": {
+      "amount_minor": 478080,
+      "currency": "USD"
+    },
+    "lines": [
+      {
+        "sku": "A-CHAIR-ERGO-220",
+        "title": "ErgoLine 220 ergonomic chair, lumbar support",
+        "quantity": 20,
+        "unit_amount": {
+          "amount_minor": 23904,
+          "currency": "USD"
+        }
+      }
+    ],
+    "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+    "signer_kid": "supplier-a-2027-01"
+  },
+  "gate": {
+    "outcome": "NEEDS_MANAGER",
+    "reason_codes": [
+      "DOA_NEEDS_MANAGER",
+      "VENDOR_VERIFIED",
+      "OFAC_CLEAR",
+      "PRICE_REASONABLE",
+      "BUDGET_WITHIN",
+      "J3_MATCH",
+      "J5_CLEAN",
+      "AWARD_BEST_COMPLIANT"
+    ],
+    "required_approver_role": "manager",
+    "step_up_required": false,
+    "requester_id": "usr_requester_rowan",
+    "decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4"
+  },
+  "agent_note": {
+    "label": "agent's note, not verified",
+    "collapsed": true,
+    "text": "Supplier A was cheapest after the 4% volume discount and can deliver by 26 January."
+  },
+  "status": "pending",
+  "created_at": "2027-01-12T17:10:00Z",
+  "expires_at": "2027-01-14T17:10:00Z",
+  "contract_version": "1.0.0",
+  "synthetic": true
+}

@@ -1,0 +1,11 @@
+{
+  "description": "Float amount: $4,780.80 written as dollars.",
+  "expect": {
+    "keyword": "type",
+    "instancePath": "/amount_minor"
+  },
+  "instance": {
+    "amount_minor": 4780.8,
+    "currency": "USD"
+  }
+}

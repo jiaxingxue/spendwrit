@@ -1,0 +1,34 @@
+{
+  "description": "Rules say NEEDS_OWNER; an outcome of APPROVE_WITHIN_LIMIT (Jev's level) lowers it. Jev can only raise.",
+  "expect": {
+    "keyword": "enum",
+    "instancePath": "/outcome"
+  },
+  "instance": {
+    "decision_id": "dec_chairs_precheck",
+    "request_id": "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60",
+    "requisition_id": "req_chairs_0001",
+    "stage": "precheck",
+    "outcome": "APPROVE_WITHIN_LIMIT",
+    "rules_outcome": "NEEDS_OWNER",
+    "jev_outcome": "APPROVE_WITHIN_LIMIT",
+    "reason_codes": [
+      "DOA_NEEDS_OWNER",
+      "QUOTES_THREE_REQUIRED",
+      "BUDGET_WITHIN",
+      "J1_CATEGORY_ASSIGNED",
+      "J2_NO_SPLIT_INTENT"
+    ],
+    "required_approver_role": "none",
+    "step_up_required": false,
+    "quotes_required": 3,
+    "versions": {
+      "policy_version": "policy-1.0.0",
+      "model_version": "jev-prompts-1.0.0",
+      "runtime_version": "authority-0.1.0+0000000",
+      "contract_version": "1.0.0"
+    },
+    "evaluated_at": "2027-01-12T17:00:02Z",
+    "decision_digest": "aPgH8mMAwA2yZVsqD_SFaeIRGqql_Ah3TchAvMGHCT0"
+  }
+}

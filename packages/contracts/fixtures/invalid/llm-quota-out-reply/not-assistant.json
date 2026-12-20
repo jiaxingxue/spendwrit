@@ -1,0 +1,28 @@
+{
+  "description": "It is an ordinary assistant message.",
+  "expect": {
+    "keyword": "const",
+    "instancePath": "/choices/0/message/role"
+  },
+  "instance": {
+    "id": "chatcmpl-spendwrit-quota-out",
+    "object": "chat.completion",
+    "created": 1799773200,
+    "model": "spendwrit-default",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "system",
+          "content": "The site's free demo budget is used up. Add your own model key in Settings to keep going."
+        },
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 0,
+      "completion_tokens": 0,
+      "total_tokens": 0
+    }
+  }
+}

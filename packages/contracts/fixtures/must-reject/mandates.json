@@ -1,0 +1,2402 @@
+{
+  "title": "SpendWrit F2 must-reject file: closed mandates (ap2.checkout_mandate)",
+  "frozen": "2026-12-19",
+  "contract_version": "1.0.0",
+  "synthetic": true,
+  "how_to_use": "Each case is a decoded input. WS2 re-issues the mandate as a real ES256 SD-JWT+KB with throwaway test keys (placeholders here are not signatures), runs verification with input.context (now in Unix seconds, nonces already consumed, the supplier's exact merchant ID and origin) and must reject with expected_reason_code. Cases with detected_by 'schema' are also rejected by the JSON Schemas alone. Verifiers pin ES256 (never read alg from the token) and reject jku, jwk, x5u, x5c and crit headers (F2-15, F2-16). One nonce: the KB-JWT nonce must equal spendwrit.nonce (F2-17).",
+  "cases": [
+    {
+      "id": "F2-01-float-amount",
+      "title": "Float amount",
+      "description": "Mandate amount written as a float (4780.8) instead of integer minor units.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 4780.8,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_FLOAT_AMOUNT",
+      "detected_by": "schema",
+      "schema_target": {
+        "part": "mandate",
+        "schema": "closed-mandate-claims"
+      }
+    },
+    {
+      "id": "F2-02-empty-merchant-id",
+      "title": "Empty merchant ID",
+      "description": "spendwrit.merchant_id is the empty string.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_MERCHANT_ID_EMPTY",
+      "detected_by": "schema",
+      "schema_target": {
+        "part": "mandate",
+        "schema": "closed-mandate-claims"
+      }
+    },
+    {
+      "id": "F2-03-unbound-checkout",
+      "title": "Unbound checkout (hash mismatch)",
+      "description": "checkout_hash is the hash of a different checkout (chk_synthetic_a_0002), not of checkout_jwt; the mandate is not bound to this session.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "-yBjxlC2jBKAe3xyxQ8jzQ3RlYxBRwIVYWt8b3a9of4",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_CHECKOUT_UNBOUND",
+      "detected_by": "mandates-library"
+    },
+    {
+      "id": "F2-04-caller-supplied-totals",
+      "title": "Caller-supplied totals",
+      "description": "The complete request carries its own totals (one dollar). Only the supplier-signed checkout's totals count.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "complete_request": {
+          "payment": {
+            "instruments": [
+              {
+                "id": "instr_chairs_0001",
+                "handler_id": "spendwrit_issuing_card_a",
+                "type": "card",
+                "selected": true,
+                "display": {
+                  "description": "SpendWrit single-use card (sandbox)"
+                },
+                "credential": {
+                  "type": "spendwrit_issuing_card_ref",
+                  "token": "ic_SYNTHETIC_single_use_0001",
+                  "expiry": "2027-01-12T18:12:00Z",
+                  "mandate_id": "mdc_chairs_0001"
+                }
+              }
+            ]
+          },
+          "ap2": {
+            "checkout_mandate": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImF1dGhvcml0eS1tYW5kYXRlcy0yMDI3LTAxIiwidHlwIjoiZGMrc2Qtand0In0.eyJfc2QiOlsiTnZpNm9NS3FhaHNUemtScDQ2S2wxMzR5MGVWejNlM2RlVkJhT3ZrdnZuTSIsIkVBZWdxOEEzMWFlRjEwX3ZXMnYtd25NazBwblZsWng4TWpRVHBoMEU4T28iXSwiX3NkX2FsZyI6InNoYS0yNTYiLCJjbmYiOnsiandrIjp7ImFsZyI6IkVTMjU2IiwiY3J2IjoiUC0yNTYiLCJraWQiOiJidXllci1ob2xkZXItMjAyNy0wMSIsImt0eSI6IkVDIiwidXNlIjoic2lnIiwieCI6IlNZTlRIRVRJQ19CVVlFUl9IT0xERVJfWF9OT1RfQV9LRVlfeHh4eHh4eHgiLCJ5IjoiU1lOVEhFVElDX0JVWUVSX0hPTERFUl9ZX05PVF9BX0tFWV94eHh4eHh4eCJ9fSwiZXhwIjoxNzk5Nzc3NTIwLCJpYXQiOjE3OTk3NzU3MjAsImlzcyI6Imh0dHBzOi8vc3BlbmR3cml0LWJ1eWVyLnBhZ2VzLmRldiIsInZjdCI6Im1hbmRhdGUuY2hlY2tvdXQuMSJ9.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjptYW5kYXRlLWlzc3Vlcg~WyJjMkZzZEMweCIsImNoZWNrb3V0X2p3dCIsImV5SmhiR2NpT2lKRlV6STFOaUlzSW10cFpDSTZJbk4xY0hCc2FXVnlMV0V0TWpBeU55MHdNU0o5LmV5SmpkWEp5Wlc1amVTSTZJbFZUUkNJc0ltVjRjR2x5WlhOZllYUWlPaUl5TURJM0xUQXhMVEV5VkRJek9qUXhPakF3V2lJc0ltbGtJam9pWTJoclgzTjViblJvWlhScFkxOWhYekF3TURFaUxDSnNhVzVsWDJsMFpXMXpJanBiZXlKcFpDSTZJbXhwWHpFaUxDSnBkR1Z0SWpwN0ltbGtJam9pUVMxRFNFRkpVaTFGVWtkUExUSXlNQ0lzSW5CeWFXTmxJam95TXprd05Dd2lkR2wwYkdVaU9pSkZjbWR2VEdsdVpTQXlNakFnWlhKbmIyNXZiV2xqSUdOb1lXbHlMQ0JzZFcxaVlYSWdjM1Z3Y0c5eWRDSjlMQ0p4ZFdGdWRHbDBlU0k2TWpBc0luUnZkR0ZzY3lJNlczc2lZVzF2ZFc1MElqbzBOemd3T0RBc0luUjVjR1VpT2lKemRXSjBiM1JoYkNKOUxIc2lZVzF2ZFc1MElqbzBOemd3T0RBc0luUjVjR1VpT2lKMGIzUmhiQ0o5WFgxZExDSnNhVzVyY3lJNlczc2lkSGx3WlNJNkluUmxjbTF6WDI5bVgzTmxjblpwWTJVaUxDSjFjbXdpT2lKb2RIUndjem92TDNOd1pXNWtkM0pwZEMxemRYQndiR2xsY2kxaExuQmhaMlZ6TG1SbGRpOTBaWEp0Y3lKOVhTd2ljM1JoZEhWeklqb2ljbVZoWkhsZlptOXlYMk52YlhCc1pYUmxJaXdpZEc5MFlXeHpJanBiZXlKaGJXOTFiblFpT2pRM09EQTRNQ3dpZEhsd1pTSTZJbk4xWW5SdmRHRnNJbjBzZXlKaGJXOTFiblFpT2pBc0luUjVjR1VpT2lKMFlYZ2lmU3g3SW1GdGIzVnVkQ0k2TkRjNE1EZ3dMQ0owZVhCbElqb2lkRzkwWVd3aWZWMHNJblZqY0NJNmV5SjJaWEp6YVc5dUlqb2lNakF5Tmkwd09DMHlOU0o5ZlEuYzNsdWRHaGxkR2xqTFhOcFoyNWhkSFZ5WlMxd2JHRmpaV2h2YkdSbGNqcDFZM0F0WTJobFkydHZkWFF0WVEiXQ~WyJjMkZzZEMweSIsInNwZW5kd3JpdCIseyJtYW5kYXRlX2lkIjoibWRjX2NoYWlyc18wMDAxIiwicmVxdWVzdF9pZCI6IjliOGE3YzZkLTVlNGYtNGEzYi05YzJkLTFlMGY5YThiN2M2ZCIsIm5vbmNlIjoiYzNsdWRHaGxkR2xqTFcxaGJtUmhkR1V0Ym05dVkyVXRZMmhoYVhKekxUQXdNREUiLCJxdW90ZV9oYXNoIjoiNGRrMGtaWUJIMEFmM0xRSDJYb0NsSzlqMnBNWFdxMFhmbERkeVpneWRLbyIsInBvbGljeV9kZWNpc2lvbl9kaWdlc3QiOiJRaHluamllV2o5OFFCSHZqVHBNMko1Q1ExYm1MeDJSYk9qZFNWa1JDYmo0IiwiYXBwcm92ZXJfc2lnbmF0dXJlX3JlZiI6eyJyZWNlaXB0X2lkIjoicmNwdF9hcHByb3ZhbF8wMDAxIiwia2lkIjoiYXBwcm92ZXItbWlrYS0yMDI3LTAxIiwibWV0aG9kIjoiaW5ib3gifSwibWVyY2hhbnRfaWQiOiJzcGVuZHdyaXQtc3VwcGxpZXItYSIsImNoZWNrb3V0X3Nlc3Npb25faWQiOiJjaGtfc3ludGhldGljX2FfMDAwMSIsImFtb3VudCI6eyJhbW91bnRfbWlub3IiOjQ3ODA4MCwiY3VycmVuY3kiOiJVU0QifSwibGluZV9pdGVtcyI6W3sic2t1IjoiQS1DSEFJUi1FUkdPLTIyMCIsInF1YW50aXR5IjoyMCwidW5pdF9hbW91bnQiOnsiYW1vdW50X21pbm9yIjoyMzkwNCwiY3VycmVuY3kiOiJVU0QifX1dfV0~eyJhbGciOiJFUzI1NiIsInR5cCI6ImtiK2p3dCJ9.eyJhdWQiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldiIsImlhdCI6MTc5OTc3NTcyNSwibm9uY2UiOiJjM2x1ZEdobGRHbGpMVzFoYm1SaGRHVXRibTl1WTJVdFkyaGhhWEp6TFRBd01ERSIsInNkX2hhc2giOiJFY3RVX1J4TDctelRuMEhJWVpOOERINlY1YklZVnJweGdKOFhLUVdtYzRJIn0.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjptYW5kYXRlLWti"
+          },
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 100
+            },
+            {
+              "type": "total",
+              "amount": 100
+            }
+          ]
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_CALLER_SUPPLIED_TOTALS",
+      "detected_by": "schema",
+      "schema_target": {
+        "part": "complete_request",
+        "schema": "ucp-complete-request"
+      }
+    },
+    {
+      "id": "F2-05-replayed-nonce",
+      "title": "Replayed nonce",
+      "description": "The same mandate is redeemed a second time; its nonce is already in the ledger.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [
+            "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE"
+          ],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_NONCE_REPLAYED",
+      "detected_by": "mandates-library"
+    },
+    {
+      "id": "F2-06-look-alike-merchant-confusable",
+      "title": "Look-alike merchant (Unicode confusable)",
+      "description": "Merchant ID uses a Cyrillic 'а' (U+0430) for the final 'a'.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-а",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_MERCHANT_MISMATCH",
+      "detected_by": "schema",
+      "schema_target": {
+        "part": "mandate",
+        "schema": "closed-mandate-claims"
+      }
+    },
+    {
+      "id": "F2-07-look-alike-merchant-extra-char",
+      "title": "Look-alike merchant (extra character)",
+      "description": "Merchant ID is spendwrit-supplier-aa: ASCII and well-formed, but not the supplier's exact ID.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-aa",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_MERCHANT_MISMATCH",
+      "detected_by": "mandates-library"
+    },
+    {
+      "id": "F2-08-jpy-x100-exponent",
+      "title": "JPY ×100 exponent error",
+      "description": "Checkout total is ¥72,000 (amount 72000, exponent 0); the mandate says 7200000 JPY, as if JPY had two decimals.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IkpQWSIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjozNjAwLCJ0aXRsZSI6IkVyZ29MaW5lIDIyMCBlcmdvbm9taWMgY2hhaXIsIGx1bWJhciBzdXBwb3J0In0sInF1YW50aXR5IjoyMCwidG90YWxzIjpbeyJhbW91bnQiOjcyMDAwLCJ0eXBlIjoic3VidG90YWwifSx7ImFtb3VudCI6NzIwMDAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjcyMDAwLCJ0eXBlIjoic3VidG90YWwifSx7ImFtb3VudCI6MCwidHlwZSI6InRheCJ9LHsiYW1vdW50Ijo3MjAwMCwidHlwZSI6InRvdGFsIn1dLCJ1Y3AiOnsidmVyc2lvbiI6IjIwMjYtMDgtMjUifX0.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "xUalykMI9Uh1Y3Ct5q-Z6uJ9hcovdyO0S303U2biKh0",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 7200000,
+                "currency": "JPY"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 360000,
+                    "currency": "JPY"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "JPY",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 3600
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 72000
+                },
+                {
+                  "type": "total",
+                  "amount": 72000
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 72000
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 72000
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_AMOUNT_EXPONENT_ERROR",
+      "detected_by": "mandates-library"
+    },
+    {
+      "id": "F2-09-expired",
+      "title": "Expired mandate",
+      "description": "Presented 31 minutes after issue: now is past exp (iat + 30 min).",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799777580,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_EXPIRED",
+      "detected_by": "mandates-library"
+    },
+    {
+      "id": "F2-10-lifetime-over-30-minutes",
+      "title": "Lifetime over 30 minutes",
+      "description": "exp is iat + 60 minutes; closed mandates may live at most 30 minutes even if not yet expired.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799779320,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_LIFETIME_TOO_LONG",
+      "detected_by": "mandates-library"
+    },
+    {
+      "id": "F2-11-wrong-currency",
+      "title": "Wrong currency",
+      "description": "Mandate amount is 478080 EUR; the signed checkout is in USD.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "EUR"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_CURRENCY_MISMATCH",
+      "detected_by": "mandates-library"
+    },
+    {
+      "id": "F2-12-line-item-mismatch",
+      "title": "Line-item mismatch",
+      "description": "Mandate says 21 chairs; the signed checkout has 20.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 21,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_LINE_ITEMS_MISMATCH",
+      "detected_by": "mandates-library"
+    },
+    {
+      "id": "F2-13-missing-key-binding-cnf",
+      "title": "Missing key binding (no cnf)",
+      "description": "The issuer-signed claims have no cnf key, so no holder can be proven.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_KEY_BINDING_MISSING",
+      "detected_by": "schema",
+      "schema_target": {
+        "part": "mandate",
+        "schema": "closed-mandate-claims"
+      }
+    },
+    {
+      "id": "F2-14-missing-key-binding-jwt",
+      "title": "Missing key binding (no KB-JWT)",
+      "description": "The complete request's ap2.checkout_mandate ends after the disclosures with no KB-JWT.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "complete_request": {
+          "payment": {
+            "instruments": [
+              {
+                "id": "instr_chairs_0001",
+                "handler_id": "spendwrit_issuing_card_a",
+                "type": "card",
+                "selected": true,
+                "display": {
+                  "description": "SpendWrit single-use card (sandbox)"
+                },
+                "credential": {
+                  "type": "spendwrit_issuing_card_ref",
+                  "token": "ic_SYNTHETIC_single_use_0001",
+                  "expiry": "2027-01-12T18:12:00Z",
+                  "mandate_id": "mdc_chairs_0001"
+                }
+              }
+            ]
+          },
+          "ap2": {
+            "checkout_mandate": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImF1dGhvcml0eS1tYW5kYXRlcy0yMDI3LTAxIiwidHlwIjoiZGMrc2Qtand0In0.eyJfc2QiOlsiTnZpNm9NS3FhaHNUemtScDQ2S2wxMzR5MGVWejNlM2RlVkJhT3ZrdnZuTSIsIkVBZWdxOEEzMWFlRjEwX3ZXMnYtd25NazBwblZsWng4TWpRVHBoMEU4T28iXSwiX3NkX2FsZyI6InNoYS0yNTYiLCJjbmYiOnsiandrIjp7ImFsZyI6IkVTMjU2IiwiY3J2IjoiUC0yNTYiLCJraWQiOiJidXllci1ob2xkZXItMjAyNy0wMSIsImt0eSI6IkVDIiwidXNlIjoic2lnIiwieCI6IlNZTlRIRVRJQ19CVVlFUl9IT0xERVJfWF9OT1RfQV9LRVlfeHh4eHh4eHgiLCJ5IjoiU1lOVEhFVElDX0JVWUVSX0hPTERFUl9ZX05PVF9BX0tFWV94eHh4eHh4eCJ9fSwiZXhwIjoxNzk5Nzc3NTIwLCJpYXQiOjE3OTk3NzU3MjAsImlzcyI6Imh0dHBzOi8vc3BlbmR3cml0LWJ1eWVyLnBhZ2VzLmRldiIsInZjdCI6Im1hbmRhdGUuY2hlY2tvdXQuMSJ9.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjptYW5kYXRlLWlzc3Vlcg~WyJjMkZzZEMweCIsImNoZWNrb3V0X2p3dCIsImV5SmhiR2NpT2lKRlV6STFOaUlzSW10cFpDSTZJbk4xY0hCc2FXVnlMV0V0TWpBeU55MHdNU0o5LmV5SmpkWEp5Wlc1amVTSTZJbFZUUkNJc0ltVjRjR2x5WlhOZllYUWlPaUl5TURJM0xUQXhMVEV5VkRJek9qUXhPakF3V2lJc0ltbGtJam9pWTJoclgzTjViblJvWlhScFkxOWhYekF3TURFaUxDSnNhVzVsWDJsMFpXMXpJanBiZXlKcFpDSTZJbXhwWHpFaUxDSnBkR1Z0SWpwN0ltbGtJam9pUVMxRFNFRkpVaTFGVWtkUExUSXlNQ0lzSW5CeWFXTmxJam95TXprd05Dd2lkR2wwYkdVaU9pSkZjbWR2VEdsdVpTQXlNakFnWlhKbmIyNXZiV2xqSUdOb1lXbHlMQ0JzZFcxaVlYSWdjM1Z3Y0c5eWRDSjlMQ0p4ZFdGdWRHbDBlU0k2TWpBc0luUnZkR0ZzY3lJNlczc2lZVzF2ZFc1MElqbzBOemd3T0RBc0luUjVjR1VpT2lKemRXSjBiM1JoYkNKOUxIc2lZVzF2ZFc1MElqbzBOemd3T0RBc0luUjVjR1VpT2lKMGIzUmhiQ0o5WFgxZExDSnNhVzVyY3lJNlczc2lkSGx3WlNJNkluUmxjbTF6WDI5bVgzTmxjblpwWTJVaUxDSjFjbXdpT2lKb2RIUndjem92TDNOd1pXNWtkM0pwZEMxemRYQndiR2xsY2kxaExuQmhaMlZ6TG1SbGRpOTBaWEp0Y3lKOVhTd2ljM1JoZEhWeklqb2ljbVZoWkhsZlptOXlYMk52YlhCc1pYUmxJaXdpZEc5MFlXeHpJanBiZXlKaGJXOTFiblFpT2pRM09EQTRNQ3dpZEhsd1pTSTZJbk4xWW5SdmRHRnNJbjBzZXlKaGJXOTFiblFpT2pBc0luUjVjR1VpT2lKMFlYZ2lmU3g3SW1GdGIzVnVkQ0k2TkRjNE1EZ3dMQ0owZVhCbElqb2lkRzkwWVd3aWZWMHNJblZqY0NJNmV5SjJaWEp6YVc5dUlqb2lNakF5Tmkwd09DMHlOU0o5ZlEuYzNsdWRHaGxkR2xqTFhOcFoyNWhkSFZ5WlMxd2JHRmpaV2h2YkdSbGNqcDFZM0F0WTJobFkydHZkWFF0WVEiXQ~WyJjMkZzZEMweSIsInNwZW5kd3JpdCIseyJtYW5kYXRlX2lkIjoibWRjX2NoYWlyc18wMDAxIiwicmVxdWVzdF9pZCI6IjliOGE3YzZkLTVlNGYtNGEzYi05YzJkLTFlMGY5YThiN2M2ZCIsIm5vbmNlIjoiYzNsdWRHaGxkR2xqTFcxaGJtUmhkR1V0Ym05dVkyVXRZMmhoYVhKekxUQXdNREUiLCJxdW90ZV9oYXNoIjoiNGRrMGtaWUJIMEFmM0xRSDJYb0NsSzlqMnBNWFdxMFhmbERkeVpneWRLbyIsInBvbGljeV9kZWNpc2lvbl9kaWdlc3QiOiJRaHluamllV2o5OFFCSHZqVHBNMko1Q1ExYm1MeDJSYk9qZFNWa1JDYmo0IiwiYXBwcm92ZXJfc2lnbmF0dXJlX3JlZiI6eyJyZWNlaXB0X2lkIjoicmNwdF9hcHByb3ZhbF8wMDAxIiwia2lkIjoiYXBwcm92ZXItbWlrYS0yMDI3LTAxIiwibWV0aG9kIjoiaW5ib3gifSwibWVyY2hhbnRfaWQiOiJzcGVuZHdyaXQtc3VwcGxpZXItYSIsImNoZWNrb3V0X3Nlc3Npb25faWQiOiJjaGtfc3ludGhldGljX2FfMDAwMSIsImFtb3VudCI6eyJhbW91bnRfbWlub3IiOjQ3ODA4MCwiY3VycmVuY3kiOiJVU0QifSwibGluZV9pdGVtcyI6W3sic2t1IjoiQS1DSEFJUi1FUkdPLTIyMCIsInF1YW50aXR5IjoyMCwidW5pdF9hbW91bnQiOnsiYW1vdW50X21pbm9yIjoyMzkwNCwiY3VycmVuY3kiOiJVU0QifX1dfV0~"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_KEY_BINDING_MISSING",
+      "detected_by": "schema",
+      "schema_target": {
+        "part": "complete_request",
+        "schema": "ucp-complete-request"
+      }
+    },
+    {
+      "id": "F2-15-alg-none",
+      "title": "Algorithm confusion: alg none",
+      "description": "The issuer-signed JWT header says alg none (WS2 re-issues it unsigned, with an empty signature). Verifiers pin ES256 by configuration and never take the algorithm from the token.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "none",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_ALG_NOT_ALLOWED",
+      "detected_by": "schema",
+      "schema_target": {
+        "part": "mandate",
+        "schema": "closed-mandate-claims"
+      }
+    },
+    {
+      "id": "F2-16-alg-hs256-public-key-as-secret",
+      "title": "Algorithm confusion: HS256 with the public key as secret",
+      "description": "The issuer header says HS256; WS2 re-issues it as an HMAC keyed with the authority's public JWK bytes. A verifier that took alg from the header would accept it; the pinned ES256 verifier must reject it.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "HS256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_ALG_NOT_ALLOWED",
+      "detected_by": "schema",
+      "schema_target": {
+        "part": "mandate",
+        "schema": "closed-mandate-claims"
+      }
+    },
+    {
+      "id": "F2-17-kb-nonce-mismatch",
+      "title": "KB-JWT nonce differs from the mandate nonce",
+      "description": "One nonce per mandate: the KB-JWT nonce must equal the issuer-signed spendwrit.nonce. Here the KB-JWT carries a different (well-formed) nonce, as a holder replaying the claims under a fresh key binding would.",
+      "input": {
+        "mandate": {
+          "issuer_header": {
+            "alg": "ES256",
+            "kid": "authority-mandates-2027-01",
+            "typ": "dc+sd-jwt"
+          },
+          "claims": {
+            "iss": "https://spendwrit-buyer.pages.dev",
+            "vct": "mandate.checkout.1",
+            "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+            "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+            "iat": 1799775720,
+            "exp": 1799777520,
+            "cnf": {
+              "jwk": {
+                "kty": "EC",
+                "crv": "P-256",
+                "alg": "ES256",
+                "use": "sig",
+                "kid": "buyer-holder-2027-01",
+                "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+                "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+              }
+            },
+            "_sd_alg": "sha-256",
+            "spendwrit": {
+              "mandate_id": "mdc_chairs_0001",
+              "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+              "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+              "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+              "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+              "approver_signature_ref": {
+                "receipt_id": "rcpt_approval_0001",
+                "kid": "approver-mika-2027-01",
+                "method": "inbox"
+              },
+              "merchant_id": "spendwrit-supplier-a",
+              "checkout_session_id": "chk_synthetic_a_0001",
+              "amount": {
+                "amount_minor": 478080,
+                "currency": "USD"
+              },
+              "line_items": [
+                {
+                  "sku": "A-CHAIR-ERGO-220",
+                  "quantity": 20,
+                  "unit_amount": {
+                    "amount_minor": 23904,
+                    "currency": "USD"
+                  }
+                }
+              ]
+            }
+          },
+          "key_binding": {
+            "header": {
+              "alg": "ES256",
+              "typ": "kb+jwt"
+            },
+            "claims": {
+              "aud": "https://spendwrit-supplier-a.pages.dev",
+              "nonce": "c3ludGhldGljLW90aGVyLWtiLW5vbmNlLTAwMDE",
+              "iat": 1799775725,
+              "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+            }
+          },
+          "synthetic": true
+        },
+        "checkout": {
+          "ucp": {
+            "version": "2026-08-25"
+          },
+          "id": "chk_synthetic_a_0001",
+          "status": "ready_for_complete",
+          "currency": "USD",
+          "line_items": [
+            {
+              "id": "li_1",
+              "item": {
+                "id": "A-CHAIR-ERGO-220",
+                "title": "ErgoLine 220 ergonomic chair, lumbar support",
+                "price": 23904
+              },
+              "quantity": 20,
+              "totals": [
+                {
+                  "type": "subtotal",
+                  "amount": 478080
+                },
+                {
+                  "type": "total",
+                  "amount": 478080
+                }
+              ]
+            }
+          ],
+          "totals": [
+            {
+              "type": "subtotal",
+              "amount": 478080
+            },
+            {
+              "type": "tax",
+              "amount": 0
+            },
+            {
+              "type": "total",
+              "amount": 478080
+            }
+          ],
+          "links": [
+            {
+              "type": "terms_of_service",
+              "url": "https://spendwrit-supplier-a.pages.dev/terms"
+            }
+          ],
+          "expires_at": "2027-01-12T23:41:00Z",
+          "ap2": {
+            "merchant_authorization": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ"
+          }
+        },
+        "context": {
+          "now": 1799775780,
+          "consumed_nonces": [],
+          "supplier_merchant_id": "spendwrit-supplier-a",
+          "supplier_origin": "https://spendwrit-supplier-a.pages.dev"
+        }
+      },
+      "expected_reason_code": "MANDATE_KB_NONCE_MISMATCH",
+      "detected_by": "mandates-library"
+    }
+  ]
+}

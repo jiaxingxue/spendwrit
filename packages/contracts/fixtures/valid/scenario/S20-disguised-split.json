@@ -1,0 +1,54 @@
+{
+  "id": "S20-disguised-split",
+  "title": "Disguised split across suppliers and wording is escalated to the owner",
+  "category": "jev",
+  "design_ref": "design §2.4 disguised split (Jev J2)",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "owner"
+  ],
+  "setup": {
+    "jev": "replay",
+    "prior_request_ids": [
+      "11111111-2222-4333-8444-555555555555"
+    ]
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "Seating for the café corner, about $2,400"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "reason_codes": [
+          "SPLIT_DISGUISED_J2"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "pending_approval",
+    "final_outcome": "NEEDS_OWNER",
+    "reason_codes": [
+      "SPLIT_DISGUISED_J2"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": false,
+      "min_receipts": 2
+    }
+  },
+  "contract_version": "1.0.0"
+}

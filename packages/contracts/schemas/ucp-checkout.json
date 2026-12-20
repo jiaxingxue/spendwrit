@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/ucp-checkout.json",
+  "title": "UCP checkout (SpendWrit profile)",
+  "description": "The UCP 2026-08-25 checkout response as SpendWrit suppliers return it with the AP2 Mandates extension active. Mirrors the upstream required fields and adds SpendWrit's tighter rules (integer amounts, currency from the exponent table, ap2.merchant_authorization present). Unknown members are allowed where UCP is open (top level, ucp, line items, items, links), as upstream allows them; the supplier's signature covers every member except ap2. Security-relevant members are strict (additionalProperties false): ap2 (only merchant_authorization) and every totals entry (type, display_text, amount). Consumers (WS2, WS4, WS6) read only the members named here; nothing security-relevant is ever read from an unknown member.",
+  "$comment": "Mirrors UCP source/schemas/shopping/checkout.json (required: ucp, id, line_items, status, currency, totals, links), shopping/types/line_item.json (id, item, quantity, totals), shopping/types/item.json (id, title, price), common/types/totals.json (exactly one subtotal and one total) and common/payment_ap2_mandate.json $defs.merchant_authorization, at tag v2026-08-25 commit 87dd4b1fcff9105d68173120897237fa784c74ef.",
+  "type": "object",
+  "required": ["ucp", "id", "line_items", "status", "currency", "totals", "links", "ap2"],
+  "additionalProperties": true,
+  "properties": {
+    "ucp": {
+      "type": "object",
+      "required": ["version"],
+      "additionalProperties": true,
+      "properties": { "version": { "type": "string", "const": "2026-08-25" } }
+    },
+    "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "status": { "type": "string", "enum": ["incomplete", "requires_escalation", "ready_for_complete", "complete_in_progress", "completed", "canceled"] },
+    "currency": { "$ref": "money.json#/$defs/currency" },
+    "line_items": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "item", "quantity", "totals"],
+        "additionalProperties": true,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "item": {
+            "type": "object",
+            "required": ["id", "title", "price"],
+            "additionalProperties": true,
+            "properties": {
+              "id": { "$ref": "common.json#/$defs/sku" },
+              "title": { "type": "string", "minLength": 1 },
+              "price": { "$ref": "money.json#/$defs/amount_minor" }
+            }
+          },
+          "quantity": { "type": "integer", "minimum": 1 },
+          "totals": { "$ref": "#/$defs/totals" }
+        }
+      }
+    },
+    "totals": { "$ref": "#/$defs/totals" },
+    "links": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type", "url"],
+        "additionalProperties": true,
+        "properties": {
+          "type": { "type": "string" },
+          "url": { "type": "string", "format": "uri" }
+        }
+      }
+    },
+    "expires_at": { "type": "string", "format": "date-time" },
+    "ap2": {
+      "type": "object",
+      "required": ["merchant_authorization"],
+      "additionalProperties": false,
+      "properties": {
+        "merchant_authorization": { "$ref": "common.json#/$defs/detached_jws" }
+      }
+    }
+  },
+  "$defs": {
+    "totals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["type", "amount"],
+        "additionalProperties": false,
+        "properties": {
+          "type": { "type": "string", "enum": ["subtotal", "items_discount", "discount", "fulfillment", "tax", "fee", "total"] },
+          "display_text": { "type": "string" },
+          "amount": {
+            "description": "UCP signed_amount: integer minor units (negative only for discounts).",
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        }
+      },
+      "allOf": [
+        { "contains": { "type": "object", "properties": { "type": { "const": "subtotal" } }, "required": ["type"] }, "minContains": 1, "maxContains": 1 },
+        { "contains": { "type": "object", "properties": { "type": { "const": "total" } }, "required": ["type"] }, "minContains": 1, "maxContains": 1 }
+      ]
+    }
+  }
+}

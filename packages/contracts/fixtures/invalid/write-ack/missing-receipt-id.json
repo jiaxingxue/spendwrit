@@ -1,0 +1,15 @@
+{
+  "description": "Every write returns a receipt ID bound to the request ID.",
+  "expect": {
+    "keyword": "required",
+    "instancePath": ""
+  },
+  "instance": {
+    "request_id": "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60",
+    "action": "create_requisition",
+    "state": "prechecked",
+    "requisition_id": "req_chairs_0001",
+    "accepted_at": "2027-01-12T17:00:00Z",
+    "replayed": false
+  }
+}

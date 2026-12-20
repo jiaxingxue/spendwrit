@@ -1,0 +1,22 @@
+{
+  "description": "The client cannot claim the demo authenticator; judge mode is a server-side setting.",
+  "expect": {
+    "keyword": "additionalProperties",
+    "instancePath": "/step_up"
+  },
+  "instance": {
+    "decision": "approve",
+    "decision_digest": "aPgH8mMAwA2yZVsqD_SFaeIRGqql_Ah3TchAvMGHCT0",
+    "step_up": {
+      "method": "webauthn_passkey",
+      "credential_id": "c3ludGhldGljLWRlbW8tY3JlZGVudGlhbC1vd25lcg",
+      "challenge_id": "chl_owner_0001",
+      "assertion": {
+        "client_data_json": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0Iiwic3ludGhldGljIjp0cnVlfQ",
+        "authenticator_data": "c3ludGhldGljLWF1dGhlbnRpY2F0b3ItZGF0YQ",
+        "signature": "c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjpwYXNza2V5"
+      },
+      "demo_authenticator": true
+    }
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/quote-request.json",
+  "title": "Signed quote request",
+  "description": "What the authority (WS4) sends a supplier (WS6) for a binding quote: the JSON body plus the RFC 9421 HTTP Message Signature metadata (Web Bot Auth -01 profile, key directory -00). The supplier's admission step verifies the signature against the buyer's key directory and allows or denies. RFC 9421 is identity, not authority.",
+  "type": "object",
+  "required": ["body", "http_signature", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "body": {
+      "type": "object",
+      "required": ["quote_request_id", "request_id", "requisition_id", "buyer", "supplier", "items", "currency", "need_by", "reply_by", "contract_version"],
+      "additionalProperties": false,
+      "properties": {
+        "quote_request_id": { "$ref": "common.json#/$defs/id" },
+        "request_id": { "$ref": "common.json#/$defs/request_id" },
+        "requisition_id": { "$ref": "common.json#/$defs/id" },
+        "buyer": {
+          "type": "object",
+          "required": ["org_id", "origin"],
+          "additionalProperties": false,
+          "properties": {
+            "org_id": { "$ref": "common.json#/$defs/id" },
+            "origin": { "$ref": "common.json#/$defs/https_origin" }
+          }
+        },
+        "supplier": {
+          "type": "object",
+          "required": ["merchant_id", "origin"],
+          "additionalProperties": false,
+          "properties": {
+            "merchant_id": { "$ref": "common.json#/$defs/merchant_id" },
+            "origin": { "$ref": "common.json#/$defs/https_origin" }
+          }
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "requisition.json#/$defs/item" }
+        },
+        "currency": { "$ref": "money.json#/$defs/currency" },
+        "need_by": { "$ref": "common.json#/$defs/date" },
+        "reply_by": { "$ref": "common.json#/$defs/timestamp" },
+        "contract_version": { "$ref": "common.json#/$defs/contract_version" }
+      }
+    },
+    "http_signature": {
+      "description": "RFC 9421 signature parameters as sent in Signature-Input / Signature / Signature-Agent headers.",
+      "type": "object",
+      "required": ["method", "target_uri", "content_digest", "label", "covered_components", "created", "expires", "keyid", "alg", "nonce", "tag", "signature_agent", "signature"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "type": "string", "const": "POST" },
+        "target_uri": { "type": "string", "format": "uri", "pattern": "^https://[a-z0-9.-]+/api/quotes$" },
+        "content_digest": {
+          "description": "Content-Digest header (RFC 9530), sha-256 of the exact body bytes.",
+          "type": "string",
+          "pattern": "^sha-256=:[A-Za-z0-9+/]{43}=:$"
+        },
+        "label": { "type": "string", "const": "sig1" },
+        "covered_components": {
+          "type": "array",
+          "prefixItems": [
+            { "const": "@method" },
+            { "const": "@authority" },
+            { "const": "@path" },
+            { "const": "content-digest" },
+            { "const": "signature-agent" }
+          ],
+          "items": false,
+          "minItems": 5
+        },
+        "created": { "$ref": "common.json#/$defs/unix_seconds" },
+        "expires": { "description": "At most 300 s after created (checked by the admission step).", "$ref": "common.json#/$defs/unix_seconds" },
+        "keyid": {
+          "description": "JWK thumbprint (RFC 7638, SHA-256, base64url) of the buyer's Ed25519 key in its key directory.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{43}$"
+        },
+        "alg": { "type": "string", "const": "ed25519" },
+        "nonce": { "$ref": "common.json#/$defs/nonce" },
+        "tag": {
+          "description": "Web Bot Auth tag.",
+          "type": "string",
+          "const": "web-bot-auth",
+          "x-unverified": true
+        },
+        "signature_agent": {
+          "description": "Signature-Agent header: the buyer origin whose /.well-known/http-message-signatures-directory holds the key (Web Bot Auth -01, key directory -00).",
+          "$ref": "common.json#/$defs/https_origin",
+          "x-unverified": true
+        },
+        "signature": {
+          "description": "Signature header value for sig1, base64 (RFC 9421 byte sequence).",
+          "type": "string",
+          "pattern": "^sig1=:[A-Za-z0-9+/]+={0,2}:$"
+        }
+      }
+    },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  }
+}

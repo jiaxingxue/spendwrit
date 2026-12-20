@@ -1,0 +1,8 @@
+{
+  "description": "Merchant ID with a Cyrillic 'а' (U+0430) in place of 'a'.",
+  "expect": {
+    "keyword": "pattern",
+    "instancePath": ""
+  },
+  "instance": "spendwrit-supplier-а"
+}

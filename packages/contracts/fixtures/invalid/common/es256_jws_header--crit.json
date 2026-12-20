@@ -1,0 +1,14 @@
+{
+  "description": "Critical header extensions (crit) are never honoured.",
+  "expect": {
+    "keyword": "additionalProperties",
+    "instancePath": ""
+  },
+  "instance": {
+    "alg": "ES256",
+    "kid": "supplier-a-2027-01",
+    "crit": [
+      "exp"
+    ]
+  }
+}

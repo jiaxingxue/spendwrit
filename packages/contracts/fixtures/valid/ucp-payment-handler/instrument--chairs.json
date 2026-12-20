@@ -1,0 +1,15 @@
+{
+  "id": "instr_chairs_0001",
+  "handler_id": "spendwrit_issuing_card_a",
+  "type": "card",
+  "selected": true,
+  "display": {
+    "description": "SpendWrit single-use card (sandbox)"
+  },
+  "credential": {
+    "type": "spendwrit_issuing_card_ref",
+    "token": "ic_SYNTHETIC_single_use_0001",
+    "expiry": "2027-01-12T18:12:00Z",
+    "mandate_id": "mdc_chairs_0001"
+  }
+}

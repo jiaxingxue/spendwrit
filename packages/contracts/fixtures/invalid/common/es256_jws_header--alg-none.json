@@ -1,0 +1,11 @@
+{
+  "description": "alg none is never accepted.",
+  "expect": {
+    "keyword": "const",
+    "instancePath": "/alg"
+  },
+  "instance": {
+    "alg": "none",
+    "kid": "supplier-a-2027-01"
+  }
+}

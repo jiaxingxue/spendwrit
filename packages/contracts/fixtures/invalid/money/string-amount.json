@@ -1,0 +1,11 @@
+{
+  "description": "Amount as a string.",
+  "expect": {
+    "keyword": "type",
+    "instancePath": "/amount_minor"
+  },
+  "instance": {
+    "amount_minor": "478080",
+    "currency": "USD"
+  }
+}
