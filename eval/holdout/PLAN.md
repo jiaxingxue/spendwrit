@@ -1,6 +1,6 @@
 # Sealed hold-out: Day 2 commit, reveal after the freeze
 
-**Goal.** Prove the hold-out labels were fixed on Day 2 (Sat 19 Dec) and not changed after policies and Jev prompts were tuned, while the repo is public and agent sessions hold no secrets. Only a hash goes in the repo until the Sun 3 Jan freeze. **Not created yet: this is the Day 2 plan.**
+**Goal.** Prove the hold-out labels were fixed on Day 2 (Sat 19 Dec) and not changed after policies and Jev prompts were tuned, while the repo is public and agent sessions hold no secrets. Only a hash goes in the repo until the Sun 3 Jan freeze. **Sealed Sun 20 Dec 2026** (Day 2 slipped by one day): 270 items (J1 60, J2 60, J3 60, J4 30, J5 60), every one `sure`, ids `H-<set>-NNN` so they cannot collide with calibration or test ids; hash in `holdout-labels.sha256`, re-read from the mount after the settle wait and matched. Calibration and test items are written after the seal and must not paraphrase hold-out stories; the hold-out author keeps that check at reveal (step 5 below).
 
 ## The file
 
