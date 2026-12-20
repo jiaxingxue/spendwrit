@@ -1,0 +1,102 @@
+# Required check `tier-b-approval` (build plan section 5, "The lock that works
+# even when agents act as Chris").
+#
+# Runs on pull_request_target, so GitHub always uses THIS file from main, never
+# the PR's copy. It must never check out, install or run PR code: it checks
+# out the default branch only (for the classifier script and
+# protected-paths.txt) and reads the PR's changed files and package.json
+# contents through the REST API as data. Every value from the event goes
+# through env vars; nothing untrusted is inlined into a `run:` script.
+#
+# Tier A: passes at once (environment `tier-a`, which GitHub creates
+#         automatically with no protection rules).
+# Tier B: environment `tier-b`, whose required reviewer is Chris; the check
+#         stays pending until he clicks "Approve and deploy". A new push or a
+#         label change starts a new run, so an old approval never carries over.
+# Fail-closed: if classification fails, the job still runs, uses `tier-b`,
+#         and then fails, so a broken classifier can't pass a PR silently.
+name: bisect-C
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, labeled, unlabeled, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: bisect-C-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  classify:
+    name: classify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      tier: ${{ steps.classify.outputs.tier }}
+      matched: ${{ steps.classify.outputs.matched }}
+      reasons: ${{ steps.classify.outputs.reasons }}
+    steps:
+      - name: Check out main (never the PR)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - name: Classify the PR from the API
+        id: classify
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+        run: node .github/scripts/classify-pr.mjs
+
+  tier-b-approval:
+    name: bisect-C-gate
+    needs: classify
+    # Always runs, so the required check is never "skipped" (which would pass).
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    # Anything other than an explicit "A" waits for Chris.
+    environment: tier-a
+    steps:
+      - name: Report
+        env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          TIER: ${{ needs.classify.outputs.tier }}
+          MATCHED: ${{ needs.classify.outputs.matched }}
+          REASONS: ${{ needs.classify.outputs.reasons }}
+        run: |
+          # shellcheck disable=SC2016 # the single-quoted text is JavaScript, not shell
+          node --input-type=module -e '
+            import { appendFileSync } from "node:fs";
+            const esc = (s) => String(s).replace(/[\r\n]+/g, " ").replace(/\|/g, "\\|").replace(/`/g, "\x27").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+            const parse = (s) => { try { const v = JSON.parse(s || "[]"); return Array.isArray(v) ? v : []; } catch { return []; } };
+            const out = [];
+            const ok = process.env.CLASSIFY_RESULT === "success" && ["A", "B"].includes(process.env.TIER);
+            out.push(`## tier-b-approval: Tier ${ok ? process.env.TIER : "B (classification failed)"}`, "");
+            if (!ok) out.push(`The classify job ended with "${esc(process.env.CLASSIFY_RESULT)}". This check fails; re-run it once classify works.`);
+            else if (process.env.TIER === "A") out.push("No protected path, no new dependency, no package.json or lockfile change that needs review and no `tier-b` label: passes without approval.");
+            else out.push("Approved by Chris through the `tier-b` environment.");
+            for (const r of parse(process.env.REASONS)) out.push(`- ${esc(r)}`);
+            const matched = parse(process.env.MATCHED);
+            if (matched.length) {
+              out.push("", "| Changed path | Protected pattern |", "|---|---|");
+              for (const m of matched) out.push(`| \`${esc(m.path)}\` | \`${(m.patterns || []).map(esc).join("`, `")}\` |`);
+            }
+            appendFileSync(process.env.GITHUB_STEP_SUMMARY, out.join("\n") + "\n");
+            if (!ok) process.exit(1);
+          '
