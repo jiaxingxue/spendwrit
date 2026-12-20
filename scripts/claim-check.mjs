@@ -290,7 +290,7 @@ function main() {
       const n = i + 1;
       const m = /claim-check-ignore-line:(.*)$/.exec(line);
       if (m) {
-        if (!m[1].replace(/-->.*$/, "").trim())
+        if (!m[1].replace(/--!?>.*$/, "").trim())
           add(
             rel,
             n,
