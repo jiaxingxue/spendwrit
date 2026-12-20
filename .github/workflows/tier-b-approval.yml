@@ -26,9 +26,12 @@ permissions:
   contents: read
   pull-requests: read
 
-concurrency:
-  group: tier-b-approval-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+# No workflow-level concurrency group. GitHub does not cancel a run that is
+# waiting at an environment approval when a newer run joins its group, so a
+# group here makes every new push queue behind the stale, unapproved run
+# (seen 20 Dec on #3, #6, #7, #11, #12). Each run is independent instead: the
+# required check reads the run for the PR's current head, and an approval on
+# an old head never carries over because that run reports on the old SHA.
 
 jobs:
   classify:
