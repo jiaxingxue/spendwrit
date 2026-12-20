@@ -18,6 +18,8 @@ Each line: date (PT), decision, one-line reason. The hand-off pack's decisions l
 | 12 | 19 Dec | `/llm/default` honours the header `X-SpendWrit-Simulate: budget-spent` and returns the scripted out-of-budget reply at no cost, also in production. | Lets CI prove the reply's wire format without spending budget; it only ever returns the free reply. |
 | 13 | 19 Dec | The sealed hold-out labels are kept in the private project folder (not the public repo); only their SHA-256 is committed. No builder, reviewer or policy author is ever pointed at that folder. | Keeps the labels secret and the evaluation blind without putting secrets in the repo. |
 | 14 | 18 Dec | The default model runs through OpenRouter (`LLM_DEFAULT_BASE_URL` = `https://openrouter.ai/api/v1`, a variable in `production`), with a $25 limit on the key itself. | Chris set it up in Batch A; the key-side limit backs up the Worker budget counter. |
+| 15 | 19 Dec | **Pre-check tier is provisional; the award sets the final tier.** The pre-check runs on the requested cap (e.g. $6,000 → NEEDS_OWNER), and the outcome becomes final at award on the awarded total (e.g. $4,780.80 → NEEDS_MANAGER). This differs from design 2.3, which shows manager at pre-check. | Chris approved on PR #2, 19 Dec: the cap is all that is known at pre-check, and the approval card uses the signed award. |
+| 16 | 19 Dec | J2 disguised split → NEEDS_OWNER; budget exceeded → BLOCK; payee or bank-detail change → held for review. SpendWrit claims sit under one `spendwrit` member in the mandate. The 9-line lock entry for the contracts workspace is accepted. | Chris approved the contracts SUMMARY decisions on PR #2, 19 Dec. |
 
 ## Spike notes (Day 1)
 
