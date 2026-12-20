@@ -27,8 +27,8 @@ Verification fails closed: an unexpected error becomes `MANDATE_SIGNATURE_INVALI
 | Function | Who calls it | What it does |
 |---|---|---|
 | `issueClosedMandate(input)` | Authority (WS4) | Verifies the supplier's `ap2.merchant_authorization` against the pinned supplier JWKS and recomputes the lines and total from the signed checkout. If `approved` is given, it checks they equal the approved award. It then issues an ES256 SD-JWT that lasts at most 1800 s and has a fresh 256-bit nonce. Amount and lines always come from the signed checkout, never from the caller. |
-| `presentClosedMandate({ sdJwt, holderPrivateKey, aud, now })` | Holder (buyer back end) | Appends the KB-JWT. Its `nonce` is the mandate's own `spendwrit.nonce` and its `aud` is the supplier origin. |
-| `verifyClosedMandate(presentation, ctx)` | Supplier on complete (WS6), authority, webhook (WS5) | Runs the full check; see [Verification order](#verification-order). Pass `nonceLedger` to reject replays. Add `consumeNonce: true` to consume the nonce atomically as the last step. |
+| `presentClosedMandate({ sdJwt, holderPrivateKey, aud, now })` | Holder (buyer back end) | Appends the KB-JWT. Its `nonce` is the mandate's own `spendwrit.nonce` and its `aud` is the supplier origin. Throws if `holderPrivateKey` is not the private half of `cnf.jwk`. |
+| `verifyClosedMandate(presentation, ctx)` | Supplier on complete (WS6), authority, webhook (WS5) | Runs the full check; see [Verification order](#verification-order). `nonceLedger` is required: without one, verification fails closed with `MANDATE_NONCE_REPLAYED`. The nonce is consumed atomically as the last step unless you pass `consumeNonce: false` (a read-only check that still rejects an already-consumed nonce). |
 | `verifyCompleteRequest(body, ctx)` | Supplier (WS6) | Takes a UCP complete body: rejects caller totals, requires `ap2.checkout_mandate`, checks the instrument's `credential.mandate_id`, then calls `verifyClosedMandate`. |
 | `signCheckout(checkout, { kid, privateKey })` | Supplier (WS6), tests | Writes `ap2.merchant_authorization`: a detached ES256 JWS over JCS(checkout without `ap2`). |
 | `verifyMerchantAuthorization`, `checkoutJwtFromCheckout`, `checkoutHash`, `summarizeSignedCheckout` | Any | Building blocks: re-attach the payload, hash it, and recompute lines and totals. |
@@ -44,7 +44,7 @@ The `ctx` argument of `verifyClosedMandate` (`VerifyClosedMandateContext`) holds
 | `checkout` | The session this supplier holds |
 | `now` | Unix seconds |
 | `clockSkewSeconds` | Default 60. Applies to `iat` only; `exp` gets no leeway. |
-| `nonceLedger`, `consumeNonce` | Replay protection (see the table above) |
+| `nonceLedger` (required), `consumeNonce` (default `true`) | Replay protection (see the table above) |
 | `expectedMandateId` | Optional; when set, `spendwrit.mandate_id` must equal it |
 
 ### Open mandate
@@ -53,7 +53,7 @@ The `ctx` argument of `verifyClosedMandate` (`VerifyClosedMandateContext`) holds
 |---|---|
 | `issueOpenMandate(input)` | The owner signs one RAR object. Issuing refuses non-USD amounts, lifetimes over 90 days (`exp − nbf > 7,776,000`), `merchant.origin ≠ locations[0]`, `per_order_max > period.max_amount`, and anything outside the schema. |
 | `presentOpenMandate({ sdJwt, agentPrivateKey, aud, nonce, now })` | The agent adds key binding. |
-| `verifyOpenMandate(serialized, { ownerJwks, expectedIssuer, now, keyBinding? })` | Checks the pins, the owner signature, the claims, the USD envelope, the 90-day limit and `nbf ≤ now < exp`. When `keyBinding` is set, the KB-JWT must also be present and match `{ aud, nonce }`. |
+| `verifyOpenMandate(serialized, { ownerJwks, expectedIssuer, now, keyBinding?, clockSkewSeconds?, kbMaxAgeSeconds? })` | Checks the pins, the owner signature, the claims, the USD envelope, the 90-day limit and `nbf ≤ now < exp`. When `keyBinding` is set, the KB-JWT must also be present and match `{ aud, nonce }`, with `now − kbMaxAgeSeconds (300) − clockSkewSeconds (60) ≤ iat ≤ now + clockSkewSeconds`. The result carries `holder_bound`: `true` only when a KB-JWT was checked; `false` means a bearer check with no proof of possession, never enough to authorise a purchase. |
 | `checkOpenMandatePurchase(rar, purchase)` | Returns `OPEN_MANDATE_WITHIN_ENVELOPE` or `OPEN_MANDATE_OUTSIDE_ENVELOPE` with every violation. A purchase is inside the envelope only if all of these hold: exact merchant, origin and velocity card; the merchant is in `verified_vendor_ids` (WS1/WS4 supply that list); SKUs allowed and within `max_quantity`; USD integer amounts; Σ lines = total; total within the per-order cap; and the period cap and order count are not exceeded. |
 
 `MAPPING.md` maps the open mandate to AP2 (v0.2 open mandates and the v0.1 intent mandate) and to FIDO Verifiable Intent.
@@ -85,6 +85,7 @@ The open mandate has the same header. The issuer-signed payload holds `iss`, `su
 
 `verifyClosedMandate` returns the first failure it finds, in this order. Each step names the reason code it returns.
 
+0. **Nonce ledger present.** No `nonceLedger` (possible from untyped callers) → `MANDATE_NONCE_REPLAYED` before anything else is checked: replay protection is never skipped.
 1. **Serialization.** Missing or too long → `MANDATE_SIGNATURE_INVALID`. No `~` → `MANDATE_KEY_BINDING_MISSING`.
 2. **Issuer header pin.** `alg` must equal `"ES256"`. The check is a string comparison; `alg` is never used to choose an algorithm. `jku`, `jwk`, `x5u`, `x5c`, `crit` or any member outside `{alg, kid, typ}` → `MANDATE_ALG_NOT_ALLOWED`. A `typ` other than `dc+sd-jwt` → `MANDATE_SIGNATURE_INVALID`.
 3. **KB-JWT present** → else `MANDATE_KEY_BINDING_MISSING`. KB header pinned the same way (`{alg, typ}`, `typ: kb+jwt`) → `MANDATE_ALG_NOT_ALLOWED` or `MANDATE_SIGNATURE_INVALID`.
@@ -112,10 +113,11 @@ The open mandate has the same header. The issuer-signed payload holds `iss`, `su
 15. **Currency.** Mandate currency ≠ checkout currency → `MANDATE_CURRENCY_MISMATCH`.
 16. **Amount.** Compared as BigInt: equal passes; ×/÷ 10, 100, 1000 or 10000 → `MANDATE_AMOUNT_EXPONENT_ERROR`; any other difference → `MANDATE_AMOUNT_MISMATCH`.
 17. **Line items.** Same count and order; SKU, quantity, unit amount and currency must match → otherwise `MANDATE_LINE_ITEMS_MISMATCH` (or `MANDATE_CURRENCY_MISMATCH` for a unit currency).
-18. **Nonce.** Already consumed → `MANDATE_NONCE_REPLAYED`. With `consumeNonce`, the nonce is then consumed atomically; losing the race also returns `MANDATE_NONCE_REPLAYED`.
+18. **Nonce.** Already consumed → `MANDATE_NONCE_REPLAYED`. Then, unless `consumeNonce: false`, the nonce is consumed atomically; losing the race also returns `MANDATE_NONCE_REPLAYED`.
 
 `verifyCompleteRequest` first checks the request body:
 
+- No `nonceLedger` → `MANDATE_NONCE_REPLAYED`.
 - `totals`, `line_items`, `currency` or `amount` in the body → `MANDATE_CALLER_SUPPLIED_TOTALS`.
 - No `ap2.checkout_mandate` → `MANDATE_REQUIRED`.
 - Instruments that name different mandates → `MANDATE_CHECKOUT_UNBOUND`.
@@ -170,7 +172,7 @@ Use one named instance for all closed-mandate nonces (low volume):
 ```ts
 const stub = env.NONCE_LEDGER.get(env.NONCE_LEDGER.idFromName("closed-mandate-nonces-v1"));
 const ledger = new NonceLedgerClient(stub);
-await verifyClosedMandate(presentation, { ...ctx, nonceLedger: ledger, consumeNonce: true }); // webhook (WS5)
+await verifyClosedMandate(presentation, { ...ctx, nonceLedger: ledger }); // webhook (WS5): consumes by default
 ```
 
 How it behaves:
@@ -178,12 +180,13 @@ How it behaves:
 - The class answers `POST /consume` (200 if consumed, 409 on replay) and `GET /status?nonce=` over `stub.fetch`.
 - Every consume runs a synchronous `INSERT … ON CONFLICT DO NOTHING` plus a rows-written check inside the object, so exactly one caller wins.
 - A daily alarm deletes rows 7 days after the mandate's `exp`.
-- `NonceLedgerClient` throws on any non-200/409 answer, so callers decline by default.
+- `NonceLedgerClient` throws on any non-200/409 answer or a malformed body, so callers decline by default. It passes the caller's `now`, which the object records as `consumed_at`.
+- `npm run test:workerd -w @spendwrit/mandates` runs the class inside workerd (Miniflare, SQLite storage), including 32 concurrent consumers. It is not yet a required CI check.
 
 Who uses it:
 
 - **Webhook (WS5).** Consumes the nonce in the authority Worker.
-- **Suppliers (WS6), in other Workers.** Can check status without consuming by binding with `script_name = "<authority worker name>"`, or skip the ledger (the webhook is the single consume point).
+- **Suppliers (WS6), in other Workers.** Must pass a ledger. Bind with `script_name = "<authority worker name>"` and pass `consumeNonce: false` to check without consuming when the webhook is the single consume point.
 
 ## Tests
 
@@ -191,6 +194,7 @@ Who uses it:
 |---|---|
 | `npx vitest run --project unit` | `src/**/*.test.ts`: JCS with RFC 8785 vectors, strict JSON, checkout signing and recomputation, money, closed and open mandates, and the nonce ledger. The ledger is tested in memory, over SQLite through `node:sqlite` shaped like `ctx.storage.sql`, and as the Durable Object class through its client. |
 | `npm run test:must-reject -w @spendwrit/mandates` | The binding CI check, described below. |
+| `npm run test:workerd -w @spendwrit/mandates` | `workerd/**/*.test.ts`: the `NonceLedger` Durable Object and `NonceLedgerClient` inside workerd via Miniflare, with SQLite storage. Not yet in CI (Miniflare is only a transitive dependency of wrangler). |
 
 What `test:must-reject` does:
 

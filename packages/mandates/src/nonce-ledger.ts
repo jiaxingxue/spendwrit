@@ -122,7 +122,8 @@ function json(status: number, body: unknown): Response {
 
 /**
  * SQLite-backed Durable Object. Routes (internal, called through NonceLedgerClient):
- * - POST /consume  {nonce, mandate_id, expires_at} → 200 {consumed:true} | 409 {consumed:false, reason_code}
+ * - POST /consume  {nonce, mandate_id, expires_at, now?} → 200 {consumed:true} | 409 {consumed:false, reason_code}
+ *   (`now` is the verifier's clock, recorded as consumed_at; without it the DO uses its own.)
  * - GET  /status?nonce=...                         → 200 {consumed: boolean}
  * A daily alarm purges rows past retention.
  */
@@ -140,7 +141,9 @@ export class NonceLedger {
       if (request.method === "POST" && url.pathname === "/consume") {
         const body: unknown = await request.json();
         if (!isRecord(body)) return json(400, { error: "body must be an object" });
-        const result = this.store.consumeSync({ nonce: body.nonce as string, mandate_id: body.mandate_id as string, expires_at: body.expires_at as number });
+        const input: ConsumeInput = { nonce: body.nonce as string, mandate_id: body.mandate_id as string, expires_at: body.expires_at as number };
+        if (body.now !== undefined) input.now = body.now as number;
+        const result = this.store.consumeSync(input);
         await this.scheduleCleanup();
         return json(result.consumed ? 200 : 409, result);
       }
@@ -171,6 +174,17 @@ export interface DurableObjectStubLike {
   fetch(input: string, init?: RequestInit): Promise<Response>;
 }
 
+/** Check the DO's answer shape; anything unexpected throws, so the verifier fails closed. */
+function parseConsumeResult(status: number, body: unknown): ConsumeResult {
+  if (!isRecord(body) || typeof body.consumed !== "boolean" || !isUnixSeconds(body.consumed_at)) throw new Error("nonce ledger answered with a malformed consume result");
+  if (body.consumed) {
+    if (status !== 200) throw new Error("nonce ledger answered consumed:true with a non-200 status");
+    return { consumed: true, consumed_at: body.consumed_at };
+  }
+  if (status !== 409 || body.reason_code !== "MANDATE_NONCE_REPLAYED" || typeof body.mandate_id !== "string") throw new Error("nonce ledger answered with a malformed replay result");
+  return { consumed: false, reason_code: "MANDATE_NONCE_REPLAYED", consumed_at: body.consumed_at, mandate_id: body.mandate_id };
+}
+
 /** Verifier-side port backed by the NonceLedger Durable Object. Errors throw (callers fail closed). */
 export class NonceLedgerClient implements NonceLedgerPort {
   constructor(private readonly stub: DurableObjectStubLike) {}
@@ -179,10 +193,10 @@ export class NonceLedgerClient implements NonceLedgerPort {
     const response = await this.stub.fetch("https://nonce-ledger/consume", {
       method: "POST",
       headers: JSON_HEADERS,
-      body: JSON.stringify({ nonce: input.nonce, mandate_id: input.mandate_id, expires_at: input.expires_at })
+      body: JSON.stringify({ nonce: input.nonce, mandate_id: input.mandate_id, expires_at: input.expires_at, ...(input.now === undefined ? {} : { now: input.now }) })
     });
     if (response.status !== 200 && response.status !== 409) throw new Error(`nonce ledger answered ${response.status}`);
-    return (await response.json()) as ConsumeResult;
+    return parseConsumeResult(response.status, await response.json());
   }
 
   async isConsumed(nonce: string): Promise<boolean> {

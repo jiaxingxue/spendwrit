@@ -23,6 +23,7 @@ const RAR_MEMBERS = new Set(["type", "actions", "locations", "identifier", "merc
 const CATEGORIES = new Set(["office_furniture", "it_equipment", "general_supplies", "baking_ingredients", "packaging", "services", "other"]);
 const INTERVALS = new Set(["P1D", "P7D", "P1M"]);
 const DEFAULT_CLOCK_SKEW_SECONDS = 60;
+const DEFAULT_KB_MAX_AGE_SECONDS = 300;
 
 function usd(value: unknown, what: string): Money {
   const money = checkMoney(value, what);
@@ -137,21 +138,31 @@ export interface VerifyOpenMandateContext {
   ownerJwks: Jwks;
   expectedIssuer: string;
   now: number;
-  /** When set, a KB-JWT is required with this aud and nonce. */
+  /** When set, a KB-JWT is required with this aud and nonce. Without it the result says holder_bound: false. */
   keyBinding?: { aud: string; nonce: string };
+  /** Leeway applied to future nbf/KB iat and to the KB-JWT max age (default 60). */
   clockSkewSeconds?: number;
+  /** Oldest KB-JWT iat accepted, in seconds before now (default 300); the clock skew is added on top. */
+  kbMaxAgeSeconds?: number;
 }
 
 export interface VerifiedOpenMandate {
   header: OpenMandate["issuer_header"];
   claims: OpenMandate["claims"];
   rar: PurchaseMandateRar;
+  /**
+   * True only when a KB-JWT was required and checked (ctx.keyBinding). False means the mandate
+   * was verified as a bearer token with no proof of possession: never authorise a purchase on it.
+   */
+  holder_bound: boolean;
 }
 
 /** Verify an open mandate: pins, owner signature, claims, USD envelope, ≤ 90 days, validity now. */
 export function verifyOpenMandate(serialized: string, ctx: VerifyOpenMandateContext): Promise<Result<VerifiedOpenMandate>> {
   return asResult(async () => {
     const skew = ctx.clockSkewSeconds ?? DEFAULT_CLOCK_SKEW_SECONDS;
+    const maxAge = ctx.kbMaxAgeSeconds ?? DEFAULT_KB_MAX_AGE_SECONDS;
+    if (!Number.isSafeInteger(skew) || skew < 0 || !Number.isSafeInteger(maxAge) || maxAge < 0) throw new Error("verifyOpenMandate: clockSkewSeconds and kbMaxAgeSeconds must be non-negative integers");
     const sd = await verifySdJwt(serialized, { issuerJwks: ctx.ownerJwks, requireKeyBinding: ctx.keyBinding !== undefined });
     const claims = sd.claims;
     for (const key of Object.keys(claims)) if (!CLAIM_MEMBERS.has(key)) reject("MANDATE_SIGNATURE_INVALID", `unexpected claim ${key}`);
@@ -171,9 +182,9 @@ export function verifyOpenMandate(serialized: string, ctx: VerifyOpenMandateCont
       const kb = sd.keyBinding as NonNullable<typeof sd.keyBinding>;
       if (kb.claims.aud !== ctx.keyBinding.aud) reject("MANDATE_MERCHANT_MISMATCH", "KB-JWT aud is not the expected audience");
       if (typeof kb.claims.nonce !== "string" || !timingSafeEqual(kb.claims.nonce, ctx.keyBinding.nonce)) reject("MANDATE_KB_NONCE_MISMATCH", "KB-JWT nonce differs from the expected nonce");
-      if (!isUnixSeconds(kb.claims.iat) || kb.claims.iat > ctx.now + skew || kb.claims.iat < ctx.now - 300) reject("MANDATE_SIGNATURE_INVALID", "KB-JWT iat is not fresh");
+      if (!isUnixSeconds(kb.claims.iat) || kb.claims.iat > ctx.now + skew || kb.claims.iat < ctx.now - maxAge - skew) reject("MANDATE_SIGNATURE_INVALID", "KB-JWT iat is not fresh");
     }
-    return { header: sd.header as OpenMandate["issuer_header"], claims: claims as unknown as OpenMandate["claims"], rar };
+    return { header: sd.header as OpenMandate["issuer_header"], claims: claims as unknown as OpenMandate["claims"], rar, holder_bound: ctx.keyBinding !== undefined };
   });
 }
 

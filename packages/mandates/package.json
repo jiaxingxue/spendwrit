@@ -19,7 +19,8 @@
   ],
   "scripts": {
     "test": "vitest run --root ../.. --project unit packages/mandates",
-    "test:must-reject": "vitest run --config vitest.must-reject.config.ts"
+    "test:must-reject": "vitest run --config vitest.must-reject.config.ts",
+    "test:workerd": "vitest run --config vitest.workerd.config.ts"
   },
   "dependencies": {
     "@spendwrit/contracts": "1.0.0"

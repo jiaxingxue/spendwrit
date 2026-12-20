@@ -17,6 +17,12 @@ export const SD_ALG = "sha-256" as const;
 const ISSUER_HEADER_MEMBERS = ["alg", "kid", "typ"] as const;
 const KB_HEADER_MEMBERS = ["alg", "typ"] as const;
 const RESERVED_NAMES = new Set(["_sd", "...", "_sd_alg", "cnf", "iss", "iat", "exp", "nbf", "vct", "sub"]);
+/** Claim names that touch Object.prototype machinery: rejected at every depth (fail closed). */
+const PROTOTYPE_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+
+function assertSafeName(name: string, path: string): void {
+  if (PROTOTYPE_NAMES.has(name)) reject("MANDATE_SIGNATURE_INVALID", `claim name ${JSON.stringify(name)} at ${path} is not allowed`);
+}
 
 export interface Disclosure {
   /** The base64url disclosure string as it appears between tildes. */
@@ -91,6 +97,7 @@ function assertNoNestedSd(value: unknown, path: string): void {
   }
   if (isRecord(value)) {
     for (const [key, child] of Object.entries(value)) {
+      assertSafeName(key, path);
       if (key === "_sd" || key === "...") reject("MANDATE_SIGNATURE_INVALID", `nested ${key} at ${path} is not supported`);
       assertNoNestedSd(child, `${path}.${key}`);
     }
@@ -104,11 +111,13 @@ export async function resolveDisclosures(payload: Record<string, unknown>, encod
   if (!Array.isArray(sd) || sd.some((d) => typeof d !== "string")) reject("MANDATE_SIGNATURE_INVALID", "_sd must be an array of digests");
   const digests = sd as string[];
   if (new Set(digests).size !== digests.length) reject("MANDATE_SIGNATURE_INVALID", "_sd repeats a digest");
-  const resolved: Record<string, unknown> = {};
+  // Null prototype and defineProperty: no claim name can reach Object.prototype.
+  const resolved: Record<string, unknown> = Object.create(null) as Record<string, unknown>;
   for (const [key, value] of Object.entries(payload)) {
+    assertSafeName(key, "issuer payload");
     if (key === "_sd") continue;
     assertNoNestedSd(value, key);
-    resolved[key] = value;
+    Object.defineProperty(resolved, key, { value, enumerable: true, writable: true, configurable: true });
   }
   const used = new Set<string>();
   for (const encoded of encodedDisclosures) {
@@ -128,6 +137,7 @@ export async function resolveDisclosures(payload: Record<string, unknown>, encod
       reject("MANDATE_SIGNATURE_INVALID", "disclosure must be [salt, name, value]");
     }
     const [, name, value] = parsed as [string, string, unknown];
+    assertSafeName(name, "disclosure");
     if (RESERVED_NAMES.has(name)) reject("MANDATE_SIGNATURE_INVALID", `disclosure may not carry ${name}`);
     if (Object.prototype.hasOwnProperty.call(resolved, name)) reject("MANDATE_SIGNATURE_INVALID", `disclosed claim ${name} clashes with a signed claim`);
     assertNoNestedSd(value, name);

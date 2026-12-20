@@ -5,7 +5,7 @@
 import { AP2_CHECKOUT_MANDATE_VCT, CLOSED_MANDATE_MAX_LIFETIME_SECONDS, type ClosedMandate, type Money, type PublicJwk, type SpendwritClosedMandateClaims, type UcpCheckout } from "@spendwrit/contracts";
 import { checkoutHash, checkoutJwtFromCheckout, summarizeSignedCheckout, verifyCheckoutJwt, verifyMerchantAuthorization, type SignedCheckoutSummary } from "./checkout.js";
 import { randomB64u, timingSafeEqual } from "./encoding.js";
-import { importEs256PublicKey, type Jwks } from "./jws.js";
+import { importEs256PublicKey, verifyEs256, type Jwks } from "./jws.js";
 import { checkMoney, compareAmounts } from "./money.js";
 import type { NonceLedgerPort } from "./nonce-ledger.js";
 import { PATTERNS, isRecord, isUnixSeconds, matches } from "./patterns.js";
@@ -144,12 +144,22 @@ export function issueClosedMandate(input: IssueClosedMandateInput): Promise<Resu
 /**
  * Holder side: append the KB-JWT. Its nonce is the mandate's own spendwrit.nonce (one nonce per
  * mandate; suppliers issue none); aud is the supplier origin the mandate is presented to.
+ * Throws if `holderPrivateKey` is not the private half of the mandate's cnf.jwk, so a key
+ * mix-up surfaces here rather than as a rejection at the supplier.
  */
 export async function presentClosedMandate(args: { sdJwt: string; holderPrivateKey: CryptoKey; aud: string; now: number }): Promise<string> {
   const claims = await peekClaims(args.sdJwt);
   const spendwrit = claims.spendwrit;
   if (!isRecord(spendwrit) || typeof spendwrit.nonce !== "string") throw new Error("presentClosedMandate: SD-JWT has no spendwrit.nonce");
-  return appendKeyBinding(args.sdJwt, { aud: args.aud, nonce: spendwrit.nonce, iat: args.now, holderKey: args.holderPrivateKey });
+  const cnf = claims.cnf;
+  if (!isRecord(cnf)) throw new Error("presentClosedMandate: SD-JWT has no cnf.jwk");
+  const holderPublicKey = await importEs256PublicKey(cnf.jwk, "cnf.jwk");
+  const presentation = await appendKeyBinding(args.sdJwt, { aud: args.aud, nonce: spendwrit.nonce, iat: args.now, holderKey: args.holderPrivateKey });
+  const kbJwt = presentation.slice(args.sdJwt.length);
+  if (!(await verifyEs256(holderPublicKey, signingInputOf(kbJwt), kbJwt.slice(kbJwt.lastIndexOf(".") + 1)))) {
+    throw new Error("presentClosedMandate: holderPrivateKey does not match the mandate's cnf.jwk");
+  }
+  return presentation;
 }
 
 export interface VerifyClosedMandateContext {
@@ -169,12 +179,27 @@ export interface VerifyClosedMandateContext {
   now: number;
   /** Leeway for iat values in the future (default 60). exp has no leeway. */
   clockSkewSeconds?: number;
-  /** Nonce ledger: a consumed nonce is a replay. */
-  nonceLedger?: NonceLedgerPort;
-  /** When true (and nonceLedger is set), consume the nonce atomically as the last step. */
+  /**
+   * Nonce ledger: a consumed nonce is a replay. Required: replay protection is not opt-in, and a
+   * missing ledger fails closed (MANDATE_NONCE_REPLAYED) before anything else is checked.
+   */
+  nonceLedger: NonceLedgerPort;
+  /**
+   * Default true: consume the nonce atomically as the last step, so a second use is rejected.
+   * Pass false only for a read-only check (e.g. the authority's own pre-flight) that must not
+   * spend the nonce; the already-consumed check still runs.
+   */
   consumeNonce?: boolean;
   /** If set, spendwrit.mandate_id must equal it (e.g. the payment instrument's credential.mandate_id). */
   expectedMandateId?: string;
+}
+
+const NO_LEDGER = "no nonce ledger configured: replay protection is required, so verification fails closed";
+
+/** The ledger, or undefined when a caller (e.g. untyped JS) left it out or passed something else. */
+function requiredLedger(ctx: VerifyClosedMandateContext): NonceLedgerPort | undefined {
+  const ledger = (ctx as Partial<VerifyClosedMandateContext>).nonceLedger;
+  return ledger && typeof ledger.consume === "function" && typeof ledger.isConsumed === "function" ? ledger : undefined;
 }
 
 export interface VerifiedClosedMandate {
@@ -191,6 +216,9 @@ export interface VerifiedClosedMandate {
  */
 export function verifyClosedMandate(presentation: string, ctx: VerifyClosedMandateContext): Promise<Result<VerifiedClosedMandate>> {
   return asResult(async () => {
+    // 0. Replay protection is mandatory: no ledger, no verification (fail closed).
+    const ledger = requiredLedger(ctx);
+    if (!ledger) reject("MANDATE_NONCE_REPLAYED", NO_LEDGER);
     const skew = ctx.clockSkewSeconds ?? DEFAULT_CLOCK_SKEW_SECONDS;
     // 1-2. SD-JWT+KB: header pins, key binding present, signatures, disclosures, cnf, sd_hash.
     const sd = await verifySdJwt(presentation, { issuerJwks: ctx.issuerJwks, requireKeyBinding: true });
@@ -260,12 +288,10 @@ export function verifyClosedMandate(presentation: string, ctx: VerifyClosedManda
 
     // 12. Single use.
     const nonce = spendwrit.nonce as string;
-    if (ctx.nonceLedger) {
-      if (await ctx.nonceLedger.isConsumed(nonce)) reject("MANDATE_NONCE_REPLAYED", "nonce already consumed");
-      if (ctx.consumeNonce) {
-        const consumed = await ctx.nonceLedger.consume({ nonce, mandate_id: spendwrit.mandate_id as string, expires_at: exp, now: ctx.now });
-        if (!consumed.consumed) reject("MANDATE_NONCE_REPLAYED", "nonce already consumed (lost the atomic consume)");
-      }
+    if (await ledger.isConsumed(nonce)) reject("MANDATE_NONCE_REPLAYED", "nonce already consumed");
+    if (ctx.consumeNonce !== false) {
+      const consumed = await ledger.consume({ nonce, mandate_id: spendwrit.mandate_id as string, expires_at: exp, now: ctx.now });
+      if (!consumed.consumed) reject("MANDATE_NONCE_REPLAYED", "nonce already consumed (lost the atomic consume)");
     }
 
     return {
@@ -290,6 +316,7 @@ const CALLER_MONEY_MEMBERS = ["totals", "line_items", "currency", "amount"] as c
  * name the same mandate (checked before the nonce is consumed).
  */
 export async function verifyCompleteRequest(body: unknown, ctx: VerifyClosedMandateContext): Promise<Result<VerifiedClosedMandate>> {
+  if (!requiredLedger(ctx)) return { ok: false, reason_code: "MANDATE_NONCE_REPLAYED", detail: NO_LEDGER };
   if (!isRecord(body)) return { ok: false, reason_code: "MANDATE_REQUIRED", detail: "complete request is not an object" };
   for (const key of CALLER_MONEY_MEMBERS) {
     if (key in body) return { ok: false, reason_code: "MANDATE_CALLER_SUPPLIED_TOTALS", detail: `complete request carries ${key}; only the signed checkout counts` };

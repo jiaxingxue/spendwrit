@@ -25,6 +25,7 @@ function ctx(over: Partial<VerifyClosedMandateContext> = {}): VerifyClosedMandat
     supplierOrigin: SYNTHETIC.supplierOrigin,
     checkout,
     now: SYNTHETIC.now + 60,
+    nonceLedger: new InMemoryNonceStore(),
     ...over
   };
 }
@@ -100,7 +101,15 @@ describe("closed mandate verification failures", () => {
     expectReject(await verifyClosedMandate(await present(issued.sdJwt), ctx({ issuerJwks: { keys: [other.publicJwk] } })), "MANDATE_SIGNATURE_INVALID");
     expectReject(await verifyClosedMandate(await present(issued.sdJwt), ctx({ issuerJwks: { keys: [] } })), "MANDATE_SIGNATURE_INVALID");
     const thief = await makeKey("thief");
-    expectReject(await verifyClosedMandate(await present(issued.sdJwt, { key: thief.privateKey }), ctx()), "MANDATE_SIGNATURE_INVALID");
+    // presentClosedMandate refuses a key that is not cnf.jwk, so forge the KB-JWT directly.
+    const stolen = await appendKeyBinding(issued.sdJwt, { aud: SYNTHETIC.supplierOrigin, nonce: issued.nonce, iat: SYNTHETIC.now + 5, holderKey: thief.privateKey });
+    expectReject(await verifyClosedMandate(stolen, ctx()), "MANDATE_SIGNATURE_INVALID");
+  });
+
+  it("refuses to present with a holder key that is not the mandate's cnf.jwk", async () => {
+    const issued = await issue();
+    const thief = await makeKey("thief");
+    await expect(present(issued.sdJwt, { key: thief.privateKey })).rejects.toThrow(/does not match the mandate's cnf.jwk/);
   });
 
   it("rejects a JWKS whose key says another alg, or holds the kid twice", async () => {
@@ -172,6 +181,42 @@ describe("nonce: one per mandate, consumed once", () => {
     expectReject(await verifyClosedMandate(presentation, ctx({ nonceLedger: ledger, consumeNonce: true })), "MANDATE_NONCE_REPLAYED");
     // A fresh KB-JWT over the same mandate is still the same nonce.
     expectReject(await verifyClosedMandate(await present(issued.sdJwt, { now: SYNTHETIC.now + 30 }), ctx({ nonceLedger: ledger })), "MANDATE_NONCE_REPLAYED");
+  });
+
+  it("consumes by default: a second use is rejected without passing consumeNonce", async () => {
+    const issued = await issue();
+    const ledger = new InMemoryNonceStore();
+    const presentation = await present(issued.sdJwt);
+    const first = await verifyClosedMandate(presentation, ctx({ nonceLedger: ledger }));
+    expect(first.ok, first.ok ? "" : first.detail).toBe(true);
+    expect(await ledger.isConsumed(issued.nonce)).toBe(true);
+    expectReject(await verifyClosedMandate(presentation, ctx({ nonceLedger: ledger })), "MANDATE_NONCE_REPLAYED");
+  });
+
+  it("consumeNonce: false checks for a replay without spending the nonce", async () => {
+    const issued = await issue();
+    const ledger = new InMemoryNonceStore();
+    const presentation = await present(issued.sdJwt);
+    expect((await verifyClosedMandate(presentation, ctx({ nonceLedger: ledger, consumeNonce: false }))).ok).toBe(true);
+    expect(await ledger.isConsumed(issued.nonce)).toBe(false);
+    expect((await verifyClosedMandate(presentation, ctx({ nonceLedger: ledger }))).ok).toBe(true);
+    expectReject(await verifyClosedMandate(presentation, ctx({ nonceLedger: ledger, consumeNonce: false })), "MANDATE_NONCE_REPLAYED");
+  });
+
+  it("fails closed when no nonce ledger is configured", async () => {
+    const issued = await issue();
+    const presentation = await present(issued.sdJwt);
+    const { nonceLedger: _omitted, ...noLedger } = ctx();
+    void _omitted;
+    // Untyped callers (plain JS, a dropped binding) can still reach this; the type makes it a compile error.
+    const unsafe = noLedger as unknown as VerifyClosedMandateContext;
+    expectReject(await verifyClosedMandate(presentation, unsafe), "MANDATE_NONCE_REPLAYED");
+    expectReject(await verifyClosedMandate(presentation, { ...unsafe, nonceLedger: undefined as unknown as InMemoryNonceStore }), "MANDATE_NONCE_REPLAYED");
+    expectReject(await verifyClosedMandate(presentation, { ...unsafe, nonceLedger: {} as unknown as InMemoryNonceStore }), "MANDATE_NONCE_REPLAYED");
+    const body = { ap2: { checkout_mandate: presentation } };
+    expectReject(await verifyCompleteRequest(body, unsafe), "MANDATE_NONCE_REPLAYED");
+    // The same presentation still verifies once a ledger is supplied: nothing was spent above.
+    expect((await verifyClosedMandate(presentation, ctx())).ok).toBe(true);
   });
 
   it("lets exactly one of many concurrent verifications consume the nonce", async () => {

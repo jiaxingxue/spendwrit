@@ -61,6 +61,8 @@ Notes:
 | Header `typ` = `dc+sd-jwt` | AP2 examples use `example+sd-jwt` | ⚠️ unverified (contracts mark it `x-unverified`) |
 | ES256 only | UCP: "ES256/ES384/ES512 per AP2 v0.2" | SpendWrit pins the stricter subset |
 
+ECDSA signatures are malleable: for a valid (r, s), (r, n − s) also verifies. WebCrypto does not enforce low-S, and neither does this library. That is safe here because nothing is identified by signature bytes. `checkout_hash` covers the exact `checkout_jwt` the authority signed, so a mauled copy simply fails that check. Checkout binding compares the JWS signing input (header and payload) and ignores the signature segment, and the nonce ledger keys on `spendwrit.nonce`. Never use a signature, or a hash over a whole JWS, as a deduplication key or an identifier.
+
 ## FIDO Verifiable Intent: what would need checking ⚠️ unverified
 
 1. The credential format: SD-JWT VC or W3C VC.

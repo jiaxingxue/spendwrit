@@ -61,6 +61,39 @@ describe("open mandate", () => {
     expect(noKb.ok ? "accepted" : noKb.reason_code).toBe("MANDATE_KEY_BINDING_MISSING");
   });
 
+  it("says explicitly whether the holder was bound", async () => {
+    const issued = await issueOpenMandate(input());
+    if (!issued.ok) throw new Error(issued.detail);
+    const plain = await verifyOpenMandate(issued.value.sdJwt, verifyCtx());
+    expect(plain.ok && plain.value.holder_bound).toBe(false);
+    const nonce = "c3ludGhldGljLW9wZW4tbm9uY2UtMDAwMQ";
+    const presented = await presentOpenMandate({ sdJwt: issued.value.sdJwt, agentPrivateKey: keys.agent.privateKey, aud: SUPPLIER_C.origin, nonce, now: ISSUED_AT + DAY });
+    const bound = await verifyOpenMandate(presented, { ...verifyCtx(), keyBinding: { aud: SUPPLIER_C.origin, nonce } });
+    expect(bound.ok && bound.value.holder_bound).toBe(true);
+  });
+
+  it("bounds KB-JWT age by kbMaxAgeSeconds (default 300) plus clockSkewSeconds", async () => {
+    const issued = await issueOpenMandate(input());
+    if (!issued.ok) throw new Error(issued.detail);
+    const nonce = "c3ludGhldGljLW9wZW4tbm9uY2UtMDAwMQ";
+    const keyBinding = { aud: SUPPLIER_C.origin, nonce };
+    const now = ISSUED_AT + DAY;
+    const presentedAt = (iat: number) => presentOpenMandate({ sdJwt: issued.value.sdJwt, agentPrivateKey: keys.agent.privateKey, aud: SUPPLIER_C.origin, nonce, now: iat });
+    const verifyAt = async (iat: number, over: { clockSkewSeconds?: number; kbMaxAgeSeconds?: number } = {}) => {
+      const result = await verifyOpenMandate(await presentedAt(iat), { ...verifyCtx(), now, keyBinding, ...over });
+      return result.ok ? "ok" : result.reason_code;
+    };
+    // Defaults: 300 s max age + 60 s skew.
+    expect(await verifyAt(now - 360)).toBe("ok");
+    expect(await verifyAt(now - 361)).toBe("MANDATE_SIGNATURE_INVALID");
+    // Skew widens the lower bound too, not just the upper one.
+    expect(await verifyAt(now - 400, { clockSkewSeconds: 100 })).toBe("ok");
+    expect(await verifyAt(now - 401, { clockSkewSeconds: 100 })).toBe("MANDATE_SIGNATURE_INVALID");
+    expect(await verifyAt(now - 30, { clockSkewSeconds: 0, kbMaxAgeSeconds: 30 })).toBe("ok");
+    expect(await verifyAt(now - 31, { clockSkewSeconds: 0, kbMaxAgeSeconds: 30 })).toBe("MANDATE_SIGNATURE_INVALID");
+    expect(await verifyAt(now, { kbMaxAgeSeconds: -1 })).toBe("MANDATE_SIGNATURE_INVALID");
+  });
+
   it("refuses to issue over 90 days, and accepts exactly 90", async () => {
     const over = await issueOpenMandate(input({ exp: ISSUED_AT + OPEN_MANDATE_MAX_LIFETIME_SECONDS + 1 }));
     expect(over.ok ? "accepted" : over.reason_code).toBe("MANDATE_LIFETIME_TOO_LONG");
