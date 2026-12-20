@@ -1,0 +1,111 @@
+{
+  "id": "S19-tampered-receipt",
+  "title": "One receipt field edited after the fact: the Verifier names the break",
+  "category": "blocked",
+  "design_ref": "design §2.4 tampered receipt; §2.3 step 12",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "manager",
+    "receiver",
+    "verifier"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "6 baker's racks, about $1,500"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-a.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval"
+      }
+    },
+    {
+      "n": 5,
+      "persona": "manager",
+      "action": "approve"
+    },
+    {
+      "n": 6,
+      "persona": "receiver",
+      "action": "confirm_receipt",
+      "expect": {
+        "status": "goods_received"
+      }
+    },
+    {
+      "n": 7,
+      "persona": "verifier",
+      "action": "tamper_receipt",
+      "args": {
+        "receipt_index": 4,
+        "field": "amount.amount_minor",
+        "delta": 1
+      }
+    },
+    {
+      "n": 8,
+      "persona": "verifier",
+      "action": "verify_chain",
+      "expect": {
+        "verify": {
+          "ok": false,
+          "break_at": 4
+        },
+        "reason_codes": [
+          "RECEIPT_CHAIN_BROKEN"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "goods_received",
+    "final_outcome": "NEEDS_MANAGER",
+    "reason_codes": [
+      "DOA_NEEDS_MANAGER",
+      "WEBHOOK_APPROVED",
+      "RECEIPT_CHAIN_BROKEN"
+    ],
+    "side_effects": {
+      "card_minted": true,
+      "authorization": "approved",
+      "ledger_bill": true,
+      "slack_card": true,
+      "min_receipts": 8,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "receipts",
+    "verifier"
+  ],
+  "contract_version": "1.0.0"
+}

@@ -1,0 +1,116 @@
+{
+  "id": "S03-owner-tier",
+  "title": "$6,400 of POS tablets needs the owner with a passkey",
+  "category": "happy",
+  "design_ref": "design §2.3 step 6; §4 DoA (owner above $5,000)",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "owner",
+    "receiver",
+    "verifier"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "8 POS tablets with card readers for the shop counters, up to $7,000"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-b.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval",
+        "reason_codes": [
+          "DOA_NEEDS_OWNER",
+          "STEP_UP_PASSKEY_REQUIRED"
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "persona": "owner",
+      "action": "passkey_step_up"
+    },
+    {
+      "n": 6,
+      "persona": "owner",
+      "action": "approve",
+      "expect": {
+        "status": "approved"
+      }
+    },
+    {
+      "n": 7,
+      "persona": "receiver",
+      "action": "confirm_receipt",
+      "expect": {
+        "status": "goods_received"
+      }
+    },
+    {
+      "n": 8,
+      "persona": "verifier",
+      "action": "verify_chain",
+      "expect": {
+        "verify": {
+          "ok": true
+        }
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "goods_received",
+    "final_outcome": "NEEDS_OWNER",
+    "reason_codes": [
+      "DOA_NEEDS_OWNER",
+      "QUOTES_THREE_REQUIRED",
+      "STEP_UP_PASSKEY_REQUIRED",
+      "AWARD_BEST_COMPLIANT",
+      "APPROVAL_GRANTED",
+      "WEBHOOK_APPROVED"
+    ],
+    "forbidden_reason_codes": [
+      "DOA_NEEDS_MANAGER"
+    ],
+    "side_effects": {
+      "card_minted": true,
+      "authorization": "approved",
+      "ledger_bill": true,
+      "slack_card": true,
+      "min_receipts": 10,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "owner-tier",
+    "passkey"
+  ],
+  "contract_version": "1.0.0"
+}

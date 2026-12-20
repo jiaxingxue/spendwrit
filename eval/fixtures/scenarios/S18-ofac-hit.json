@@ -1,0 +1,86 @@
+{
+  "id": "S18-ofac-hit",
+  "title": "Supplier C's payee matches the (synthetic) OFAC snapshot: quote rejected",
+  "category": "blocked",
+  "design_ref": "design §2.4 unverified vendor (OFAC hit); §2.3 step 4",
+  "synthetic": true,
+  "personas": [
+    "requester"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "10 sacks of rye flour, about $640"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-c.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "blocked",
+        "reason_codes": [
+          "OFAC_MATCH"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "blocked",
+    "final_outcome": "BLOCK",
+    "reason_codes": [
+      "OFAC_MATCH"
+    ],
+    "forbidden_reason_codes": [
+      "OFAC_CLEAR",
+      "WEBHOOK_APPROVED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": false,
+      "min_receipts": 3,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "vendor",
+    "ofac"
+  ],
+  "contract_version": "1.0.0",
+  "setup": {
+    "faults": {
+      "payee": {
+        "supplier": "supplier_c",
+        "ofac": "exact_match",
+        "name": "SYNTHETIC SDN ENTRY 0001"
+      }
+    }
+  }
+}

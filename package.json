@@ -21,7 +21,8 @@
     "test:contracts": "vitest run --project contracts",
     "test:conformance": "vitest run --project conformance",
     "test:e2e": "playwright test",
-    "test:ci-scripts": "node --test \".github/scripts/**/*.test.mjs\""
+    "test:ci-scripts": "node --test \".github/scripts/**/*.test.mjs\"",
+    "eval:gate": "node eval/gate.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
