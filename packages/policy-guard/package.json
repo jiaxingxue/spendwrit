@@ -1,0 +1,31 @@
+{
+  "name": "@spendwrit/policy-guard",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit WS1 policy-guard: deterministic purchase policy (DoA, quotes, verified vendor, aggregated split, SoD, budget, price, payee hold, step-up, kill switch) with Cedar for the authorization-shaped rules. Server side only. All sample data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./cedar-wasm-node": {
+      "types": "./src/cedar/wasm-node.ts",
+      "default": "./src/cedar/wasm-node.ts"
+    },
+    "./cedar-wasm-worker": {
+      "types": "./src/cedar/wasm-worker.ts",
+      "default": "./src/cedar/wasm-worker.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "dependencies": {
+    "@cedar-policy/cedar-wasm": "4.16.0",
+    "@spendwrit/contracts": "1.0.0",
+    "ajv-formats": "3.0.1"
+  },
+  "devDependencies": {
+    "fast-check": "5.0.1"
+  }
+}
