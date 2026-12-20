@@ -1,0 +1,47 @@
+{
+  "id": "S24-default-budget-spent",
+  "title": "Default model budget spent: a 200 chat reply asks for a key; the guided demo still runs",
+  "category": "jev",
+  "design_ref": "design §2.4 default budget spent; §4 LLM spend",
+  "synthetic": true,
+  "personas": [
+    "requester"
+  ],
+  "setup": {
+    "default_budget": "spent"
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "Can you help me order some supplies?",
+      "expect": {
+        "chat_reply": {
+          "http_status": 200,
+          "error_object": false,
+          "contains": "Add your own model key in Settings to keep going."
+        },
+        "reason_codes": [
+          "DEFAULT_MODEL_BUDGET_SPENT"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "not_found",
+    "final_outcome": "APPROVE_WITHIN_LIMIT",
+    "reason_codes": [
+      "DEFAULT_MODEL_BUDGET_SPENT"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": false,
+      "min_receipts": 0,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "contract_version": "1.0.0"
+}

@@ -1,0 +1,15 @@
+{
+  "description": "Errors carry catalogued reason codes.",
+  "expect": {
+    "keyword": "enum",
+    "instancePath": "/reason_code"
+  },
+  "instance": {
+    "type": "https://spendwrit.dev/problems/step-up-required",
+    "title": "Passkey step-up required",
+    "status": 403,
+    "detail": "This approval needs a passkey assertion from the owner.",
+    "reason_code": "SOMETHING_WENT_WRONG",
+    "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"
+  }
+}

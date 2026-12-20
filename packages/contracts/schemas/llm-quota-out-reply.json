@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/llm-quota-out-reply.json",
+  "title": "Default-model quota-out reply (/llm/default)",
+  "description": "The non-streamed body /llm/default returns, with HTTP 200, once the site's default-model budget is spent (or when a request carries X-SpendWrit-Simulate: budget-spent). It is an ordinary OpenAI chat-completions assistant message with the exact add-your-key text: never an error member, never a tool call, no cost (usage all zero). A streamed request gets the same text as ordinary chat.completion.chunk deltas ending with finish_reason stop and data: [DONE]. See llm/default-endpoint.md.",
+  "$comment": "Shape follows the OpenAI Chat Completions response object (id, object chat.completion, created, model, choices[].message, finish_reason, usage), the wire format the agentic-web runtime and the Stage One checker read from llm_router.base_url. Design §4 LLM spend: the checker treats an error object by its status and falls back to byok_router, so the reply must not carry one.",
+  "type": "object",
+  "required": ["id", "object", "created", "model", "choices"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "pattern": "^chatcmpl-[A-Za-z0-9_-]{1,64}$" },
+    "object": { "type": "string", "const": "chat.completion" },
+    "created": { "$ref": "common.json#/$defs/unix_seconds" },
+    "model": { "description": "The default model's name as configured (any non-empty string).", "type": "string", "minLength": 1, "maxLength": 128 },
+    "choices": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["index", "message", "finish_reason"],
+        "additionalProperties": false,
+        "properties": {
+          "index": { "type": "integer", "const": 0 },
+          "message": {
+            "type": "object",
+            "required": ["role", "content"],
+            "additionalProperties": false,
+            "properties": {
+              "role": { "type": "string", "const": "assistant" },
+              "content": { "$ref": "#/$defs/quota_out_text" },
+              "refusal": { "type": "null" }
+            }
+          },
+          "finish_reason": { "type": "string", "const": "stop" },
+          "logprobs": { "type": "null" }
+        }
+      }
+    },
+    "usage": {
+      "description": "No model ran, so nothing was spent.",
+      "type": "object",
+      "required": ["prompt_tokens", "completion_tokens", "total_tokens"],
+      "additionalProperties": false,
+      "properties": {
+        "prompt_tokens": { "type": "integer", "const": 0 },
+        "completion_tokens": { "type": "integer", "const": 0 },
+        "total_tokens": { "type": "integer", "const": 0 }
+      }
+    }
+  },
+  "not": { "properties": { "error": true }, "required": ["error"] },
+  "$defs": {
+    "quota_out_text": {
+      "description": "Exact text, byte for byte (design §4 LLM spend; handoff pack).",
+      "type": "string",
+      "const": "The site's free demo budget is used up. Add your own model key in Settings to keep going."
+    }
+  }
+}

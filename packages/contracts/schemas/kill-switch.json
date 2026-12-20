@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/kill-switch.json",
+  "title": "Kill switch state",
+  "description": "GET/POST /api/kill-switch. Top level: the state the server reports. $defs.request: the POST body (owner only, passkey step-up). Engaging freezes every open Issuing card and revokes every open mandate (target < 5 s, drilled).",
+  "type": "object",
+  "required": ["active", "changed_at", "changed_by", "frozen_cards", "revoked_mandates", "elapsed_ms"],
+  "additionalProperties": false,
+  "properties": {
+    "active": { "type": "boolean" },
+    "changed_at": { "$ref": "common.json#/$defs/timestamp" },
+    "changed_by": { "$ref": "common.json#/$defs/actor_id" },
+    "frozen_cards": { "type": "integer", "minimum": 0 },
+    "revoked_mandates": { "type": "integer", "minimum": 0 },
+    "elapsed_ms": { "type": "integer", "minimum": 0 },
+    "receipt_id": { "$ref": "common.json#/$defs/receipt_id" }
+  },
+  "$defs": {
+    "request": {
+      "type": "object",
+      "required": ["action", "step_up"],
+      "additionalProperties": false,
+      "properties": {
+        "action": { "type": "string", "enum": ["engage", "release"] },
+        "step_up": { "$ref": "approval-action.json#/properties/step_up" },
+        "drill": { "description": "Timed drill: measure and record elapsed_ms.", "type": "boolean" }
+      }
+    }
+  }
+}

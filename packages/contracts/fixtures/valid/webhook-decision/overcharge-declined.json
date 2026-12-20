@@ -1,0 +1,37 @@
+{
+  "card_ref": "ic_SYNTHETIC_single_use_0001",
+  "mandate_id": "mdc_chairs_0001",
+  "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+  "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+  "expected_merchant_id": "spendwrit-supplier-a",
+  "merchant": {
+    "merchant_id": "spendwrit-supplier-a",
+    "network_id": "SYNTHA0001",
+    "name": "SUPPLIER A SYNTH",
+    "category_code": "5021"
+  },
+  "mandate_amount": {
+    "amount_minor": 478080,
+    "currency": "USD"
+  },
+  "synthetic": true,
+  "record_id": "whd_overcharge_0001",
+  "authorization_ref": "iauth_SYNTHETIC_0002",
+  "decision": "decline",
+  "reason_code": "WEBHOOK_DECLINE_AMOUNT_MISMATCH",
+  "default_applied": false,
+  "checks": {
+    "amount": "fail",
+    "merchant": "pass",
+    "mandate": "pass",
+    "nonce": "not_run",
+    "kill_switch": "pass"
+  },
+  "amount": {
+    "amount_minor": 478180,
+    "currency": "USD"
+  },
+  "received_at": "2027-01-12T17:44:01Z",
+  "decided_at": "2027-01-12T17:44:01Z",
+  "latency_ms": 95
+}

@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/receipt.json",
+  "title": "Receipt record",
+  "description": "One link of the hash-chained receipt log (WS3). Every step appends one. hash = SHA-256 (base64url) of the JCS (RFC 8785) form of the record without hash and signature; prev_hash is the previous record's hash (43 'A's for the genesis record, seq 0). signature is the authority's ES256 detached JWS over the same JCS bytes, verifiable from /.well-known/jwks.json. The Verifier recomputes everything.",
+  "type": "object",
+  "required": ["receipt_id", "chain_id", "seq", "prev_hash", "hash", "request_id", "event", "actor", "subject", "checks", "versions", "recorded_at", "signature", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "receipt_id": { "$ref": "common.json#/$defs/receipt_id" },
+    "chain_id": { "$ref": "common.json#/$defs/id" },
+    "seq": { "type": "integer", "minimum": 0 },
+    "prev_hash": { "$ref": "common.json#/$defs/sha256_b64u" },
+    "hash": { "$ref": "common.json#/$defs/sha256_b64u" },
+    "request_id": { "description": "The browser request ID this receipt is bound to (the write's Idempotency-Key).", "$ref": "common.json#/$defs/request_id" },
+    "event": {
+      "type": "string",
+      "enum": ["requisition_created", "precheck_decided", "quotes_requested", "quote_received", "award_made", "approval_requested", "approval_decided", "checkout_signed", "mandate_issued", "card_minted", "authorization_decided", "order_confirmed", "ledger_synced", "goods_received", "open_mandate_issued", "kill_switch_changed", "outcome_unknown"]
+    },
+    "actor": {
+      "type": "object",
+      "required": ["actor_id", "role"],
+      "additionalProperties": false,
+      "properties": {
+        "actor_id": { "$ref": "common.json#/$defs/actor_id" },
+        "role": { "$ref": "common.json#/$defs/role" }
+      }
+    },
+    "subject": {
+      "description": "IDs of what this step acted on.",
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "requisition_id": { "$ref": "common.json#/$defs/id" },
+        "quote_id": { "$ref": "common.json#/$defs/id" },
+        "award_id": { "$ref": "common.json#/$defs/id" },
+        "card_id": { "$ref": "common.json#/$defs/id" },
+        "decision_id": { "$ref": "common.json#/$defs/id" },
+        "mandate_id": { "$ref": "common.json#/$defs/mandate_id" },
+        "card_ref": { "$ref": "common.json#/$defs/card_ref" },
+        "checkout_session_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorization_ref": { "type": "string", "pattern": "^iauth_[A-Za-z0-9_]{6,64}$" },
+        "webhook_record_id": { "$ref": "common.json#/$defs/id" },
+        "ledger_ref": { "type": "string", "pattern": "^qbo_[A-Za-z0-9_]{1,64}$" }
+      }
+    },
+    "amount": { "$ref": "money.json" },
+    "outcome": { "$ref": "policy-outcome.json#/$defs/outcome_level" },
+    "reason_codes": { "type": "array", "uniqueItems": true, "items": { "$ref": "reason-codes.json#/$defs/code" } },
+    "checks": {
+      "description": "Every check this step ran, in order.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["check", "result"],
+        "additionalProperties": false,
+        "properties": {
+          "check": { "type": "string", "pattern": "^[a-z][a-z0-9_.]{1,63}$" },
+          "result": { "type": "string", "enum": ["pass", "fail", "skipped"] },
+          "reason_code": { "$ref": "reason-codes.json#/$defs/code" }
+        }
+      }
+    },
+    "approved_action_digest": {
+      "description": "SHA-256 (base64url) of the JCS form of the exact action approved: {payee merchant_id, amount, lines, quote_hash, decision_digest}. Required on approval_decided, mandate_issued, card_minted and authorization_decided.",
+      "$ref": "common.json#/$defs/sha256_b64u"
+    },
+    "approver_signature": {
+      "description": "The approver's signature over approved_action_digest.",
+      "type": "object",
+      "required": ["kid", "alg", "method", "jws", "signed_at"],
+      "additionalProperties": false,
+      "properties": {
+        "kid": { "$ref": "common.json#/$defs/kid" },
+        "alg": { "$ref": "common.json#/$defs/jws_alg" },
+        "method": { "type": "string", "enum": ["inbox", "slack", "inbox_passkey"] },
+        "jws": { "$ref": "common.json#/$defs/detached_jws" },
+        "signed_at": { "$ref": "common.json#/$defs/timestamp" }
+      }
+    },
+    "versions": { "$ref": "common.json#/$defs/version_tuple" },
+    "recorded_at": { "$ref": "common.json#/$defs/timestamp" },
+    "signature": {
+      "type": "object",
+      "required": ["kid", "alg", "jws"],
+      "additionalProperties": false,
+      "properties": {
+        "kid": { "$ref": "common.json#/$defs/kid" },
+        "alg": { "$ref": "common.json#/$defs/jws_alg" },
+        "jws": { "$ref": "common.json#/$defs/detached_jws" }
+      }
+    },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "event": { "enum": ["approval_decided", "mandate_issued", "card_minted", "authorization_decided"] } } },
+      "then": { "properties": { "approved_action_digest": true }, "required": ["approved_action_digest"] }
+    },
+    {
+      "if": { "properties": { "event": { "const": "approval_decided" } } },
+      "then": { "properties": { "approver_signature": true }, "required": ["approver_signature"] }
+    }
+  ]
+}

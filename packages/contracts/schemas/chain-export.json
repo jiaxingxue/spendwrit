@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/chain-export.json",
+  "title": "Receipt chain export",
+  "description": "What GET /api/receipts/chain returns and the Verifier (and MCP verify_receipt) consume. Self-contained apart from the public JWKS: receipts in seq order, the head hash, optional RFC 3161 checkpoints and Stripe event references (second recorder).",
+  "type": "object",
+  "required": ["format", "format_version", "chain_id", "issuer", "jwks_uri", "exported_at", "length", "head_hash", "receipts", "contract_version", "synthetic"],
+  "additionalProperties": false,
+  "properties": {
+    "format": { "type": "string", "const": "spendwrit-receipt-chain" },
+    "format_version": { "type": "string", "const": "1" },
+    "chain_id": { "$ref": "common.json#/$defs/id" },
+    "issuer": { "$ref": "common.json#/$defs/https_origin" },
+    "jwks_uri": { "type": "string", "format": "uri", "pattern": "^https://[a-z0-9.-]+/\\.well-known/jwks\\.json$" },
+    "exported_at": { "$ref": "common.json#/$defs/timestamp" },
+    "from_seq": { "type": "integer", "minimum": 0 },
+    "length": { "type": "integer", "minimum": 1 },
+    "head_hash": { "$ref": "common.json#/$defs/sha256_b64u" },
+    "receipts": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "receipt.json" }
+    },
+    "checkpoints": {
+      "description": "Daily RFC 3161 timestamp tokens over the head hash (Should).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["seq", "hash", "tsa", "token_b64"],
+        "additionalProperties": false,
+        "properties": {
+          "seq": { "type": "integer", "minimum": 0 },
+          "hash": { "$ref": "common.json#/$defs/sha256_b64u" },
+          "tsa": { "type": "string", "format": "uri" },
+          "token_b64": { "type": "string", "pattern": "^[A-Za-z0-9+/]+={0,2}$" }
+        }
+      }
+    },
+    "external_records": {
+      "description": "Stripe event IDs that independently record the same authorizations.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["receipt_id", "source", "ref"],
+        "additionalProperties": false,
+        "properties": {
+          "receipt_id": { "$ref": "common.json#/$defs/receipt_id" },
+          "source": { "type": "string", "const": "stripe" },
+          "ref": { "type": "string", "pattern": "^evt_[A-Za-z0-9_]{6,64}$" }
+        }
+      }
+    },
+    "contract_version": { "$ref": "common.json#/$defs/contract_version" },
+    "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  }
+}

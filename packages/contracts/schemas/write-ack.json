@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spendwrit.dev/contracts/v1/write-ack.json",
+  "title": "Write acknowledgement",
+  "description": "Every authority write returns this. request_id echoes the Idempotency-Key header; receipt_id is bound to it. The client checks request_id equals the ID it showed in the write dialog; a mismatch is an error (RECEIPT_REQUEST_MISMATCH). A repeat of the same key with the same body returns the same ack with replayed: true.",
+  "type": "object",
+  "required": ["request_id", "receipt_id", "action", "state", "accepted_at", "replayed"],
+  "additionalProperties": false,
+  "properties": {
+    "request_id": { "$ref": "common.json#/$defs/request_id" },
+    "receipt_id": { "$ref": "common.json#/$defs/receipt_id" },
+    "action": { "type": "string", "enum": ["create_requisition", "request_quotes", "approval_decision", "kill_switch"] },
+    "state": { "$ref": "request-status.json#/$defs/state" },
+    "requisition_id": { "$ref": "common.json#/$defs/id" },
+    "accepted_at": { "$ref": "common.json#/$defs/timestamp" },
+    "replayed": { "type": "boolean" }
+  }
+}

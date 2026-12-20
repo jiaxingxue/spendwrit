@@ -1,0 +1,13 @@
+{
+  "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+  "known": true,
+  "receipt_id": "rcpt_quotes_0001",
+  "action": "request_quotes",
+  "requisition_id": "req_chairs_0001",
+  "state": "outcome_unknown",
+  "reason_codes": [
+    "OUTCOME_UNKNOWN"
+  ],
+  "next": "system",
+  "updated_at": "2027-01-12T17:04:00Z"
+}

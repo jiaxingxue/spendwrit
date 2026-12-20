@@ -1,0 +1,11 @@
+{
+  "description": "HS256 (public key as HMAC secret) is never accepted.",
+  "expect": {
+    "keyword": "const",
+    "instancePath": "/alg"
+  },
+  "instance": {
+    "alg": "HS256",
+    "kid": "supplier-a-2027-01"
+  }
+}

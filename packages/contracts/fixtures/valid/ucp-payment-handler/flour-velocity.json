@@ -1,0 +1,7 @@
+{
+  "card_ref": "ic_SYNTHETIC_velocity_flour_01",
+  "card_kind": "velocity",
+  "mandate_id": "mdo_flour_weekly_01",
+  "expires_at": "2027-01-18T23:59:59Z",
+  "synthetic": true
+}
