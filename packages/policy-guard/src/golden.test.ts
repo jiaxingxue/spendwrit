@@ -4,7 +4,7 @@ import { cedarWasmAuthorizer } from "./cedar/wasm-node.js";
 import { tsCedarAuthorizer } from "./cedar/ts-evaluator.js";
 import { jcs, sha256b64u } from "./digest.js";
 import { PolicyInputError } from "./engine.js";
-import { awardInput, engineWith, evaluateValid, GOLDEN_INPUTS, GOLDEN_OUTCOMES, precheckInput, usd } from "./test-support.js";
+import { awardInput, clone, engineWith, evaluateValid, GOLDEN_INPUTS, GOLDEN_OUTCOMES, precheckInput, usd } from "./test-support.js";
 
 const OWNER = new Map(REASON_CODE_CATALOGUE.map((e) => [e.code, e.owner]));
 /** The rules' share of a golden outcome: drop Jev and award (WS4/WS9) codes. */
@@ -85,8 +85,29 @@ describe("inputs the engine refuses (throws; the caller must not proceed)", () =
     ["another policy version", awardInput({ policy_version: "policy-2.0.0" })],
     ["a non-USD amount", awardInput({ amount: { amount_minor: 478080, currency: "EUR" } })],
     ["a float amount", awardInput({ amount: usd(4780.8) })],
-    ["a negative budget", awardInput({ budget: { period: "2027-Q1", remaining: usd(-1) } })]
+    ["a negative budget", awardInput({ budget: { period: "2027-Q1", remaining: usd(-1) } })],
+    ["the approval stage with no approver (SoD cannot be checked)", awardInput({ stage: "approval" })],
+    ["the approval stage with no approver, receiver is the requester", awardInput({ stage: "approval", receiver: { ...GOLDEN_INPUTS.chairsAward.requester, role: "receiver" } })],
+    [
+      "an open-mandate period total past 2^53 - 1",
+      {
+        ...clone(GOLDEN_INPUTS.flourAutonomous),
+        open_mandate: { ...clone(GOLDEN_INPUTS.flourAutonomous.open_mandate!), period_spent: usd(Number.MAX_SAFE_INTEGER) }
+      }
+    ]
   ])("%s", async (_label, input) => {
     await expect(engine.evaluate(input)).rejects.toBeInstanceOf(PolicyInputError);
+  });
+});
+
+describe("refusal reasons", () => {
+  it("approval with no approver names separation of duties", async () => {
+    await expect(engineWith().evaluate(awardInput({ stage: "approval" }))).rejects.toThrow(/requires an approver/);
+  });
+
+  it("the open-mandate period total is overflow-checked", async () => {
+    const input = clone(GOLDEN_INPUTS.flourAutonomous);
+    input.open_mandate!.period_spent = usd(Number.MAX_SAFE_INTEGER);
+    await expect(engineWith().evaluate(input)).rejects.toThrow(/open-mandate period overflow/);
   });
 });

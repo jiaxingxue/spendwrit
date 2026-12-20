@@ -22,7 +22,8 @@
   },
   "dependencies": {
     "@cedar-policy/cedar-wasm": "4.16.0",
-    "@spendwrit/contracts": "1.0.0"
+    "@spendwrit/contracts": "1.0.0",
+    "ajv-formats": "3.0.1"
   },
   "devDependencies": {
     "fast-check": "5.0.1"

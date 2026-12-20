@@ -58,7 +58,15 @@ function entity(entities: readonly CedarEntity[], uid: CedarUid): CedarEntity {
   return found;
 }
 
+/** Cedar (strict) errors on a missing or non-boolean context flag; so does the fallback. */
+const CONTEXT_BOOLEANS = ["kill_switch_active", "solo_mode", "payee_required"] as const;
+
 export function evaluateCedarTs(request: CedarRequest): CedarResult {
+  for (const key of CONTEXT_BOOLEANS) {
+    if (typeof (request.context as unknown as Record<string, unknown>)[key] !== "boolean") {
+      throw new Error(`cedar-ts: context.${key} must be a boolean`);
+    }
+  }
   if (request.resource.type !== T_PURCHASE) {
     throw new Error("cedar-ts: resource must be a Purchase");
   }

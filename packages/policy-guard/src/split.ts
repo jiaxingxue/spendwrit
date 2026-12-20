@@ -9,6 +9,7 @@
  */
 import type { ActorId, Category, Money, MerchantId, PolicyInput, RequestId, Timestamp } from "@spendwrit/contracts";
 import type { PolicyConfig } from "./config.js";
+import { parseRfc3339Utc } from "./rfc3339.js";
 
 /** One earlier request as WS4 stores it (schema fields only). */
 export interface SpendRecord {
@@ -39,17 +40,20 @@ export const MAX_RELATED_IDS = 50;
 
 /**
  * Whether a record falls in the window. The window is closed: a record exactly `window_days`
- * old counts (stricter), a record one millisecond older does not. Records dated after the
- * evaluation time are excluded.
+ * old counts (stricter), a record one millisecond older does not. A record dated after the
+ * evaluation time (clock skew, or a future-dated record) also counts: dropping it would hide
+ * spend from the aggregate. Both timestamps must be strict RFC 3339 UTC; anything else throws.
  */
 export function inWindow(createdAt: Timestamp, evaluatedAt: Timestamp, windowDays: number): boolean {
-  const created = Date.parse(createdAt);
-  const at = Date.parse(evaluatedAt);
-  if (Number.isNaN(created) || Number.isNaN(at)) {
-    throw new Error("split: invalid timestamp");
+  let created: number;
+  let at: number;
+  try {
+    created = parseRfc3339Utc(createdAt);
+    at = parseRfc3339Utc(evaluatedAt);
+  } catch (error) {
+    throw new Error(`split: invalid timestamp (${(error as Error).message})`, { cause: error });
   }
-  const age = at - created;
-  return age >= 0 && age <= windowDays * DAY_MS;
+  return at - created <= windowDays * DAY_MS;
 }
 
 /**

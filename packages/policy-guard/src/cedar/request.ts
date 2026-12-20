@@ -4,6 +4,7 @@
  */
 import type { PolicyInput } from "@spendwrit/contracts";
 import type { PolicyConfig } from "../config.js";
+import { PolicyInputError } from "../errors.js";
 import { ACTION_PROCEED, CEDAR_NAMESPACE, type CedarPolicyId } from "./policies.js";
 
 export interface CedarUid {
@@ -75,6 +76,11 @@ export const T_PURCHASE = `${CEDAR_NAMESPACE}::Purchase`;
 export const T_ACTION = `${CEDAR_NAMESPACE}::Action`;
 
 export function buildCedarRequest(input: PolicyInput, config: PolicyConfig): CedarRequest {
+  // The approval stage is the approver acting; without one, separation of duties cannot be
+  // checked, so refuse (fail closed) instead of silently skipping the SoD forbids.
+  if (input.stage === "approval" && input.approver === undefined) {
+    throw new PolicyInputError("stage approval requires an approver (separation of duties)");
+  }
   const org: CedarUid = { type: T_ORG, id: input.org_id };
   const principal: CedarUid = { type: T_ACTOR, id: input.requester.actor_id };
   const resource: CedarUid = { type: T_PURCHASE, id: input.request_id };

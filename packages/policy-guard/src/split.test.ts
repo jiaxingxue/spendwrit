@@ -73,8 +73,38 @@ describe("split aggregator", () => {
     const at = (age: number): SpendRecord => ({ request_id: "11111111-2222-4333-8444-555555555555", org_id: SUBJECT.org_id, category: SUBJECT.category, merchant_id: "spendwrit-supplier-a", amount: usd(240_000), created_at: iso(NOW_MS - age) });
     expect(aggregate([at(14 * DAY_MS)]).aggregated_amount.amount_minor).toBe(240_000);
     expect(aggregate([at(14 * DAY_MS + 1)]).aggregated_amount.amount_minor).toBe(0);
-    expect(aggregate([at(-1)]).aggregated_amount.amount_minor).toBe(0);
     expect(inWindow(iso(NOW_MS - 14 * DAY_MS), NOW, 14)).toBe(true);
+  });
+
+  it("counts records dated after evaluated_at (clock skew or future-dated: stricter, never dropped)", () => {
+    const at = (age: number): SpendRecord => ({ request_id: "11111111-2222-4333-8444-555555555555", org_id: SUBJECT.org_id, category: SUBJECT.category, merchant_id: "spendwrit-supplier-a", amount: usd(240_000), created_at: iso(NOW_MS - age) });
+    expect(aggregate([at(-1)]).aggregated_amount.amount_minor).toBe(240_000);
+    expect(aggregate([at(-3 * DAY_MS)]).aggregated_amount.amount_minor).toBe(240_000);
+    expect(aggregate([at(-1)]).related_request_ids).toEqual(["11111111-2222-4333-8444-555555555555"]);
+    expect(inWindow(iso(NOW_MS + 365 * DAY_MS), NOW, 14)).toBe(true);
+  });
+
+  it.each([
+    ["a non-ISO date string", "Jan 13 2027 15:00:00 GMT"],
+    ["no time zone (Date.parse would read local time)", "2027-01-13T15:00:00"],
+    ["an offset instead of Z", "2027-01-13T15:00:00+01:00"],
+    ["a date only", "2027-01-13"],
+    ["a space separator", "2027-01-13 15:00:00Z"],
+    ["a rolled-over date (Feb 30)", "2027-02-30T00:00:00Z"],
+    ["hour 24", "2027-01-13T24:00:00Z"],
+    ["month 13", "2027-13-01T00:00:00Z"],
+    ["an empty string", ""]
+  ])("rejects %s with a strict RFC 3339 parse", (_label, bad) => {
+    const rec: SpendRecord = { request_id: "11111111-2222-4333-8444-555555555555", org_id: SUBJECT.org_id, category: SUBJECT.category, amount: usd(100), created_at: bad };
+    expect(() => aggregate([rec])).toThrow(/split: invalid timestamp/);
+    expect(() => inWindow(NOW, bad, 14)).toThrow(/split: invalid timestamp/);
+  });
+
+  it("accepts RFC 3339 UTC with and without fractional seconds, and leap days", () => {
+    expect(inWindow("2027-01-13T15:00:00Z", NOW, 14)).toBe(true);
+    expect(inWindow("2027-01-13T14:59:59.123456789Z", NOW, 14)).toBe(true);
+    expect(inWindow("2028-02-29T00:00:00Z", "2028-03-01T00:00:00Z", 14)).toBe(true);
+    expect(() => inWindow("2027-02-29T00:00:00Z", NOW, 14)).toThrow(/invalid timestamp/);
   });
 
   it("keys on organisation, category and payee; unknown payee aggregates per organisation and category", () => {

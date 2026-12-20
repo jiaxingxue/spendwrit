@@ -10,10 +10,10 @@ import { levelOf, rank, strictest } from "./lattice.js";
 import { CEDAR_POLICY_CODES } from "./cedar/policies.js";
 import { buildCedarRequest, type CedarAuthorizer } from "./cedar/request.js";
 import { evaluateRules } from "./rules.js";
+import { PolicyInputError } from "./errors.js";
+import { validatePolicyInput } from "./generated/policy-input-validator.js";
 
-export class PolicyInputError extends Error {
-  override name = "PolicyInputError";
-}
+export { PolicyInputError };
 
 export interface PolicyEngineOptions {
   /** Evaluates the Cedar policy set: `cedarWasmAuthorizer` in the Worker, or `tsCedarAuthorizer`. */
@@ -71,7 +71,20 @@ const APPROVER_FOR: Record<OutcomeLevel, PolicyOutcome["required_approver_role"]
   BLOCK: "none"
 };
 
+/**
+ * Validates against contracts policy-input.json (precompiled ajv, no eval) before anything else
+ * reads the input: an unknown enum value (stage, ofac, role), a bad ID pattern, a missing flag or
+ * an extra member throws instead of silently skipping a rule.
+ */
+function checkSchema(input: unknown): asserts input is PolicyInput {
+  if (!validatePolicyInput(input)) {
+    const errors = (validatePolicyInput.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message ?? e.keyword}`).join("; ");
+    throw new PolicyInputError(`policy-input schema: ${errors || "invalid"}`);
+  }
+}
+
 function checkInput(input: PolicyInput, config: PolicyConfig): void {
+  checkSchema(input);
   if (input.org_id !== config.org_id) {
     throw new PolicyInputError(`no policy configured for organisation ${input.org_id}`);
   }
@@ -106,6 +119,9 @@ function checkInput(input: PolicyInput, config: PolicyConfig): void {
   }
   if (!Number.isSafeInteger(input.amount.amount_minor + input.history.aggregated_amount.amount_minor)) {
     throw new PolicyInputError("aggregate overflow");
+  }
+  if (input.open_mandate && !Number.isSafeInteger(input.open_mandate.period_spent.amount_minor + input.amount.amount_minor)) {
+    throw new PolicyInputError("open-mandate period overflow");
   }
 }
 

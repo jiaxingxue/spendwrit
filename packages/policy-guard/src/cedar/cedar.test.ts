@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { JUNIPER_BAKERY_POLICY } from "../config.js";
+import { PolicyInputError } from "../errors.js";
 import { RULE_CASES } from "../rule-cases.js";
 import { arbPolicyInput, GOLDEN_INPUTS } from "../test-support.js";
 import { CEDAR_POLICY_IDS, CEDAR_SCHEMA, renderCedarPolicies, CEDAR_POLICIES } from "./policies.js";
@@ -83,5 +84,39 @@ describe("fail closed", () => {
     const broken = { ...request, entities: request.entities.filter((e) => e.uid.type !== "SpendWrit::Org") };
     expect(() => cedarWasmAuthorizer.authorize(broken)).toThrow(/cedar/);
     expect(() => evaluateCedarTs(broken)).toThrow(/cedar-ts/);
+  });
+
+  const withContext = (patch: (context: Record<string, unknown>) => void): CedarRequest => {
+    const request = buildCedarRequest(GOLDEN_INPUTS.chairsAward, JUNIPER_BAKERY_POLICY);
+    const context = { ...request.context } as unknown as Record<string, unknown>;
+    patch(context);
+    return { ...request, context: context as unknown as CedarRequest["context"] };
+  };
+
+  it.each<[string, (context: Record<string, unknown>) => void]>([
+    ["missing", (c) => void delete c.kill_switch_active],
+    ["a string", (c) => void (c.kill_switch_active = "false")],
+    ["null", (c) => void (c.kill_switch_active = null)]
+  ])("kill_switch_active %s is an error in both evaluators (parity), never a kill switch off", (_label, patch) => {
+    const request = withContext(patch);
+    expect(() => cedarWasmAuthorizer.authorize(request)).toThrow(/cedar/);
+    expect(() => evaluateCedarTs(request)).toThrow(/cedar-ts: context.kill_switch_active/);
+  });
+
+  it("a missing payee_required is an error in both evaluators", () => {
+    const request = withContext((c) => void delete c.payee_required);
+    expect(() => cedarWasmAuthorizer.authorize(request)).toThrow(/cedar/);
+    expect(() => evaluateCedarTs(request)).toThrow(/cedar-ts/);
+  });
+
+  it("the TS fallback also refuses a missing solo_mode (Cedar may short-circuit past it; refusing is stricter)", () => {
+    expect(() => evaluateCedarTs(withContext((c) => void delete c.solo_mode))).toThrow(/cedar-ts: context.solo_mode/);
+  });
+
+  it("the approval stage without an approver is refused (SoD cannot be skipped)", () => {
+    const input = structuredClone(GOLDEN_INPUTS.chairsAward);
+    input.stage = "approval";
+    delete input.approver;
+    expect(() => buildCedarRequest(input, JUNIPER_BAKERY_POLICY)).toThrow(PolicyInputError);
   });
 });

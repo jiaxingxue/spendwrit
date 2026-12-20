@@ -1,6 +1,6 @@
 # @spendwrit/policy-guard (WS1)
 
-Deterministic purchase policy for the authority service. It takes a `PolicyInput` (schema fields only), returns a `PolicyOutcome` (`packages/contracts`, schemas `policy-input.json` and `policy-outcome.json`), and implements the contracts' `PolicyEngine`. It makes no network calls, calls no LLM and reads no clock (`evaluated_at` comes from the input). It runs on the server only and is never bundled for the browser. All sample data is synthetic.
+Deterministic purchase policy for the authority service. It takes a `PolicyInput` (schema fields only), returns a `PolicyOutcome` (`packages/contracts`, schemas `policy-input.json` and `policy-outcome.json`), and implements the contracts' `PolicyEngine`. It makes no network calls, calls no LLM and reads no clock (`evaluated_at` comes from the input). It runs on the server only and is never bundled for the browser (`src/server-only.test.ts` fails if any `sites/*` package depends on or imports it or cedar-wasm). All sample data is synthetic.
 
 - **Cedar** (`src/cedar/policies.ts`, rendered to `cedar/policies.cedar` + `cedar/schema.cedarschema`) holds the authorization-shaped rules: the DoA tiers, separation of duties, verified vendor, OFAC match and the kill switch. The Worker evaluates them with `@cedar-policy/cedar-wasm` 4.16.0.
 - **TypeScript** (`src/rules.ts`, `src/split.ts`) handles aggregation, split detection and arithmetic.
@@ -33,7 +33,9 @@ Precheck is provisional (decision 15). It runs on the cap, for example $6,000 �
 
 `JUNIPER_BAKERY_POLICY` (`src/config.ts`): `policy-1.0.0`, `org_juniper_bakery`, USD, staff 50 000, manager 500 000, quote threshold 250 000 (3 quotes), window 14 days, step-up share 1/2. All amounts are integer minor units. Cedar reads the DoA limits from the `Org` entity, so the policies contain no amounts.
 
-The engine **throws** `PolicyInputError` in these cases: another org, another policy version, any currency other than the config's, a non-integer or negative amount, or an aggregate overflow. It also throws on any Cedar error. WS4 must treat a throw as "not approved".
+The engine **throws** `PolicyInputError` in these cases: input that fails `policy-input.json` (unknown `stage`, `payee.ofac` or role, a bad ID or timestamp pattern, a missing or non-boolean flag, an extra member), another org, another policy version, any currency other than the config's, a non-integer or negative amount, an aggregate or open-mandate period overflow, or the `approval` stage with no `approver` (separation of duties cannot be checked). It also throws on any Cedar error; the TS fallback throws, as Cedar does, when a context flag such as `kill_switch_active` is missing or not a boolean. WS4 must treat a throw as "not approved".
+
+Schema validation uses ajv (draft 2020-12, strict, ajv-formats), as `packages/contracts` does, but precompiled: the Worker forbids `new Function`, so `src/generated/policy-input-validator.js` is ajv standalone output with no eval. A test fails if it drifts from the contract; regenerate with `SPENDWRIT_WRITE_VALIDATOR=1 npx vitest run --project unit packages/policy-guard/src/input-validator.test.ts`.
 
 ## How WS4 calls it
 
@@ -47,7 +49,9 @@ const history = aggregateHistory(earlierRequests, { request_id, org_id, category
 const outcome = await engine.evaluate({ ...schemaFields, history }); // PolicyOutcome with decision_digest (JCS + SHA-256)
 ```
 
-`earlierRequests` are the org's earlier requests (`SpendRecord`: id, org, category, payee if known, amount, created_at). Pass everything WS4 has: the aggregator does the filtering. It keeps the same org and category, the same payee (or any payee while either side's payee is unknown), and created_at within [evaluated_at − 14 days, evaluated_at], both ends inclusive. Requester, agent and session never narrow it. The Worker needs wrangler's default `.wasm` rule (CompiledWasm). The fallback is `tsCedarAuthorizer` from the main entry, with the same decisions. In Node, tests use `@spendwrit/policy-guard/cedar-wasm-node`.
+`earlierRequests` are the org's earlier requests (`SpendRecord`: id, org, category, payee if known, amount, created_at). Pass everything WS4 has: the aggregator does the filtering. It keeps the same org and category, the same payee (or any payee while either side's payee is unknown), and created_at no earlier than evaluated_at − 14 days (inclusive). Records dated after evaluated_at (clock skew, future-dated) are counted, not dropped. Timestamps must be strict RFC 3339 UTC (`…Z`); anything else throws. Requester, agent and session never narrow it.
+
+Limits: at the `autonomous` stage the open-mandate envelope (`period_spent`) is the only aggregation; split and quote aggregation are not applied, so non-mandate spend with the same payee is not added to a mandate purchase. The Worker needs wrangler's default `.wasm` rule (CompiledWasm). The fallback is `tsCedarAuthorizer` from the main entry, with the same decisions. In Node, tests use `@spendwrit/policy-guard/cedar-wasm-node`.
 
 ## Tests and bench
 
@@ -58,6 +62,7 @@ const outcome = await engine.evaluate({ ...schemaFields, history }); // PolicyOu
 - fast-check properties for the split aggregator (order, monotonicity, the 14-day boundary, keys) and for strictest-wins and "riskier input never lowers the outcome";
 - the contract golden fixtures and the judge path;
 - coverage by reason code;
-- ajv validation of every outcome against `policy-outcome.json`.
+- ajv validation of every outcome against `policy-outcome.json`, and refusal of schema-invalid input;
+- the server-only guard.
 
 The S1 CPU numbers and the recommendation are in [BENCH.md](BENCH.md).

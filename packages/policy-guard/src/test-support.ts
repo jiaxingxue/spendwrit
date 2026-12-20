@@ -108,6 +108,7 @@ export const arbPolicyInput: fc.Arbitrary<PolicyInput> = fc
     stage: fc.constantFrom("precheck", "award", "approval", "reconfirm", "autonomous" as const),
     requester: arbParty,
     approver: fc.option(arbParty, { nil: undefined }),
+    approverAtApproval: arbParty,
     receiver: fc.option(arbParty, { nil: undefined }),
     amount: arbAmount,
     previous: fc.option(arbAmount, { nil: undefined }),
@@ -147,7 +148,9 @@ export const arbPolicyInput: fc.Arbitrary<PolicyInput> = fc
       policy_version: "policy-1.0.0",
       evaluated_at: "2027-01-12T17:10:00Z"
     };
+    // The approval stage is the approver acting: the engine refuses it without one.
     if (r.approver) input.approver = r.approver;
+    else if (r.stage === "approval") input.approver = r.approverAtApproval;
     if (r.receiver) input.receiver = r.receiver;
     if (r.previous !== undefined) input.previously_approved_amount = usd(r.previous);
     if (r.payee) {
