@@ -13,4 +13,7 @@ The contracts in `packages/contracts/` are frozen once Chris approves the Day 1 
 
 | # | Date (PT) | PR | Contract(s) | Change | Compatible? | Consumers to update | Requested by |
 |---|---|---|---|---|---|---|---|
-| — | — | — | — | No changes yet: contracts not yet frozen (Day 1 contracts PR open) | — | — | — |
+| P1 | 20 Dec | proposed (none yet) | `catalogue/reason-codes.json` | Add `APPROVER_TIER_INSUFFICIENT` and `CURRENCY_UNSUPPORTED`; clarify `unit_amount` wording (minor units per unit). WS1 uses the closest existing codes until approved. | Yes (additive) | policy-guard, decisions, buyer UI copy | WS1 (#11) |
+| P2 | 20 Dec | proposed (none yet) | `catalogue/reason-codes.json`, mandate schemas | Add `MANDATE_AUDIENCE_MISMATCH`, `MANDATE_MALFORMED`, `MANDATE_NOT_YET_VALID` and open-mandate codes; clarify `checkout_jwt` wording. WS2 uses the closest existing codes until approved. | Yes (additive) | mandates, authority, sim-acquirer, verifier | WS2 (#12) |
+
+P1 and P2 are proposals only. Contracts stay as approved in #2 until Chris approves a Tier B change PR.

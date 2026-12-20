@@ -1,45 +1,44 @@
 # SpendWrit build status
 
-*Updated Sat 19 Dec 2026, early morning PT (build Day 1 → Day 2). Kept by the build coordinator. Manual steps and approvals: the pinned [Needs Chris](https://github.com/jiaxingxue/spendwrit/issues/4) issue.*
+*Updated Sun 20 Dec 2026, morning PT (build Day 2 → Day 3). Kept by the build coordinator. Manual steps and approvals: the pinned [Needs Chris](https://github.com/jiaxingxue/spendwrit/issues/4) issue.*
 
-## Done since last update (Day 1)
-- Read the v3 hand-off pack, design, build plan and office-hour answers. Spec pinned at MVP Profile 0.3 `c664b0f`; the spec file is unchanged at upstream HEAD.
-- Monorepo scaffold (npm workspaces, TypeScript 6.0.3, Vitest 5, Playwright 1.63.0, wrangler 4.176.0).
-- **PR #1 setup (Tier C):** 13 required-check jobs, tier-b gate, preview and production deploys, Generate keys, CODEOWNERS, protected paths. actionlint clean.
-- **PR #2 contracts (Tier B):** 28 schemas, OpenAPI, site actions, MCP tools, interfaces, 123 golden fixtures, F2 must-reject file (14 cases). 329 tests pass.
-- **PR #3 WS12:** version matrix and claim-check script, 36 tests.
-- Day 1 spikes recorded in `docs/DECISIONS.md` (S1 to S7): Cedar 4.16.0 fits the Worker size limit (CPU still to measure); Durable Object alarm for the approval wait; Pages Functions + service binding for same-origin `/api`, `/mcp`, `/llm`; UCP field names read from the upstream tag `v2026-08-25`, with the fields that tag doesn't settle marked `x-unverified` in the contracts (DECISIONS S4); the five pages.dev names look free.
-- Needs Chris issue #4 created.
+## Done since last update (Day 2)
+- **PR #1 setup merged** by Chris. Batch B done: `main` ruleset active, auto-merge and branch deletion on, dependency graph on.
+- Chris approved the four contract decisions on #2 (DECISIONS 15 and 16).
+- **WS10 sealed the hold-out**: 270 labels, SHA-256 committed in #6. Labels stay outside the repo; only the evaluator reads them.
+- **PR #11 WS1 policy-guard (Tier B):** Cedar 4.16.0 rules for limits, 14-day split window, quotes, kill switch, separation of duties; strictest-wins lattice; TS fallback checked against Cedar. Cedar about 0.2 ms per call. Three reviews passed with nits; the three security mediums (input schema validation, fail-closed kill switch, no-approver SoD) and lows are fixed. 272 unit tests. Adds runtime dependency `ajv-formats` 3.0.1.
+- **PR #12 WS2 mandates (Tier B):** JCS, ES256 JWS, SD-JWT+KB closed mandates, open mandates, nonce ledger Durable Object. Two reviews passed with nits; replay protection is now required and on by default, `__proto__` claims rejected, nonce ledger tested under workerd. 117 unit, 21 must-reject, 6 workerd tests. No new dependencies.
+- WS10 black-box run of #11: 25 of 28 policy-checkable scenarios match; the 3 mismatches (S01, S03, S24) are scenario fixes for WS10, not engine bugs.
 
 ## In flight
 | WS | Work | PR | State |
 |---|---|---|---|
-| WS0 | Setup | #1 | Reviewed and fixed; waiting for Chris (Tier C) |
-| WS0 | Contracts | #2 | Reviewed and fixed (419 tests); waiting for Chris (Tier B), stacked on #1 |
-| WS12 | Version matrix + claim-check | #3 | Passed review, fixes in (64 tests); stacked on #1 |
-| — | Coordinator docs | #5 | Passed review, nits fixed |
-| WS10 | 30 scenarios, rubric, hold-out plan, eval gate | #6 | Passed review, fixes in; stacked on #2 |
-| WS11 | Conformance tests for five origins | #7 | Passed review, fixes in; `tier-b` label for size; stacked on #2 |
-| WS11 | Section 6 + key-leak E2E, selector contract | #8 | Review fixes in; `tier-b` label for size; stacked on #7 |
+| WS0 | Contracts | #2 | CI green except `tier-b-approval`; waiting for the gate |
+| WS12 | Version matrix + claim-check | #3 | Needs an update from main to run CI |
+| — | Coordinator docs | #5 | CI green |
+| WS10 | Scenarios, rubric, hold-out, eval gate | #6 | Stacked on #2 |
+| WS11 | Conformance tests | #7 | Stacked on #2 |
+| WS11 | Section 6 + key-leak E2E | #8 | Stacked on #7 |
+| WS1 | Policy guard | #11 | Fixes in; stacked on #2 |
+| WS2 | Mandates | #12 | Fixes in; stacked on #2 |
 
 ## Blocked
-- Nothing can merge until Chris merges #1 and sets up the ruleset (Batch B, Sat 19 Dec). Stacked PRs are rebased onto main after each parent merges.
-- Previews (Day 4) need the Cloudflare tokens in the `preview` and `production` environments (Batch A; to confirm in #4).
+- **`tier-b-approval` ends in startup failure on every `pull_request_target` run.** Likely cause: GitHub blocks `pull_request_target` by default in public repos from 2 Dec 2026 unless an Actions event policy allows it. Waiting for Chris to check the run page and the setting (#4). Until then no Tier B PR can merge, and everything else is stacked on #2.
 
 ## Next 24 hours
-- **WS10 seals the hold-out hash on Sat 19 Dec.** From Sun 20 Dec the eval gate fails without it.
-- Day 2 builders once the contracts are approved: WS1 policy (with a Cedar CPU measurement on the free plan) and WS2 mandates (must-reject cases F2-03, 05, 07 to 12, 17; also an open-mandate lifetime case).
-- Day 3: WS3 receipts, WS6 Supplier Kit + UCP server on mocks, WS7 buyer skeleton (runtime pin, write-confirm patch, network, manifest; `tests/e2e/SELECTORS.md` is its UI contract).
-- Rebase the stacked PRs as parents merge.
+- Day 3 builders: WS3 receipts, WS6 Supplier Kit + UCP server on mocks, WS7 buyer skeleton (runtime pin, write-confirm patch, network, manifest; `tests/e2e/SELECTORS.md` is its UI contract).
+- WS10 fixes S01, S03, S24 scenario wording; S20 (payee unknown at pre-check) is an open question for WS4.
+- Proposed contract additions P1 and P2 are logged in `docs/CONTRACT_CHANGES.md`; a Tier B PR follows once #2 merges.
+- Rebase #6, #7, #8, #11, #12 onto main after #2 merges.
 
 ## Stage One risks
 - The submitted URL must serve `agent-manifest.json`: covered by the e2e-preview job running the official `check_site.mjs` on every preview.
-- The free plan's 10 ms CPU per request may not fit Cedar evaluation and ES256 signing. Measure on Day 2; fallbacks are in DECISIONS S1.
+- Free-plan CPU: Cedar measured at about 0.2 ms per call in workerd (S1 bench), well inside 10 ms. ES256 signing still to measure in WS3.
 - A visitor key reaching any SpendWrit server disqualifies: no `/llm/byok`; the WS11 key-leak E2E test (PR #8) guards it.
-- Out-of-budget reply must be an ordinary HTTP 200 assistant message (no error object); contract and test hook in PR #2, test in PR #8.
+- Out-of-budget reply must be an ordinary HTTP 200 assistant message; contract in #2, test in #8.
 - The Web Bot Auth key directory -00 draft expires 28 Dec 2026: WS12 re-checks wording that day.
 - Browser-direct BYOK: only Anthropic's CORS is confirmed; OpenAI, OpenRouter and Otari are to be checked in Chris's 28 Dec test.
 
 ## Money used
-- LLM: $0 of the $40 hard cap. Plan: about $25 funds the site's default model, including about $10 judging-week reserve spendable only 10 to 18 Jan; the rest is Chris's testing. No live model calls yet.
+- LLM: $0 of the $40 hard cap. No live model calls yet.
 - Jev: $0 of the $20 hard cap (not signed up yet).
