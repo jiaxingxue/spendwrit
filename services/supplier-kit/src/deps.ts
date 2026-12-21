@@ -3,7 +3,7 @@
  * builds these from env bindings) and in Node unit tests (in-memory store, mock acquirer, fixed
  * clock and IDs).
  */
-import type { Jwks, NonceLedgerPort } from "@spendwrit/mandates";
+import { b64uEncode, type Jwks, type NonceLedgerPort } from "@spendwrit/mandates";
 import type { SimAcquirerPort } from "./acquirer.js";
 import type { AdmissionCheck } from "./admission.js";
 import type { SupplierConfig } from "./configs.js";
@@ -32,12 +32,7 @@ export interface KitDeps {
   timeoutMs: number;
 }
 
-const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
-
-/** `<prefix>_<20 random base64url-safe chars>` (contracts common.json id pattern). */
+/** `<prefix>_<20 base64url chars from 120 random bits>` (contracts common.json id pattern). */
 export function randomId(prefix: string): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(20));
-  let out = "";
-  for (const b of bytes) out += ALPHABET[b % ALPHABET.length];
-  return `${prefix}_${out}`;
+  return `${prefix}_${b64uEncode(crypto.getRandomValues(new Uint8Array(15)))}`;
 }

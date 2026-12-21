@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { parseAuthorizeResult, ServiceBindingSimAcquirer } from "./acquirer.js";
 import { CONFIGS } from "./configs.js";
+import { randomId } from "./deps.js";
 import worker, { parsePinnedJwks, type Env } from "./index.js";
 import { peerAnswerContext, PEER_SURFACE } from "./peer.js";
 import { KvSessionStore, MemoryKv, type SessionRecord } from "./store.js";
@@ -115,5 +116,13 @@ describe("session store", () => {
     expect(await store.claim("complete:x", "k1", "h1")).toEqual({ state: "new" });
     await store.release("complete:x", "k1");
     expect(await store.claim("complete:x", "k1", "h9")).toEqual({ state: "new" });
+  });
+});
+
+describe("random IDs", () => {
+  it("match the contracts id pattern and do not repeat", () => {
+    const ids = new Set(Array.from({ length: 200 }, () => randomId("chk")));
+    expect(ids.size).toBe(200);
+    for (const id of ids) expect(id).toMatch(/^chk_[A-Za-z0-9_-]{20}$/);
   });
 });
