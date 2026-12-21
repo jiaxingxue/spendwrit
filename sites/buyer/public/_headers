@@ -1,0 +1,33 @@
+# Cloudflare Pages response headers for the Buyer Desk (design §3 Files/Hosting rows, §4).
+# CORS only on the public agent files (spec MVP Profile 0.3 §3.3, §3.4); never on HTML,
+# /api or /mcp (Pages Functions responses do not get these headers).
+# Strict CSP on every HTML page; connect-src allows https: so the chat can reach the
+# visitor's own model router directly from the browser (design §4 Browser hardening).
+# Pages adds Access-Control-Allow-Origin: * to every static asset by default, so the HTML
+# pages detach it ("!").
+# bridge/ must stay framable by other agent sites: no X-Frame-Options or frame-ancestors.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+/
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  X-Frame-Options: DENY
+/index.html
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  X-Frame-Options: DENY
+/bridge/*
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website
+/agent-manifest.json
+  Access-Control-Allow-Origin: *
+/spendwrit_buyer.network.json
+  Access-Control-Allow-Origin: *
+/links.json
+  Access-Control-Allow-Origin: *
+/.well-known/*
+  Access-Control-Allow-Origin: *
+/runtime/sandbox-worker.js
+  Content-Security-Policy: default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'

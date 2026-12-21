@@ -1,0 +1,17 @@
+# Cloudflare Pages project for the SpendWrit Buyer Desk (deployed by .github/scripts/deploy.mjs
+# from the prebuilt public/ output; never by hand). Holds no secrets.
+name = "spendwrit-buyer"
+pages_build_output_dir = "./public"
+compatibility_date = "2026-12-01"
+
+# Same-origin /api and /mcp reach the authority Worker through a service binding
+# (DECISIONS S3). Left commented out on Day 3: services/authority (WS4) is not deployed
+# yet, so the Functions answer 503 "not connected". Enable both blocks when it is:
+#
+# [[services]]
+# binding = "AUTHORITY"
+# service = "spendwrit-authority"
+#
+# [[env.preview.services]]
+# binding = "AUTHORITY"
+# service = "spendwrit-authority-preview"

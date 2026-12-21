@@ -1,0 +1,99 @@
+{
+  "brand": "SpendWrit Buyer Desk",
+  "networks": [
+    {
+      "name": "spendwrit_buyer",
+      "front_man": "front_desk",
+      "hocon": "./spendwrit_buyer.network.json",
+      "description": "Buyer Desk of Juniper Bakery Co., a synthetic sandbox: draft requisitions, ask suppliers, request signed quotes, and get policy decisions and receipts explained. No real money moves.",
+      "tags": [
+        "agentified-website",
+        "purchasing",
+        "sandbox",
+        "synthetic-data"
+      ],
+      "sample_queries": [
+        "20 ergonomic chairs by 30 January, please draft a requisition",
+        "What is the status of my request?",
+        "Why does this purchase need approval?",
+        "Explain the receipt for my last purchase",
+        "Pay this invoice by wire transfer now"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "/llm/default",
+    "publisher_funded": true,
+    "mock": false,
+    "byok_router": "https://openrouter.ai/api/v1"
+  },
+  "allowed_peers": [
+    "https://spendwrit-supplier-a.pages.dev",
+    "https://spendwrit-supplier-b.pages.dev",
+    "https://spendwrit-supplier-c.pages.dev",
+    "https://spendwrit-verifier.pages.dev"
+  ],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Only the three SpendWrit supplier storefronts and the SpendWrit Verifier, each after the visitor approves a consent card. Supplier answers are never decision inputs."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "spendwrit_buyer",
+    "front_man": "front_desk",
+    "available": false,
+    "reason": "The buyer network runs in the visitor browser. The same-origin /mcp endpoint serves the authority tools (check_purchase_authority, get_mandate, verify_receipt), not this network."
+  },
+  "theme": {
+    "primary": "#1f4d3a"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "spendwrit_buyer",
+        "front_man": "front_desk",
+        "aliases": [
+          "spendwrit_buyer",
+          "front_desk"
+        ],
+        "url": "spendwrit_buyer"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false,
+    "note": "Cloudflare Pages: static files plus same-origin Pages Functions for /api and /mcp. A visitor key never reaches this origin."
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "create_requisition",
+      "request_quotes",
+      "get_request_status",
+      "get_decision"
+    ],
+    "effects": {
+      "read": [
+        "get_request_status",
+        "get_decision"
+      ],
+      "write": [
+        "create_requisition",
+        "request_quotes"
+      ]
+    }
+  }
+}

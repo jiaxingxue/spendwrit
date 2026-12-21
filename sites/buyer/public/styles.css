@@ -1,0 +1,37 @@
+/* SpendWrit Buyer Desk shell. The runtime reads the --ns-* variables. */
+:root { color-scheme: light; --sw-green: #1f4d3a; --sw-amber: #8a5a00; --sw-ink: #1f2328; --sw-muted: #59636e; }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--sw-ink); background: #fbfaf7; }
+.synthetic-banner { position: sticky; top: 0; z-index: 10; padding: 6px 16px; text-align: center; font-weight: 700; color: #fff; background: var(--sw-amber); }
+.shell-header { display: flex; flex-wrap: wrap; gap: 16px 32px; align-items: flex-start; justify-content: space-between; padding: 16px 24px; border-bottom: 1px solid #d0d7de; background: #fff; }
+.brand h1 { margin: 0; font-size: 1.5rem; color: var(--sw-green); }
+.tagline, .note { margin: 4px 0 0; color: var(--sw-muted); font-size: 0.875rem; }
+.persona { max-width: 22rem; }
+.persona label { display: block; font-weight: 600; }
+.persona select { margin-top: 4px; padding: 6px 8px; font: inherit; }
+.persona-line { margin: 6px 0 0; }
+main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
+.assistant-note { color: var(--sw-muted); font-size: 0.875rem; }
+.shell-footer { max-width: 1200px; margin: 0 auto; padding: 16px 24px 32px; border-top: 1px solid #d0d7de; font-size: 0.875rem; }
+.shell-footer nav { display: flex; flex-wrap: wrap; gap: 12px; }
+.shell-footer a { color: var(--sw-green); }
+
+#agent-app {
+  --ns-font: system-ui, sans-serif;
+  --ns-bg: #ffffff;
+  --ns-fg: #1f2328;
+  --ns-primary: #1f4d3a;
+  --ns-accent: #1f4d3a;
+  --ns-border: #d0d7de;
+  --ns-panelbg: #ffffff;
+  --ns-msgbg: #f3f1ea;
+  --ns-muted: #59636e;
+}
+.assistant-panels { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 16px; margin-top: 16px; }
+#agent-app.ns-composed-app [data-ns-slot="chat"] { height: 640px; }
+#agent-app .ns-chat { background: var(--ns-bg); }
+#agent-app .ns-header { flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .assistant-panels { grid-template-columns: minmax(0, 1fr); }
+  #agent-app.ns-composed-app [data-ns-slot="chat"] { height: 70vh; }
+}

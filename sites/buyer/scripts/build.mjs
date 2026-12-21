@@ -1,0 +1,117 @@
+// Build the Buyer Desk's public bundle (Cloudflare Pages output: sites/buyer/public).
+//
+//   node sites/buyer/scripts/build.mjs           compile the network and assemble public/
+//   node sites/buyer/scripts/build.mjs --check   verify only: exit 1 if the committed
+//                                                network JSON is stale or any check fails
+//
+// 1. Compiles network/spendwrit_buyer.hocon to public/spendwrit_buyer.network.json with the
+//    pinned runtime's own HOCON parser, so the file is exactly what the browser loads, and
+//    validates it with the runtime's validator (which carries the duplicate-name patch)
+//    plus SpendWrit checks against agent-manifest.json and the frozen site-action contract.
+// 2. Copies the pinned, patched runtime (runtime/vendor/) to public/runtime/ and the action
+//    dispatch (src/actions/dispatch.js) to public/actions/, and writes public/site-actions.js
+//    from packages/contracts/site-actions/buyer-actions.json. These three are build output
+//    (git-ignored): the protected sources stay the only copy in git.
+// Plain Node 22, no dependencies, no network, no secrets.
+/* global process, console, URL */
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const SITE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const ROOT = resolve(SITE, "../..");
+const PUBLIC = join(SITE, "public");
+const NETWORK = "spendwrit_buyer";
+const CONTRACT = join(ROOT, "packages/contracts/site-actions/buyer-actions.json");
+
+const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
+const runtimeModule = (name) => import(pathToFileURL(join(SITE, "runtime/vendor", name)).href);
+
+/** Parse and serialize the HOCON source exactly as the browser runtime reads it. */
+export async function compileNetwork(text) {
+  const { parseHocon } = await runtimeModule("hocon.js");
+  return `${JSON.stringify(parseHocon(text), null, 2)}\n`;
+}
+
+/** Every problem with the compiled network, the manifest and the contract ([] = good). */
+export async function networkProblems(config, manifest, contract) {
+  const { AgentNetwork, validateNetwork } = await runtimeModule("kernel.js");
+  const problems = [];
+  const entry = (manifest.networks || []).find((n) => n.name === NETWORK);
+  if (!entry) return [`agent-manifest.json lists no network ${NETWORK}`];
+  if (entry.hocon !== `./${NETWORK}.network.json`) problems.push(`manifest hocon is ${entry.hocon}, not ./${NETWORK}.network.json`);
+  const network = new AgentNetwork(config, NETWORK);
+  problems.push(...validateNetwork(network).errors);
+  const tools = Array.isArray(config.tools) ? config.tools : [];
+  if (tools[0]?.name !== entry.front_man) problems.push(`the first agent is ${tools[0]?.name}, not front_man ${entry.front_man}`);
+  if (network.findFrontMan() !== entry.front_man) problems.push(`the runtime starts at ${network.findFrontMan()}, not ${entry.front_man}`);
+  if (JSON.stringify(manifest.actions) !== JSON.stringify(contract.actions)) problems.push("manifest actions differ from the frozen contract's actions block");
+  const declared = manifest.actions?.agentTools || [];
+  const listed = new Set(tools.flatMap((t) => (Array.isArray(t.tools) ? t.tools : [])).filter((r) => typeof r === "string" && r.startsWith("website_")));
+  for (const ref of listed) {
+    if (!declared.includes(ref.slice("website_".length))) problems.push(`${ref} is not in actions.agentTools`);
+    if (!tools.some((t) => t.name === ref && t.toolbox === ref)) problems.push(`${ref} has no toolbox entry`);
+  }
+  for (const name of declared) if (!listed.has(`website_${name}`)) problems.push(`action ${name} is declared but no agent lists website_${name}`);
+  for (const t of tools) {
+    if (t.toolbox !== undefined) continue;
+    if ("class" in t) problems.push(`${t.name} is a coded tool (none allowed)`);
+    if (!t.function?.description || !t.function?.parameters) problems.push(`${t.name} needs function.description and function.parameters`);
+    if (!t.instructions) problems.push(`${t.name} has no instructions`);
+  }
+  const text = JSON.stringify(config);
+  if (/\bTODO\b|<[a-z_]+>|demo_mode|\$\{/.test(text)) problems.push("leftover TODO, <placeholder>, demo_mode or ${substitution}");
+  const peers = new Set(manifest.allowed_peers || []);
+  for (const t of tools) for (const ref of Array.isArray(t.tools) ? t.tools : []) {
+    if (typeof ref === "string" && /^https?:\/\//.test(ref)) {
+      if (!peers.has(new URL(ref).origin)) problems.push(`${t.name} calls ${ref}, whose origin is not in allowed_peers`);
+      if (!config.link_labels?.[ref]) problems.push(`${ref} has no link_labels entry for the consent card`);
+    }
+  }
+  return problems;
+}
+
+/** public/site-actions.js: the actions module the manifest names. */
+export function siteActionsModule(contract) {
+  return [
+    "// GENERATED by sites/buyer/scripts/build.mjs from packages/contracts/site-actions/buyer-actions.json",
+    "// (frozen contract) and src/actions/dispatch.js. Do not edit; synthetic data only.",
+    'import { registerContractActions } from "./actions/dispatch.js";',
+    "",
+    `const CONTRACT = ${JSON.stringify({ actions: contract.actions, definitions: contract.definitions })};`,
+    "",
+    "export async function registerActions(actions) {",
+    "  registerContractActions(actions, CONTRACT);",
+    "}",
+    "",
+  ].join("\n");
+}
+
+async function main(argv) {
+  const check = argv.includes("--check");
+  const manifest = readJson(join(PUBLIC, "agent-manifest.json"));
+  const contract = readJson(CONTRACT);
+  const json = await compileNetwork(readFileSync(join(SITE, "network", `${NETWORK}.hocon`), "utf8"));
+  const problems = await networkProblems(JSON.parse(json), manifest, contract);
+  const out = join(PUBLIC, `${NETWORK}.network.json`);
+  if (check && (!existsSync(out) || readFileSync(out, "utf8") !== json)) problems.push(`public/${NETWORK}.network.json is out of date: run npm run build --workspace sites/buyer`);
+  if (problems.length) {
+    for (const p of problems) console.error(`error: ${p}`);
+    process.exit(1);
+  }
+  if (check) {
+    console.log(`ok: ${NETWORK} network, manifest and actions are consistent`);
+    return;
+  }
+  writeFileSync(out, json);
+  rmSync(join(PUBLIC, "runtime"), { recursive: true, force: true });
+  cpSync(join(SITE, "runtime/vendor"), join(PUBLIC, "runtime"), { recursive: true });
+  mkdirSync(join(PUBLIC, "actions"), { recursive: true });
+  cpSync(join(SITE, "src/actions/dispatch.js"), join(PUBLIC, "actions/dispatch.js"));
+  writeFileSync(join(PUBLIC, "site-actions.js"), siteActionsModule(contract));
+  console.log(`built: public/${NETWORK}.network.json, public/runtime/, public/actions/dispatch.js, public/site-actions.js`);
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main(process.argv.slice(2));
+}
