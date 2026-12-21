@@ -12,6 +12,11 @@
 //    dispatch (src/actions/dispatch.js) to public/actions/, and writes public/site-actions.js
 //    from packages/contracts/site-actions/buyer-actions.json. These three are build output
 //    (git-ignored): the protected sources stay the only copy in git.
+// 3. Writes every same-origin MCP reference ("/mcp" in the HOCON) as the absolute
+//    `${SITE_ORIGIN}/mcp`: the runtime's peer gate and MCP client need an absolute URL.
+//    SITE_ORIGIN comes from the build environment (each preview or production deploy sets
+//    its own); without it the production origin below is used. --check always compares
+//    against the default, so the committed network JSON stays deterministic.
 // Plain Node 22, no dependencies, no network, no secrets.
 /* global process, console, URL */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -23,18 +28,43 @@ const ROOT = resolve(SITE, "../..");
 const PUBLIC = join(SITE, "public");
 const NETWORK = "spendwrit_buyer";
 const CONTRACT = join(ROOT, "packages/contracts/site-actions/buyer-actions.json");
+export const DEFAULT_SITE_ORIGIN = "https://spendwrit-buyer.pages.dev";
+const SAME_ORIGIN_MCP = "/mcp";
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 const runtimeModule = (name) => import(pathToFileURL(join(SITE, "runtime/vendor", name)).href);
 
-/** Parse and serialize the HOCON source exactly as the browser runtime reads it. */
-export async function compileNetwork(text) {
+/**
+ * The site's origin from SITE_ORIGIN (default: production). It must be a bare HTTPS origin
+ * (http only for loopback), with no path, query, fragment or credentials.
+ */
+export function siteOrigin(value = DEFAULT_SITE_ORIGIN) {
+  let url;
+  try { url = new URL(value); } catch { throw new Error(`SITE_ORIGIN ${JSON.stringify(value)} is not an absolute URL`); }
+  const secure = url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK.has(url.hostname));
+  if (!secure || url.username || url.password || url.search || url.hash || (url.pathname !== "/" && url.pathname !== "")) {
+    throw new Error(`SITE_ORIGIN ${JSON.stringify(value)} must be a bare https:// origin`);
+  }
+  return url.origin;
+}
+
+/** Each MCP tool reference ({ url, tools }) in the network. */
+const mcpRefs = (config) => (Array.isArray(config.tools) ? config.tools : [])
+  .flatMap((t) => (Array.isArray(t.tools) ? t.tools.map((ref) => ({ agent: t.name, ref })) : []))
+  .filter(({ ref }) => ref && typeof ref === "object" && typeof ref.url === "string");
+
+/** Parse and serialize the HOCON source as the browser runtime reads it, with absolute /mcp URLs. */
+export async function compileNetwork(text, origin = DEFAULT_SITE_ORIGIN) {
   const { parseHocon } = await runtimeModule("hocon.js");
-  return `${JSON.stringify(parseHocon(text), null, 2)}\n`;
+  const config = parseHocon(text);
+  const base = siteOrigin(origin);
+  for (const { ref } of mcpRefs(config)) if (ref.url === SAME_ORIGIN_MCP) ref.url = `${base}${SAME_ORIGIN_MCP}`;
+  return `${JSON.stringify(config, null, 2)}\n`;
 }
 
 /** Every problem with the compiled network, the manifest and the contract ([] = good). */
-export async function networkProblems(config, manifest, contract) {
+export async function networkProblems(config, manifest, contract, origin = DEFAULT_SITE_ORIGIN) {
   const { AgentNetwork, validateNetwork } = await runtimeModule("kernel.js");
   const problems = [];
   const entry = (manifest.networks || []).find((n) => n.name === NETWORK);
@@ -68,6 +98,10 @@ export async function networkProblems(config, manifest, contract) {
       if (!config.link_labels?.[ref]) problems.push(`${ref} has no link_labels entry for the consent card`);
     }
   }
+  const mcp = `${siteOrigin(origin)}${SAME_ORIGIN_MCP}`;
+  for (const { agent, ref } of mcpRefs(config)) {
+    if (ref.url !== mcp) problems.push(`${agent} calls MCP at ${ref.url}, not the absolute ${mcp}`);
+  }
   return problems;
 }
 
@@ -87,12 +121,13 @@ export function siteActionsModule(contract) {
   ].join("\n");
 }
 
-async function main(argv) {
+async function main(argv, env) {
   const check = argv.includes("--check");
+  const origin = check ? DEFAULT_SITE_ORIGIN : siteOrigin(env.SITE_ORIGIN || DEFAULT_SITE_ORIGIN);
   const manifest = readJson(join(PUBLIC, "agent-manifest.json"));
   const contract = readJson(CONTRACT);
-  const json = await compileNetwork(readFileSync(join(SITE, "network", `${NETWORK}.hocon`), "utf8"));
-  const problems = await networkProblems(JSON.parse(json), manifest, contract);
+  const json = await compileNetwork(readFileSync(join(SITE, "network", `${NETWORK}.hocon`), "utf8"), origin);
+  const problems = await networkProblems(JSON.parse(json), manifest, contract, origin);
   const out = join(PUBLIC, `${NETWORK}.network.json`);
   if (check && (!existsSync(out) || readFileSync(out, "utf8") !== json)) problems.push(`public/${NETWORK}.network.json is out of date: run npm run build --workspace sites/buyer`);
   if (problems.length) {
@@ -109,9 +144,9 @@ async function main(argv) {
   mkdirSync(join(PUBLIC, "actions"), { recursive: true });
   cpSync(join(SITE, "src/actions/dispatch.js"), join(PUBLIC, "actions/dispatch.js"));
   writeFileSync(join(PUBLIC, "site-actions.js"), siteActionsModule(contract));
-  console.log(`built: public/${NETWORK}.network.json, public/runtime/, public/actions/dispatch.js, public/site-actions.js`);
+  console.log(`built (MCP at ${origin}/mcp): public/${NETWORK}.network.json, public/runtime/, public/actions/dispatch.js, public/site-actions.js`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await main(process.argv.slice(2));
+  await main(process.argv.slice(2), process.env);
 }

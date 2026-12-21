@@ -1,12 +1,16 @@
 # Cloudflare Pages response headers for the Buyer Desk (design §3 Files/Hosting rows, §4).
-# CORS only on the public agent files (spec MVP Profile 0.3 §3.3, §3.4); never on HTML,
+# CORS only on the public agent files: manifest, network JSON, links.json and .well-known
+# (spec MVP Profile 0.3 §3.3, §3.4; design §3 Files row); never on HTML,
 # /api or /mcp (Pages Functions responses do not get these headers).
 # Strict CSP on every HTML page; connect-src allows https: so the chat can reach the
 # visitor's own model router directly from the browser (design §4 Browser hardening).
-# Pages adds Access-Control-Allow-Origin: * to every static asset by default, so the HTML
-# pages detach it ("!").
+# Pages adds Access-Control-Allow-Origin: * to every static asset by default, so /* detaches
+# it ("!") from everything (HTML, styles, site.js, runtime/, actions/, bridge/, ...) and the
+# rules at the end re-add it on the public agent files only. Rules apply in file order (each
+# rule's "!" before its own headers), so the detach must stay in the first rule.
 # bridge/ must stay framable by other agent sites: no X-Frame-Options or frame-ancestors.
 /*
+  ! Access-Control-Allow-Origin
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()

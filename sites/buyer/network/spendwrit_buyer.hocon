@@ -8,6 +8,8 @@
 # Only the runtime's HOCON subset: comments, quoted or bare keys, triple-quoted strings,
 # objects and arrays. No include directives and no substitutions; shared text goes in
 # commondefs.replacement_strings and {placeholder}, which the browser expands once.
+# "/mcp" marks the site's own MCP server: scripts/build.mjs writes it as the absolute
+# ${SITE_ORIGIN}/mcp in the JSON, because the runtime refuses a relative peer URL.
 # All sample data is synthetic (Juniper Bakery Co. is fictional).
 {
     "metadata": {

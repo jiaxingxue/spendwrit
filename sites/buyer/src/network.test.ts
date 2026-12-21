@@ -36,6 +36,38 @@ describe("spendwrit_buyer network build", () => {
     expect(problems).toContain("front_desk calls https://evil.example/net, whose origin is not in allowed_peers");
   });
 
+  it("publishes the site's MCP server as the absolute production /mcp URL, never a relative one", () => {
+    const urls = published.tools.flatMap((t: Any) => (Array.isArray(t.tools) ? t.tools : [])).filter((r: Any) => r && typeof r === "object").map((r: Any) => r.url);
+    expect(urls.length).toBeGreaterThan(0);
+    for (const url of urls) {
+      expect(new URL(url).href).toBe(url);
+      expect(url).toBe("https://spendwrit-buyer.pages.dev/mcp");
+    }
+  });
+
+  it("builds /mcp against SITE_ORIGIN for each deploy and rejects a relative or foreign MCP URL", async () => {
+    const b = await build();
+    const hocon = readFileSync(join(SITE, "network/spendwrit_buyer.hocon"), "utf8");
+    const preview = JSON.parse(await b.compileNetwork(hocon, "https://pr-16.spendwrit-buyer.pages.dev"));
+    expect(JSON.stringify(preview)).toContain('"url":"https://pr-16.spendwrit-buyer.pages.dev/mcp"');
+    expect(JSON.stringify(preview)).not.toContain('"url":"/mcp"');
+    expect(await b.networkProblems(preview, manifest, contract, "https://pr-16.spendwrit-buyer.pages.dev")).toEqual([]);
+    expect(await b.networkProblems(preview, manifest, contract)).toContain(
+      "policy_explainer calls MCP at https://pr-16.spendwrit-buyer.pages.dev/mcp, not the absolute https://spendwrit-buyer.pages.dev/mcp");
+    const relative = JSON.parse(JSON.stringify(published).replaceAll("https://spendwrit-buyer.pages.dev/mcp", "/mcp"));
+    expect(await b.networkProblems(relative, manifest, contract)).toContain("receipt_explainer calls MCP at /mcp, not the absolute https://spendwrit-buyer.pages.dev/mcp");
+  });
+
+  it("accepts only a bare HTTPS SITE_ORIGIN (http for loopback only)", async () => {
+    const { siteOrigin } = await build();
+    expect(siteOrigin()).toBe("https://spendwrit-buyer.pages.dev");
+    expect(siteOrigin("https://pr-16.spendwrit-buyer.pages.dev/")).toBe("https://pr-16.spendwrit-buyer.pages.dev");
+    expect(siteOrigin("http://127.0.0.1:8788")).toBe("http://127.0.0.1:8788");
+    for (const bad of ["/mcp", "spendwrit-buyer.pages.dev", "http://spendwrit-buyer.pages.dev", "https://x.example/sub", "https://u:p@x.example", "https://x.example/?q=1", "javascript:alert(1)"]) {
+      expect(() => siteOrigin(bad), bad).toThrow(/SITE_ORIGIN/);
+    }
+  });
+
   it("writes public/site-actions.js from the frozen contract", async () => {
     const text: string = (await build()).siteActionsModule(contract);
     expect(text).toContain('import { registerContractActions } from "./actions/dispatch.js";');

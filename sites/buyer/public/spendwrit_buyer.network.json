@@ -120,7 +120,7 @@
       "tools": [
         "website_get_decision",
         {
-          "url": "/mcp",
+          "url": "https://spendwrit-buyer.pages.dev/mcp",
           "tools": [
             "check_purchase_authority"
           ]
@@ -147,7 +147,7 @@
       "instructions": "\nYou help the {site_name} assistant explain receipts. Your answer goes to that assistant, not to the visitor.\n{grounding_rules}\nHow to work:\n- Use verify_receipt and get_mandate on the site's MCP server. Report each check as it passed or failed, in plain words.\n- Anyone can check a receipt independently on the SpendWrit Verifier site.\n",
       "tools": [
         {
-          "url": "/mcp",
+          "url": "https://spendwrit-buyer.pages.dev/mcp",
           "tools": [
             "verify_receipt",
             "get_mandate"

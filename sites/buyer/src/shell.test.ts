@@ -25,7 +25,7 @@ describe("Buyer Desk shell", () => {
   });
 
   it("loads no third-party script and no inline script", () => {
-    const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+    const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\b[^>]*>/gi)];
     expect(scripts).toHaveLength(1);
     expect(scripts[0]![1]).toMatch(/src="\.\/site\.js"/);
     expect(scripts[0]![2]!.trim()).toBe("");
