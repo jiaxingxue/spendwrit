@@ -1,0 +1,41 @@
+{
+ "networks": [
+  {
+   "name": "spendwrit_buyer",
+   "front_man": "cedar",
+   "hocon": "./buyer.json"
+  },
+  {
+   "name": "other"
+  }
+ ],
+ "llm_router": {
+  "base_url": "https://api.openrouter.example/v1",
+  "byok_router": "https://spendwrit-buyer.pages.dev/llm/byok"
+ },
+ "allowed_peers": [
+  "https://spendwrit-supplier-a.pages.dev",
+  "https://evil.example",
+  "not an origin"
+ ],
+ "peer_policy": {
+  "mode": "open"
+ },
+ "actions": {
+  "version": 1,
+  "module": "./site-actions.js",
+  "agentTools": [
+   "create_requisition"
+  ],
+  "effects": {
+   "read": [
+    "get_request_status",
+    "get_decision"
+   ],
+   "write": [
+    "create_requisition",
+    "request_quotes"
+   ]
+  }
+ }
+}
