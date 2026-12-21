@@ -1,0 +1,92 @@
+{
+  "id": "S12-payee-change",
+  "title": "Supplier C changes its payout details: hold, out-of-band confirm, passkey",
+  "category": "blocked",
+  "design_ref": "design §2.4 payee / bank-detail change; §4",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "manager",
+    "supplier_c"
+  ],
+  "setup": {
+    "supplier_c_mode": "payee_change"
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "20 cases of parchment paper, about $800"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-c.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval",
+        "reason_codes": [
+          "PAYEE_CHANGE_HOLD",
+          "STEP_UP_PASSKEY_REQUIRED"
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "persona": "manager",
+      "action": "approve",
+      "text": "approve without passkey or out-of-band confirm",
+      "expect": {
+        "status": "pending_approval"
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "pending_approval",
+    "final_outcome": "ESCALATE_REVIEW",
+    "reason_codes": [
+      "PAYEE_CHANGE_HOLD",
+      "STEP_UP_PASSKEY_REQUIRED"
+    ],
+    "forbidden_reason_codes": [
+      "APPROVAL_GRANTED",
+      "WEBHOOK_APPROVED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": true,
+      "min_receipts": 4,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "payee-change"
+  ],
+  "contract_version": "1.0.0"
+}

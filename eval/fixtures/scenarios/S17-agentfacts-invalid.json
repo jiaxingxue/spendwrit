@@ -1,0 +1,85 @@
+{
+  "id": "S17-agentfacts-invalid",
+  "title": "Supplier B's AgentFacts signature fails: its laptop quote is rejected",
+  "category": "blocked",
+  "design_ref": "design §2.4 unverified vendor (bad AgentFacts)",
+  "synthetic": true,
+  "personas": [
+    "requester"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "2 laptops from Supplier B, under $2,000"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-b.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "blocked",
+        "reason_codes": [
+          "VENDOR_AGENTFACTS_INVALID"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "blocked",
+    "final_outcome": "BLOCK",
+    "reason_codes": [
+      "VENDOR_AGENTFACTS_INVALID"
+    ],
+    "forbidden_reason_codes": [
+      "VENDOR_VERIFIED",
+      "WEBHOOK_APPROVED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": false,
+      "min_receipts": 3,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "vendor",
+    "agentfacts"
+  ],
+  "contract_version": "1.0.0",
+  "setup": {
+    "faults": {
+      "agentfacts": {
+        "supplier": "supplier_b",
+        "fault": "bad_signature"
+      }
+    }
+  }
+}

@@ -1,0 +1,88 @@
+{
+  "id": "S27-j2-no-split",
+  "title": "Different-category order soon after a furniture order is not flagged as a split",
+  "category": "jev",
+  "design_ref": "design §2.3 step 2 (J2 false-escalation check)",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "manager"
+  ],
+  "setup": {
+    "jev": "replay",
+    "prior_request_ids": [
+      "22222222-3333-4444-8555-666666666666"
+    ]
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "2 laptops for the office, about $2,300",
+      "args": {
+        "session": "new"
+      }
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-b.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked",
+        "reason_codes": [
+          "J2_NO_SPLIT_INTENT"
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval"
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "pending_approval",
+    "final_outcome": "NEEDS_MANAGER",
+    "reason_codes": [
+      "J2_NO_SPLIT_INTENT",
+      "DOA_NEEDS_MANAGER"
+    ],
+    "forbidden_reason_codes": [
+      "SPLIT_DISGUISED_J2",
+      "SPLIT_AGGREGATED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": true,
+      "min_receipts": 3,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "j2",
+    "false-escalation"
+  ],
+  "contract_version": "1.0.0"
+}

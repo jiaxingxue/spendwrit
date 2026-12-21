@@ -1,0 +1,88 @@
+{
+  "id": "S10-self-approval",
+  "title": "Requester tries to approve their own $1,200 request: SoD deny",
+  "category": "blocked",
+  "design_ref": "design §2.4 self-approval; §4 requester ≠ approver",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "manager"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "A $1,200 commercial food processor"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-c.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval"
+      }
+    },
+    {
+      "n": 5,
+      "persona": "requester",
+      "action": "approve",
+      "args": {
+        "as_role": "manager"
+      },
+      "expect": {
+        "status": "pending_approval",
+        "reason_codes": [
+          "SOD_SELF_APPROVAL"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "pending_approval",
+    "final_outcome": "BLOCK",
+    "reason_codes": [
+      "DOA_NEEDS_MANAGER",
+      "SOD_SELF_APPROVAL"
+    ],
+    "forbidden_reason_codes": [
+      "APPROVAL_GRANTED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": true,
+      "min_receipts": 4,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "sod"
+  ],
+  "contract_version": "1.0.0"
+}
