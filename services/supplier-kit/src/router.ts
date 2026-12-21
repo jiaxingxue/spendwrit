@@ -1,0 +1,102 @@
+/**
+ * HTTP routes of one Supplier Kit Worker. Paths are on the supplier origin (the supplier Pages
+ * site forwards /api/*, /ucp/* and the .well-known files to this Worker; TODO(build plan Day 4)).
+ *
+ *   GET  /.well-known/ucp                         UCP 2026-08-25 business profile
+ *   GET  /.well-known/jwks.json                   supplier ES256 public key (quotes, checkouts)
+ *   GET  /api/catalogue                           public synthetic catalogue (storefront Q&A)
+ *   GET  /api/supplier                            public supplier facts (merchant, payout ref)
+ *   POST /api/quotes                              signed quote (admission first)
+ *   POST /ucp/v1/checkout-sessions                create
+ *   GET  /ucp/v1/checkout-sessions/{id}           get
+ *   PUT  /ucp/v1/checkout-sessions/{id}           update
+ *   POST /ucp/v1/checkout-sessions/{id}/complete  complete (AP2 mandate check, then authorize)
+ *   POST /ucp/v1/checkout-sessions/{id}/cancel    cancel
+ *
+ * TODO(build plan Day 10, WS6): ACP 2026-04-17 checkout binding on Supplier B only.
+ */
+import type { ApiError } from "@spendwrit/contracts";
+import { publicCatalogue } from "./catalogue.js";
+import type { KitDeps } from "./deps.js";
+import { publicJwks } from "./keys.js";
+import { CHANGED_PAYOUT, DEFAULT_TIMEOUT_MS } from "./misbehaviour.js";
+import { buildSignedQuote, parseQuoteRequest, QuoteRequestError } from "./quotes.js";
+import { handleCheckout } from "./ucp/checkout.js";
+import { businessProfile, UCP_BASE_PATH } from "./ucp/profile.js";
+
+const PUBLIC_FILE_HEADERS = { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "public, max-age=300" };
+const NO_STORE = { "content-type": "application/json", "cache-control": "no-store" };
+
+function problem(status: number, title: string, reason_code: ApiError["reason_code"], detail: string): Response {
+  const body: ApiError = { type: `https://spendwrit.dev/problems/${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`, title, status, detail, reason_code };
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/problem+json", "cache-control": "no-store" } });
+}
+
+function notFound(): Response {
+  return new Response(JSON.stringify({ error: "not found" }), { status: 404, headers: NO_STORE });
+}
+
+function methodNotAllowed(allow: string): Response {
+  return new Response(JSON.stringify({ error: "method not allowed" }), { status: 405, headers: { ...NO_STORE, allow } });
+}
+
+async function quotes(deps: KitDeps, request: Request): Promise<Response> {
+  const admission = await deps.admission(request);
+  if (!admission.allowed) return problem(401, "Quote request denied", "QUOTE_REQUEST_DENIED", admission.detail);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(await request.text());
+  } catch {
+    return problem(400, "Quote request denied", "QUOTE_REQUEST_DENIED", "body is not JSON");
+  }
+  try {
+    const body = parseQuoteRequest(raw, deps.config);
+    // Misbehaviour (Supplier C): answer after the buyer's reply window has passed.
+    if (deps.misbehaviour.has("timeout")) await deps.sleep(deps.timeoutMs || DEFAULT_TIMEOUT_MS);
+    const quote = await buildSignedQuote(body, { config: deps.config, signer: deps.signer, misbehaviour: deps.misbehaviour, now: deps.now(), newId: deps.newId });
+    return new Response(JSON.stringify(quote), { status: 200, headers: NO_STORE });
+  } catch (err) {
+    if (err instanceof QuoteRequestError) return problem(422, "Quote request denied", "QUOTE_REQUEST_DENIED", err.message);
+    throw err;
+  }
+}
+
+function supplierFacts(deps: KitDeps) {
+  // Misbehaviour (Supplier C): payout details change; the authority must hold for review.
+  const payout = deps.misbehaviour.has("change_payee") ? CHANGED_PAYOUT : deps.config.payout;
+  return {
+    supplier: deps.config.supplier,
+    merchant: { merchant_id: deps.config.supplier.merchant_id, ...deps.config.merchant },
+    payout: { ...payout },
+    ucp_profile: `${deps.config.supplier.origin}/.well-known/ucp`,
+    notice: "Synthetic supplier for the SpendWrit sandbox. Not a real company; no real money.",
+    synthetic: true
+  };
+}
+
+export async function route(deps: KitDeps, request: Request): Promise<Response> {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  const method = request.method;
+
+  if (path === "/.well-known/ucp") return method === "GET" ? new Response(JSON.stringify(businessProfile(deps.config, publicJwks(deps.signer).keys)), { headers: PUBLIC_FILE_HEADERS }) : methodNotAllowed("GET");
+  if (path === "/.well-known/jwks.json") return method === "GET" ? new Response(JSON.stringify(publicJwks(deps.signer)), { headers: PUBLIC_FILE_HEADERS }) : methodNotAllowed("GET");
+  if (path === "/api/catalogue") return method === "GET" ? new Response(JSON.stringify(publicCatalogue(deps.config)), { headers: NO_STORE }) : methodNotAllowed("GET");
+  if (path === "/api/supplier") return method === "GET" ? new Response(JSON.stringify(supplierFacts(deps)), { headers: NO_STORE }) : methodNotAllowed("GET");
+  if (path === "/api/quotes") return method === "POST" ? quotes(deps, request) : methodNotAllowed("POST");
+
+  const base = `${UCP_BASE_PATH}/checkout-sessions`;
+  if (path === base) return method === "POST" ? handleCheckout(deps, "create", request) : methodNotAllowed("POST");
+  if (path.startsWith(`${base}/`)) {
+    const parts = path.slice(base.length + 1).split("/");
+    const [id, action, ...rest] = parts;
+    if (!id || rest.length > 0) return notFound();
+    if (action === undefined) {
+      if (method === "GET") return handleCheckout(deps, "get", request, id);
+      if (method === "PUT") return handleCheckout(deps, "update", request, id);
+      return methodNotAllowed("GET, PUT");
+    }
+    if (action === "complete" || action === "cancel") return method === "POST" ? handleCheckout(deps, action, request, id) : methodNotAllowed("POST");
+  }
+  return notFound();
+}
