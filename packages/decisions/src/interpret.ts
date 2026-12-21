@@ -16,7 +16,7 @@ import {
   type RequestId
 } from "@spendwrit/contracts";
 import { isSupportedKind, optionFor } from "./option-sets.js";
-import type { ThetaConfig } from "./theta.js";
+import { SAFETY_KINDS, type ThetaConfig } from "./theta.js";
 
 /** What a Jev call (or a recording of one) gives back, before SpendWrit interprets it. */
 export interface JevRawAnswer {
@@ -73,7 +73,8 @@ export function interpret(request: DecisionRequest, raw: unknown, ctx: Interpret
   }
   const theta = ctx.theta.kinds[request.kind];
   let floor = option.outcome_floor;
-  if (theta.safety && answer.confidence < theta.theta) {
+  // Safety comes from the code's own SAFETY_KINDS, never from the config's `safety` flag.
+  if (SAFETY_KINDS.includes(request.kind) && answer.confidence < theta.theta) {
     floor = raise(floor, "ESCALATE_REVIEW");
   }
 

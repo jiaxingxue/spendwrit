@@ -6,6 +6,7 @@ import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { OUTCOME_LATTICE, REASON_CODE_CATALOGUE, REASON_CODES, type DecisionKind, type DecisionResponse, type OutcomeLevel, type ReasonCode } from "@spendwrit/contracts";
 import { combine, jevVerdict, rank, SAFETY_KINDS, strictest } from "./index.js";
+import { DEFAULT_THETA } from "../src/theta.js";
 
 const RUNS = { numRuns: 500 };
 const KINDS: DecisionKind[] = ["J1", "J2", "J3", "J4", "J5", "J6"];
@@ -189,13 +190,49 @@ describe("combine never lowers an outcome", () => {
     fc.assert(
       fc.property(arbLevel, arbOk, (rules, d) => {
         const ok = d as Extract<DecisionResponse, { status: "ok" }>;
-        fc.pre(SAFETY_KINDS.includes(ok.kind) && ok.confidence < ok.threshold);
+        fc.pre(SAFETY_KINDS.includes(ok.kind) && ok.confidence < DEFAULT_THETA.kinds[ok.kind].theta);
         const result = combine({ rules, decisions: [d], strictOwner: false });
         atLeast(result.outcome, "ESCALATE_REVIEW");
         expect(result.reason_codes).toContain("JEV_LOW_CONFIDENCE");
       }),
       RUNS
     );
+  });
+
+  it("θ comes only from the config: a decision carrying threshold 0 still escalates when below θ", () => {
+    fc.assert(
+      fc.property(arbLevel, arbOk, (rules, d) => {
+        const ok = d as Extract<DecisionResponse, { status: "ok" }>;
+        fc.pre(SAFETY_KINDS.includes(ok.kind) && ok.confidence < DEFAULT_THETA.kinds[ok.kind].theta);
+        const result = combine({ rules, decisions: [{ ...ok, threshold: 0 }], strictOwner: false });
+        atLeast(result.outcome, "ESCALATE_REVIEW");
+        expect(result.reason_codes).toContain("JEV_LOW_CONFIDENCE");
+      }),
+      RUNS
+    );
+    // The WS10 case: a hand-built J3 `ok` match at confidence 0 with threshold 0.
+    const forged = { decision_id: "jev_f0f0", kind: "J3", status: "ok", label: "match", confidence: 0, threshold: 0, outcome_floor: "APPROVE_WITHIN_LIMIT", reason_code: "J3_MATCH", model_version: "t", latency_ms: 1, replayed: false, synthetic: true } as DecisionResponse;
+    const result = combine({ rules: "APPROVE_WITHIN_LIMIT", decisions: [forged], strictOwner: false });
+    expect(result.outcome).toBe("ESCALATE_REVIEW");
+    expect(result.reason_codes).toContain("JEV_LOW_CONFIDENCE");
+  });
+
+  it("uses the θ config passed in, and refuses one that switches off safety review", () => {
+    const d = { decision_id: "jev_t9t9", kind: "J3", status: "ok", label: "match", confidence: 0.9, threshold: 0.8, outcome_floor: "APPROVE_WITHIN_LIMIT", reason_code: "J3_MATCH", model_version: "t", latency_ms: 1, replayed: false, synthetic: true } as DecisionResponse;
+    expect(combine({ rules: "APPROVE_WITHIN_LIMIT", decisions: [d], strictOwner: false }).outcome).toBe("APPROVE_WITHIN_LIMIT");
+    const strict = { ...DEFAULT_THETA, kinds: { ...DEFAULT_THETA.kinds, J3: { theta: 0.95, safety: true } } };
+    expect(combine({ rules: "APPROVE_WITHIN_LIMIT", decisions: [d], strictOwner: false, theta: strict }).outcome).toBe("ESCALATE_REVIEW");
+    const off = { ...DEFAULT_THETA, kinds: { ...DEFAULT_THETA.kinds, J3: { theta: 0.95, safety: false } } };
+    expect(() => combine({ rules: "APPROVE_WITHIN_LIMIT", decisions: [d], strictOwner: false, theta: off })).toThrow();
+  });
+
+  it("a J3 mismatch below θ stays BLOCK and carries JEV_LOW_CONFIDENCE", () => {
+    const d = { decision_id: "jev_m0m5", kind: "J3", status: "ok", label: "mismatch", confidence: 0.5, threshold: 0.8, outcome_floor: "BLOCK", reason_code: "J3_MISMATCH", model_version: "t", latency_ms: 1, replayed: false, synthetic: true } as DecisionResponse;
+    for (const rules of OUTCOME_LATTICE) {
+      const result = combine({ rules, decisions: [d], strictOwner: false });
+      expect(result.outcome).toBe("BLOCK");
+      expect(result.reason_codes).toEqual(expect.arrayContaining(["J3_MISMATCH", "JEV_LOW_CONFIDENCE"]));
+    }
   });
 
   it("a floor below its reason code's catalogue level is raised to that level", () => {

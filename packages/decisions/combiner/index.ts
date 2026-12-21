@@ -25,9 +25,9 @@ import {
   type RequestId,
   type Strictest
 } from "@spendwrit/contracts";
+import { DEFAULT_THETA, SAFETY_KINDS, validateTheta, type ThetaConfig } from "../src/theta.js";
 
-/** Kinds where low confidence must go to a human (design §4: "low confidence on a safety decision → ESCALATE_REVIEW"). */
-export const SAFETY_KINDS: readonly DecisionKind[] = ["J2", "J3", "J4", "J5", "J6"];
+export { SAFETY_KINDS };
 const KINDS: readonly DecisionKind[] = ["J1", ...SAFETY_KINDS];
 
 /** Position on the lattice, weakest 0. Throws on anything that is not a lattice level: callers treat a throw as "not approved". */
@@ -65,6 +65,11 @@ function catalogueLevel(code: string): OutcomeLevel | null {
 export interface CombineOptions {
   /** PolicyInput.flags.strict_owner: Jev unavailable → BLOCK instead of NEEDS_MANAGER. */
   strictOwner: boolean;
+  /**
+   * θ per kind. The only source of θ: the `threshold` a decision carries is never trusted, so a
+   * hand-built or tampered decision can't lower its own bar. Defaults to DEFAULT_THETA.
+   */
+  theta?: ThetaConfig;
 }
 
 export interface JevVerdict {
@@ -109,7 +114,7 @@ function unavailableVerdict(options: CombineOptions, reported?: unknown): JevVer
  * client. An unusable answer (malformed, unknown kind, a code that isn't a Jev code, bad confidence)
  * counts as unavailable, which sends the request to a human, and any valid level it still names only
  * raises that. A floor is never below its reason code's catalogue level, and a safety decision
- * under θ is at least ESCALATE_REVIEW.
+ * under θ (from the config, never from the decision) is at least ESCALATE_REVIEW.
  */
 export function jevVerdict(decision: DecisionResponse, options: CombineOptions): JevVerdict {
   if (!isUsableOk(decision)) {
@@ -131,7 +136,8 @@ export function jevVerdict(decision: DecisionResponse, options: CombineOptions):
   if (codeLevel !== null) {
     floor = max(floor, codeLevel);
   }
-  if (SAFETY_KINDS.includes(decision.kind) && decision.confidence < decision.threshold) {
+  const theta = (options.theta ?? DEFAULT_THETA).kinds[decision.kind].theta;
+  if (SAFETY_KINDS.includes(decision.kind) && decision.confidence < theta) {
     floor = max(floor, "ESCALATE_REVIEW");
     if (decision.reason_code !== "JEV_LOW_CONFIDENCE") {
       codes.push("JEV_LOW_CONFIDENCE");
@@ -148,6 +154,8 @@ export interface CombineInput {
   /** Kinds that had to be decided at this stage. A kind with no answer counts as Jev unavailable. */
   expectedKinds?: readonly DecisionKind[];
   strictOwner: boolean;
+  /** θ config (validated here); the decisions' own `threshold` fields are ignored. Defaults to DEFAULT_THETA. */
+  theta?: ThetaConfig;
 }
 
 export interface CombinedOutcome {
@@ -166,7 +174,7 @@ export interface CombinedOutcome {
 
 /** final = strictest(rules, Jev). Jev can only raise. */
 export function combine(input: CombineInput): CombinedOutcome {
-  const options: CombineOptions = { strictOwner: input.strictOwner };
+  const options: CombineOptions = { strictOwner: input.strictOwner, theta: validateTheta(input.theta ?? DEFAULT_THETA) };
   const rules = input.rules;
   rank(rules);
 

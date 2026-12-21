@@ -7,7 +7,12 @@
  * "WS9 θ under approval budget"), and only ever on the calibration split, never the hold-out.
  */
 import type { DecisionKind } from "@spendwrit/contracts";
-import { SAFETY_KINDS } from "../combiner/index.js";
+
+/**
+ * Kinds where low confidence must go to a human (design §4: "low confidence on a safety decision →
+ * ESCALATE_REVIEW"). Fixed in code: no θ config or decision can switch it off.
+ */
+export const SAFETY_KINDS: readonly DecisionKind[] = Object.freeze(["J2", "J3", "J4", "J5", "J6"]);
 
 export interface ThetaEntry {
   /** Confidence threshold in [0, 1]. */

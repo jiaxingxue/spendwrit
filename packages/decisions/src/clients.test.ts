@@ -8,6 +8,7 @@ import { combine } from "../combiner/index.js";
 import { RECORDED_DECISIONS } from "../fixtures/recorded/index.js";
 import { createJevClient, PROMPTS_VERSION, type JevTransport } from "./jev-client.js";
 import { canonicalJson, createReplayClient, recordingKey, RecordingError, type RecordedDecision } from "./replay-client.js";
+import { interpret } from "./interpret.js";
 import { requestFor, schemaErrors } from "./test-support.js";
 import { DEFAULT_THETA, ThetaConfigError, validateTheta, type ThetaConfig } from "./theta.js";
 
@@ -52,6 +53,26 @@ describe("Jev client shell (no live Jev before Batch C)", () => {
 
     const unsure = await createJevClient({ transport: async () => ({ label: "match", confidence: 0.5 }) }).decide(j3Match);
     expect(unsure).toMatchObject({ status: "ok", label: "match", outcome_floor: "ESCALATE_REVIEW" });
+  });
+
+  it("a J3 mismatch below θ stays BLOCK, and the combiner adds JEV_LOW_CONFIDENCE", async () => {
+    const response = await createJevClient({ transport: async () => ({ label: "mismatch", confidence: 0.5 }) }).decide(j3Match);
+    expect(schemaErrors("response", response)).toBeNull();
+    expect(response).toMatchObject({ status: "ok", label: "mismatch", reason_code: "J3_MISMATCH", outcome_floor: "BLOCK", threshold: 0.8 });
+    const combined = combine({ rules: "APPROVE_WITHIN_LIMIT", decisions: [response], strictOwner: false });
+    expect(combined.outcome).toBe("BLOCK");
+    expect(combined.reason_codes).toEqual(["J3_MISMATCH", "JEV_LOW_CONFIDENCE"]);
+  });
+
+  it("interpret takes safety from SAFETY_KINDS, not from the θ config's `safety` flag", () => {
+    // interpret is exported, so a caller could pass an unvalidated config that switches safety off.
+    const unsafe = { ...DEFAULT_THETA, kinds: { ...DEFAULT_THETA.kinds, J3: { theta: 0.8, safety: false } } } as ThetaConfig;
+    const ctx = { theta: unsafe, strictOwner: false, model_version: "t", latency_ms: 1, replayed: false };
+    expect(interpret(j3Match, { label: "match", confidence: 0.5 }, ctx)).toMatchObject({ status: "ok", outcome_floor: "ESCALATE_REVIEW" });
+    // And a non-safety kind marked safety in the config is not escalated.
+    const overSafe = { ...DEFAULT_THETA, kinds: { ...DEFAULT_THETA.kinds, J1: { theta: 0.6, safety: true } } } as ThetaConfig;
+    const j1 = interpret(j1Chairs, { label: "categorized", confidence: 0.3, category: "office_furniture", ledger_account: "Office Furniture" }, { ...ctx, theta: overSafe });
+    expect(j1).toMatchObject({ status: "ok", outcome_floor: "APPROVE_WITHIN_LIMIT" });
   });
 
   it("ignores any floor, reason code or extra field Jev itself sends: only the label and confidence count", async () => {
