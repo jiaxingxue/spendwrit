@@ -1,0 +1,31 @@
+{
+  "name": "@spendwrit/receipts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit receipts (WS3): hash-chained receipt records, ES256 detached signatures, JWKS publication, the chain export and a verifier that detects and locates any single edit, reordering, deletion or insertion. WebCrypto only; runs on Cloudflare Workers, browsers and Node 22. All sample data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "BENCH.md"
+  ],
+  "scripts": {
+    "test": "vitest run --root ../.. --project unit packages/receipts",
+    "bench": "node bench/run.mjs"
+  },
+  "dependencies": {
+    "@spendwrit/contracts": "1.0.0",
+    "@spendwrit/mandates": "0.1.0"
+  },
+  "devDependencies": {
+    "fast-check": "5.0.1"
+  }
+}
