@@ -1,0 +1,49 @@
+{
+  "recording_id": "rec_j2_different_category_no_split",
+  "source": "Hand-written synthetic recording (no live Jev before Batch C, Wed 23 Dec). Not a real Jev answer.",
+  "model_version": "jev-prompts-0.0.0-unreleased",
+  "latency_ms": 900,
+  "request": {
+    "kind": "J2",
+    "input": {
+      "current": {
+        "request_id": "2b3c4d5e-6f70-4182-9a3b-4c5d6e7f8091",
+        "description": "Kraft bread bags, printed logo",
+        "category": "packaging",
+        "amount": {
+          "amount_minor": 42000,
+          "currency": "USD"
+        },
+        "merchant_id": "spendwrit-supplier-c",
+        "requester_id": "usr_requester_rowan",
+        "created_at": "2027-01-08T09:30:00Z"
+      },
+      "recent": [
+        {
+          "request_id": "11111111-2222-4333-8444-555555555555",
+          "description": "Office chairs, first batch",
+          "category": "office_furniture",
+          "amount": {
+            "amount_minor": 240000,
+            "currency": "USD"
+          },
+          "merchant_id": "spendwrit-supplier-a",
+          "requester_id": "usr_requester_rowan",
+          "session_ref": "ses_a",
+          "created_at": "2027-01-05T10:00:00Z"
+        }
+      ]
+    }
+  },
+  "answer": {
+    "label": "no_split_intent",
+    "confidence": 0.92
+  },
+  "expected": {
+    "status": "ok",
+    "label": "no_split_intent",
+    "outcome_floor": "APPROVE_WITHIN_LIMIT",
+    "reason_code": "J2_NO_SPLIT_INTENT"
+  },
+  "synthetic": true
+}
