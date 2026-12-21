@@ -1,8 +1,17 @@
 # SpendWrit build status
 
-*Updated Sun 20 Dec 2026, morning PT (build Day 2 → Day 3). Kept by the build coordinator. Manual steps and approvals: the pinned [Needs Chris](https://github.com/jiaxingxue/spendwrit/issues/4) issue.*
+*Updated Mon 21 Dec 2026 (PT, build Day 3 caught up). Kept by the build coordinator. Manual steps and approvals: the pinned [Needs Chris](https://github.com/jiaxingxue/spendwrit/issues/4) issue.*
 
-## Done since last update (Day 2)
+## Done since last update (Day 3)
+- All Day 1 and Day 2 PRs merged: contracts #2, claim-check #3, scenarios #6, WS11 tests #7 and #8, policy guard #11, mandates #12.
+- tier-b gate fixed (#13). GitHub doesn't cancel a run waiting at an environment approval, so the gate's concurrency group queued every new push behind it. Stale gate runs are now force-cancelled after each update.
+- **PR #14 WS3 receipts:** hash chain, ES256 over JCS, tamper detection that says where the change is. ~0.07 ms to seal and ~0.21 ms to verify per receipt.
+- **PR #15 WS6 Supplier Kit:** one Worker, configs a/b/c, signed quotes, UCP 2026-08-25 checkout with the mandate check on complete, mock acquirer, Supplier C misbehaving mode.
+- **PR #16 WS7 buyer skeleton:** pinned runtime at c664b0f with the write-confirm patch, network, manifest, CSP. e2e-preview stays red until the Day 5 buyer work lands; decision with Chris.
+- **PR #17:** miniflare pinned and workerd tests in CI.
+- All three Day 3 PRs passed fresh and security review with nits; the fixes are in.
+
+## Earlier (Day 2)
 - **PR #1 setup merged** by Chris. Batch B done: `main` ruleset active, auto-merge and branch deletion on, dependency graph on.
 - Chris approved the four contract decisions on #2 (DECISIONS 15 and 16).
 - **WS10 sealed the hold-out**: 270 labels, SHA-256 committed in #6. Labels stay outside the repo; only the evaluator reads them.
@@ -13,23 +22,18 @@
 ## In flight
 | WS | Work | PR | State |
 |---|---|---|---|
-| WS0 | Contracts | #2 | CI green except `tier-b-approval`; waiting for the gate |
-| WS12 | Version matrix + claim-check | #3 | Needs an update from main to run CI |
-| — | Coordinator docs | #5 | CI green |
-| WS10 | Scenarios, rubric, hold-out, eval gate | #6 | Stacked on #2 |
-| WS11 | Conformance tests | #7 | Stacked on #2 |
-| WS11 | Section 6 + key-leak E2E | #8 | Stacked on #7 |
-| WS1 | Policy guard | #11 | Fixes in; stacked on #2 |
-| WS2 | Mandates | #12 | Fixes in; stacked on #2 |
+| WS3 | Receipts | #14 | Reviewed, fixes in; waiting for Chris (Tier B) |
+| WS6 | Supplier Kit | #15 | Reviewed; waiting for Chris (Tier B) |
+| WS7 | Buyer skeleton | #16 | Reviewed, fixes in; e2e-preview decision with Chris |
+| WS2 | miniflare + workerd tests in CI | #17 | Reviewed; waiting for Chris (Tier C) |
 
 ## Blocked
-- **`tier-b-approval` ends in startup failure on every `pull_request_target` run.** Likely cause: GitHub blocks `pull_request_target` by default in public repos from 2 Dec 2026 unless an Actions event policy allows it. Waiting for Chris to check the run page and the setting (#4). Until then no Tier B PR can merge, and everything else is stacked on #2.
+- Nothing blocked. #16 waits on Chris's e2e-preview decision.
 
 ## Next 24 hours
-- Day 3 builders: WS3 receipts, WS6 Supplier Kit + UCP 2026-08-25 server on mocks, WS7 buyer skeleton (runtime pin, write-confirm patch, network, manifest; `tests/e2e/SELECTORS.md` is its UI contract).
-- WS10 fixes S01, S03, S24 scenario wording; S20 (payee unknown at pre-check) is an open question for WS4.
-- Proposed contract additions P1 and P2 are logged in `docs/CONTRACT_CHANGES.md`; a Tier B PR follows once #2 merges.
-- Rebase #6, #7, #8, #11, #12 onto main after #2 merges.
+- Day 4 (Mon 21 Dec): WS7 skeletons for the four other origins on previews; WS4 authority core; WS9 DecisionClient, mock and combiner. Batch C part 1 for Chris (Stripe, Slack).
+- Runtime patch so the buyer can list its own `/mcp` as a peer (needed by Day 6).
+- WS10 scenario fixes S01, S03, S24; contract proposals P1 and P2, plus the new WS3/WS6/WS7 ones, as one Tier B contracts PR.
 
 ## Stage One risks
 - The submitted URL must serve `agent-manifest.json`: covered by the e2e-preview job running the official `check_site.mjs` on every preview.
