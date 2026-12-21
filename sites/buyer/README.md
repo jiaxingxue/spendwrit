@@ -18,7 +18,7 @@ public files. Not here yet: BYOK settings panel and `/llm/default` (Day 5), acti
 | `src/server/forward.ts` | Pages Functions helper: forwards to the authority Worker binding; answers 503 until WS4 binds it |
 | `functions/` | `/api/*` and `/mcp` only. No `/llm` route yet, and never a BYOK proxy |
 | `scripts/build.mjs` | HOCON → `public/spendwrit_buyer.network.json` with the runtime's parser and validator; assembles `public/` |
-| `public/` | Pages output: `index.html`, `site.js`, `styles.css`, `agent-manifest.json`, `spendwrit_buyer.network.json` (generated, committed), `links.json`, `bridge/`, `_headers` |
+| `public/` | Pages output: `index.html`, `site.js`, `styles.css`, `agent-manifest.json`, `spendwrit_buyer.network.json` (generated, committed), `links.json`, `bridge/`, `404.html` (no script, strict CSP; Pages serves it for unknown paths instead of `index.html`), `_headers` |
 
 `public/runtime/`, `public/actions/` and `public/site-actions.js` are build output
 (git-ignored copies of the protected sources).
