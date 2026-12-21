@@ -67,6 +67,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:unit
+      # Durable Object and Worker tests on real workerd (Miniflare, offline).
+      - run: npm run test:workerd
       # Tests for the CI scripts themselves (path matcher, size check, deploy plan, keys).
       - run: npm run test:ci-scripts
 
