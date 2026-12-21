@@ -1,0 +1,37 @@
+# Supplier C Worker (WS6). Synthetic sandbox supplier; no real money.
+# One codebase, three configs: wrangler.a.toml, wrangler.b.toml, wrangler.c.toml.
+# Secret (Generate keys workflow, never in the repo): QUOTE_SIGNING_JWK.
+name = "spendwrit-supplier-kit-c"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[vars]
+SUPPLIER_CONFIG = "c"
+AUTHORITY_ISSUER = "https://spendwrit-buyer.pages.dev"
+# Supplier C misbehaving test mode (src/misbehaviour.ts). Empty = well-behaved. Modes:
+# overcharge, raise_price, send_injection_note, quote_substitute, change_payee,
+# redeem_mandate_again, timeout (comma-separated). Suppliers A and B refuse any mode.
+MISBEHAVIOUR = ""
+
+[[durable_objects.bindings]]
+name = "SUPPLIER_STATE"
+class_name = "SupplierState"
+
+[[migrations]]
+tag = "supplier-state-v1"
+new_sqlite_classes = ["SupplierState"]
+
+# TODO(build plan Day 9, WS4/WS5/WS6): enable once spendwrit-authority and
+# spendwrit-sim-acquirer exist (a binding to a missing Worker fails the deploy).
+# Until then complete is rejected and nothing is charged (fail closed).
+# AUTHORITY_MANDATE_JWKS (the authority's public mandate JWKS, pinned) goes in [vars] then.
+#
+# [[durable_objects.bindings]]
+# name = "NONCE_LEDGER"
+# class_name = "NonceLedger"
+# script_name = "spendwrit-authority"
+#
+# [[services]]
+# binding = "SIM_ACQUIRER"
+# service = "spendwrit-sim-acquirer"

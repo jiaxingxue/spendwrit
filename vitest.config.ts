@@ -9,7 +9,7 @@ export default defineConfig({
         test: {
           name: "unit",
           include: ["packages/*/src/**/*.test.ts", "services/**/*.test.ts", "sites/*/src/**/*.test.ts", "scripts/**/*.test.ts"],
-          exclude: ["**/node_modules/**", "packages/contracts/**"]
+          exclude: ["**/node_modules/**", "packages/contracts/**", "services/*/workerd/**"]
         }
       },
       {
