@@ -1,0 +1,17 @@
+{
+  "name": "@spendwrit/supplier-kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit Supplier Kit (WS6): one Cloudflare Worker, three configs (a, b, c). Synthetic catalogue and price rules, ES256-signed quotes, UCP 2026-08-25 checkout server with the AP2 mandate check on complete, mock sim-acquirer interface, Supplier C misbehaving mode. All sample data is synthetic; no real money.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run --root ../.. --project unit services/supplier-kit",
+    "test:workerd": "vitest run --config vitest.workerd.config.ts"
+  },
+  "dependencies": {
+    "@spendwrit/contracts": "1.0.0",
+    "@spendwrit/mandates": "0.1.0"
+  }
+}
