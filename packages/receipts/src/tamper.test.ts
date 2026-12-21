@@ -46,7 +46,10 @@ function expectLocatedAt(report: ChainVerification, index: number, field: string
   expect(report.diagnosis).toBe("edited");
 }
 
-describe("single-field edits: exhaustive over every field of every receipt", () => {
+// The exhaustive walk verifies ~900 tampered 14-receipt chains (ES256 each); it
+// takes ~4.5 s locally and over 5 s on CI runners, so it needs more than
+// Vitest's 5 s default. Assertions are unchanged.
+describe("single-field edits: exhaustive over every field of every receipt", { timeout: 60_000 }, () => {
   it("detects and locates a value edit of every leaf of every receipt (all 14 event kinds)", async () => {
     const base = chainOf(14);
     let edits = 0;
