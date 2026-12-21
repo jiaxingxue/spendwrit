@@ -63,14 +63,18 @@ export async function compileNetwork(text, origin = DEFAULT_SITE_ORIGIN) {
   return `${JSON.stringify(config, null, 2)}\n`;
 }
 
-/** Every problem with the compiled network, the manifest and the contract ([] = good). */
-export async function networkProblems(config, manifest, contract, origin = DEFAULT_SITE_ORIGIN) {
+/**
+ * Every problem with the compiled network, the manifest and the contract ([] = good).
+ * `name` lets the other origins (sites/shared/origin-build.mjs) run the same checks on
+ * their own network, with their own actions block as the contract.
+ */
+export async function networkProblems(config, manifest, contract, origin = DEFAULT_SITE_ORIGIN, name = NETWORK) {
   const { AgentNetwork, validateNetwork } = await runtimeModule("kernel.js");
   const problems = [];
-  const entry = (manifest.networks || []).find((n) => n.name === NETWORK);
-  if (!entry) return [`agent-manifest.json lists no network ${NETWORK}`];
-  if (entry.hocon !== `./${NETWORK}.network.json`) problems.push(`manifest hocon is ${entry.hocon}, not ./${NETWORK}.network.json`);
-  const network = new AgentNetwork(config, NETWORK);
+  const entry = (manifest.networks || []).find((n) => n.name === name);
+  if (!entry) return [`agent-manifest.json lists no network ${name}`];
+  if (entry.hocon !== `./${name}.network.json`) problems.push(`manifest hocon is ${entry.hocon}, not ./${name}.network.json`);
+  const network = new AgentNetwork(config, name);
   problems.push(...validateNetwork(network).errors);
   const tools = Array.isArray(config.tools) ? config.tools : [];
   if (tools[0]?.name !== entry.front_man) problems.push(`the first agent is ${tools[0]?.name}, not front_man ${entry.front_man}`);

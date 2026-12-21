@@ -1,0 +1,6 @@
+# Build output (sites/shared/origin-build.mjs): copies of protected or shared sources, never committed.
+public/runtime/
+public/actions/
+public/site-actions.js
+public/site.js
+public/styles.css

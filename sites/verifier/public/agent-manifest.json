@@ -1,0 +1,87 @@
+{
+  "brand": "SpendWrit Verifier",
+  "networks": [
+    {
+      "name": "spendwrit_verifier",
+      "front_man": "verifier_desk",
+      "hocon": "./spendwrit_verifier.network.json",
+      "description": "Independent receipt verifier for the SpendWrit sandbox: reads the synthetic receipt chain and explains each receipt and check in plain words. It holds no keys and decides nothing.",
+      "tags": [
+        "agentified-website",
+        "receipts",
+        "verifier",
+        "sandbox",
+        "synthetic-data"
+      ],
+      "sample_queries": [
+        "Explain the receipt for my last purchase",
+        "What does approved_action_digest mean?",
+        "Which checks does a receipt chain have to pass?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://openrouter.ai/api/v1",
+    "publisher_funded": false,
+    "mock": false,
+    "byok_router": "https://openrouter.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Calls no partner sites and shares no actions with them."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "spendwrit_verifier",
+    "front_man": "verifier_desk",
+    "available": false,
+    "reason": "This network runs in the visitor's browser; this origin publishes no MCP server."
+  },
+  "theme": {
+    "primary": "#4a3b73"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "spendwrit_verifier",
+        "front_man": "verifier_desk",
+        "aliases": [
+          "spendwrit_verifier",
+          "verifier_desk"
+        ],
+        "url": "spendwrit_verifier"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false,
+    "note": "Cloudflare Pages: static files plus a same-origin Pages Function that forwards read-only GET /api/receipts/* to the receipts service. No model key ever reaches this origin."
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_receipt_chain",
+      "get_receipt"
+    ],
+    "effects": {
+      "read": [
+        "get_receipt_chain",
+        "get_receipt"
+      ]
+    }
+  }
+}

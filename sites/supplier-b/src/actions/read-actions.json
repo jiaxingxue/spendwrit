@@ -1,0 +1,56 @@
+{
+  "$comment": "Supplier B storefront site actions (WS7 skeleton). Read-only: the storefront's agents answer questions and never write (design v3 §2.3 step 3, Supplier Kit row). 'actions' is copied verbatim into public/agent-manifest.json; each definition is registered by the Buyer Desk's dispatch (sites/buyer/src/actions/dispatch.js) through the generated public/site-actions.js. The Supplier Kit serves both paths (services/supplier-kit/src/router.ts); until it is bound they answer 503. Synthetic data only.",
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_catalogue",
+      "get_supplier_facts"
+    ],
+    "effects": {
+      "read": [
+        "get_catalogue",
+        "get_supplier_facts"
+      ]
+    }
+  },
+  "definitions": [
+    {
+      "register": {
+        "name": "get_catalogue",
+        "description": "Read Supplier B's public synthetic catalogue: each item's SKU, title, list price per unit in US cents, attributes and lead time, plus published volume rules. Use it to answer product questions. List prices are not quotes.",
+        "effect": "read",
+        "timeoutMs": 15000,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        }
+      },
+      "destination": {
+        "method": "GET",
+        "path": "/api/catalogue",
+        "same_origin": true
+      }
+    },
+    {
+      "register": {
+        "name": "get_supplier_facts",
+        "description": "Read Supplier B's public facts: its name, merchant ID and checkout profile address. Use it for questions about who the supplier is.",
+        "effect": "read",
+        "timeoutMs": 15000,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {}
+        }
+      },
+      "destination": {
+        "method": "GET",
+        "path": "/api/supplier",
+        "same_origin": true
+      }
+    }
+  ]
+}
