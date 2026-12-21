@@ -26,7 +26,7 @@
 - **`tier-b-approval` ends in startup failure on every `pull_request_target` run.** Likely cause: GitHub blocks `pull_request_target` by default in public repos from 2 Dec 2026 unless an Actions event policy allows it. Waiting for Chris to check the run page and the setting (#4). Until then no Tier B PR can merge, and everything else is stacked on #2.
 
 ## Next 24 hours
-- Day 3 builders: WS3 receipts, WS6 Supplier Kit + UCP server on mocks, WS7 buyer skeleton (runtime pin, write-confirm patch, network, manifest; `tests/e2e/SELECTORS.md` is its UI contract).
+- Day 3 builders: WS3 receipts, WS6 Supplier Kit + UCP 2026-08-25 server on mocks, WS7 buyer skeleton (runtime pin, write-confirm patch, network, manifest; `tests/e2e/SELECTORS.md` is its UI contract).
 - WS10 fixes S01, S03, S24 scenario wording; S20 (payee unknown at pre-check) is an open question for WS4.
 - Proposed contract additions P1 and P2 are logged in `docs/CONTRACT_CHANGES.md`; a Tier B PR follows once #2 merges.
 - Rebase #6, #7, #8, #11, #12 onto main after #2 merges.

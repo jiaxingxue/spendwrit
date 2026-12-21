@@ -1,0 +1,224 @@
+{
+  "$comment": "Acronym mentions (UCP, ACP, MCP, AP2, A2A) are case-insensitive but skip identifier-like uses (ucp_x, /mcp/, a2a.json, @mcp). Pinned protocol versions (hand-off pack section 6). Read by scripts/claim-check.mjs. mentionRegexes identify a mention (flags in 'flags'); requiredVersionPattern must appear in the same sentence when pinRequired is true. status: used | should | not_used.",
+  "reviewDates": [
+    {
+      "item": "Web Bot Auth key directory -00 individual draft expires",
+      "date": "2026-12-28",
+      "action": "re-check the draft status and update the matrix"
+    }
+  ],
+  "protocols": [
+    {
+      "id": "spec-profile",
+      "name": "Open Agentic Web spec MVP Profile",
+      "version": "0.3 (c664b0f)",
+      "mentionRegexes": ["MVP Profile", "Open Agentic Web spec"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\w.])0\\.3(?![\\w]|\\.\\d)|c664b0f",
+      "pinRequired": true,
+      "status": "used"
+    },
+    {
+      "id": "ucp",
+      "name": "UCP (Universal Commerce Protocol)",
+      "version": "2026-08-25",
+      "mentionRegexes": ["(?<![\\w./@#$-])UCP(?![\\w/@]|[-_.]\\w)"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\d-])2026-08-25(?!\\d)",
+      "pinRequired": true,
+      "status": "used"
+    },
+    {
+      "id": "acp",
+      "name": "ACP (Agentic Commerce Protocol, beta, Supplier B only)",
+      "version": "2026-04-17",
+      "mentionRegexes": ["(?<![\\w./@#$-])ACP(?![\\w/@]|[-_.]\\w)"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\d-])2026-04-17(?!\\d)",
+      "pinRequired": true,
+      "status": "used"
+    },
+    {
+      "id": "ap2",
+      "name": "AP2 (Agent Payments Protocol, now at FIDO)",
+      "version": "v0.2",
+      "mentionRegexes": ["(?<![\\w./@#$-])AP2(?![\\w/@]|[-_.]\\w)"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\w.])v0\\.2(?![\\w]|\\.\\d)|(?<![\\d-])2026-08-25(?!\\d)",
+      "pinRequired": true,
+      "status": "used"
+    },
+    {
+      "id": "sd-jwt",
+      "name": "SD-JWT",
+      "version": "RFC 9901",
+      "mentionRegexes": ["\\bSD-JWT\\b", "RFC\\s*9901"],
+      "flags": "",
+      "requiredVersionPattern": "RFC\\s*9901",
+      "pinRequired": false,
+      "status": "used"
+    },
+    {
+      "id": "jws",
+      "name": "JWS",
+      "version": "RFC 7515",
+      "mentionRegexes": ["\\bJWS\\b", "RFC\\s*7515"],
+      "flags": "",
+      "requiredVersionPattern": "RFC\\s*7515",
+      "pinRequired": false,
+      "status": "used"
+    },
+    {
+      "id": "jcs",
+      "name": "JCS",
+      "version": "RFC 8785",
+      "mentionRegexes": ["\\bJCS\\b", "RFC\\s*8785"],
+      "flags": "",
+      "requiredVersionPattern": "RFC\\s*8785",
+      "pinRequired": false,
+      "status": "used"
+    },
+    {
+      "id": "rar",
+      "name": "OAuth Rich Authorization Requests",
+      "version": "RFC 9396",
+      "mentionRegexes": ["\\bOAuth RAR\\b", "RFC\\s*9396"],
+      "flags": "",
+      "requiredVersionPattern": "RFC\\s*9396",
+      "pinRequired": false,
+      "status": "used"
+    },
+    {
+      "id": "rfc9421",
+      "name": "HTTP Message Signatures",
+      "version": "RFC 9421",
+      "mentionRegexes": ["RFC\\s*9421", "HTTP Message Signatures"],
+      "flags": "",
+      "requiredVersionPattern": "RFC\\s*9421",
+      "pinRequired": false,
+      "status": "used",
+      "identityOnly": true
+    },
+    {
+      "id": "web-bot-auth",
+      "name": "Web Bot Auth (architecture/signatures -01, key directory -00, individual draft)",
+      "version": "-01 / directory -00",
+      "mentionRegexes": ["Web Bot Auth"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<!\\d)-0[01](?!\\d)|draft-?01",
+      "pinRequired": true,
+      "status": "used",
+      "identityOnly": true
+    },
+    {
+      "id": "mcp",
+      "name": "MCP (Model Context Protocol)",
+      "version": "2026-07-28",
+      "mentionRegexes": ["(?<![\\w./@#$-])MCP(?![\\w/@]|[-_.]\\w)"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\d-])2026-07-28(?!\\d)",
+      "pinRequired": true,
+      "status": "used"
+    },
+    {
+      "id": "a2a",
+      "name": "A2A Agent Card",
+      "version": "1.0.x",
+      "mentionRegexes": ["(?<![\\w./@#$-])A2A(?![\\w/@]|[-_.]\\w)"],
+      "flags": "i",
+      "requiredVersionPattern": "(?<![\\w.])1\\.0(?:\\.(?:x|\\d+))?(?![\\w]|\\.\\d)",
+      "pinRequired": true,
+      "status": "used"
+    },
+    {
+      "id": "rfc3161",
+      "name": "RFC 3161 time-stamp authority checkpoint",
+      "version": "RFC 3161",
+      "mentionRegexes": ["RFC\\s*3161", "\\bTSA\\b"],
+      "flags": "",
+      "requiredVersionPattern": "RFC\\s*3161",
+      "pinRequired": false,
+      "status": "should"
+    },
+    {
+      "id": "authzen",
+      "name": "AuthZEN Authorization API",
+      "version": "1.0",
+      "mentionRegexes": ["AuthZEN"],
+      "flags": "i",
+      "requiredVersionPattern": "1\\.0",
+      "pinRequired": false,
+      "status": "should"
+    },
+    {
+      "id": "stripe-issuing",
+      "name": "Stripe Issuing",
+      "version": "sandbox",
+      "mentionRegexes": ["Stripe Issuing"],
+      "flags": "i",
+      "requiredVersionPattern": "sandbox",
+      "pinRequired": false,
+      "status": "used"
+    },
+    {
+      "id": "quickbooks",
+      "name": "QuickBooks Online",
+      "version": "sandbox",
+      "mentionRegexes": ["QuickBooks"],
+      "flags": "i",
+      "requiredVersionPattern": "sandbox",
+      "pinRequired": false,
+      "status": "used"
+    },
+    {
+      "id": "slack",
+      "name": "Slack",
+      "version": "free workspace",
+      "mentionRegexes": ["\\bSlack\\b"],
+      "flags": "",
+      "requiredVersionPattern": "free workspace",
+      "pinRequired": false,
+      "status": "used"
+    },
+    {
+      "id": "cedar",
+      "name": "Cedar via @cedar-policy/cedar-wasm (Worker only)",
+      "version": "4.16.0",
+      "mentionRegexes": ["\\bCedar\\b", "cedar-wasm"],
+      "flags": "",
+      "requiredVersionPattern": "4\\.16\\.0",
+      "pinRequired": false,
+      "status": "used"
+    },
+    {
+      "id": "webmcp",
+      "name": "WebMCP",
+      "version": "-",
+      "mentionRegexes": ["WebMCP"],
+      "flags": "i",
+      "requiredVersionPattern": "",
+      "pinRequired": false,
+      "status": "not_used"
+    },
+    {
+      "id": "x402",
+      "name": "x402",
+      "version": "-",
+      "mentionRegexes": ["\\bx402\\b"],
+      "flags": "i",
+      "requiredVersionPattern": "",
+      "pinRequired": false,
+      "status": "not_used"
+    },
+    {
+      "id": "rekor",
+      "name": "Rekor",
+      "version": "-",
+      "mentionRegexes": ["\\bRekor\\b"],
+      "flags": "i",
+      "requiredVersionPattern": "",
+      "pinRequired": false,
+      "status": "not_used"
+    }
+  ]
+}
