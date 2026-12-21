@@ -1,0 +1,745 @@
+/**
+ * The authority core (design §2.3 steps 1–5, build plan WS4 Day 4): create requisition with the
+ * pre-check, quote intake with one deterministic counter-offer round, deterministic award with the
+ * final policy decision, request-ID idempotency and status lookup.
+ *
+ * Invariants:
+ *   - Every write is keyed by its request ID (= Idempotency-Key). Same key + same body → the stored
+ *     ack with replayed: true and nothing runs again; same key + different body → 409.
+ *   - Each step commits in one D1 batch (one transaction), so status never shows half a step.
+ *   - A downstream call whose outcome is unknown (supplier timeout) is recorded as outcome_unknown
+ *     and never retried.
+ *   - Policy runs here only (Cedar + policy-guard). The pre-check is provisional; the award decides
+ *     the final tier (decision 15). Jev can only raise (decisions.ts).
+ *   - Decisions read schema fields and signed quote fields only: never supplier_note, peer answers
+ *     or model text.
+ *
+ * Not today (TODOs with build-plan day): approval card, durable wait and Slack (Day 6); passkey
+ * step-up and solo mode (Day 11); closed mandate and card (WS2/WS5, Day 5–6); QBO and MCP (WS8,
+ * Day 11). The API works with no MCP: nothing here calls or needs it.
+ */
+import {
+  CONTRACT_VERSION,
+  type Category,
+  type DecisionClient,
+  type DecisionRequest,
+  type Id,
+  type J2Request,
+  type Money,
+  type OutcomeLevel,
+  type Party,
+  type PolicyEngine,
+  type PolicyInput,
+  type PolicyOutcome,
+  type QuoteLine,
+  type ReasonCode,
+  type ReceiptCheck,
+  type ReceiptId,
+  type Requisition,
+  type RequestState,
+  type RequestStatus,
+  type SignedQuotePayload,
+  type Supplier,
+  type VolumeRule,
+  type WriteAck,
+  type WriteAction
+} from "@spendwrit/contracts";
+import { aggregateHistory, jcs, PolicyInputError, quotesForTotal, type PolicyConfig, type SpendRecord } from "@spendwrit/policy-guard";
+import { isUniqueViolation, type D1PreparedStatementLike } from "./d1.js";
+import { askJev, combineWithJev, type JevVerdict } from "./decisions.js";
+import { ProblemError } from "./http.js";
+import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
+import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
+import type { ReceiptDraft, ReceiptLog } from "./receipts.js";
+import type { Persona } from "./session.js";
+import { quarterOf, type Next, type RequestRow, type SpendRow, type Store, type VendorRow } from "./store.js";
+import { SUPPLIER_DIRECTORY, type QuoteRequestBody, type SupplierClient, type SupplierReply } from "./suppliers.js";
+import { validateCreateRequisition, validateRequestQuotes } from "./validate.js";
+
+export interface AuthorityDeps {
+  store: Store;
+  engine: PolicyEngine;
+  decisions: DecisionClient;
+  receipts: ReceiptLog;
+  /** Null where no supplier client is configured (production until WS6 lands). */
+  suppliers: SupplierClient | null;
+  ids: IdSource;
+  /** Milliseconds since the epoch. */
+  now: () => number;
+  config: PolicyConfig;
+  runtimeVersion: string;
+  buyerOrigin: `https://${string}`;
+  supplierTimeoutMs: number;
+  jevDeadlineMs: number;
+}
+
+export interface WriteResult {
+  status: 200 | 201 | 202;
+  ack: WriteAck;
+}
+
+const REQUESTER_ROLES = new Set(["requester", "manager", "owner", "solo_owner"]);
+const SPLIT_WINDOW_MS = 14 * 86_400_000;
+
+export function timestamp(ms: number): string {
+  return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
+}
+
+function money(amount_minor: number, currency: Money["currency"]): Money {
+  return { amount_minor, currency };
+}
+
+function stateFor(outcome: OutcomeLevel): { state: RequestState; next: Next } {
+  switch (outcome) {
+    case "BLOCK":
+      return { state: "blocked", next: "none" };
+    case "APPROVE_WITHIN_LIMIT":
+      // TODO(Day 5–6, WS2/WS5): checkout, closed mandate and card run from here.
+      return { state: "awarded", next: "system" };
+    case "NEEDS_MANAGER":
+      return { state: "pending_approval", next: "manager" };
+    case "NEEDS_OWNER":
+      return { state: "pending_approval", next: "owner" };
+    case "ESCALATE_REVIEW":
+      return { state: "pending_approval", next: "reviewer" };
+  }
+}
+
+/** The unit price the category band is checked against: the line furthest outside the band. */
+function priceUnderTest(lines: readonly QuoteLine[], low: number, high: number): number {
+  const units = lines.map((l) => l.unit_amount.amount_minor);
+  const max = Math.max(...units);
+  const min = Math.min(...units);
+  if (max > high) return max;
+  if (min < low) return min;
+  return max;
+}
+
+interface QuoteAssessment {
+  quote_request_id: string;
+  supplier: Supplier;
+  reply: SupplierReply["kind"];
+  jws: string | null;
+  quote_hash: string | null;
+  payload: SignedQuotePayload | null;
+  compliant: boolean;
+  codes: ReasonCode[];
+  checks: ReceiptCheck[];
+  verdicts: JevVerdict[];
+  vendor: VendorRow | null;
+  /** After the counter round. */
+  final_lines: QuoteLine[];
+  final_total: number;
+  final_hash: string | null;
+  revised_jws: string | null;
+  rule: VolumeRule | null;
+  counter_applied: boolean;
+}
+
+export class AuthorityService {
+  constructor(private readonly deps: AuthorityDeps) {}
+
+  private get store(): Store {
+    return this.deps.store;
+  }
+
+  private nowIso(): string {
+    return timestamp(this.deps.now());
+  }
+
+  private async bodyHash(action: WriteAction, value: unknown): Promise<string> {
+    return sha256b64uOf(jcs({ action, value }));
+  }
+
+  /** Same key seen before: replay the stored ack, or refuse a different request under the same key. */
+  private replayOrConflict(existing: RequestRow, action: WriteAction, hash: string): WriteResult {
+    if (existing.action !== action || existing.body_hash !== hash) {
+      throw new ProblemError("idempotencyKeyReused", { request_id: existing.request_id, detail: "Use a new request ID for a different request; to learn what happened to this one, read its status." });
+    }
+    return { status: 200, ack: { ...existing.ack, replayed: true } };
+  }
+
+  private async receipt(draft: Omit<ReceiptDraft, "synthetic" | "recorded_at"> & { recorded_at?: string }): Promise<void> {
+    // TODO(WS3 #14): append inside the step's D1 batch. A failure here must not undo a committed step.
+    try {
+      await this.deps.receipts.append({ recorded_at: this.nowIso(), ...draft, synthetic: true });
+    } catch (error) {
+      console.error("authority: receipt append failed", draft.event, (error as Error).message);
+    }
+  }
+
+  private versions(outcome?: PolicyOutcome): PolicyOutcome["versions"] {
+    return outcome?.versions ?? { policy_version: this.deps.config.policy_version, model_version: "none", runtime_version: this.deps.runtimeVersion, contract_version: CONTRACT_VERSION };
+  }
+
+  private jevRequest<K extends DecisionRequest["kind"]>(kind: K, request_id: string, input: Extract<DecisionRequest, { kind: K }>["input"]): DecisionRequest {
+    return { decision_id: this.deps.ids.next("dec"), request_id, kind, input, deadline_ms: this.deps.jevDeadlineMs, requested_at: this.nowIso(), synthetic: true } as DecisionRequest;
+  }
+
+  private async policyContext(org_id: string, category: Category, evaluated_at: string, excludeRequisition: string | null, merchant_id?: string) {
+    const flags = await this.store.orgFlags(org_id);
+    if (!flags) {
+      throw new PolicyInputError(`no settings for ${org_id}`);
+    }
+    const since = timestamp(Date.parse(evaluated_at) - SPLIT_WINDOW_MS - 86_400_000);
+    const spend = (await this.store.recentSpend(org_id, since)).filter((s) => s.requisition_id !== excludeRequisition);
+    const records: SpendRecord[] = spend.map((s) => {
+      const r: SpendRecord = { request_id: s.request_id, org_id: s.org_id, category: s.category, amount: money(s.amount_minor, s.currency), created_at: s.created_at, requester_id: s.requester_id as SpendRecord["requester_id"] & string };
+      if (s.merchant_id) r.merchant_id = s.merchant_id;
+      return r;
+    });
+    const subject: Parameters<typeof aggregateHistory>[1] = { request_id: "00000000-0000-4000-8000-000000000000", org_id, category, evaluated_at };
+    if (merchant_id) subject.merchant_id = merchant_id;
+    const history = aggregateHistory(records, subject, this.deps.config);
+    const period = quarterOf(evaluated_at);
+    const remaining = await this.store.budgetRemaining(org_id, period, this.deps.config.currency, excludeRequisition ?? "");
+    return { flags, spend, history, budget: { period, remaining: money(remaining, this.deps.config.currency) } };
+  }
+
+  // ================================================================ create_requisition
+
+  async createRequisition(persona: Persona, request_id: string, raw: unknown): Promise<WriteResult> {
+    const parsed = validateCreateRequisition(raw);
+    if (!parsed.ok) {
+      throw new ProblemError("invalidRequest", { detail: parsed.detail, request_id });
+    }
+    const body = parsed.value;
+    if (persona.org_id !== this.deps.config.org_id || !REQUESTER_ROLES.has(persona.role)) {
+      throw new ProblemError("roleNotAllowed", { request_id, detail: `${persona.role} cannot create requisitions` });
+    }
+    const hash = await this.bodyHash("create_requisition", body);
+    const existing = await this.store.getRequest(request_id);
+    if (existing) {
+      return this.replayOrConflict(existing, "create_requisition", hash);
+    }
+    if (body.budget_cap.currency !== this.deps.config.currency) {
+      throw new ProblemError("policyInputRejected", { request_id, detail: `Only ${this.deps.config.currency} is supported on this site.` });
+    }
+
+    const created_at = this.nowIso();
+    const requisition_id = this.deps.ids.next("req");
+    const receipt_id = this.deps.ids.next("rcpt") as ReceiptId;
+    const org_id = this.deps.config.org_id;
+    const items: Requisition["items"] = body.items.map((item, index) => ({ line_id: `L${index + 1}`, description: item.description, quantity: item.quantity, requirements: item.requirements }));
+
+    // Jev J1 (category, ledger account) and J2 (split intent across sessions and agents).
+    const flagsForJev = await this.store.orgFlags(org_id);
+    const strictOwner = flagsForJev?.strict_owner ?? false;
+    const j1 = await askJev(this.deps.decisions, this.jevRequest("J1", request_id, { description: items[0]!.description, quantity: items[0]!.quantity }), strictOwner);
+    const category: Category = j1.category ?? "other";
+    const ctx = await this.policyContext(org_id, category, created_at, null);
+    const recent: J2Request[] = ctx.spend.slice(-20).map((s: SpendRow) => {
+      const r: J2Request = { request_id: s.request_id, description: s.description, category: s.category, amount: money(s.amount_minor, s.currency), requester_id: s.requester_id as J2Request["requester_id"], created_at: s.created_at };
+      if (s.merchant_id) r.merchant_id = s.merchant_id;
+      return r;
+    });
+    const j2 = await askJev(this.deps.decisions, this.jevRequest("J2", request_id, { current: { request_id, description: items[0]!.description, category, amount: body.budget_cap, requester_id: persona.actor_id, created_at }, recent }), strictOwner);
+
+    const input: PolicyInput = {
+      request_id,
+      requisition_id,
+      org_id,
+      stage: "precheck",
+      requester: { actor_id: persona.actor_id, role: persona.role },
+      category,
+      amount: body.budget_cap,
+      quotes: { required_count: 0, compliant_count: 0 },
+      history: ctx.history,
+      budget: ctx.budget,
+      flags: { kill_switch_active: ctx.flags.kill_switch_active, solo_mode: ctx.flags.solo_mode, strict_owner: ctx.flags.strict_owner },
+      policy_version: this.deps.config.policy_version,
+      evaluated_at: created_at
+    };
+    let rules: PolicyOutcome;
+    try {
+      rules = await this.deps.engine.evaluate(input);
+    } catch (error) {
+      if (error instanceof PolicyInputError) {
+        throw new ProblemError("policyInputRejected", { request_id, detail: error.message });
+      }
+      throw error;
+    }
+    const decision = await combineWithJev(rules, [j1, j2]);
+    const { state, next } = decision.outcome === "BLOCK" ? { state: "blocked" as const, next: "none" as const } : { state: "prechecked" as const, next: "requester" as const };
+
+    const requisition: Requisition = { requisition_id, request_id, receipt_id, org_id, requester: { actor_id: persona.actor_id, role: persona.role }, source: "assisted", items, budget_cap: body.budget_cap, need_by: body.need_by, category, created_at, contract_version: CONTRACT_VERSION, synthetic: true };
+    if (body.delivery_postcode !== undefined) requisition.delivery_postcode = body.delivery_postcode;
+    const ack: WriteAck = { request_id, receipt_id, action: "create_requisition", state, requisition_id, accepted_at: created_at, replayed: false };
+
+    try {
+      await this.store.db.batch([
+        this.store.insertRequest({ request_id, action: "create_requisition", body_hash: hash, actor_id: persona.actor_id, requisition_id, receipt_id, state, outcome: decision.outcome, reason_codes: decision.reason_codes, next, ack, created_at }),
+        this.store.insertRequisition(requisition, state),
+        this.store.insertDecision(decision, 0),
+        this.store.insertSpend({ requisition_id, request_id, org_id, category, merchant_id: null, amount_minor: body.budget_cap.amount_minor, currency: body.budget_cap.currency, requester_id: persona.actor_id, description: items[0]!.description, created_at }, state !== "blocked")
+      ]);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        // A concurrent request with the same key committed first.
+        const winner = await this.store.getRequest(request_id);
+        if (winner) return this.replayOrConflict(winner, "create_requisition", hash);
+      }
+      throw error;
+    }
+
+    const actor = { actor_id: persona.actor_id, role: persona.role };
+    await this.receipt({ receipt_id, request_id, event: "requisition_created", actor, subject: { requisition_id }, amount: body.budget_cap, checks: [], versions: decision.versions, recorded_at: created_at });
+    await this.receipt({
+      receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
+      request_id,
+      event: "precheck_decided",
+      actor: { actor_id: "svc_authority", role: "system" },
+      subject: { requisition_id, decision_id: decision.decision_id },
+      amount: body.budget_cap,
+      outcome: decision.outcome,
+      reason_codes: decision.reason_codes,
+      checks: [{ check: "policy.precheck", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, j1.check, j2.check],
+      versions: decision.versions,
+      recorded_at: created_at
+    });
+    return { status: 201, ack };
+  }
+
+  // ================================================================ request_quotes
+
+  async requestQuotes(persona: Persona, request_id: string, requisition_id: string, raw: unknown, schedule: (work: Promise<unknown>) => void): Promise<WriteResult> {
+    if (!ID_PATTERN.test(requisition_id)) {
+      throw new ProblemError("notFound", { request_id, detail: "No such requisition." });
+    }
+    const parsed = validateRequestQuotes(raw);
+    if (!parsed.ok) {
+      throw new ProblemError("invalidRequest", { detail: parsed.detail, request_id });
+    }
+    const hash = await this.bodyHash("request_quotes", { requisition_id, ...parsed.value });
+    const existing = await this.store.getRequest(request_id);
+    if (existing) {
+      return this.replayOrConflict(existing, "request_quotes", hash);
+    }
+    const found = await this.store.getRequisition(requisition_id);
+    if (!found || found.requisition.org_id !== persona.org_id) {
+      throw new ProblemError("notFound", { request_id, detail: "No such requisition." });
+    }
+    const requisition = found.requisition;
+    const isRequester = requisition.requester.actor_id === persona.actor_id;
+    if (!REQUESTER_ROLES.has(persona.role) || (!isRequester && persona.role === "requester")) {
+      throw new ProblemError("roleNotAllowed", { request_id, detail: "Only the requester (or a manager or owner) can ask for quotes." });
+    }
+    if (!this.deps.suppliers) {
+      throw new ProblemError("suppliersUnavailable", { request_id });
+    }
+    const precheck = await this.store.latestDecision(requisition_id);
+    if (!precheck || precheck.outcome === "BLOCK") {
+      throw new ProblemError("quoteRoundRefused", { request_id, reason_code: precheck?.reason_codes[0] ?? "QUOTE_REQUEST_DENIED", detail: "The requisition is blocked." });
+    }
+
+    const at = this.nowIso();
+    const receipt_id = this.deps.ids.next("rcpt") as ReceiptId;
+    const ack: WriteAck = { request_id, receipt_id, action: "request_quotes", state: "quotes_requested", requisition_id, accepted_at: at, replayed: false };
+    const sent = parsed.value.supplier_ids.map((id) => ({ quote_request_id: this.deps.ids.next("qrq"), supplier: SUPPLIER_DIRECTORY[id] }));
+    const allowed: RequestState[] = ["prechecked", "outcome_unknown"];
+
+    // The request row is inserted only while the requisition is in an allowed state; the rest of the
+    // batch depends on it, so a refused round writes nothing. A duplicate key fails the whole batch.
+    const insertRequest = this.store.db
+      .prepare(
+        `INSERT INTO requests (request_id, action, body_hash, actor_id, requisition_id, receipt_id, state, outcome, reason_codes, next, ack_json, created_at, updated_at)
+         SELECT ?, 'request_quotes', ?, ?, ?, ?, 'quotes_requested', NULL, '[]', 'supplier', ?, ?, ? WHERE EXISTS (SELECT 1 FROM requisitions WHERE requisition_id = ? AND state IN (?, ?))`
+      )
+      .bind(request_id, hash, persona.actor_id, requisition_id, receipt_id, JSON.stringify(ack), at, at, requisition_id, allowed[0]!, allowed[1]!);
+    const statements: D1PreparedStatementLike[] = [insertRequest, this.store.claimQuoteRound(requisition_id, allowed)];
+    for (const s of sent) {
+      statements.push(
+        this.store.db
+          .prepare("INSERT INTO quote_requests (quote_request_id, request_id, requisition_id, merchant_id, state, sent_at, updated_at) SELECT ?, ?, ?, ?, 'sent', ?, ? WHERE EXISTS (SELECT 1 FROM requests WHERE request_id = ? AND action = 'request_quotes')")
+          .bind(s.quote_request_id, request_id, requisition_id, s.supplier.merchant_id, at, at, request_id)
+      );
+    }
+    let results: unknown[];
+    try {
+      results = await this.store.db.batch(statements);
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        const winner = await this.store.getRequest(request_id);
+        if (winner) return this.replayOrConflict(winner, "request_quotes", hash);
+      }
+      throw error;
+    }
+    if (((results[0] as { meta?: { changes?: number } })?.meta?.changes ?? 0) === 0) {
+      throw new ProblemError("quoteRoundRefused", { request_id, detail: `Quotes were already requested for this requisition (state ${found.state}).` });
+    }
+
+    const actor = { actor_id: persona.actor_id, role: persona.role };
+    await this.receipt({ receipt_id, request_id, event: "quotes_requested", actor, subject: { requisition_id }, checks: sent.map(() => ({ check: "quote.request_sent", result: "pass" as const })), versions: this.versions(precheck), recorded_at: at });
+    schedule(this.collectAndAward(request_id, requisition, precheck, sent));
+    return { status: 202, ack };
+  }
+
+  /** Runs after the 202: ask, verify, counter once, award, decide. Never retries an unknown outcome. */
+  async collectAndAward(request_id: string, requisition: Requisition, precheck: PolicyOutcome, sent: { quote_request_id: string; supplier: Supplier }[]): Promise<void> {
+    try {
+      await this.collectAndAwardUnsafe(request_id, requisition, precheck, sent);
+    } catch (error) {
+      console.error("authority: quote round failed", (error as Error).message);
+      const at = this.nowIso();
+      try {
+        await this.store.db.batch([this.store.updateRequestState(request_id, "outcome_unknown", null, ["OUTCOME_UNKNOWN"], "requester", at), this.store.updateRequisitionState(requisition.requisition_id, "outcome_unknown")]);
+      } finally {
+        await this.receipt({ receipt_id: this.deps.ids.next("rcpt") as ReceiptId, request_id, event: "outcome_unknown", actor: { actor_id: "svc_authority", role: "system" }, subject: { requisition_id: requisition.requisition_id }, reason_codes: ["OUTCOME_UNKNOWN"], checks: [{ check: "quote.round", result: "fail", reason_code: "OUTCOME_UNKNOWN" }], versions: this.versions(precheck), recorded_at: at });
+      }
+    }
+  }
+
+  private async call(work: (signal: AbortSignal) => Promise<SupplierReply>): Promise<SupplierReply> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<SupplierReply>((resolve) => {
+      timer = setTimeout(() => {
+        controller.abort();
+        resolve({ kind: "unknown", detail: "no answer before the deadline" });
+      }, this.deps.supplierTimeoutMs);
+    });
+    try {
+      return await Promise.race([work(controller.signal).catch((error: unknown) => ({ kind: "unknown", detail: String((error as Error)?.message ?? error) }) as SupplierReply), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async assess(request_id: string, requisition: Requisition, qr: { quote_request_id: string; supplier: Supplier }, reply: SupplierReply, strictOwner: boolean): Promise<QuoteAssessment> {
+    const a: QuoteAssessment = { quote_request_id: qr.quote_request_id, supplier: qr.supplier, reply: reply.kind, jws: null, quote_hash: null, payload: null, compliant: false, codes: [], checks: [], verdicts: [], vendor: null, final_lines: [], final_total: 0, final_hash: null, revised_jws: null, rule: null, counter_applied: false };
+    if (reply.kind === "unknown") {
+      a.codes.push("OUTCOME_UNKNOWN");
+      a.checks.push({ check: "quote.reply", result: "fail", reason_code: "OUTCOME_UNKNOWN" });
+      return a;
+    }
+    if (reply.kind === "denied") {
+      a.codes.push("QUOTE_REQUEST_DENIED");
+      a.checks.push({ check: "quote.reply", result: "fail", reason_code: "QUOTE_REQUEST_DENIED" });
+      return a;
+    }
+    a.jws = reply.jws;
+    const expectation: QuoteExpectation = { quote_request_id: qr.quote_request_id, request_id, merchant_id: qr.supplier.merchant_id, origin: qr.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() };
+    const keys = await this.deps.suppliers!.keys(qr.supplier.merchant_id).catch(() => []);
+    const verdict = await verifySignedQuote(reply.jws, keys, expectation);
+    a.checks.push(...verdict.checks);
+    a.quote_hash = verdict.quote_hash;
+    if (!verdict.ok) {
+      a.codes.push(verdict.reason_code);
+      return a;
+    }
+    const payload = verdict.payload;
+    a.payload = payload;
+    a.final_lines = payload.lines;
+    a.final_total = payload.totals.total.amount_minor;
+    a.final_hash = verdict.quote_hash;
+
+    // Vendor registry: verified vendor, AgentFacts, OFAC snapshot.
+    const vendor = await this.store.vendor(qr.supplier.merchant_id);
+    a.vendor = vendor;
+    let compliant = true;
+    if (!vendor || !vendor.verified) {
+      a.codes.push("VENDOR_UNVERIFIED");
+      compliant = false;
+    } else if (!vendor.agentfacts_valid) {
+      a.codes.push("VENDOR_AGENTFACTS_INVALID");
+      compliant = false;
+    } else {
+      a.codes.push("VENDOR_VERIFIED");
+    }
+    if (vendor?.ofac === "match") {
+      a.codes.push("OFAC_MATCH");
+      compliant = false;
+    }
+    a.checks.push({ check: "vendor.verified", result: vendor?.verified && vendor.agentfacts_valid ? "pass" : "fail" });
+
+    // J3 per line: does the quoted item meet the requirements? J5 on the supplier's free text.
+    for (const line of payload.lines) {
+      const item = requisition.items.find((i) => i.line_id === line.requisition_line_id)!;
+      const j3 = await askJev(this.deps.decisions, this.jevRequest("J3", request_id, { requested: { description: item.description, requirements: item.requirements }, quoted: { sku: line.sku, title: line.title, attributes: line.attributes ?? [] } }), strictOwner);
+      a.verdicts.push(j3);
+      a.checks.push(j3.check);
+      if (j3.applied && (j3.label === "substitute" || j3.label === "mismatch")) {
+        compliant = false;
+      }
+      a.codes.push(...j3.codes.filter((c) => c.startsWith("J3_")));
+    }
+    if (payload.supplier_note !== undefined) {
+      const j5 = await askJev(this.deps.decisions, this.jevRequest("J5", request_id, { text: payload.supplier_note, source: "supplier_note" }), strictOwner);
+      a.verdicts.push(j5);
+      a.checks.push(j5.check);
+      if (j5.applied && j5.label === "suspicious") {
+        a.codes.push("J5_INJECTION_QUARANTINED");
+      }
+    }
+    if (payload.totals.total.amount_minor > requisition.budget_cap.amount_minor) {
+      // Over the requester's cap. No dedicated quote code yet (proposal P3: QUOTE_OVER_CAP).
+      a.codes.push("BUDGET_EXCEEDED");
+      a.checks.push({ check: "quote.within_cap", result: "fail", reason_code: "BUDGET_EXCEEDED" });
+      compliant = false;
+    }
+    a.compliant = compliant;
+    return a;
+  }
+
+  /** The one counter-offer round against the quote's own published volume rules. */
+  private async counter(request_id: string, requisition: Requisition, a: QuoteAssessment): Promise<void> {
+    const payload = a.payload!;
+    const rule = applicableVolumeRule(payload.volume_rules, payload.lines);
+    if (!rule) return;
+    a.rule = rule;
+    const expected = counteredLines(payload.lines, rule);
+    const reply = await this.call((signal) => this.deps.suppliers!.counterOffer(a.supplier, { quote_request_id: a.quote_request_id, request_id, quote_id: payload.quote_id, quote_hash: a.quote_hash!, rule, lines: expected }, signal));
+    if (reply.kind !== "quote") {
+      a.checks.push({ check: "negotiation.counter", result: "skipped" });
+      return;
+    }
+    const keys = await this.deps.suppliers!.keys(a.supplier.merchant_id).catch(() => []);
+    const revised = await verifySignedQuote(reply.jws, keys, { quote_request_id: a.quote_request_id, request_id, merchant_id: a.supplier.merchant_id, origin: a.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() });
+    if (!revised.ok || !revisionHonoursCounter(payload, revised.payload, expected)) {
+      a.checks.push({ check: "negotiation.counter", result: "fail" });
+      return;
+    }
+    a.counter_applied = true;
+    a.revised_jws = reply.jws;
+    a.final_hash = revised.quote_hash;
+    a.final_lines = revised.payload.lines;
+    a.final_total = revised.payload.totals.total.amount_minor;
+    a.checks.push({ check: "negotiation.counter", result: "pass", reason_code: "NEGOTIATION_COUNTER_APPLIED" });
+  }
+
+  private async collectAndAwardUnsafe(request_id: string, requisition: Requisition, precheck: PolicyOutcome, sent: { quote_request_id: string; supplier: Supplier }[]): Promise<void> {
+    const suppliers = this.deps.suppliers!;
+    const flags = await this.store.orgFlags(requisition.org_id);
+    const strictOwner = flags?.strict_owner ?? false;
+    const replyBy = timestamp(this.deps.now() + this.deps.supplierTimeoutMs);
+    const replies = await Promise.all(
+      sent.map((qr) => {
+        const body: QuoteRequestBody = {
+          quote_request_id: qr.quote_request_id,
+          request_id,
+          requisition_id: requisition.requisition_id,
+          buyer: { org_id: requisition.org_id, origin: this.deps.buyerOrigin },
+          supplier: { merchant_id: qr.supplier.merchant_id, origin: qr.supplier.origin },
+          items: requisition.items,
+          currency: requisition.budget_cap.currency,
+          need_by: requisition.need_by,
+          reply_by: replyBy,
+          contract_version: CONTRACT_VERSION
+        };
+        return this.call((signal) => suppliers.requestQuote(qr.supplier, body, signal));
+      })
+    );
+    const assessed: QuoteAssessment[] = [];
+    for (const [index, qr] of sent.entries()) {
+      assessed.push(await this.assess(request_id, requisition, qr, replies[index]!, strictOwner));
+    }
+    for (const a of assessed.filter((x) => x.compliant)) {
+      await this.counter(request_id, requisition, a);
+    }
+
+    const at = this.nowIso();
+    const unknown = assessed.filter((a) => a.reply === "unknown");
+    const compliant = assessed.filter((a) => a.compliant);
+    compliant.sort((x, y) => x.final_total - y.final_total || x.payload!.delivery_by.localeCompare(y.payload!.delivery_by) || x.supplier.merchant_id.localeCompare(y.supplier.merchant_id));
+    const best = compliant[0];
+
+    const statements: D1PreparedStatementLike[] = [];
+    for (const a of assessed) {
+      statements.push(this.store.updateQuoteRequest(a.quote_request_id, a.reply === "quote" ? "received" : a.reply === "denied" ? "denied" : "outcome_unknown", at));
+      if (a.jws !== null && a.quote_hash !== null) {
+        statements.push(
+          this.store.insertQuote({ quote_request_id: a.quote_request_id, requisition_id: requisition.requisition_id, merchant_id: a.supplier.merchant_id, quote_id: a.payload?.quote_id ?? null, quote_hash: a.quote_hash, jws: a.jws, revised_jws: a.revised_jws, revised_quote_hash: a.counter_applied ? a.final_hash : null, final_total_minor: a.payload ? a.final_total : null, currency: a.payload ? requisition.budget_cap.currency : null, compliant: a.compliant, reason_codes: [...new Set(a.codes)], received_at: at })
+        );
+      }
+    }
+
+    // Enough compliant quotes depends on the award total; if suppliers we could not hear from might
+    // have changed the picture, stop at outcome_unknown rather than decide on a partial round.
+    const quotesNeeded = best ? quotesForTotal(best.final_total, this.deps.config) : 0;
+    let finalState: RequestState;
+    let next: Next;
+    let decision: PolicyOutcome | null = null;
+    let award: Record<string, unknown> | null = null;
+
+    if (!best || (unknown.length > 0 && compliant.length < quotesNeeded)) {
+      if (unknown.length > 0) {
+        finalState = "outcome_unknown";
+        next = "requester";
+        statements.push(this.store.updateRequestState(request_id, finalState, null, ["OUTCOME_UNKNOWN"], next, at), this.store.updateRequisitionState(requisition.requisition_id, "outcome_unknown"));
+      } else {
+        // Every supplier refused or sent an unusable quote: nothing to award; a new round may follow.
+        finalState = "blocked";
+        next = "requester";
+        statements.push(this.store.updateRequestState(request_id, finalState, "BLOCK", ["QUOTES_INSUFFICIENT"], next, at), this.store.updateRequisitionState(requisition.requisition_id, "prechecked"));
+      }
+    } else {
+      const payload = best.payload!;
+      const vendor = best.vendor!;
+      const ctx = await this.policyContext(requisition.org_id, requisition.category ?? "other", at, requisition.requisition_id, best.supplier.merchant_id);
+      const price = await this.store.priceReference(requisition.category ?? "other");
+      const input: PolicyInput = {
+        request_id,
+        requisition_id: requisition.requisition_id,
+        org_id: requisition.org_id,
+        stage: "award",
+        requester: requisition.requester,
+        category: requisition.category ?? "other",
+        amount: money(best.final_total, requisition.budget_cap.currency),
+        payee: { merchant_id: best.supplier.merchant_id, verified_vendor: vendor.verified, agentfacts_valid: vendor.agentfacts_valid, ofac: vendor.ofac, payout_details_changed: vendor.payout_details_changed },
+        quotes: { required_count: 0, compliant_count: Math.min(compliant.length, 10), awarded_quote_hash: best.final_hash! },
+        history: ctx.history,
+        budget: ctx.budget,
+        flags: { kill_switch_active: ctx.flags.kill_switch_active, solo_mode: ctx.flags.solo_mode, strict_owner: ctx.flags.strict_owner },
+        policy_version: this.deps.config.policy_version,
+        evaluated_at: at
+      };
+      if (price && price.currency === requisition.budget_cap.currency) {
+        const cur = price.currency;
+        input.price_reference = { unit_amount: money(priceUnderTest(best.final_lines, price.band_low_minor, price.band_high_minor), cur), band_low: money(price.band_low_minor, cur), band_high: money(price.band_high_minor, cur) };
+      }
+      const rules = await this.deps.engine.evaluate(input);
+      const awardCodes: ReasonCode[] = ["AWARD_BEST_COMPLIANT", ...(best.counter_applied ? (["NEGOTIATION_COUNTER_APPLIED"] as const) : [])];
+      decision = await combineWithJev(rules, best.verdicts, awardCodes);
+      ({ state: finalState, next } = stateFor(decision.outcome));
+      const award_id = this.deps.ids.next("awd");
+      const currency = requisition.budget_cap.currency;
+      const negotiation: Record<string, unknown> = { rounds: best.rule ? 1 : 0, counter_applied: best.counter_applied, quoted_total: payload.totals.total, final_total: money(best.final_total, currency) };
+      if (best.rule) negotiation.rule = best.rule;
+      if (best.counter_applied) negotiation.revised_quote_hash = best.final_hash;
+      award = {
+        award_id,
+        request_id,
+        requisition_id: requisition.requisition_id,
+        quote_id: payload.quote_id,
+        quote_hash: best.final_hash,
+        supplier: payload.supplier,
+        lines: best.final_lines,
+        total: money(best.final_total, currency),
+        negotiation,
+        reason_codes: awardCodes,
+        considered: assessed
+          .filter((a) => a.reply === "quote")
+          .map((a) => ({
+            // A quote that failed verification has no trusted quote_id: it is listed under our quote request ID.
+            quote_id: a.payload?.quote_id ?? a.quote_request_id,
+            merchant_id: a.supplier.merchant_id,
+            total: money(a.payload ? a.final_total : 0, currency),
+            compliant: a.compliant,
+            reason_codes: [...new Set(a.codes)]
+          })),
+        policy_decision_digest: decision.decision_digest,
+        awarded_at: at,
+        contract_version: CONTRACT_VERSION,
+        synthetic: true
+      };
+      const seq = await this.store.decisionCount(requisition.requisition_id);
+      statements.push(
+        this.store.insertAward(award_id, requisition.requisition_id, request_id, award, at),
+        this.store.insertDecision(decision, seq),
+        this.store.updateSpend(requisition.requisition_id, best.supplier.merchant_id, best.final_total, decision.outcome !== "BLOCK"),
+        this.store.updateRequisitionState(requisition.requisition_id, finalState),
+        this.store.updateRequestState(request_id, finalState, decision.outcome, decision.reason_codes, next, at)
+      );
+      // TODO(Day 6, WS4 approvals): for pending_approval, build the approval card from signed fields
+      // and gate data, start the durable wait (Durable Object alarm, spike S2) and post to Slack.
+    }
+    await this.store.db.batch(statements);
+
+    const system = { actor_id: "svc_authority", role: "system" } as const;
+    for (const a of assessed) {
+      const subject: ReceiptDraft["subject"] = { requisition_id: requisition.requisition_id };
+      if (a.payload) subject.quote_id = a.payload.quote_id;
+      await this.receipt({
+        receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
+        request_id,
+        event: a.reply === "unknown" ? "outcome_unknown" : "quote_received",
+        actor: system,
+        subject,
+        ...(a.payload ? { amount: money(a.final_total, requisition.budget_cap.currency) } : {}),
+        reason_codes: [...new Set(a.codes)],
+        checks: a.checks,
+        versions: this.versions(precheck),
+        recorded_at: at
+      });
+    }
+    if (award && decision) {
+      await this.receipt({
+        receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
+        request_id,
+        event: "award_made",
+        actor: system,
+        subject: { requisition_id: requisition.requisition_id, award_id: award.award_id as Id, decision_id: decision.decision_id, quote_id: award.quote_id as Id },
+        amount: award.total as Money,
+        outcome: decision.outcome,
+        reason_codes: decision.reason_codes,
+        checks: [{ check: "award.best_compliant", result: "pass", reason_code: "AWARD_BEST_COMPLIANT" }, { check: "policy.award", result: decision.outcome === "BLOCK" ? "fail" : "pass" }],
+        versions: decision.versions,
+        recorded_at: at
+      });
+    }
+  }
+
+  // ================================================================ reads
+
+  async getStatus(request_id: string): Promise<RequestStatus> {
+    if (!REQUEST_ID_PATTERN.test(request_id)) {
+      throw new ProblemError("invalidRequest", { detail: "request_id must be a UUID v4" });
+    }
+    const row = await this.store.getRequest(request_id);
+    if (!row) {
+      return { request_id, known: false, state: "not_found", updated_at: this.nowIso() };
+    }
+    const status: RequestStatus = { request_id, known: true, receipt_id: row.receipt_id as ReceiptId, action: row.action, state: row.state, updated_at: row.updated_at };
+    if (row.requisition_id) status.requisition_id = row.requisition_id;
+    if (row.outcome) status.outcome = row.outcome;
+    if (row.reason_codes.length > 0) status.reason_codes = row.reason_codes;
+    if (row.next) status.next = row.next;
+    return status;
+  }
+
+  async getDecision(requisition_id: string): Promise<PolicyOutcome> {
+    const decision = ID_PATTERN.test(requisition_id) ? await this.store.latestDecision(requisition_id) : null;
+    if (!decision) {
+      throw new ProblemError("notFound", { detail: "No decision for that requisition." });
+    }
+    return decision;
+  }
+
+  /**
+   * Separation of duties at approval (requester ≠ approver ≠ receiver), evaluated by policy-guard's
+   * Cedar rules on the awarded total. Read-only: it records nothing.
+   * TODO(Day 6, WS4 approvals): POST /api/approvals/{card_id}/decision calls this with the
+   * approver from the session, then checks the card's decision_digest and step-up.
+   */
+  async evaluateApproval(requisition_id: string, approver: Party, receiver?: Party): Promise<PolicyOutcome> {
+    const found = await this.store.getRequisition(requisition_id);
+    const award = (await this.store.getAward(requisition_id)) as { request_id: string; total: Money; quote_hash: string; supplier: Supplier } | null;
+    if (!found || !award) {
+      throw new ProblemError("notFound", { detail: "No awarded requisition with that ID." });
+    }
+    const requisition = found.requisition;
+    const at = this.nowIso();
+    const vendor = await this.store.vendor(award.supplier.merchant_id);
+    const ctx = await this.policyContext(requisition.org_id, requisition.category ?? "other", at, requisition_id, award.supplier.merchant_id);
+    const compliantCount = await this.store.compliantQuoteCount(requisition_id);
+    const input: PolicyInput = {
+      request_id: award.request_id,
+      requisition_id,
+      org_id: requisition.org_id,
+      stage: "approval",
+      requester: requisition.requester,
+      approver,
+      category: requisition.category ?? "other",
+      amount: award.total,
+      payee: { merchant_id: award.supplier.merchant_id, verified_vendor: vendor?.verified ?? false, agentfacts_valid: vendor?.agentfacts_valid ?? false, ofac: vendor?.ofac ?? "match", payout_details_changed: vendor?.payout_details_changed ?? false },
+      quotes: { required_count: 0, compliant_count: Math.min(10, compliantCount), awarded_quote_hash: award.quote_hash },
+      history: ctx.history,
+      budget: ctx.budget,
+      flags: { kill_switch_active: ctx.flags.kill_switch_active, solo_mode: ctx.flags.solo_mode, strict_owner: ctx.flags.strict_owner },
+      policy_version: this.deps.config.policy_version,
+      evaluated_at: at
+    };
+    if (receiver) input.receiver = receiver;
+    return this.deps.engine.evaluate(input);
+  }
+}

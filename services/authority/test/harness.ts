@@ -1,0 +1,119 @@
+/**
+ * Unit-test harness: the real AuthorityService over node:sqlite (same migrations), the real
+ * policy-guard engine with Cedar WASM (Node build), fixture suppliers that sign real ES256 quotes,
+ * a settable clock and predictable IDs. Synthetic data only.
+ */
+import type { DecisionClient } from "@spendwrit/contracts";
+import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
+import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-node";
+import { createApp } from "../src/app.js";
+import { NoOpinionDecisionClient } from "../src/decisions.js";
+import { base64url, type IdPrefix, type IdSource } from "../src/ids.js";
+import { InMemoryReceiptLog } from "../src/receipts.js";
+import { AuthorityService } from "../src/service.js";
+import { hmacSessionResolver, signSession, type Persona } from "../src/session.js";
+import { Store } from "../src/store.js";
+import { FixtureSupplierClient, type SupplierClient } from "../src/suppliers.js";
+import { migratedDb } from "./sqlite-d1.js";
+
+/** Wed 13 Jan 2027, 17:00 UTC (judging-period date; synthetic). */
+export const T0 = Date.parse("2027-01-13T17:00:00Z");
+
+export const REQUESTER: Persona = { actor_id: "usr_requester_rowan", role: "requester", org_id: "org_juniper_bakery" };
+export const OTHER_REQUESTER: Persona = { actor_id: "usr_requester_sam", role: "requester", org_id: "org_juniper_bakery" };
+export const MANAGER: Persona = { actor_id: "usr_manager_avery", role: "manager", org_id: "org_juniper_bakery" };
+export const RECEIVER: Persona = { actor_id: "usr_receiver_kai", role: "receiver", org_id: "org_juniper_bakery" };
+
+export const CHAIRS = {
+  items: [{ description: "Ergonomic office chairs with lumbar support", quantity: 20, requirements: ["ergonomic", "lumbar support"] }],
+  budget_cap: { amount_minor: 600000, currency: "USD" },
+  need_by: "2027-01-30"
+};
+
+export const STAPLER = {
+  items: [{ description: "Desk stapler", quantity: 1, requirements: [] }],
+  budget_cap: { amount_minor: 30000, currency: "USD" },
+  need_by: "2027-01-30"
+};
+
+/** A fresh UUID v4 the way the browser makes request IDs. */
+export function requestId(): string {
+  return crypto.randomUUID();
+}
+
+export function counterIds(): IdSource {
+  const counts = new Map<IdPrefix, number>();
+  return {
+    next(prefix) {
+      const n = (counts.get(prefix) ?? 0) + 1;
+      counts.set(prefix, n);
+      return `${prefix}_test${String(n).padStart(4, "0")}`;
+    }
+  };
+}
+
+export interface HarnessOptions {
+  decisions?: DecisionClient;
+  suppliers?: SupplierClient | null;
+  faults?: string;
+  supplierTimeoutMs?: number;
+}
+
+export function harness(options: HarnessOptions = {}) {
+  const d1 = migratedDb();
+  const clock = { now: T0 };
+  const receipts = new InMemoryReceiptLog();
+  const fixtures = new FixtureSupplierClient(() => clock.now, FixtureSupplierClient.parseFaults(options.faults));
+  const store = new Store(d1);
+  const background: Promise<unknown>[] = [];
+  const service = new AuthorityService({
+    store,
+    engine: createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-0.1.0+test" }),
+    decisions: options.decisions ?? new NoOpinionDecisionClient(),
+    receipts,
+    suppliers: options.suppliers === undefined ? fixtures : options.suppliers,
+    ids: counterIds(),
+    now: () => clock.now,
+    config: JUNIPER_BAKERY_POLICY,
+    runtimeVersion: "authority-0.1.0+test",
+    buyerOrigin: "https://spendwrit-buyer.pages.dev",
+    supplierTimeoutMs: options.supplierTimeoutMs ?? 200,
+    jevDeadlineMs: 200
+  });
+  // Made at test time, never stored: 32 random bytes, base64url.
+  const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const app = createApp(service, hmacSessionResolver(secret, () => Math.floor(clock.now / 1000)));
+  const schedule = (work: Promise<unknown>) => {
+    background.push(work);
+  };
+
+  async function cookie(persona: Persona, expOffset = 3600): Promise<string> {
+    return `__Host-spendwrit_session=${await signSession({ sub: persona.actor_id, role: persona.role, org: persona.org_id, exp: Math.floor(clock.now / 1000) + expOffset }, secret)}`;
+  }
+
+  async function call(method: "GET" | "POST", path: string, options: { persona?: Persona | null; key?: string | null; body?: unknown; cookie?: string } = {}) {
+    const headers: Record<string, string> = {};
+    const persona = options.persona === undefined ? REQUESTER : options.persona;
+    if (options.cookie !== undefined) headers.cookie = options.cookie;
+    else if (persona) headers.cookie = await cookie(persona);
+    if (options.key) headers["Idempotency-Key"] = options.key;
+    if (options.body !== undefined) headers["content-type"] = "application/json";
+    const request = new Request(`https://spendwrit-buyer.pages.dev${path}`, { method, headers, ...(options.body !== undefined ? { body: JSON.stringify(options.body) } : {}) });
+    const response = await app.fetch(request, schedule);
+    const text = await response.text();
+    return { status: response.status, headers: response.headers, json: text ? (JSON.parse(text) as Record<string, unknown>) : null };
+  }
+
+  /** Wait for every background quote round started so far. */
+  async function settle(): Promise<void> {
+    while (background.length > 0) {
+      await Promise.all(background.splice(0));
+    }
+  }
+
+  async function count(table: string): Promise<number> {
+    return ((await d1.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n ?? 0) as number;
+  }
+
+  return { d1, store, service, app, receipts, fixtures, clock, call, cookie, settle, count };
+}
