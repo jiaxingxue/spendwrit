@@ -13,7 +13,7 @@ import { canonicalize, sha256B64u, type Jwks } from "@spendwrit/mandates";
 import { CHAIN_EXPORT_FORMAT, CHAIN_EXPORT_FORMAT_VERSION, CONTRACT_VERSION, DEFAULT_MAX_RECEIPTS } from "./export.js";
 import { JWKS_PATH } from "./jwks.js";
 import { verifyDetached } from "./jws.js";
-import { APPROVER_SIGNATURE_EVENTS, DIGEST_REQUIRED_EVENTS, unsignedPart } from "./record.js";
+import { APPROVER_SIGNATURE_EVENTS, DIGEST_REQUIRED_EVENTS, approverSigningPayload, unsignedPart } from "./record.js";
 
 export type CheckResult = "pass" | "fail" | "skipped";
 
@@ -75,13 +75,20 @@ export interface ChainBreak {
   detail: string;
 }
 
-export type ChainDiagnosis = "intact" | "edited" | "reordered" | "deleted" | "inserted";
+/** `unanchored`: a partial export whose first receipt links to nothing the verifier trusts. */
+export type ChainDiagnosis = "intact" | "edited" | "reordered" | "deleted" | "inserted" | "unanchored";
 
 export interface ChainVerification {
   valid: boolean;
   /** Catalogue code when invalid. */
   reason_code?: "RECEIPT_CHAIN_BROKEN";
   diagnosis: ChainDiagnosis;
+  /**
+   * True when the first receipt links to the genesis value or to a trusted point. False for a
+   * partial export with no trusted anchor: deleting its first receipts is then undetectable. Such
+   * an export is invalid unless the caller passed `allowUnanchored: true`, and is never anchored.
+   */
+  anchored: boolean;
   chain_id: string | null;
   /** Receipts examined. */
   length: number;
@@ -104,16 +111,25 @@ export interface VerifyChainOptions {
   jwks: Jwks;
   /** Keys for approver signatures. Defaults to `jwks`. */
   approverJwks?: Jwks;
-  /** Kids allowed to sign receipts (DECISIONS #10: receipts have their own kid). Default: any kid in jwks. */
-  receiptKids?: readonly string[];
-  /** Kids allowed to sign approvals. Default: any kid in approverJwks. */
-  approverKids?: readonly string[];
+  /**
+   * Required. Kids allowed to sign receipts (DECISIONS #10: receipts have their own kid). Being in
+   * the JWKS is not enough; an empty list fails every receipt signature (fail closed).
+   */
+  receiptKids: readonly string[];
+  /** Required. Kids allowed to sign approvals; an empty list fails every approver signature. */
+  approverKids: readonly string[];
   /** Pin the issuer origin (and so jwks_uri). */
   expectedIssuer?: string;
   /** Pin the chain_id. */
   expectedChainId?: string;
   /** Require the export to start at the genesis (seq 0, prev_hash = 43 'A's). Default true. */
   expectGenesis?: boolean;
+  /**
+   * With `expectGenesis: false` and no trusted point for the receipt before the first one, accept
+   * the export anyway (prev_link "skipped", `anchored: false`). Default false: such an export fails
+   * prev_link at index 0, because deleting its first receipts would go unnoticed.
+   */
+  allowUnanchored?: boolean;
   /** Points the verifier already trusts; catch truncation of the head and anchor partial exports. */
   trustedPoints?: readonly TrustedPoint[];
   maxReceipts?: number;
@@ -261,7 +277,8 @@ export async function verifyChain(input: unknown, options: VerifyChainOptions): 
       } else {
         const anchor = trusted.find((point) => point.seq === base - 1);
         if (anchor) add("prev_link", record.prev_hash === anchor.hash, record.prev_hash === anchor.hash ? undefined : `prev_hash differs from the trusted hash of seq ${anchor.seq}`);
-        else add("prev_link", "skipped", "partial export with no trusted anchor for the receipt before it");
+        else if (options.allowUnanchored === true) add("prev_link", "skipped", "partial export with no trusted anchor for the receipt before it (allowUnanchored)");
+        else add("prev_link", false, `partial export with no trusted anchor for seq ${base - 1}: pass a trusted point, or allowUnanchored to accept it unanchored`);
       }
     } else {
       const before = per[index - 1] as PerReceipt;
@@ -292,8 +309,8 @@ export async function verifyChain(input: unknown, options: VerifyChainOptions): 
     } else if (!isRecord(approval) || approval.alg !== "ES256" || typeof digest !== "string") {
       add("approver_signature", false, "approver_signature is malformed or has no digest to cover");
     } else {
-      const outcome = await verifyDetached(approval.jws, digest, approverJwks, approval.kid, options.approverKids);
-      add("approver_signature", outcome.ok, outcome.ok ? undefined : `approver signature over approved_action_digest: ${outcome.detail}`);
+      const outcome = await verifyDetached(approval.jws, approverSigningPayload(digest), approverJwks, approval.kid, options.approverKids);
+      add("approver_signature", outcome.ok, outcome.ok ? undefined : `approver signature over the domain-prefixed approved_action_digest: ${outcome.detail}`);
     }
   }
 
@@ -371,9 +388,11 @@ function finish(per: PerReceipt[], exportChecks: ExportCheck[], chainId: string 
     breaks.push({ scope: "export", index: null, seq: null, receipt_id: null, checks: [check.check], fields: envelopeFields(check.check), detail: check.detail ?? "failed" });
   }
   const last = per[per.length - 1];
+  const anchored = per[0]?.checks.some((c) => c.check === "prev_link" && c.result === "pass") ?? false;
   const report: ChainVerification = {
     valid: breaks.length === 0,
     diagnosis: breaks.length === 0 ? "intact" : diagnose(per, exportChecks, exp),
+    anchored,
     chain_id: chainId,
     length: per.length,
     head_hash: last?.hash ?? null,
@@ -424,6 +443,8 @@ function implicatedFields(failed: ReceiptCheckName[], all: ReceiptCheck[]): stri
 
 function diagnose(per: PerReceipt[], exportChecks: ExportCheck[], exp: unknown): ChainDiagnosis {
   const anyFailed = (name: ReceiptCheckName): boolean => per.some((p) => p.checks.some((c) => c.check === name && c.result === "fail"));
+  const onlyUnanchored = exportChecks.every((c) => c.result !== "fail") && per.every((p) => p.checks.every((c) => c.result !== "fail" || (p.index === 0 && c.check === "prev_link" && /no trusted anchor/.test(c.detail ?? ""))));
+  if (onlyUnanchored) return "unanchored";
   if (per.length === 0 || anyFailed("hash") || anyFailed("shape")) return "edited";
   const seqs = per.map((p) => p.seq);
   if (seqs.some((s) => s === null)) return "edited";

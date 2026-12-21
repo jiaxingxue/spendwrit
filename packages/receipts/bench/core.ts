@@ -5,6 +5,7 @@
  */
 import { exportPublicJwk, generateEs256KeyPair } from "@spendwrit/mandates";
 import type { ChainExport, Receipt } from "@spendwrit/contracts";
+import { clearKeyCache } from "../src/jws.js";
 import { ReceiptChainWriter, buildJwks, exportChain, genesisHead, sealReceipt, signApproval, verifyChain, type Es256Signer, type Jwks, type ReceiptDraft } from "../src/index.js";
 
 export interface Workload {
@@ -48,17 +49,20 @@ export async function setup(): Promise<Workload> {
   return { signer, jwks, draft, chain50, chain1 };
 }
 
+const KIDS = { receiptKids: ["authority-receipts-bench"], approverKids: ["approver-bench"] } as const;
+
 /** One unit of work per op; returns something so the call is not optimised away. */
 export async function runOp(w: Workload, op: string): Promise<number> {
   switch (op) {
     case "seal":
       return (await sealReceipt(genesisHead("chn_bench"), w.draft, w.signer)).hash.length;
     case "verify-50":
-      // Key import is cached per JWKS object, as in a Worker that keeps the JWKS at module scope.
-      return (await verifyChain(w.chain50, { jwks: w.jwks })).valid ? 1 : 0;
+      // Key import is cached by key thumbprint, as in a Worker isolate that has seen the JWKS before.
+      return (await verifyChain(w.chain50, { jwks: w.jwks, ...KIDS })).valid ? 1 : 0;
     case "verify-1-cold":
-      // A fresh JWKS object forces the key imports a first request pays.
-      return (await verifyChain(w.chain1, { jwks: { keys: [...w.jwks.keys] } })).valid ? 1 : 0;
+      // An empty key cache forces the key imports a first request pays.
+      clearKeyCache();
+      return (await verifyChain(w.chain1, { jwks: w.jwks, ...KIDS })).valid ? 1 : 0;
     default:
       return 0;
   }

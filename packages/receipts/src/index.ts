@@ -5,6 +5,7 @@
  * on Cloudflare Workers, browsers (the Verifier site) and Node 22. See README.md.
  */
 export {
+  APPROVER_SIGNATURE_DOMAIN,
   APPROVER_SIGNATURE_EVENTS,
   DIGEST_REQUIRED_EVENTS,
   GENESIS_PREV_HASH,
@@ -12,6 +13,7 @@ export {
   ReceiptError,
   approvedActionDigest,
   approvedActionFromCard,
+  approverSigningPayload,
   checkDraft,
   genesisHead,
   headAfter,
@@ -25,7 +27,7 @@ export {
   type ReceiptDraft,
   type UnsignedReceipt
 } from "./record.js";
-export { checkPublicEs256Jwk, detachedHeader, importEs256PrivateJwk, signDetached, verifyDetached, type CheckOutcome, type Es256Signer, type Jwks } from "./jws.js";
+export { checkPublicEs256Jwk, detachedHeader, jwkThumbprint, importEs256PrivateJwk, signDetached, verifyDetached, type CheckOutcome, type Es256Signer, type Jwks } from "./jws.js";
 export { JWKS_CONTENT_TYPE, JWKS_HEADERS, JWKS_PATH, buildJwks, jwksResponse, jwksUriFor } from "./jwks.js";
 export {
   CHAIN_EXPORT_FORMAT,

@@ -10,7 +10,7 @@ import { exportChain, parseChainExport, serializeChainExport } from "./export.js
 import { buildJwks } from "./jwks.js";
 import { signDetached } from "./jws.js";
 import { ReceiptChainWriter, approvedActionDigest, approvedActionFromCard, receiptHash, receiptSigningPayload, signApproval, type ReceiptDraft } from "./record.js";
-import { ajv, assertSchema, readContractJson } from "./test-support.js";
+import { ajv, assertSchema, pins, readContractJson } from "./test-support.js";
 import { toVerifyReceiptOutput, verifyChain } from "./verify.js";
 
 const FIXTURE_PATH = "fixtures/valid/chain-export/chairs-judge-path.json";
@@ -55,8 +55,7 @@ describe("contracts fixtures: hashing", () => {
 
 describe("contracts fixtures: signatures", () => {
   it("rejects the fixtures' placeholder signatures, receipt by receipt, while hashes and links pass", async () => {
-    const { jwks } = await fixtureKeys();
-    const report = await verifyChain(fixture, { jwks });
+    const report = await verifyChain(fixture, pins(await fixtureKeys()));
     expect(report.valid).toBe(false);
     expect(report.reason_code).toBe("RECEIPT_CHAIN_BROKEN");
     for (const check of report.receipt_checks) {
@@ -78,7 +77,7 @@ describe("contracts fixtures: signatures", () => {
     }
     expect(resigned.receipts.map((r) => r.hash)).toEqual(fixture.receipts.map((r) => r.hash));
     assertSchema("chain-export", resigned);
-    const report = await verifyChain(resigned, { jwks: keys.jwks, receiptKids: [RECEIPT_KID], approverKids: [APPROVER_KID], expectedIssuer: fixture.issuer, expectedChainId: fixture.chain_id });
+    const report = await verifyChain(resigned, { ...pins(keys), expectedIssuer: fixture.issuer, expectedChainId: fixture.chain_id });
     expect(report.breaks).toHaveLength(1);
     expect(report.first_break).toMatchObject({ index: 2, receipt_id: "rcpt_approval_0001", checks: ["approver_signature"], fields: ["approver_signature"] });
   });
@@ -101,7 +100,7 @@ describe("contracts fixtures: signatures", () => {
     const exported = exportChain({ issuer: fixture.issuer, receipts: writer.receipts, exported_at: fixture.exported_at, external_records: [] });
     for (const receipt of exported.receipts) assertSchema("receipt", receipt);
     assertSchema("chain-export", exported);
-    const report = await verifyChain(exported, { jwks: keys.jwks, receiptKids: [RECEIPT_KID], approverKids: [APPROVER_KID], expectedIssuer: fixture.issuer, expectedChainId: fixture.chain_id });
+    const report = await verifyChain(exported, { ...pins(keys), expectedIssuer: fixture.issuer, expectedChainId: fixture.chain_id });
     expect(report).toMatchObject({ valid: true, diagnosis: "intact", breaks: [], length: 3, head_hash: exported.head_hash });
   });
 });
@@ -125,7 +124,7 @@ describe("contracts fixtures: export format round trip", () => {
     const schema = tools.tools.find((t) => t.name === "verify_receipt")?.outputSchema as object;
     const validate = ajv.compile(schema);
     const keys = await fixtureKeys();
-    const broken = await verifyChain(fixture, { jwks: keys.jwks });
+    const broken = await verifyChain(fixture, pins(keys));
     for (const query of [{ request_id: fixture.receipts[0]?.request_id as string }, { receipt_id: "rcpt_approval_0001" }]) {
       const out = toVerifyReceiptOutput(broken, fixture, query);
       expect(validate(out), ajv.errorsText(validate.errors)).toBe(true);
@@ -151,7 +150,7 @@ describe("contracts fixtures: invalid receipts and exports", () => {
       const { instance } = readContractJson<{ instance: Receipt }>(file);
       const keys = await fixtureKeys();
       const single = { ...clone(fixture), receipts: [instance], length: 1, head_hash: instance.hash, from_seq: instance.seq };
-      const report = await verifyChain(single, { jwks: keys.jwks, expectGenesis: instance.seq === 0 });
+      const report = await verifyChain(single, { ...pins(keys), expectGenesis: instance.seq === 0 });
       expect(report.valid).toBe(false);
       expect(report.first_break?.index).toBe(0);
       expect(report.first_break?.checks).toContain(check);
@@ -161,7 +160,7 @@ describe("contracts fixtures: invalid receipts and exports", () => {
   it("an unknown format_version is refused at the envelope", async () => {
     const { instance } = readContractJson<{ instance: unknown }>("fixtures/invalid/chain-export/unknown-format-version.json");
     const keys = await fixtureKeys();
-    const report = await verifyChain(instance, { jwks: keys.jwks });
+    const report = await verifyChain(instance, pins(keys));
     expect(report.breaks.find((b) => b.scope === "export")).toMatchObject({ checks: ["format_version"], fields: ["format_version"] });
   });
 });

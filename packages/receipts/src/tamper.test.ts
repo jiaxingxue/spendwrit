@@ -10,7 +10,7 @@ import type { ChainExport, Receipt } from "@spendwrit/contracts";
 import { generateEs256KeyPair } from "@spendwrit/mandates";
 import { receiptSigningPayload, sealReceipt, receiptHash } from "./record.js";
 import { signDetached } from "./jws.js";
-import { arbSalt, getAt, honestChain, leafPaths, makeKeys, mutateValue, setAt, type TestKeys } from "./test-support.js";
+import { arbSalt, getAt, honestChain, leafPaths, makeKeys, mutateValue, pins, setAt, type TestKeys } from "./test-support.js";
 import { verifyChain, type ChainVerification } from "./verify.js";
 
 let keys: TestKeys;
@@ -30,7 +30,7 @@ function chainOf(n: number): ChainExport {
   return clone(chains.get(n) as ChainExport);
 }
 
-const verify = (exported: unknown): Promise<ChainVerification> => verifyChain(exported, { jwks: keys.jwks });
+const verify = (exported: unknown): Promise<ChainVerification> => verifyChain(exported, pins(keys));
 
 /** Fields that the break must name exactly when the edit is to that top-level member. */
 const EXACT: Record<string, string> = { hash: "hash", signature: "signature", seq: "seq", prev_hash: "prev_hash" };
@@ -207,7 +207,7 @@ describe("property tests", () => {
           // trusted point (a verified TSA checkpoint or a head seen before) catches it.
           expect(report.valid).toBe(true);
           const head = chainOf(n).receipts[n - 1] as Receipt;
-          const anchored = await verifyChain(tampered, { jwks: keys.jwks, trustedPoints: [{ seq: head.seq, hash: head.hash }] });
+          const anchored = await verifyChain(tampered, { ...pins(keys), trustedPoints: [{ seq: head.seq, hash: head.hash }] });
           expect(anchored.valid).toBe(false);
           expect(anchored.first_break).toMatchObject({ scope: "export", checks: ["trusted_point"] });
           expect(anchored.diagnosis).toBe("deleted");

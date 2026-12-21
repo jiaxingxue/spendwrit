@@ -1,12 +1,12 @@
 import * as fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { ChainExport, PublicJwk, Receipt } from "@spendwrit/contracts";
-import { b64uEncode, exportPublicJwk, generateEs256KeyPair } from "@spendwrit/mandates";
+import { b64uEncode, exportPublicJwk, generateEs256KeyPair, sha256B64u } from "@spendwrit/mandates";
 import { exportChain, parseChainExport, receiptsForRequest } from "./export.js";
 import { JWKS_CONTENT_TYPE, buildJwks, jwksResponse, jwksUriFor } from "./jwks.js";
-import { importEs256PrivateJwk, signDetached, verifyDetached } from "./jws.js";
-import { GENESIS_PREV_HASH, ReceiptChainWriter, ReceiptError, genesisHead, receiptSigningPayload, sealReceipt } from "./record.js";
-import { APPROVER_KID, ISSUER, RECEIPT_KID, assertSchema, draftFor, honestChain, makeKeys } from "./test-support.js";
+import { importEs256PrivateJwk, jwkThumbprint, signDetached, verifyDetached } from "./jws.js";
+import { APPROVER_SIGNATURE_DOMAIN, GENESIS_PREV_HASH, ReceiptChainWriter, ReceiptError, approverSigningPayload, genesisHead, receiptSigningPayload, sealReceipt, signApproval } from "./record.js";
+import { APPROVER_KID, ISSUER, RECEIPT_KID, assertSchema, draftFor, honestChain, makeKeys, pins } from "./test-support.js";
 import { verifyChain } from "./verify.js";
 
 const text = (value: unknown): string => b64uEncode(new TextEncoder().encode(JSON.stringify(value)));
@@ -67,19 +67,19 @@ describe("detached ES256 JWS pins", () => {
     it(`rejects a header with ${name}`, async () => {
       const { keys, receipt } = await signedReceipt();
       const signature = receipt.signature.jws.split("..")[1] as string;
-      const outcome = await verifyDetached(`${text(header)}..${signature}`, receiptSigningPayload(receipt), keys.jwks, receipt.signature.kid);
+      const outcome = await verifyDetached(`${text(header)}..${signature}`, receiptSigningPayload(receipt), keys.jwks, receipt.signature.kid, [RECEIPT_KID]);
       expect(outcome.ok).toBe(false);
     });
   }
 
   it("verifies a correct signature, also with a typ member, and only over the exact payload", async () => {
     const { keys, receipt } = await signedReceipt();
-    expect(await verifyDetached(receipt.signature.jws, receiptSigningPayload(receipt), keys.jwks, RECEIPT_KID)).toEqual({ ok: true });
+    expect(await verifyDetached(receipt.signature.jws, receiptSigningPayload(receipt), keys.jwks, RECEIPT_KID, [RECEIPT_KID])).toEqual({ ok: true });
     const typHeader = text({ alg: "ES256", kid: RECEIPT_KID, typ: "spendwrit-receipt+jws" });
     const input = new TextEncoder().encode(`${typHeader}.${b64uEncode(new TextEncoder().encode(receiptSigningPayload(receipt)))}`);
     const sig = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keys.authority.privateKey, input));
-    expect(await verifyDetached(`${typHeader}..${b64uEncode(sig)}`, receiptSigningPayload(receipt), keys.jwks, RECEIPT_KID)).toEqual({ ok: true });
-    expect((await verifyDetached(receipt.signature.jws, `${receiptSigningPayload(receipt)} `, keys.jwks, RECEIPT_KID)).ok).toBe(false);
+    expect(await verifyDetached(`${typHeader}..${b64uEncode(sig)}`, receiptSigningPayload(receipt), keys.jwks, RECEIPT_KID, [RECEIPT_KID])).toEqual({ ok: true });
+    expect((await verifyDetached(receipt.signature.jws, `${receiptSigningPayload(receipt)} `, keys.jwks, RECEIPT_KID, [RECEIPT_KID])).ok).toBe(false);
   });
 
   it("rejects malformed tokens, non-64-byte signatures, unknown and ambiguous kids", async () => {
@@ -87,21 +87,69 @@ describe("detached ES256 JWS pins", () => {
     const payload = receiptSigningPayload(receipt);
     const [header, signature] = receipt.signature.jws.split("..") as [string, string];
     for (const jws of [42, "", "a.b.c", `${header}.${text("x")}.${signature}`, `${header}..${signature.slice(0, -4)}`, `${header}..${signature}=`]) {
-      expect((await verifyDetached(jws, payload, keys.jwks, RECEIPT_KID)).ok).toBe(false);
+      expect((await verifyDetached(jws, payload, keys.jwks, RECEIPT_KID, [RECEIPT_KID])).ok).toBe(false);
     }
-    expect((await verifyDetached(receipt.signature.jws, payload, { keys: [] }, RECEIPT_KID)).ok).toBe(false);
+    expect((await verifyDetached(receipt.signature.jws, payload, { keys: [] }, RECEIPT_KID, [RECEIPT_KID])).ok).toBe(false);
     const dup = { keys: [...keys.jwks.keys, ...keys.jwks.keys] };
-    expect(await verifyDetached(receipt.signature.jws, payload, dup, RECEIPT_KID)).toMatchObject({ ok: false, detail: expect.stringMatching(/ambiguous/) });
+    expect(await verifyDetached(receipt.signature.jws, payload, dup, RECEIPT_KID, [RECEIPT_KID])).toMatchObject({ ok: false, detail: expect.stringMatching(/ambiguous/) });
   });
 
-  it("receiptKids stops an approver key from signing receipts", async () => {
+  it("receiptKids is required: a JWKS kid outside it can't sign receipts, and no kids fails closed", async () => {
     const keys = await makeKeys();
     const writer = new ReceiptChainWriter("chn_synthetic_test", keys.approver);
     await writer.append(await draftFor(0, "requisition_created", keys));
     const exported = exportChain({ issuer: ISSUER, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z" });
-    expect((await verifyChain(exported, { jwks: keys.jwks })).valid).toBe(true);
-    const pinned = await verifyChain(exported, { jwks: keys.jwks, receiptKids: [RECEIPT_KID] });
+    // The approver key is in the JWKS, but only the receipt kid may sign receipts.
+    const pinned = await verifyChain(exported, pins(keys));
+    expect(pinned.valid).toBe(false);
     expect(pinned.first_break).toMatchObject({ index: 0, checks: ["signature"] });
+    // No kids configured (a JS caller leaving them out, or an empty list): every signature fails.
+    for (const options of [{ jwks: keys.jwks } as never, { jwks: keys.jwks, receiptKids: [], approverKids: [] }]) {
+      const report = await verifyChain(exported, options);
+      expect(report.valid).toBe(false);
+      expect(report.receipt_checks.find((c) => c.check === "signature")).toMatchObject({ result: "fail", detail: expect.stringMatching(/no allowed kids/) });
+    }
+    // Only an explicit opt-in lets that kid sign.
+    expect((await verifyChain(exported, { ...pins(keys), receiptKids: [APPROVER_KID] })).valid).toBe(true);
+    const signed = await signedReceipt();
+    const args = [signed.receipt.signature.jws, receiptSigningPayload(signed.receipt), signed.keys.jwks, RECEIPT_KID] as const;
+    expect(await verifyDetached(...args, [RECEIPT_KID])).toEqual({ ok: true });
+    expect(await verifyDetached(...args, undefined as never)).toMatchObject({ ok: false, detail: expect.stringMatching(/no allowed kids/) });
+  });
+
+  it("caches imported keys by JWKS content, so a JWKS changed in place serves its current key", async () => {
+    const keys = await makeKeys();
+    const other = await makeKeys();
+    const payload = "synthetic payload";
+    const jws = await signDetached(payload, other.authority);
+    const jwks = { keys: [...keys.jwks.keys] };
+    expect((await verifyDetached(jws, payload, jwks, RECEIPT_KID, [RECEIPT_KID])).ok).toBe(false);
+    // Same object, key for the kid replaced (rotation in place): the new key is used, not a stale one.
+    jwks.keys[0] = other.jwks.keys[0] as PublicJwk;
+    expect(await verifyDetached(jws, payload, jwks, RECEIPT_KID, [RECEIPT_KID])).toEqual({ ok: true });
+    jwks.keys[0] = keys.jwks.keys[0] as PublicJwk;
+    expect((await verifyDetached(jws, payload, jwks, RECEIPT_KID, [RECEIPT_KID])).ok).toBe(false);
+    // A different object with the same content verifies the same way.
+    expect(await verifyDetached(jws, payload, { keys: [...other.jwks.keys] }, RECEIPT_KID, [RECEIPT_KID])).toEqual({ ok: true });
+    // The cache key is the RFC 7638 thumbprint (RFC 7638 §3.1 example uses RSA; check the EC member set and order).
+    const jwk = keys.jwks.keys[0] as PublicJwk;
+    expect(await jwkThumbprint(jwk as never)).toBe(await sha256B64u(`{"crv":"P-256","kty":"EC","x":"${jwk.x}","y":"${jwk.y}"}`));
+  });
+
+  it("approver signatures are domain-separated: the payload is the fixed prefix plus the digest", async () => {
+    const keys = await makeKeys();
+    const digest = "6omp9Qpo2cP9ryrQqlFLFm2VIOg9VY7ZzdryvHWB-5k";
+    expect(APPROVER_SIGNATURE_DOMAIN).toBe("spendwrit/approver_signature/v1:");
+    expect(approverSigningPayload(digest)).toBe(`spendwrit/approver_signature/v1:${digest}`);
+    const approval = await signApproval(digest, keys.approver, "inbox", "2027-01-12T17:00:00Z");
+    expect(await verifyDetached(approval.jws, approverSigningPayload(digest), keys.jwks, APPROVER_KID, [APPROVER_KID])).toEqual({ ok: true });
+    expect((await verifyDetached(approval.jws, digest, keys.jwks, APPROVER_KID, [APPROVER_KID])).ok).toBe(false);
+    // A signature over the bare digest (no domain prefix) is refused in a chain.
+    const draft = await draftFor(0, "approval_decided", keys, { approved_action_digest: digest, approver_signature: { ...approval, jws: await signDetached(digest, keys.approver) } });
+    const writer = new ReceiptChainWriter("chn_synthetic_test", keys.authority);
+    await writer.append(draft);
+    const report = await verifyChain(exportChain({ issuer: ISSUER, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z" }), pins(keys));
+    expect(report.first_break).toMatchObject({ index: 0, checks: ["approver_signature"] });
   });
 
   it("imports a private JWK as stored in a Worker secret and publishes only its public half", async () => {
@@ -111,7 +159,7 @@ describe("detached ES256 JWS pins", () => {
     expect(publicJwk).not.toHaveProperty("d");
     expect(signer.privateKey.extractable).toBe(false);
     const jws = await signDetached("payload", signer);
-    expect(await verifyDetached(jws, "payload", buildJwks([publicJwk]), "authority-receipts-test-02")).toEqual({ ok: true });
+    expect(await verifyDetached(jws, "payload", buildJwks([publicJwk]), "authority-receipts-test-02", ["authority-receipts-test-02"])).toEqual({ ok: true });
     await expect(importEs256PrivateJwk({ ...privateJwk, d: undefined }, "k")).rejects.toThrow();
   });
 });
@@ -172,13 +220,23 @@ describe("chain export", () => {
     const { writer } = await honestChain(6, keys);
     const tail = exportChain({ issuer: ISSUER, receipts: writer.receipts.slice(3), exported_at: "2027-01-12T18:00:00Z" });
     assertSchema("chain-export", tail);
-    expect((await verifyChain(tail, { jwks: keys.jwks })).first_break).toMatchObject({ index: 0 });
-    const unanchored = await verifyChain(tail, { jwks: keys.jwks, expectGenesis: false });
-    expect(unanchored.valid).toBe(true);
-    expect(unanchored.receipt_checks.find((c) => c.index === 0 && c.check === "prev_link")?.result).toBe("skipped");
+    expect((await verifyChain(tail, pins(keys))).first_break).toMatchObject({ index: 0 });
+    // No trusted anchor: fail closed by default, since deleting the first receipts would go unnoticed.
+    const unanchored = await verifyChain(tail, { ...pins(keys), expectGenesis: false });
+    expect(unanchored).toMatchObject({ valid: false, anchored: false, diagnosis: "unanchored", reason_code: "RECEIPT_CHAIN_BROKEN" });
+    expect(unanchored.breaks).toHaveLength(1);
+    expect(unanchored.first_break).toMatchObject({ index: 0, checks: ["prev_link"] });
+    // Explicit opt-in: accepted, but reported as not anchored.
+    const optedIn = await verifyChain(tail, { ...pins(keys), expectGenesis: false, allowUnanchored: true });
+    expect(optedIn).toMatchObject({ valid: true, anchored: false });
+    expect(optedIn.receipt_checks.find((c) => c.index === 0 && c.check === "prev_link")?.result).toBe("skipped");
+    // Dropping the tail's first receipt is still valid only under the opt-in, never by default.
+    const shorter = exportChain({ issuer: ISSUER, receipts: writer.receipts.slice(4), exported_at: "2027-01-12T18:00:00Z" });
+    expect((await verifyChain(shorter, { ...pins(keys), expectGenesis: false })).valid).toBe(false);
+    expect((await verifyChain(exportChain({ issuer: ISSUER, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z" }), pins(keys))).anchored).toBe(true);
     const anchor = writer.receipts[2] as Receipt;
-    expect((await verifyChain(tail, { jwks: keys.jwks, expectGenesis: false, trustedPoints: [{ seq: 2, hash: anchor.hash }] })).valid).toBe(true);
-    const wrong = await verifyChain(tail, { jwks: keys.jwks, expectGenesis: false, trustedPoints: [{ seq: 2, hash: "B".repeat(43) }] });
+    expect(await verifyChain(tail, { ...pins(keys), expectGenesis: false, trustedPoints: [{ seq: 2, hash: anchor.hash }] })).toMatchObject({ valid: true, anchored: true });
+    const wrong = await verifyChain(tail, { ...pins(keys), expectGenesis: false, trustedPoints: [{ seq: 2, hash: "B".repeat(43) }] });
     expect(wrong.first_break).toMatchObject({ index: 0, checks: ["prev_link"] });
   });
 
@@ -194,18 +252,18 @@ describe("chain export", () => {
       external_records: [{ receipt_id: (r[1] as Receipt).receipt_id, source: "stripe", ref: "evt_synthetic_000001" }]
     });
     assertSchema("chain-export", good);
-    const report = await verifyChain(good, { jwks: keys.jwks });
+    const report = await verifyChain(good, pins(keys));
     expect(report.valid).toBe(true);
     expect(report.export_checks.find((c) => c.check === "tsa_checkpoint")?.result).toBe("skipped");
     const bad: ChainExport = { ...good, checkpoints: [{ seq: 1, hash: (r[2] as Receipt).hash, tsa: "https://tsa.example/tsr", token_b64: "AAAA" }] };
-    expect((await verifyChain(bad, { jwks: keys.jwks })).first_break).toMatchObject({ scope: "export", checks: ["checkpoints"] });
+    expect((await verifyChain(bad, pins(keys))).first_break).toMatchObject({ scope: "export", checks: ["checkpoints"] });
   });
 
   it("pins issuer and chain_id when asked", async () => {
     const keys = await makeKeys();
     const { exported } = await honestChain(2, keys);
-    expect((await verifyChain(exported, { jwks: keys.jwks, expectedIssuer: "https://spendwrit-verifier.pages.dev" })).first_break?.checks).toEqual(["issuer"]);
-    expect((await verifyChain(exported, { jwks: keys.jwks, expectedChainId: "chn_other" })).first_break?.checks).toEqual(["chain_id"]);
+    expect((await verifyChain(exported, { ...pins(keys), expectedIssuer: "https://spendwrit-verifier.pages.dev" })).first_break?.checks).toEqual(["issuer"]);
+    expect((await verifyChain(exported, { ...pins(keys), expectedChainId: "chn_other" })).first_break?.checks).toEqual(["chain_id"]);
   });
 });
 
@@ -214,7 +272,7 @@ describe("fail closed on any input", () => {
     const keys = await makeKeys();
     await fc.assert(
       fc.asyncProperty(fc.oneof(fc.jsonValue(), fc.record({ receipts: fc.array(fc.jsonValue(), { maxLength: 4 }) })), async (value) => {
-        const report = await verifyChain(value, { jwks: keys.jwks });
+        const report = await verifyChain(value, pins(keys));
         expect(report.valid).toBe(false);
       }),
       { numRuns: 300 }
@@ -224,7 +282,7 @@ describe("fail closed on any input", () => {
   it("refuses an export over the size limit before doing any crypto", async () => {
     const keys = await makeKeys();
     const { exported } = await honestChain(3, keys);
-    const report = await verifyChain(exported, { jwks: keys.jwks, maxReceipts: 2 });
+    const report = await verifyChain(exported, { ...pins(keys), maxReceipts: 2 });
     expect(report).toMatchObject({ valid: false, length: 0, first_break: { scope: "export", checks: ["shape"] } });
   });
 });

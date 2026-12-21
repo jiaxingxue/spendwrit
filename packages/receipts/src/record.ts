@@ -155,9 +155,22 @@ export async function approvedActionDigest(action: ApprovedAction): Promise<Sha2
 }
 
 /**
- * The approver's detached ES256 JWS. The signed payload is the approved_action_digest string itself
- * (its 43 ASCII characters), so the Verifier can check it from the receipt alone.
+ * Domain-separation prefix of the approver signature payload. The approver signs this fixed ASCII
+ * string followed by the approved_action_digest, never the bare digest, so an approver signature
+ * can't be replayed as (or made from) a signature over any other 43-character value or JCS record.
+ */
+export const APPROVER_SIGNATURE_DOMAIN = "spendwrit/approver_signature/v1:";
+
+/** The exact bytes (UTF-8) an approver signs: APPROVER_SIGNATURE_DOMAIN + approved_action_digest. */
+export function approverSigningPayload(digest: Sha256B64u): string {
+  return `${APPROVER_SIGNATURE_DOMAIN}${digest}`;
+}
+
+/**
+ * The approver's detached ES256 JWS over approverSigningPayload(digest): the domain prefix plus the
+ * approved_action_digest string (its 43 ASCII characters), so the Verifier can check it from the
+ * receipt alone.
  */
 export async function signApproval(digest: Sha256B64u, approver: Es256Signer, method: ApproverSignature["method"], signed_at: Timestamp): Promise<ApproverSignature> {
-  return { kid: approver.kid, alg: "ES256", method, jws: await signDetached(digest, approver), signed_at };
+  return { kid: approver.kid, alg: "ES256", method, jws: await signDetached(approverSigningPayload(digest), approver), signed_at };
 }

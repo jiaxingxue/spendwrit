@@ -11,7 +11,7 @@
  * a detached JWS live here; see README "Proposals".
  */
 import type { PublicJwk } from "@spendwrit/contracts";
-import { FORBIDDEN_HEADER_MEMBERS, PINNED_ALG, b64uDecode, b64uEncode, type Jwks } from "@spendwrit/mandates";
+import { FORBIDDEN_HEADER_MEMBERS, PINNED_ALG, b64uDecode, b64uEncode, canonicalize, sha256B64u, type Jwks } from "@spendwrit/mandates";
 
 const ECDSA_P256 = { name: "ECDSA", namedCurve: "P-256" } as const;
 const ECDSA_SHA256 = { name: "ECDSA", hash: "SHA-256" } as const;
@@ -71,31 +71,42 @@ export function checkPublicEs256Jwk(jwk: unknown): CheckOutcome {
   return { ok: true };
 }
 
-// Imported keys are cached per JWKS object and kid, so a chain of N receipts imports each key once.
-const keyCache = new WeakMap<Jwks, Map<string, Promise<CryptoKey | string>>>();
+// Imported keys are cached by the key's RFC 7638 thumbprint (its content), never by the JWKS object:
+// the kid is looked up in the JWKS passed on every call, so a JWKS changed in place (or a new object
+// with the same keys) always resolves to the key material it holds now. Bounded, so untrusted JWKS
+// input can't grow it without limit.
+const KEY_CACHE_LIMIT = 256;
+const keyCache = new Map<string, Promise<CryptoKey | string>>();
 
-/** Resolve exactly one ES256 key by kid from a pinned JWKS. Returns the key or a failure detail. */
-export function resolveKey(jwks: Jwks, kid: string): Promise<CryptoKey | string> {
-  let perJwks = keyCache.get(jwks);
-  if (!perJwks) {
-    perJwks = new Map();
-    keyCache.set(jwks, perJwks);
-  }
-  let pending = perJwks.get(kid);
-  if (!pending) {
-    pending = importByKid(jwks, kid);
-    perJwks.set(kid, pending);
-  }
-  return pending;
+/** Empty the imported-key cache (benchmarks use it to measure a cold start). */
+export function clearKeyCache(): void {
+  keyCache.clear();
 }
 
-async function importByKid(jwks: Jwks, kid: string): Promise<CryptoKey | string> {
+/** RFC 7638 JWK thumbprint of an EC key: base64url(SHA-256(JCS of {crv, kty, x, y})). */
+export async function jwkThumbprint(jwk: { crv: string; kty: string; x: string; y: string }): Promise<string> {
+  return sha256B64u(canonicalize({ crv: jwk.crv, kty: jwk.kty, x: jwk.x, y: jwk.y }));
+}
+
+/** Resolve exactly one ES256 key by kid from a pinned JWKS. Returns the key or a failure detail. */
+export async function resolveKey(jwks: Jwks, kid: string): Promise<CryptoKey | string> {
   const keys = Array.isArray(jwks?.keys) ? jwks.keys : [];
   const matches = keys.filter((key) => key.kid === kid);
   if (matches.length !== 1) return `kid ${JSON.stringify(kid)} is ${matches.length === 0 ? "not in" : "ambiguous in"} the pinned JWKS`;
   const jwk = matches[0] as PublicJwk;
   const checked = checkPublicEs256Jwk(jwk);
   if (!checked.ok) return `key ${kid}: ${checked.detail}`;
+  const thumbprint = await jwkThumbprint({ crv: jwk.crv as string, kty: jwk.kty as string, x: jwk.x as string, y: jwk.y as string });
+  let pending = keyCache.get(thumbprint);
+  if (!pending) {
+    if (keyCache.size >= KEY_CACHE_LIMIT) keyCache.clear();
+    pending = importPublic(jwk, kid);
+    keyCache.set(thumbprint, pending);
+  }
+  return pending;
+}
+
+async function importPublic(jwk: PublicJwk, kid: string): Promise<CryptoKey | string> {
   try {
     return await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: jwk.x as string, y: jwk.y as string, ext: true }, ECDSA_P256, false, ["verify"]);
   } catch {
@@ -105,11 +116,13 @@ async function importByKid(jwks: Jwks, kid: string): Promise<CryptoKey | string>
 
 /**
  * Verify a detached JWS over `payload`. `expectedKid` is the kid the record names next to the JWS;
- * the header must carry the same kid, and `allowedKids` (when given) restricts which keys may sign.
- * Never throws: any failure is returned with a detail for the report.
+ * the header must carry the same kid, and only a kid in `allowedKids` may sign: being in the JWKS is
+ * not enough (an empty or missing list fails closed). Never throws: any failure is returned with a
+ * detail for the report.
  */
-export async function verifyDetached(jws: unknown, payload: string, jwks: Jwks, expectedKid: unknown, allowedKids?: readonly string[]): Promise<CheckOutcome> {
+export async function verifyDetached(jws: unknown, payload: string, jwks: Jwks, expectedKid: unknown, allowedKids: readonly string[]): Promise<CheckOutcome> {
   try {
+    if (!Array.isArray(allowedKids) || allowedKids.length === 0) return { ok: false, detail: "no allowed kids configured for this signature (fail closed)" };
     if (typeof jws !== "string") return { ok: false, detail: "jws is not a string" };
     const match = DETACHED.exec(jws);
     if (!match) return { ok: false, detail: "jws is not a detached JWS (header..signature)" };
@@ -129,7 +142,7 @@ export async function verifyDetached(jws: unknown, payload: string, jwks: Jwks, 
       if (!(ALLOWED_HEADER_MEMBERS as readonly string[]).includes(name)) return { ok: false, detail: `jws header carries an unexpected ${name} member` };
     }
     if (typeof header.kid !== "string" || header.kid !== expectedKid) return { ok: false, detail: "jws header kid does not match the record's kid" };
-    if (allowedKids && !allowedKids.includes(header.kid)) return { ok: false, detail: `kid ${JSON.stringify(header.kid)} is not allowed to sign here` };
+    if (!allowedKids.includes(header.kid)) return { ok: false, detail: `kid ${JSON.stringify(header.kid)} is not allowed to sign here` };
     const key = await resolveKey(jwks, header.kid);
     if (typeof key === "string") return { ok: false, detail: key };
     let signature: Uint8Array;

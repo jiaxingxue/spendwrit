@@ -10,8 +10,10 @@ The workload (`bench/core.ts`) is the worst case: every receipt is the size of t
 |---|---|---|
 | Seal one receipt (`sealReceipt`: JCS + SHA-256 + ES256 sign) | 0.24 ms | **0.07 ms** |
 | Verify one receipt in a 50-receipt chain (keys already imported) | 0.46 ms | **0.21 ms** |
-| Verify a 1-receipt chain with a fresh JWKS object (2 key imports + 2 verifies) | 0.71 ms | **0.23 ms** |
+| Verify a 1-receipt chain with an empty key cache (2 key imports + 2 verifies) | 0.71 ms | **0.23 ms** |
 | Verify the whole 50-receipt chain in one request | 22.8 ms | **≈ 10.3 ms** |
+
+Keys are cached by RFC 7638 thumbprint, so each signature check adds one SHA-256 over the key. A re-run with that cache (same day) stayed within noise: workerd 0.214 ms per receipt in the 50-chain and 0.242 ms for the cold 1-receipt verify.
 
 In Node, the CPU figure includes the libuv threads that WebCrypto runs on, so it reads higher than workerd. A single seal or a 1-receipt verify measured on its own in workerd rounds to 0 or 1 ms, because local workerd's clock only ticks in whole milliseconds.
 

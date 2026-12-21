@@ -61,6 +61,11 @@ export async function makeKeys(receiptKid = RECEIPT_KID, approverKid = APPROVER_
   return { authority: { kid: receiptKid, privateKey: authority.privateKey }, approver: { kid: approverKid, privateKey: approver.privateKey }, jwks };
 }
 
+/** verifyChain's key options for test keys: the JWKS plus the receipt and approver kids it must pin. */
+export function pins(keys: { authority: Es256Signer; approver: Es256Signer; jwks: Jwks }): { jwks: Jwks; receiptKids: string[]; approverKids: string[] } {
+  return { jwks: keys.jwks, receiptKids: [keys.authority.kid], approverKids: [keys.approver.kid] };
+}
+
 const VERSIONS = { policy_version: "policy-1.0.0", model_version: "jev-prompts-1.0.0", runtime_version: "authority-0.1.0+0000000", contract_version: "1.0.0" } as const;
 const REQUEST_ID = "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60";
 
