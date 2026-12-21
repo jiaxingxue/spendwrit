@@ -22,7 +22,8 @@
     "test:conformance": "vitest run --project conformance",
     "test:e2e": "playwright test",
     "test:ci-scripts": "node --test \".github/scripts/**/*.test.mjs\"",
-    "claim-check": "node scripts/claim-check.mjs"
+    "claim-check": "node scripts/claim-check.mjs",
+    "eval:gate": "node eval/gate.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

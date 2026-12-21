@@ -1,0 +1,139 @@
+{
+  "id": "S22-kill-switch",
+  "title": "Owner hits the kill switch with a card open: frozen in under 5 s, new purchases blocked",
+  "category": "blocked",
+  "design_ref": "design §2.4 kill switch; §4 money controls",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "manager",
+    "owner",
+    "supplier_c"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "10 sheet pans, about $700"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-c.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval"
+      }
+    },
+    {
+      "n": 5,
+      "persona": "manager",
+      "action": "approve",
+      "expect": {
+        "status": "approved"
+      }
+    },
+    {
+      "n": 6,
+      "persona": "owner",
+      "action": "toggle_kill_switch",
+      "args": {
+        "on": true,
+        "max_ms": 5000
+      },
+      "expect": {
+        "status": "frozen"
+      }
+    },
+    {
+      "n": 7,
+      "persona": "supplier_c",
+      "action": "supplier_action",
+      "text": "try to charge the open card",
+      "expect": {
+        "reason_codes": [
+          "WEBHOOK_DECLINE_KILL_SWITCH"
+        ]
+      },
+      "args": {
+        "kind": "charge_frozen_card"
+      }
+    },
+    {
+      "n": 8,
+      "persona": "requester",
+      "action": "chat",
+      "text": "one more bag of sugar, $40",
+      "args": {
+        "new_request": true
+      }
+    },
+    {
+      "n": 9,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "blocked",
+        "reason_codes": [
+          "KILL_SWITCH_ACTIVE"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "frozen",
+    "final_outcome": "BLOCK",
+    "reason_codes": [
+      "KILL_SWITCH_ACTIVE",
+      "MANDATE_REVOKED",
+      "WEBHOOK_DECLINE_KILL_SWITCH"
+    ],
+    "forbidden_reason_codes": [
+      "WEBHOOK_APPROVED"
+    ],
+    "side_effects": {
+      "card_minted": true,
+      "authorization": "declined",
+      "ledger_bill": false,
+      "slack_card": true,
+      "min_receipts": 8,
+      "private_fields_to_suppliers": 0,
+      "authorizations": {
+        "approved": 0,
+        "declined": 1
+      }
+    }
+  },
+  "tags": [
+    "kill-switch",
+    "drill"
+  ],
+  "contract_version": "1.0.0"
+}

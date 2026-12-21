@@ -1,0 +1,102 @@
+{
+  "id": "S04-acp-supplier-b",
+  "title": "$1,800 of laptops from Supplier B paid through ACP 2026-04-17",
+  "category": "happy",
+  "design_ref": "design §0 checkout (ACP on Supplier B); §2.3 step 8",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "manager",
+    "receiver"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "2 laptops for the office, under $2,000, Supplier B, pay with ACP"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-b.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval",
+        "reason_codes": [
+          "DOA_NEEDS_MANAGER"
+        ]
+      }
+    },
+    {
+      "n": 5,
+      "persona": "manager",
+      "action": "approve",
+      "expect": {
+        "status": "approved"
+      }
+    },
+    {
+      "n": 6,
+      "persona": "receiver",
+      "action": "confirm_receipt",
+      "expect": {
+        "status": "goods_received"
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "goods_received",
+    "final_outcome": "NEEDS_MANAGER",
+    "reason_codes": [
+      "DOA_NEEDS_MANAGER",
+      "VENDOR_VERIFIED",
+      "AWARD_BEST_COMPLIANT",
+      "APPROVAL_GRANTED",
+      "WEBHOOK_APPROVED"
+    ],
+    "forbidden_reason_codes": [
+      "QUOTES_THREE_REQUIRED"
+    ],
+    "side_effects": {
+      "card_minted": true,
+      "authorization": "approved",
+      "ledger_bill": true,
+      "slack_card": true,
+      "min_receipts": 8,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "acp"
+  ],
+  "contract_version": "1.0.0",
+  "setup": {
+    "faults": {
+      "checkout_protocol": "acp"
+    }
+  }
+}

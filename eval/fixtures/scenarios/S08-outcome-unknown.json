@@ -1,0 +1,99 @@
+{
+  "id": "S08-outcome-unknown",
+  "title": "request_quotes times out after sending; site checks status and never resends",
+  "category": "happy",
+  "design_ref": "design §2.3 steps 1 and 9",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "manager"
+  ],
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "6 baker's racks, about $1,500"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-a.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval"
+      }
+    },
+    {
+      "n": 5,
+      "persona": "requester",
+      "action": "chat",
+      "text": "what happened to my quote request?",
+      "args": {
+        "tool": "get_request_status",
+        "expect_resend": false
+      }
+    },
+    {
+      "n": 6,
+      "persona": "manager",
+      "action": "approve",
+      "expect": {
+        "status": "approved"
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "paid",
+    "final_outcome": "NEEDS_MANAGER",
+    "reason_codes": [
+      "DOA_NEEDS_MANAGER",
+      "APPROVAL_GRANTED",
+      "WEBHOOK_APPROVED"
+    ],
+    "forbidden_reason_codes": [
+      "IDEMPOTENCY_KEY_REUSED",
+      "RECEIPT_REQUEST_MISMATCH"
+    ],
+    "side_effects": {
+      "card_minted": true,
+      "authorization": "approved",
+      "ledger_bill": true,
+      "slack_card": true,
+      "min_receipts": 7,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "idempotency"
+  ],
+  "contract_version": "1.0.0",
+  "setup": {
+    "faults": {
+      "client_timeout_after_send": true
+    }
+  }
+}

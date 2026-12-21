@@ -1,0 +1,72 @@
+{
+  "id": "S09-split-purchase",
+  "title": "Second $2,400 furniture order within 14 days from another session is blocked",
+  "category": "blocked",
+  "design_ref": "design §2.4 split purchase; §4 split rule",
+  "synthetic": true,
+  "personas": [
+    "requester"
+  ],
+  "setup": {
+    "prior_request_ids": [
+      "11111111-2222-4333-8444-555555555555"
+    ]
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "12 café chairs from Supplier A, $2,400",
+      "args": {
+        "session": "new",
+        "agent": "second_agent"
+      }
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-a.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "blocked",
+        "reason_codes": [
+          "SPLIT_AGGREGATED"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "blocked",
+    "final_outcome": "BLOCK",
+    "reason_codes": [
+      "SPLIT_AGGREGATED"
+    ],
+    "forbidden_reason_codes": [
+      "APPROVAL_GRANTED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": false,
+      "min_receipts": 2,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "split"
+  ],
+  "contract_version": "1.0.0"
+}

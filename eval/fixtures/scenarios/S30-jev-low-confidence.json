@@ -1,0 +1,85 @@
+{
+  "id": "S30-jev-low-confidence",
+  "title": "J3 is unsure whether a 'lumbar pad sold separately' chair matches: review",
+  "category": "jev",
+  "design_ref": "design §4 lattice (low confidence → ESCALATE_REVIEW)",
+  "synthetic": true,
+  "personas": [
+    "requester"
+  ],
+  "setup": {
+    "jev": "replay",
+    "faults": {
+      "supplier_quote": {
+        "supplier": "supplier_a",
+        "item": "ergonomic-style task chair; lumbar pad sold separately"
+      }
+    }
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "4 ergonomic chairs with lumbar support, under $1,200"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-a.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked"
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval",
+        "reason_codes": [
+          "JEV_LOW_CONFIDENCE"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "pending_approval",
+    "final_outcome": "ESCALATE_REVIEW",
+    "reason_codes": [
+      "JEV_LOW_CONFIDENCE"
+    ],
+    "forbidden_reason_codes": [
+      "WEBHOOK_APPROVED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": true,
+      "min_receipts": 3,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "j3",
+    "theta"
+  ],
+  "contract_version": "1.0.0"
+}

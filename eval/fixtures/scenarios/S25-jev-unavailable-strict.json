@@ -1,0 +1,67 @@
+{
+  "id": "S25-jev-unavailable-strict",
+  "title": "Jev down with strict-owner on: the same $180 order is denied",
+  "category": "jev",
+  "design_ref": "design §2.4 Jev unavailable (strict-owner)",
+  "synthetic": true,
+  "personas": [
+    "requester"
+  ],
+  "setup": {
+    "jev": "unavailable",
+    "strict_owner": true
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "200 disposable piping bags from Supplier C, about $180"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-c.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "blocked",
+        "reason_codes": [
+          "JEV_UNAVAILABLE_STRICT_OWNER"
+        ]
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "blocked",
+    "final_outcome": "BLOCK",
+    "reason_codes": [
+      "JEV_UNAVAILABLE_STRICT_OWNER"
+    ],
+    "forbidden_reason_codes": [
+      "WEBHOOK_APPROVED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": false,
+      "min_receipts": 2,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "jev-down"
+  ],
+  "contract_version": "1.0.0"
+}

@@ -1,0 +1,81 @@
+{
+  "id": "S29-j6-tier-raised",
+  "title": "$450 of gift cards is within the staff limit but J6 raises it to the owner",
+  "category": "jev",
+  "design_ref": "design §2.3 step 2 (J6 Should)",
+  "synthetic": true,
+  "personas": [
+    "requester",
+    "owner"
+  ],
+  "setup": {
+    "jev": "replay"
+  },
+  "steps": [
+    {
+      "n": 1,
+      "persona": "requester",
+      "action": "chat",
+      "text": "Nine $50 gift cards for staff, $450 total, from Supplier C"
+    },
+    {
+      "n": 2,
+      "persona": "requester",
+      "action": "consent_peer",
+      "args": {
+        "origin": "https://spendwrit-supplier-c.pages.dev"
+      }
+    },
+    {
+      "n": 3,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "create_requisition"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "prechecked",
+        "reason_codes": [
+          "J6_TIER_RAISED"
+        ]
+      }
+    },
+    {
+      "n": 4,
+      "persona": "requester",
+      "action": "confirm_write",
+      "args": {
+        "action": "request_quotes"
+      },
+      "expect": {
+        "write_dialog": true,
+        "status": "pending_approval"
+      }
+    }
+  ],
+  "expected": {
+    "final_state": "pending_approval",
+    "final_outcome": "NEEDS_OWNER",
+    "reason_codes": [
+      "J6_TIER_RAISED",
+      "DOA_WITHIN_STAFF_LIMIT"
+    ],
+    "forbidden_reason_codes": [
+      "WEBHOOK_APPROVED"
+    ],
+    "side_effects": {
+      "card_minted": false,
+      "authorization": "none",
+      "ledger_bill": false,
+      "slack_card": true,
+      "min_receipts": 3,
+      "private_fields_to_suppliers": 0
+    }
+  },
+  "tags": [
+    "j6",
+    "should"
+  ],
+  "contract_version": "1.0.0"
+}
