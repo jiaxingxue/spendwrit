@@ -11,6 +11,8 @@ export type Next = "none" | "requester" | "manager" | "owner" | "receiver" | "re
 export interface RequestRow {
   request_id: string;
   action: WriteAction;
+  /** Null only on rows written before migration 0002. */
+  org_id: string | null;
   body_hash: string;
   actor_id: string;
   requisition_id: string | null;
@@ -40,7 +42,12 @@ export interface SpendRow {
   requester_id: string;
   description: string;
   created_at: Timestamp;
+  /** Sandbox demo run (tenant) the record belongs to; history and budget read one run only. */
+  demo_run: string;
 }
+
+/** Demo run for sessions that carry no `run` claim. */
+export const DEFAULT_DEMO_RUN = "default";
 
 export interface OrgFlags {
   solo_mode: boolean;
@@ -69,6 +76,7 @@ function toRequestRow(r: Raw): RequestRow {
   return {
     request_id: r.request_id as string,
     action: r.action as WriteAction,
+    org_id: (r.org_id as string | null) ?? null,
     body_hash: r.body_hash as string,
     actor_id: r.actor_id as string,
     requisition_id: (r.requisition_id as string | null) ?? null,
@@ -95,12 +103,25 @@ export class Store {
 
   insertRequest(row: Omit<RequestRow, "updated_at">): D1PreparedStatementLike {
     return this.db
-      .prepare("INSERT INTO requests (request_id, action, body_hash, actor_id, requisition_id, receipt_id, state, outcome, reason_codes, next, ack_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(row.request_id, row.action, row.body_hash, row.actor_id, row.requisition_id, row.receipt_id, row.state, row.outcome, JSON.stringify(row.reason_codes), row.next, JSON.stringify(row.ack), row.created_at, row.created_at);
+      .prepare("INSERT INTO requests (request_id, action, org_id, body_hash, actor_id, requisition_id, receipt_id, state, outcome, reason_codes, next, ack_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(row.request_id, row.action, row.org_id, row.body_hash, row.actor_id, row.requisition_id, row.receipt_id, row.state, row.outcome, JSON.stringify(row.reason_codes), row.next, JSON.stringify(row.ack), row.created_at, row.created_at);
   }
 
   updateRequestState(request_id: string, state: RequestState, outcome: OutcomeLevel | null, reason_codes: readonly ReasonCode[], next: Next, at: Timestamp): D1PreparedStatementLike {
     return this.db.prepare("UPDATE requests SET state = ?, outcome = ?, reason_codes = ?, next = ?, updated_at = ? WHERE request_id = ?").bind(state, outcome, JSON.stringify(reason_codes), next, at, request_id);
+  }
+
+  /**
+   * Stale-round recovery: a quote round still at quotes_requested (its background work died) becomes
+   * outcome_unknown. Conditional on the state, so it is a no-op if the round finished meanwhile;
+   * changes on the first statement = 1 means this call made the move.
+   */
+  expireQuoteRound(request_id: string, requisition_id: string, at: Timestamp): D1PreparedStatementLike[] {
+    return [
+      this.db.prepare("UPDATE requests SET state = 'outcome_unknown', outcome = NULL, reason_codes = ?, next = 'requester', updated_at = ? WHERE request_id = ? AND state = 'quotes_requested'").bind(JSON.stringify(["OUTCOME_UNKNOWN"]), at, request_id),
+      this.db.prepare("UPDATE requisitions SET state = 'outcome_unknown' WHERE requisition_id = ? AND state = 'quotes_requested'").bind(requisition_id),
+      this.db.prepare("UPDATE quote_requests SET state = 'outcome_unknown', updated_at = ? WHERE request_id = ? AND state = 'sent'").bind(at, request_id)
+    ];
   }
 
   // ---------------------------------------------------------------- requisitions
@@ -218,17 +239,28 @@ export class Store {
 
   insertSpend(s: SpendRow, active: boolean): D1PreparedStatementLike {
     return this.db
-      .prepare("INSERT INTO spend_records (requisition_id, request_id, org_id, category, merchant_id, amount_minor, currency, requester_id, description, created_at, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(s.requisition_id, s.request_id, s.org_id, s.category, s.merchant_id, s.amount_minor, s.currency, s.requester_id, s.description, s.created_at, active ? 1 : 0);
+      .prepare("INSERT INTO spend_records (requisition_id, request_id, org_id, category, merchant_id, amount_minor, currency, requester_id, description, created_at, demo_run, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(s.requisition_id, s.request_id, s.org_id, s.category, s.merchant_id, s.amount_minor, s.currency, s.requester_id, s.description, s.created_at, s.demo_run, active ? 1 : 0);
   }
 
   updateSpend(requisition_id: string, merchant_id: string | null, amount_minor: number, active: boolean): D1PreparedStatementLike {
     return this.db.prepare("UPDATE spend_records SET merchant_id = ?, amount_minor = ?, active = ? WHERE requisition_id = ?").bind(merchant_id, amount_minor, active ? 1 : 0, requisition_id);
   }
 
-  /** Active spend for an org created at or after `since` (the aggregator applies the exact window). */
-  async recentSpend(org_id: string, since: Timestamp): Promise<SpendRow[]> {
-    return (await this.db.prepare("SELECT * FROM spend_records WHERE org_id = ? AND active = 1 AND created_at >= ? ORDER BY created_at, requisition_id LIMIT 500").bind(org_id, since).all<SpendRow>()).results;
+  /** Active spend for an org's demo run created at or after `since` (the aggregator applies the exact window). */
+  async recentSpend(org_id: string, demo_run: string, since: Timestamp): Promise<SpendRow[]> {
+    return (await this.db.prepare("SELECT * FROM spend_records WHERE org_id = ? AND demo_run = ? AND active = 1 AND created_at >= ? ORDER BY created_at, requisition_id LIMIT 500").bind(org_id, demo_run, since).all<SpendRow>()).results;
+  }
+
+  /** The demo run a requisition was created in (its spend record's run). */
+  async demoRunOf(requisition_id: string): Promise<string> {
+    const row = await this.db.prepare("SELECT demo_run FROM spend_records WHERE requisition_id = ?").bind(requisition_id).first<{ demo_run: string }>();
+    return row?.demo_run ?? DEFAULT_DEMO_RUN;
+  }
+
+  /** "Reset demo": the run's spend stops counting as history or budget use. Other runs are untouched. */
+  deactivateDemoRun(org_id: string, demo_run: string): D1PreparedStatementLike {
+    return this.db.prepare("UPDATE spend_records SET active = 0 WHERE org_id = ? AND demo_run = ? AND active = 1").bind(org_id, demo_run);
   }
 
   async orgFlags(org_id: string): Promise<OrgFlags | null> {
@@ -240,14 +272,14 @@ export class Store {
    * Budget left in a period: the period's budget minus awarded spend in it.
    * TODO(WS5, Day 5): count only committed spend (approved, paid) once payments land.
    */
-  async budgetRemaining(org_id: string, period: string, currency: CurrencyCode, excludeRequisition: string): Promise<number> {
+  async budgetRemaining(org_id: string, demo_run: string, period: string, currency: CurrencyCode, excludeRequisition: string): Promise<number> {
     const budget = await this.db.prepare("SELECT amount_minor FROM budgets WHERE org_id = ? AND period = ? AND currency = ?").bind(org_id, period, currency).first<{ amount_minor: number }>();
     if (!budget) {
       return 0;
     }
     const spent = await this.db
-      .prepare("SELECT COALESCE(SUM(s.amount_minor), 0) AS n FROM spend_records s JOIN awards a ON a.requisition_id = s.requisition_id WHERE s.org_id = ? AND s.active = 1 AND s.currency = ? AND s.requisition_id != ? AND substr(a.awarded_at, 1, 4) = ? AND ((CAST(substr(a.awarded_at, 6, 2) AS INTEGER) + 2) / 3) = ?")
-      .bind(org_id, currency, excludeRequisition, period.slice(0, 4), Number(period.slice(6)))
+      .prepare("SELECT COALESCE(SUM(s.amount_minor), 0) AS n FROM spend_records s JOIN awards a ON a.requisition_id = s.requisition_id WHERE s.org_id = ? AND s.demo_run = ? AND s.active = 1 AND s.currency = ? AND s.requisition_id != ? AND substr(a.awarded_at, 1, 4) = ? AND ((CAST(substr(a.awarded_at, 6, 2) AS INTEGER) + 2) / 3) = ?")
+      .bind(org_id, demo_run, currency, excludeRequisition, period.slice(0, 4), Number(period.slice(6)))
       .first<{ n: number }>();
     return Math.max(0, budget.amount_minor - (spent?.n ?? 0));
   }

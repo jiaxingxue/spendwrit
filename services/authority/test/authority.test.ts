@@ -161,7 +161,7 @@ describe("status lookup and unknown outcomes (design §2.3 step 9)", () => {
     expect(status.json).toMatchObject({ request_id: key, known: true, action: "create_requisition", state: "prechecked", receipt_id: receipt.receipt_id, outcome: "NEEDS_OWNER", next: "requester" });
   });
 
-  it("records outcome_unknown when a supplier never answers, never retries it, and allows a fresh round", async () => {
+  it("records outcome_unknown when a supplier never answers and never retries it", async () => {
     const h = harness({ faults: "spendwrit-supplier-c:timeout" });
     const { ack } = await createChairs(h);
     const key = requestId();
@@ -189,9 +189,78 @@ describe("status lookup and unknown outcomes (design §2.3 step 9)", () => {
     await h.settle();
     expect(h.fixtures.calls.filter((c) => c.merchant_id === "spendwrit-supplier-c")).toHaveLength(1);
 
-    // The requester may start a new round with a new request ID.
-    const again = await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { key: requestId(), body: { supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b"] } });
-    expect(again.status).toBe(202);
+  });
+
+  it("never re-runs an outcome_unknown round, even under a new request ID: fails closed with the existing status", async () => {
+    const h = harness({ faults: "spendwrit-supplier-c:timeout" });
+    const { ack } = await createChairs(h);
+    const key = requestId();
+    const body = { supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] };
+    await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { key, body });
+    await h.settle();
+    expect((await h.call("GET", `/api/requests/${key}/status`)).json).toMatchObject({ state: "outcome_unknown" });
+    const calls = h.fixtures.calls.length;
+    const requests = await h.count("requests");
+
+    for (const persona of [REQUESTER, MANAGER]) {
+      const fresh = await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { persona, key: requestId(), body });
+      expect(fresh.status).toBe(409);
+      expectSchema("api-error", fresh.json);
+      expect(fresh.json!.reason_code).toBe("OUTCOME_UNKNOWN");
+    }
+    await h.settle();
+    expect(h.fixtures.calls.length).toBe(calls);
+    expect(await h.count("requests")).toBe(requests);
+    expect((await h.call("GET", `/api/requests/${key}/status`)).json).toMatchObject({ state: "outcome_unknown", reason_codes: ["OUTCOME_UNKNOWN"] });
+    expect((await h.store.getRequisition(ack.requisition_id!))!.state).toBe("outcome_unknown");
+  });
+
+  it("recovers a round whose background work died: past the timeout, status reports outcome_unknown", async () => {
+    const h = harness();
+    const { ack } = await createChairs(h);
+    const key = requestId();
+    // The background work never runs, as if the isolate died right after the 202.
+    h.service.collectAndAward = async () => {};
+    const res = await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { key, body: { supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b"] } });
+    expect(res.status).toBe(202);
+
+    // Before the timeout: honestly in progress.
+    h.clock.now += 119_000;
+    expect((await h.call("GET", `/api/requests/${key}/status`)).json).toMatchObject({ state: "quotes_requested", next: "supplier" });
+    // Past it: outcome_unknown, recorded once, and the requisition can't be re-quoted.
+    h.clock.now += 2_000;
+    const status = await h.call("GET", `/api/requests/${key}/status`);
+    expectSchema("request-status", status.json);
+    expect(status.json).toMatchObject({ known: true, state: "outcome_unknown", reason_codes: ["OUTCOME_UNKNOWN"], next: "requester" });
+    await h.call("GET", `/api/requests/${key}/status`);
+    expect(h.receipts.forRequest(key).filter((r) => r.event === "outcome_unknown")).toHaveLength(1);
+    const rows = (await h.d1.prepare("SELECT state FROM quote_requests WHERE request_id = ?").bind(key).all()).results;
+    expect(rows).toEqual([{ state: "outcome_unknown" }, { state: "outcome_unknown" }]);
+    expect((await h.store.getRequisition(ack.requisition_id!))!.state).toBe("outcome_unknown");
+    expect((await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { key: requestId(), body: { supplier_ids: ["spendwrit-supplier-a"] } })).status).toBe(409);
+    expect(h.fixtures.calls).toHaveLength(0);
+  });
+
+  it("a round that finishes after it was declared dead records nothing over outcome_unknown", async () => {
+    const h = harness();
+    const { ack } = await createChairs(h);
+    const key = requestId();
+    // Supplier A answers only after the round has been declared dead.
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const original = h.fixtures.requestQuote.bind(h.fixtures);
+    h.fixtures.requestQuote = async (supplier, body, signal) => {
+      await gate;
+      return original(supplier, body, signal);
+    };
+    await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { key, body: { supplier_ids: ["spendwrit-supplier-a"] } });
+    h.clock.now += 121_000;
+    expect((await h.call("GET", `/api/requests/${key}/status`)).json).toMatchObject({ state: "outcome_unknown" });
+    release();
+    await h.settle();
+    expect((await h.call("GET", `/api/requests/${key}/status`)).json).toMatchObject({ state: "outcome_unknown" });
+    expect(await h.count("awards")).toBe(0);
+    expect(await h.count("quotes")).toBe(0);
   });
 
   it("treats a supplier client that throws as an unknown outcome, not as a refusal", async () => {
@@ -317,9 +386,57 @@ describe("quote intake and award (decision 15: final at award)", () => {
 });
 
 describe("split history", () => {
+  const order = { items: [{ description: "Office chairs", quantity: 10, requirements: [] }], budget_cap: { amount_minor: 240000, currency: "USD" }, need_by: "2027-01-30" };
+
+  it("scopes history to the demo run: a second demo inside 14 days is not SPLIT_AGGREGATED", async () => {
+    const h = harness();
+    const run1 = { ...REQUESTER, demo_run: "run_demo_one" };
+    const run2 = { ...REQUESTER, demo_run: "run_demo_two" };
+    const first = await h.call("POST", "/api/requisitions", { persona: run1, key: requestId(), body: order });
+    expect(first.json!.state).toBe("prechecked");
+    h.clock.now += 3 * 86_400_000;
+    // A new visitor (new run) inside the 14-day window: not aggregated with the first run.
+    const second = await h.call("POST", "/api/requisitions", { persona: run2, key: requestId(), body: order });
+    const decision = await h.call("GET", `/api/requisitions/${second.json!.requisition_id}/decision`, { persona: run2 });
+    expect(decision.json).toMatchObject({ outcome: "NEEDS_MANAGER" });
+    expect(decision.json!.reason_codes).not.toContain("SPLIT_AGGREGATED");
+    expect(decision.json!.linked_request_ids).toBeUndefined();
+    // Inside one run the policy is unchanged: a second $2,400 order in that run is still a split.
+    const third = await h.call("POST", "/api/requisitions", { persona: run1, key: requestId(), body: order });
+    const split = await h.call("GET", `/api/requisitions/${third.json!.requisition_id}/decision`, { persona: run1 });
+    expect(split.json).toMatchObject({ outcome: "BLOCK", linked_request_ids: [first.json!.request_id] });
+    expect(split.json!.reason_codes).toContain("SPLIT_AGGREGATED");
+  });
+
+  it("Reset demo clears only the caller's run, so the same run can be demoed again", async () => {
+    const h = harness();
+    const run1 = { ...REQUESTER, demo_run: "run_demo_one" };
+    const other = { ...OTHER_REQUESTER, demo_run: "run_demo_other" };
+    await h.call("POST", "/api/requisitions", { persona: run1, key: requestId(), body: order });
+    const otherFirst = await h.call("POST", "/api/requisitions", { persona: other, key: requestId(), body: order });
+    expect(await h.service.resetDemo(run1)).toBe(1);
+    await expect(h.service.resetDemo({ ...RECEIVER, demo_run: "run_demo_one" })).rejects.toThrow();
+    h.clock.now += 86_400_000;
+    const again = await h.call("POST", "/api/requisitions", { persona: run1, key: requestId(), body: order });
+    const decision = await h.call("GET", `/api/requisitions/${again.json!.requisition_id}/decision`, { persona: run1 });
+    expect(decision.json!.reason_codes).not.toContain("SPLIT_AGGREGATED");
+    // The other visitor's run kept its history.
+    const otherSecond = await h.call("POST", "/api/requisitions", { persona: other, key: requestId(), body: order });
+    const otherDecision = await h.call("GET", `/api/requisitions/${otherSecond.json!.requisition_id}/decision`, { persona: other });
+    expect(otherDecision.json).toMatchObject({ outcome: "BLOCK", linked_request_ids: [otherFirst.json!.request_id] });
+  });
+
+  it("takes the demo run from the signed session claim, and refuses a malformed one", async () => {
+    const h = harness();
+    const key = requestId();
+    expect((await h.call("POST", "/api/requisitions", { persona: { ...REQUESTER, demo_run: "run_from_cookie" }, key, body: order })).status).toBe(201);
+    const row = await h.d1.prepare("SELECT demo_run FROM spend_records WHERE request_id = ?").bind(key).first<{ demo_run: string }>();
+    expect(row!.demo_run).toBe("run_from_cookie");
+    expect((await h.call("POST", "/api/requisitions", { persona: { ...REQUESTER, demo_run: "bad run!" }, key: requestId(), body: order })).status).toBe(401);
+  });
+
   it("aggregates earlier requests by any requester in the window: two $2,400 orders → SPLIT_AGGREGATED", async () => {
     const h = harness();
-    const order = { items: [{ description: "Office chairs", quantity: 10, requirements: [] }], budget_cap: { amount_minor: 240000, currency: "USD" }, need_by: "2027-01-30" };
     const first = await h.call("POST", "/api/requisitions", { key: requestId(), body: order });
     expect(first.json!.state).toBe("prechecked");
     h.clock.now += 3 * 86_400_000;
@@ -327,6 +444,66 @@ describe("split history", () => {
     const decision = await h.call("GET", `/api/requisitions/${second.json!.requisition_id}/decision`);
     expect(decision.json).toMatchObject({ outcome: "BLOCK", linked_request_ids: [first.json!.request_id] });
     expect(decision.json!.reason_codes).toContain("SPLIT_AGGREGATED");
+  });
+});
+
+describe("org and role scoping on reads and replays", () => {
+  const OUTSIDER = { actor_id: "usr_requester_zed", role: "requester", org_id: "org_other_bakery" } as const;
+
+  it("another org's requisition decision is 404, exactly like an unknown requisition", async () => {
+    const h = harness();
+    const { ack } = await createChairs(h);
+    const mine = await h.call("GET", `/api/requisitions/${ack.requisition_id}/decision`);
+    expect(mine.status).toBe(200);
+    for (const persona of [OUTSIDER, { ...OUTSIDER, role: "owner" as const }]) {
+      const theirs = await h.call("GET", `/api/requisitions/${ack.requisition_id}/decision`, { persona });
+      expect(theirs.status).toBe(404);
+      expectSchema("api-error", theirs.json);
+      const unknown = await h.call("GET", "/api/requisitions/req_doesnotexist/decision", { persona });
+      expect(theirs.json).toEqual(unknown.json);
+    }
+    // Same org, any role: readable (the design names no narrower role for reads).
+    for (const persona of [OTHER_REQUESTER, MANAGER, RECEIVER]) {
+      expect((await h.call("GET", `/api/requisitions/${ack.requisition_id}/decision`, { persona })).status).toBe(200);
+    }
+    expect((await h.call("GET", `/api/requisitions/${ack.requisition_id}/decision`, { persona: null })).status).toBe(401);
+  });
+
+  it("another org's request status reads as unknown (200, known false; the OpenAPI has no 403/404 here)", async () => {
+    const h = harness();
+    const { key } = await createChairs(h);
+    const theirs = await h.call("GET", `/api/requests/${key}/status`, { persona: OUTSIDER });
+    expect(theirs.status).toBe(200);
+    expectSchema("request-status", theirs.json);
+    expect(theirs.json).toMatchObject({ request_id: key, known: false, state: "not_found" });
+    expect(theirs.json!.receipt_id).toBeUndefined();
+    expect((await h.call("GET", `/api/requests/${key}/status`, { persona: MANAGER })).json).toMatchObject({ known: true });
+    expect((await h.call("GET", `/api/requests/${key}/status`, { persona: null })).status).toBe(401);
+  });
+
+  it("runs authn, org and role checks before an idempotency replay", async () => {
+    const h = harness();
+    const { ack } = await createChairs(h);
+    const key = requestId();
+    const body = { supplier_ids: ["spendwrit-supplier-a"] };
+    const first = await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { key, body });
+    expect(first.status).toBe(202);
+    await h.settle();
+    // Same key and body, but no session, another org, or a role that may not ask for quotes.
+    expect((await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { persona: null, key, body })).status).toBe(401);
+    expect((await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { persona: OUTSIDER, key, body })).status).toBe(404);
+    const asReceiver = await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { persona: RECEIVER, key, body });
+    expect(asReceiver.status).toBe(403);
+    expect(asReceiver.json!.receipt_id).toBeUndefined();
+    expect((await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { persona: OTHER_REQUESTER, key, body })).status).toBe(403);
+    expect((await h.call("POST", "/api/requisitions", { persona: RECEIVER, key: ack.request_id, body: CHAIRS })).status).toBe(403);
+    expect((await h.call("POST", "/api/requisitions", { persona: OUTSIDER, key: ack.request_id, body: CHAIRS })).status).toBe(403);
+    // A different actor allowed to act still can't read someone else's ack through their key.
+    const byManager = await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { persona: MANAGER, key, body });
+    expect(byManager.status).toBe(409);
+    expect(byManager.json!.reason_code).toBe("IDEMPOTENCY_KEY_REUSED");
+    // The caller who made it still gets the replay.
+    expect((await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { key, body })).json).toEqual({ ...first.json, replayed: true });
   });
 });
 

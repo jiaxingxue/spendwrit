@@ -10,16 +10,19 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 |---|---|---|
 | `createRequisition` | `POST /api/requisitions` | Pre-check (provisional, decision 15). 201 WriteAck, `state` `prechecked` or `blocked`. |
 | `requestQuotes` | `POST /api/requisitions/{id}/quote-requests` | 202 once the round is recorded; quotes, counter-offer, award and the final decision run in `ctx.waitUntil`. Read progress with status. |
-| `getDecision` | `GET /api/requisitions/{id}/decision` | Latest `PolicyOutcome` (pre-check, then award). |
-| `getRequestStatus` | `GET /api/requests/{request_id}/status` | `known: false` for an ID never received. |
+| `getDecision` | `GET /api/requisitions/{id}/decision` | Latest `PolicyOutcome` (pre-check, then award). Scoped to the caller's org: another org's requisition is 404, like an unknown one. |
+| `getRequestStatus` | `GET /api/requests/{request_id}/status` | `known: false` for an ID never received, and for another org's request. A round still at `quotes_requested` after 120 s (its background work died) is moved to `outcome_unknown` here. |
 
 Every route needs the persona session cookie `__Host-spendwrit_session` (HMAC, key in the Worker secret `SESSION_HMAC_KEY`; no key = every request is 401). Everything else in the OpenAPI is 404 until its day (below). No route sends CORS headers.
 
 ## Rules it keeps
 
+- **Authz before replay.** Session, org and role checks run first; a replay answers only the actor (and org) that first used the key, anyone else gets 409.
 - **Request ID = idempotency key.** Same key and body → the stored ack with `replayed: true`; nothing runs twice. Same key, different body or action → 409 `IDEMPOTENCY_KEY_REUSED`. Concurrent duplicates: one commits, the rest replay (the D1 primary key decides).
 - **One transaction per step.** Each step commits in one D1 `batch`, so status never shows half a step.
-- **Unknown outcomes.** A supplier that doesn't answer before `SUPPLIER_TIMEOUT_MS` is `outcome_unknown` and is never retried. If the round then lacks enough compliant quotes, the request ends `outcome_unknown` (next: requester, who may start a new round with a new request ID); nothing is awarded on a partial round.
+- **Unknown outcomes.** A supplier that doesn't answer before `SUPPLIER_TIMEOUT_MS` is `outcome_unknown` and is never retried. If the round then lacks enough compliant quotes, the request ends `outcome_unknown` (next: requester); nothing is awarded on a partial round. An `outcome_unknown` round is never re-run, not even under a new request ID (409 with `OUTCOME_UNKNOWN`): the requester starts a new requisition.
+- **Demo runs.** Spend history (split window) and budget use are scoped to the session's signed `run` claim (sandbox tenant, `default` if absent; migration 0002 `spend_records.demo_run`). `resetDemo` deactivates the caller's run only. The policy and its 14-day window are unchanged.
+- **J3 per quote.** A J3 substitute or mismatch excludes that quote only; only the awarded quote's Jev verdicts reach the request decision, and excluded quotes' J3 codes are listed to explain them (WS10 S15).
 - **Decision 15.** Pre-check runs on the cap ($6,000 → `NEEDS_OWNER`, no step-up). The award decides the final tier on the awarded total ($4,780.80 → `NEEDS_MANAGER`).
 - **Jev can only raise.** `final = strictest(rules, Jev floors)`. Unavailable, timed out or malformed → at least `NEEDS_MANAGER` (`strict_owner`: `BLOCK`). Jev never sees the policy input; the policy input never sees free text.
 - **Quotes.** ES256 compact JWS, header exactly `{alg: ES256, kid, typ}`, key only from that supplier's pinned set; payload checked against what was asked (IDs, supplier, lines, quantities, integer arithmetic, currency, expiry). `supplier_note` goes only to J5. One counter-offer per quote with a published volume rule (unit × (10000 − bp) / 10000, rounded down); a revision above the counter is refused and the original kept.

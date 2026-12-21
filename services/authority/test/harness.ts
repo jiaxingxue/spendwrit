@@ -88,7 +88,8 @@ export function harness(options: HarnessOptions = {}) {
   };
 
   async function cookie(persona: Persona, expOffset = 3600): Promise<string> {
-    return `__Host-spendwrit_session=${await signSession({ sub: persona.actor_id, role: persona.role, org: persona.org_id, exp: Math.floor(clock.now / 1000) + expOffset }, secret)}`;
+    const claims = { sub: persona.actor_id, role: persona.role, org: persona.org_id, exp: Math.floor(clock.now / 1000) + expOffset, ...(persona.demo_run !== undefined ? { run: persona.demo_run } : {}) };
+    return `__Host-spendwrit_session=${await signSession(claims, secret)}`;
   }
 
   async function call(method: "GET" | "POST", path: string, options: { persona?: Persona | null; key?: string | null; body?: unknown; cookie?: string } = {}) {

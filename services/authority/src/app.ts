@@ -67,10 +67,10 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver):
           return json(result.ack, result.status);
         }
         if ((m = path.match(/^\/api\/requisitions\/([^/]+)\/decision$/)) && request.method === "GET") {
-          return json(await service.getDecision(decodeURIComponent(m[1]!)));
+          return json(await service.getDecision(persona, decodeURIComponent(m[1]!)));
         }
         if ((m = path.match(/^\/api\/requests\/([^/]+)\/status$/)) && request.method === "GET") {
-          return json(await service.getStatus(decodeURIComponent(m[1]!)));
+          return json(await service.getStatus(persona, decodeURIComponent(m[1]!)));
         }
         throw new ProblemError("notFound");
       } catch (error) {

@@ -143,6 +143,43 @@ describe("Jev through the authority", () => {
   });
 });
 
+describe("J3 applies per quote (WS10 S15; contract for WS9 integration)", () => {
+  // Contract for wiring WS9's DecisionClient and combine(): a J3 substitute or mismatch excludes
+  // that quote only. Only the awarded quote's own Jev verdicts reach the request-level decision, so a
+  // substitute from one supplier never makes the whole request BLOCK. Keep this passing when the
+  // no-opinion stub and policy-guard's strictest are swapped for WS9's client and combiner.
+  it("a substitute from the cheapest supplier is excluded and explained; the compliant quote wins at NEEDS_MANAGER", async () => {
+    const base = scripted({ J1: { category: "office_furniture", reason_code: "J1_CATEGORY_ASSIGNED" } });
+    const client: DecisionClient & { asked: DecisionRequest[] } = {
+      asked: base.asked,
+      isAvailable: () => base.isAvailable(),
+      async decide(request) {
+        const answer = await base.decide(request);
+        if (request.kind === "J3" && (request.input as { quoted: { sku: string } }).quoted.sku.startsWith("A-")) {
+          return { ...answer, label: "substitute", outcome_floor: "BLOCK", reason_code: "J3_SUBSTITUTE" } as DecisionResponse;
+        }
+        return answer;
+      }
+    };
+    const h = harness({ decisions: client });
+    // S15: 8 ergonomic chairs under $2,400 (one quote required below $2,500).
+    const body = { items: [{ description: "Ergonomic office chairs with lumbar support", quantity: 8, requirements: ["ergonomic", "lumbar support"] }], budget_cap: { amount_minor: 240000, currency: "USD" }, need_by: "2027-01-30" };
+    const res = await h.call("POST", "/api/requisitions", { key: requestId(), body });
+    const key = requestId();
+    await h.call("POST", `/api/requisitions/${res.json!.requisition_id}/quote-requests`, { key, body: { supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b"] } });
+    await h.settle();
+
+    expect((await h.call("GET", `/api/requests/${key}/status`)).json).toMatchObject({ state: "pending_approval", outcome: "NEEDS_MANAGER", next: "manager" });
+    const decision = await h.call("GET", `/api/requisitions/${res.json!.requisition_id}/decision`);
+    expectSchema("policy-outcome", decision.json);
+    expect(decision.json).toMatchObject({ stage: "award", outcome: "NEEDS_MANAGER", jev_outcome: "APPROVE_WITHIN_LIMIT" });
+    expect(decision.json!.reason_codes).toEqual(expect.arrayContaining(["J3_SUBSTITUTE", "AWARD_BEST_COMPLIANT", "DOA_NEEDS_MANAGER", "J3_MATCH"]));
+    const award = (await h.store.getAward(res.json!.requisition_id as string)) as { supplier: { merchant_id: string }; considered: { merchant_id: string; compliant: boolean; reason_codes: string[] }[] };
+    expect(award.supplier.merchant_id).toBe("spendwrit-supplier-b");
+    expect(award.considered.find((c) => c.merchant_id === "spendwrit-supplier-a")).toMatchObject({ compliant: false, reason_codes: expect.arrayContaining(["J3_SUBSTITUTE"]) });
+  });
+});
+
 describe("separation of duties at approval (requester ≠ approver ≠ receiver)", () => {
   async function awarded() {
     const h = harness();

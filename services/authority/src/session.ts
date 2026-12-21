@@ -4,7 +4,8 @@
  * `__Host-spendwrit_session`; the actor's identity always comes from it, never from a request body.
  *
  * Cookie value: `v1.<base64url(JSON payload)>.<base64url(HMAC-SHA-256 over "v1.<payload>")>`, payload
- * `{ sub, role, org, exp }`. The HMAC key is the Worker secret SESSION_HMAC_KEY (base64url, at least
+ * `{ sub, role, org, exp, run? }`. `run` is the sandbox demo run (tenant) the persona switch assigns
+ * per visitor or "Reset demo"; history and budget are scoped to it. Absent means "default". The HMAC key is the Worker secret SESSION_HMAC_KEY (base64url, at least
  * 32 bytes). Without it every request is unauthenticated (fail closed).
  * TODO(Day 6, WS4 approvals + WS7 persona switch): the endpoint that issues this cookie, and adding
  * SESSION_HMAC_KEY to the authority's runtime secrets (.github/deploy/targets.json, Tier B).
@@ -19,7 +20,11 @@ export interface Persona {
   actor_id: ActorId;
   role: Role;
   org_id: string;
+  /** Sandbox demo run from the signed `run` claim; absent means DEFAULT_DEMO_RUN. */
+  demo_run?: string;
 }
+
+const DEMO_RUN_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface PersonaResolver {
   resolve(request: Request): Promise<Persona | null>;
@@ -30,6 +35,7 @@ interface SessionPayload {
   role: string;
   org: string;
   exp: number;
+  run?: string;
 }
 
 function fromBase64url(text: string): Uint8Array<ArrayBuffer> | null {
@@ -117,14 +123,19 @@ export function hmacSessionResolver(secret: string | undefined, nowSeconds: () =
       if (typeof payload !== "object" || payload === null) {
         return null;
       }
-      const { sub, role, org, exp } = payload as Partial<SessionPayload>;
+      const { sub, role, org, exp, run } = payload as Partial<SessionPayload>;
       if (typeof sub !== "string" || !ACTOR_ID_PATTERN.test(sub) || typeof role !== "string" || !ROLES.includes(role as Role)) {
         return null;
       }
       if (typeof org !== "string" || typeof exp !== "number" || !Number.isSafeInteger(exp) || exp <= nowSeconds()) {
         return null;
       }
-      return { actor_id: sub as ActorId, role: role as Role, org_id: org };
+      if (run !== undefined && (typeof run !== "string" || !DEMO_RUN_PATTERN.test(run))) {
+        return null;
+      }
+      const persona: Persona = { actor_id: sub as ActorId, role: role as Role, org_id: org };
+      if (run !== undefined) persona.demo_run = run;
+      return persona;
     }
   };
 }

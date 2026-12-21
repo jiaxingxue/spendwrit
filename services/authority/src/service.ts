@@ -8,7 +8,13 @@
  *     ack with replayed: true and nothing runs again; same key + different body → 409.
  *   - Each step commits in one D1 batch (one transaction), so status never shows half a step.
  *   - A downstream call whose outcome is unknown (supplier timeout) is recorded as outcome_unknown
- *     and never retried.
+ *     and never retried: not by the authority, and not by a new quote round under a new request ID
+ *     (the requisition stays at outcome_unknown; the requester starts a new requisition).
+ *   - A quote round whose background work died (isolate gone) is moved to outcome_unknown by the
+ *     next status lookup once it is older than quoteRoundStaleMs.
+ *   - Authn, org and role checks run before anything else, idempotency replays included. Reads are
+ *     scoped to the caller's org; another org's IDs look exactly like unknown ones.
+ *   - Spend history and budget are scoped to the session's demo run (sandbox tenant).
  *   - Policy runs here only (Cedar + policy-guard). The pre-check is provisional; the award decides
  *     the final tier (decision 15). Jev can only raise (decisions.ts).
  *   - Decisions read schema fields and signed quote fields only: never supplier_note, peer answers
@@ -52,7 +58,7 @@ import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
 import type { ReceiptDraft, ReceiptLog } from "./receipts.js";
 import type { Persona } from "./session.js";
-import { quarterOf, type Next, type RequestRow, type SpendRow, type Store, type VendorRow } from "./store.js";
+import { DEFAULT_DEMO_RUN, quarterOf, type Next, type RequestRow, type SpendRow, type Store, type VendorRow } from "./store.js";
 import { SUPPLIER_DIRECTORY, type QuoteRequestBody, type SupplierClient, type SupplierReply } from "./suppliers.js";
 import { validateCreateRequisition, validateRequestQuotes } from "./validate.js";
 
@@ -71,6 +77,12 @@ export interface AuthorityDeps {
   buyerOrigin: `https://${string}`;
   supplierTimeoutMs: number;
   jevDeadlineMs: number;
+  /**
+   * A quote round still at quotes_requested after this long is treated as dead and reported as
+   * outcome_unknown on the next status lookup. Workers end waitUntil work 30 s after the response,
+   * so the default (120 s) is well past any live round. Default 120000.
+   */
+  quoteRoundStaleMs?: number;
 }
 
 export interface WriteResult {
@@ -80,6 +92,13 @@ export interface WriteResult {
 
 const REQUESTER_ROLES = new Set(["requester", "manager", "owner", "solo_owner"]);
 const SPLIT_WINDOW_MS = 14 * 86_400_000;
+const DEFAULT_QUOTE_ROUND_STALE_MS = 120_000;
+/** J3 codes that exclude a quote; listed on the award decision to explain the exclusion (S15). */
+const J3_EXCLUSION_CODES: ReadonlySet<ReasonCode> = new Set<ReasonCode>(["J3_SUBSTITUTE", "J3_MISMATCH"]);
+
+function demoRun(persona: Persona): string {
+  return persona.demo_run ?? DEFAULT_DEMO_RUN;
+}
 
 export function timestamp(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -151,9 +170,14 @@ export class AuthorityService {
     return sha256b64uOf(jcs({ action, value }));
   }
 
-  /** Same key seen before: replay the stored ack, or refuse a different request under the same key. */
-  private replayOrConflict(existing: RequestRow, action: WriteAction, hash: string): WriteResult {
-    if (existing.action !== action || existing.body_hash !== hash) {
+  /**
+   * Same key seen before: replay the stored ack, or refuse a different request under the same key.
+   * Called only after the caller passed authn, org and role checks; the key is also bound to the
+   * actor and org that first used it, so nobody else can read an ack by replaying its key.
+   */
+  private replayOrConflict(persona: Persona, existing: RequestRow, action: WriteAction, hash: string): WriteResult {
+    const sameCaller = existing.actor_id === persona.actor_id && (existing.org_id === null || existing.org_id === persona.org_id);
+    if (!sameCaller || existing.action !== action || existing.body_hash !== hash) {
       throw new ProblemError("idempotencyKeyReused", { request_id: existing.request_id, detail: "Use a new request ID for a different request; to learn what happened to this one, read its status." });
     }
     return { status: 200, ack: { ...existing.ack, replayed: true } };
@@ -176,13 +200,13 @@ export class AuthorityService {
     return { decision_id: this.deps.ids.next("dec"), request_id, kind, input, deadline_ms: this.deps.jevDeadlineMs, requested_at: this.nowIso(), synthetic: true } as DecisionRequest;
   }
 
-  private async policyContext(org_id: string, category: Category, evaluated_at: string, excludeRequisition: string | null, merchant_id?: string) {
+  private async policyContext(org_id: string, demo_run: string, category: Category, evaluated_at: string, excludeRequisition: string | null, merchant_id?: string) {
     const flags = await this.store.orgFlags(org_id);
     if (!flags) {
       throw new PolicyInputError(`no settings for ${org_id}`);
     }
     const since = timestamp(Date.parse(evaluated_at) - SPLIT_WINDOW_MS - 86_400_000);
-    const spend = (await this.store.recentSpend(org_id, since)).filter((s) => s.requisition_id !== excludeRequisition);
+    const spend = (await this.store.recentSpend(org_id, demo_run, since)).filter((s) => s.requisition_id !== excludeRequisition);
     const records: SpendRecord[] = spend.map((s) => {
       const r: SpendRecord = { request_id: s.request_id, org_id: s.org_id, category: s.category, amount: money(s.amount_minor, s.currency), created_at: s.created_at, requester_id: s.requester_id as SpendRecord["requester_id"] & string };
       if (s.merchant_id) r.merchant_id = s.merchant_id;
@@ -192,7 +216,7 @@ export class AuthorityService {
     if (merchant_id) subject.merchant_id = merchant_id;
     const history = aggregateHistory(records, subject, this.deps.config);
     const period = quarterOf(evaluated_at);
-    const remaining = await this.store.budgetRemaining(org_id, period, this.deps.config.currency, excludeRequisition ?? "");
+    const remaining = await this.store.budgetRemaining(org_id, demo_run, period, this.deps.config.currency, excludeRequisition ?? "");
     return { flags, spend, history, budget: { period, remaining: money(remaining, this.deps.config.currency) } };
   }
 
@@ -210,7 +234,7 @@ export class AuthorityService {
     const hash = await this.bodyHash("create_requisition", body);
     const existing = await this.store.getRequest(request_id);
     if (existing) {
-      return this.replayOrConflict(existing, "create_requisition", hash);
+      return this.replayOrConflict(persona, existing, "create_requisition", hash);
     }
     if (body.budget_cap.currency !== this.deps.config.currency) {
       throw new ProblemError("policyInputRejected", { request_id, detail: `Only ${this.deps.config.currency} is supported on this site.` });
@@ -227,7 +251,8 @@ export class AuthorityService {
     const strictOwner = flagsForJev?.strict_owner ?? false;
     const j1 = await askJev(this.deps.decisions, this.jevRequest("J1", request_id, { description: items[0]!.description, quantity: items[0]!.quantity }), strictOwner);
     const category: Category = j1.category ?? "other";
-    const ctx = await this.policyContext(org_id, category, created_at, null);
+    const run = demoRun(persona);
+    const ctx = await this.policyContext(org_id, run, category, created_at, null);
     const recent: J2Request[] = ctx.spend.slice(-20).map((s: SpendRow) => {
       const r: J2Request = { request_id: s.request_id, description: s.description, category: s.category, amount: money(s.amount_minor, s.currency), requester_id: s.requester_id as J2Request["requester_id"], created_at: s.created_at };
       if (s.merchant_id) r.merchant_id = s.merchant_id;
@@ -268,16 +293,16 @@ export class AuthorityService {
 
     try {
       await this.store.db.batch([
-        this.store.insertRequest({ request_id, action: "create_requisition", body_hash: hash, actor_id: persona.actor_id, requisition_id, receipt_id, state, outcome: decision.outcome, reason_codes: decision.reason_codes, next, ack, created_at }),
+        this.store.insertRequest({ request_id, action: "create_requisition", org_id, body_hash: hash, actor_id: persona.actor_id, requisition_id, receipt_id, state, outcome: decision.outcome, reason_codes: decision.reason_codes, next, ack, created_at }),
         this.store.insertRequisition(requisition, state),
         this.store.insertDecision(decision, 0),
-        this.store.insertSpend({ requisition_id, request_id, org_id, category, merchant_id: null, amount_minor: body.budget_cap.amount_minor, currency: body.budget_cap.currency, requester_id: persona.actor_id, description: items[0]!.description, created_at }, state !== "blocked")
+        this.store.insertSpend({ requisition_id, request_id, org_id, category, merchant_id: null, amount_minor: body.budget_cap.amount_minor, currency: body.budget_cap.currency, requester_id: persona.actor_id, description: items[0]!.description, created_at, demo_run: run }, state !== "blocked")
       ]);
     } catch (error) {
       if (isUniqueViolation(error)) {
         // A concurrent request with the same key committed first.
         const winner = await this.store.getRequest(request_id);
-        if (winner) return this.replayOrConflict(winner, "create_requisition", hash);
+        if (winner) return this.replayOrConflict(persona, winner, "create_requisition", hash);
       }
       throw error;
     }
@@ -310,11 +335,7 @@ export class AuthorityService {
     if (!parsed.ok) {
       throw new ProblemError("invalidRequest", { detail: parsed.detail, request_id });
     }
-    const hash = await this.bodyHash("request_quotes", { requisition_id, ...parsed.value });
-    const existing = await this.store.getRequest(request_id);
-    if (existing) {
-      return this.replayOrConflict(existing, "request_quotes", hash);
-    }
+    // Org and role first: a replay must not answer a caller who could not make the request.
     const found = await this.store.getRequisition(requisition_id);
     if (!found || found.requisition.org_id !== persona.org_id) {
       throw new ProblemError("notFound", { request_id, detail: "No such requisition." });
@@ -323,6 +344,16 @@ export class AuthorityService {
     const isRequester = requisition.requester.actor_id === persona.actor_id;
     if (!REQUESTER_ROLES.has(persona.role) || (!isRequester && persona.role === "requester")) {
       throw new ProblemError("roleNotAllowed", { request_id, detail: "Only the requester (or a manager or owner) can ask for quotes." });
+    }
+    const hash = await this.bodyHash("request_quotes", { requisition_id, ...parsed.value });
+    const existing = await this.store.getRequest(request_id);
+    if (existing) {
+      return this.replayOrConflict(persona, existing, "request_quotes", hash);
+    }
+    if (found.state === "outcome_unknown") {
+      // Never re-run a round whose outcome is unknown, not even under a new request ID: suppliers
+      // may have acted on it. Fail closed with the state it already has.
+      throw new ProblemError("quoteRoundRefused", { request_id, reason_code: "OUTCOME_UNKNOWN", detail: "The last quote round's outcome is unknown; it is never re-run. Read its status, or start a new requisition." });
     }
     if (!this.deps.suppliers) {
       throw new ProblemError("suppliersUnavailable", { request_id });
@@ -336,16 +367,17 @@ export class AuthorityService {
     const receipt_id = this.deps.ids.next("rcpt") as ReceiptId;
     const ack: WriteAck = { request_id, receipt_id, action: "request_quotes", state: "quotes_requested", requisition_id, accepted_at: at, replayed: false };
     const sent = parsed.value.supplier_ids.map((id) => ({ quote_request_id: this.deps.ids.next("qrq"), supplier: SUPPLIER_DIRECTORY[id] }));
-    const allowed: RequestState[] = ["prechecked", "outcome_unknown"];
+    // outcome_unknown is deliberately not here: an unknown round is never re-run (see above).
+    const allowed: RequestState[] = ["prechecked"];
 
     // The request row is inserted only while the requisition is in an allowed state; the rest of the
     // batch depends on it, so a refused round writes nothing. A duplicate key fails the whole batch.
     const insertRequest = this.store.db
       .prepare(
-        `INSERT INTO requests (request_id, action, body_hash, actor_id, requisition_id, receipt_id, state, outcome, reason_codes, next, ack_json, created_at, updated_at)
-         SELECT ?, 'request_quotes', ?, ?, ?, ?, 'quotes_requested', NULL, '[]', 'supplier', ?, ?, ? WHERE EXISTS (SELECT 1 FROM requisitions WHERE requisition_id = ? AND state IN (?, ?))`
+        `INSERT INTO requests (request_id, action, org_id, body_hash, actor_id, requisition_id, receipt_id, state, outcome, reason_codes, next, ack_json, created_at, updated_at)
+         SELECT ?, 'request_quotes', ?, ?, ?, ?, ?, 'quotes_requested', NULL, '[]', 'supplier', ?, ?, ? WHERE EXISTS (SELECT 1 FROM requisitions WHERE requisition_id = ? AND state IN (${allowed.map(() => "?").join(", ")}))`
       )
-      .bind(request_id, hash, persona.actor_id, requisition_id, receipt_id, JSON.stringify(ack), at, at, requisition_id, allowed[0]!, allowed[1]!);
+      .bind(request_id, persona.org_id, hash, persona.actor_id, requisition_id, receipt_id, JSON.stringify(ack), at, at, requisition_id, ...allowed);
     const statements: D1PreparedStatementLike[] = [insertRequest, this.store.claimQuoteRound(requisition_id, allowed)];
     for (const s of sent) {
       statements.push(
@@ -360,7 +392,7 @@ export class AuthorityService {
     } catch (error) {
       if (isUniqueViolation(error)) {
         const winner = await this.store.getRequest(request_id);
-        if (winner) return this.replayOrConflict(winner, "request_quotes", hash);
+        if (winner) return this.replayOrConflict(persona, winner, "request_quotes", hash);
       }
       throw error;
     }
@@ -537,6 +569,14 @@ export class AuthorityService {
       await this.counter(request_id, requisition, a);
     }
 
+    // The round may have been declared dead (stale recovery) while it ran: then its outcome stays
+    // unknown and nothing here is recorded.
+    const current = await this.store.getRequest(request_id);
+    if (current?.state !== "quotes_requested") {
+      console.error("authority: quote round finished after it was marked", current?.state ?? "missing");
+      return;
+    }
+
     const at = this.nowIso();
     const unknown = assessed.filter((a) => a.reply === "unknown");
     const compliant = assessed.filter((a) => a.compliant);
@@ -575,7 +615,7 @@ export class AuthorityService {
     } else {
       const payload = best.payload!;
       const vendor = best.vendor!;
-      const ctx = await this.policyContext(requisition.org_id, requisition.category ?? "other", at, requisition.requisition_id, best.supplier.merchant_id);
+      const ctx = await this.policyContext(requisition.org_id, await this.store.demoRunOf(requisition.requisition_id), requisition.category ?? "other", at, requisition.requisition_id, best.supplier.merchant_id);
       const price = await this.store.priceReference(requisition.category ?? "other");
       const input: PolicyInput = {
         request_id,
@@ -599,7 +639,12 @@ export class AuthorityService {
       }
       const rules = await this.deps.engine.evaluate(input);
       const awardCodes: ReasonCode[] = ["AWARD_BEST_COMPLIANT", ...(best.counter_applied ? (["NEGOTIATION_COUNTER_APPLIED"] as const) : [])];
-      decision = await combineWithJev(rules, best.verdicts, awardCodes);
+      // J3 applies per quote (WS10 S15): a substitute or mismatch excludes that quote only. Only the
+      // awarded quote's own Jev verdicts reach the request-level combine; excluded quotes add their
+      // J3 code as an explanation (it raises nothing). TODO(WS9 integration): keep this per-quote
+      // split when policy-guard's strictest is swapped for WS9's combine().
+      const excludedJ3 = [...new Set(assessed.filter((a) => a !== best && !a.compliant).flatMap((a) => a.codes.filter((c) => J3_EXCLUSION_CODES.has(c))))].sort();
+      decision = await combineWithJev(rules, best.verdicts, [...awardCodes, ...excludedJ3]);
       ({ state: finalState, next } = stateFor(decision.outcome));
       const award_id = this.deps.ids.next("awd");
       const currency = requisition.budget_cap.currency;
@@ -681,13 +726,28 @@ export class AuthorityService {
 
   // ================================================================ reads
 
-  async getStatus(request_id: string): Promise<RequestStatus> {
+  /** The org a request belongs to: its own column, or (rows before migration 0002) its requisition's. */
+  private async requestOrg(row: RequestRow): Promise<string | null> {
+    if (row.org_id !== null) return row.org_id;
+    if (!row.requisition_id) return null;
+    return (await this.store.getRequisition(row.requisition_id))?.requisition.org_id ?? null;
+  }
+
+  /**
+   * GET /api/requests/{id}/status. Any persona of the request's org may read it (the design names
+   * no narrower role). Another org's request answers exactly like an unknown ID (200, known false:
+   * the OpenAPI operation has no 403/404), so IDs can't be probed across orgs.
+   */
+  async getStatus(persona: Persona, request_id: string): Promise<RequestStatus> {
     if (!REQUEST_ID_PATTERN.test(request_id)) {
       throw new ProblemError("invalidRequest", { detail: "request_id must be a UUID v4" });
     }
-    const row = await this.store.getRequest(request_id);
-    if (!row) {
+    let row = await this.store.getRequest(request_id);
+    if (!row || (await this.requestOrg(row)) !== persona.org_id) {
       return { request_id, known: false, state: "not_found", updated_at: this.nowIso() };
+    }
+    if (row.state === "quotes_requested" && row.requisition_id && this.deps.now() - Date.parse(row.updated_at) > (this.deps.quoteRoundStaleMs ?? DEFAULT_QUOTE_ROUND_STALE_MS)) {
+      row = (await this.expireStaleRound(row)) ?? row;
     }
     const status: RequestStatus = { request_id, known: true, receipt_id: row.receipt_id as ReceiptId, action: row.action, state: row.state, updated_at: row.updated_at };
     if (row.requisition_id) status.requisition_id = row.requisition_id;
@@ -697,12 +757,42 @@ export class AuthorityService {
     return status;
   }
 
-  async getDecision(requisition_id: string): Promise<PolicyOutcome> {
-    const decision = ID_PATTERN.test(requisition_id) ? await this.store.latestDecision(requisition_id) : null;
+  /** Stale-round recovery (see quoteRoundStaleMs). Returns the updated row. */
+  private async expireStaleRound(row: RequestRow): Promise<RequestRow | null> {
+    const at = this.nowIso();
+    const results = await this.store.db.batch(this.store.expireQuoteRound(row.request_id, row.requisition_id!, at));
+    if (((results[0] as { meta?: { changes?: number } })?.meta?.changes ?? 0) > 0) {
+      await this.receipt({ receipt_id: this.deps.ids.next("rcpt") as ReceiptId, request_id: row.request_id, event: "outcome_unknown", actor: { actor_id: "svc_authority", role: "system" }, subject: { requisition_id: row.requisition_id! }, reason_codes: ["OUTCOME_UNKNOWN"], checks: [{ check: "quote.round_stale", result: "fail", reason_code: "OUTCOME_UNKNOWN" }], versions: this.versions(), recorded_at: at });
+    }
+    return this.store.getRequest(row.request_id);
+  }
+
+  /**
+   * GET /api/requisitions/{id}/decision. Any persona of the requisition's org may read it (the
+   * design names no narrower role); another org's requisition is 404, like an unknown one.
+   */
+  async getDecision(persona: Persona, requisition_id: string): Promise<PolicyOutcome> {
+    const found = ID_PATTERN.test(requisition_id) ? await this.store.getRequisition(requisition_id) : null;
+    const decision = found && found.requisition.org_id === persona.org_id ? await this.store.latestDecision(requisition_id) : null;
     if (!decision) {
       throw new ProblemError("notFound", { detail: "No decision for that requisition." });
     }
     return decision;
+  }
+
+  /**
+   * "Reset demo" (design §1 guided demo): the caller's demo run stops counting as spend history or
+   * budget use, so the next run starts clean. Other runs (other visitors) and the policy, including
+   * its 14-day window, are untouched. Returns the number of records deactivated.
+   * TODO(WS7 Day 6, contract proposal): no reset route exists in the frozen OpenAPI yet; the persona
+   * switch should call this and then issue a session with a fresh `run` claim.
+   */
+  async resetDemo(persona: Persona): Promise<number> {
+    if (persona.org_id !== this.deps.config.org_id || !REQUESTER_ROLES.has(persona.role)) {
+      throw new ProblemError("roleNotAllowed", { detail: `${persona.role} cannot reset the demo` });
+    }
+    const [result] = await this.store.db.batch([this.store.deactivateDemoRun(persona.org_id, demoRun(persona))]);
+    return (result as { meta?: { changes?: number } })?.meta?.changes ?? 0;
   }
 
   /**
@@ -720,7 +810,7 @@ export class AuthorityService {
     const requisition = found.requisition;
     const at = this.nowIso();
     const vendor = await this.store.vendor(award.supplier.merchant_id);
-    const ctx = await this.policyContext(requisition.org_id, requisition.category ?? "other", at, requisition_id, award.supplier.merchant_id);
+    const ctx = await this.policyContext(requisition.org_id, await this.store.demoRunOf(requisition_id), requisition.category ?? "other", at, requisition_id, award.supplier.merchant_id);
     const compliantCount = await this.store.compliantQuoteCount(requisition_id);
     const input: PolicyInput = {
       request_id: award.request_id,
