@@ -1,0 +1,57 @@
+{
+ "networks": [
+  {
+   "name": "spendwrit_buyer",
+   "front_man": "front_desk",
+   "hocon": "./spendwrit_buyer.network.json",
+   "description": "Fixture"
+  }
+ ],
+ "llm_router": {
+  "base_url": "/llm/default",
+  "publisher_funded": true,
+  "mock": false,
+  "byok_router": "https://router.example/api/v1"
+ },
+ "allowed_peers": [
+  "https://spendwrit-supplier-a.pages.dev",
+  "https://spendwrit-supplier-b.pages.dev",
+  "https://spendwrit-supplier-c.pages.dev",
+  "https://spendwrit-verifier.pages.dev"
+ ],
+ "peer_policy": {
+  "mode": "closed",
+  "deny_origins": []
+ },
+ "linking": {
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+   {
+    "network": "spendwrit_buyer",
+    "front_man": "front_desk",
+    "url": "spendwrit_buyer"
+   }
+  ]
+ },
+ "actions": {
+  "version": 1,
+  "module": "./site-actions.js",
+  "bridge": "./bridge/action-bridge.html",
+  "agentTools": [
+   "create_requisition",
+   "request_quotes",
+   "get_request_status",
+   "get_decision"
+  ],
+  "effects": {
+   "read": [
+    "get_request_status",
+    "get_decision"
+   ],
+   "write": [
+    "create_requisition",
+    "request_quotes"
+   ]
+  }
+ }
+}

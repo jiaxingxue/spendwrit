@@ -1,0 +1,19 @@
+{
+ "$comment": "Expectation data for tests/support/checks.ts: design §2.2 buyer agent graph and text that must not appear in published prose.",
+ "buyerGraph": {
+  "front_desk": ["requisition_agent", "quote_collector", "policy_explainer", "receipt_explainer"],
+  "requisition_agent": ["website_create_requisition", "website_get_request_status"],
+  "quote_collector": ["website_request_quotes"],
+  "policy_explainer": ["website_get_decision"],
+  "receipt_explainer": []
+ },
+ "forbiddenText": [
+  ["[$€£]\\s?\\d"],
+  ["\\b\\d[\\d,.]*\\s?(usd|dollars?|cents?)\\b", "i"],
+  ["\\b(limit|threshold|cap)\\b[^.\\n]{0,20}\\d", "i"],
+  ["[\\w.+-]+@[\\w-]+\\.[\\w.]+"],
+  ["\\bapprov(er|ed by|es)\\b[^.\\n]{0,15}\\b[A-Z][a-z]+ [A-Z][a-z]+"]
+ ],
+ "brokenNetworkRules": ["front_man cedar is not an agent", "duplicate name helper", "coded (class) tool", "unknown tool \"missing_agent\"",
+  "website_not_an_action", "no function.parameters", "top-level parameters outside function", "unresolved substitution", "is an include", "toolbox entry"]
+}

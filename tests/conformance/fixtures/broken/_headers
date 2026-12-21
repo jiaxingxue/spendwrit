@@ -1,0 +1,6 @@
+# Fixture: CORS on everything, third-party script source, unsafe-inline.
+/*
+  Access-Control-Allow-Origin: *
+  Content-Security-Policy: script-src 'self' https://cdn.example.com 'unsafe-inline'
+/agent-manifest.json
+  ! Access-Control-Allow-Origin

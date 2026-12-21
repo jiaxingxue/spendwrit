@@ -1,0 +1,69 @@
+// Self-test: every conformance check passes on a conforming fixture site and reports
+// problems on a broken one, so the per-origin suite is not vacuous before sites exist.
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { headersFor, parseHeaders, resolveOrigin, serveStatic, SKIP_REASON } from "../support/origins";
+import * as c from "../support/checks";
+import expected from "./fixtures/expected.json" with { type: "json" };
+
+const FIX = join(import.meta.dirname, "fixtures");
+const sites: Record<"good" | "broken", c.Site> = {} as never;
+const closers: (() => Promise<void>)[] = [];
+
+beforeAll(async () => {
+  for (const k of ["good", "broken"] as const) {
+    const s = await serveStatic(join(FIX, k));
+    closers.push(s.close);
+    sites[k] = await c.loadSite("buyer", s.url, join(FIX, k));
+  }
+});
+afterAll(() => Promise.all(closers.map((f) => f())));
+
+describe("DECISIONS #5 origin gating (tests/support/origins.ts)", () => {
+  const root = mkdtempSync(join(tmpdir(), "ws11-"));
+  mkdirSync(join(root, "sites/supplier/a/public"), { recursive: true });
+  mkdirSync(join(root, "sites/supplier-b"), { recursive: true });
+  it("env URL wins, then sites/supplier/<x> or sites/supplier-<x>, else skipped with the reason", () => {
+    expect(resolveOrigin("buyer", root, { SPENDWRIT_BUYER_URL: "https://b.example" })).toEqual({ origin: "buyer", mode: "url", url: "https://b.example/" });
+    expect(resolveOrigin("supplier-a", root, { SPENDWRIT_SUPPLIER_A_URL: "https://a.example/" })).toMatchObject({ mode: "url" });
+    expect(resolveOrigin("supplier-a", root, {})).toEqual({ origin: "supplier-a", mode: "local", dir: join(root, "sites/supplier/a/public") });
+    expect(resolveOrigin("supplier-b", root, {})).toEqual({ origin: "supplier-b", mode: "local", dir: join(root, "sites/supplier-b") });
+    expect(resolveOrigin("verifier", root, {})).toEqual({ origin: "verifier", mode: "absent", reason: SKIP_REASON });
+  });
+  it("_headers follows Cloudflare Pages syntax: splats, placeholders, merging and ! removal", () => {
+    const rules = parseHeaders("/*\n  X-A: 1\n/:n.network.json\n  X-A: 2\n  X-B: b\n/api/*\n  ! X-A\n");
+    expect(headersFor(rules, "/spendwrit_buyer.network.json")).toEqual({ "x-a": "1, 2", "x-b": "b" });
+    expect(headersFor(rules, "/api/x")).toEqual({});
+    expect(headersFor(rules, "/dir/x.network.json")).toEqual({ "x-a": "1" });
+  });
+});
+
+describe("conformance checks catch failures (self-test against fixtures)", () => {
+  for (const [name, check] of c.CHECKS.filter(([, , o]) => o !== "supplier-b")) {
+    it(`${name}: passes on the conforming fixture and fails on the broken one`, async () => {
+      expect(await check(sites.good)).toEqual([]);
+      expect((await check(sites.broken)).length).toBeGreaterThan(0);
+    });
+  }
+  it("design §3 BYOK row: foreign-router check rejects a same-origin or configured SpendWrit router and accepts a third-party one", () => {
+    expect(c.checkForeignRouter(sites.good, {})).not.toEqual([]);
+    expect(c.checkForeignRouter(sites.broken, {})).toEqual([]);
+    expect(c.checkForeignRouter(sites.broken, { SPENDWRIT_SUPPLIER_B_URL: "https://api.openrouter.example" })).not.toEqual([]);
+    expect(c.checkForeignRouter({ ...sites.broken, m: { llm_router: { base_url: "https://spendwrit-x.evil.example/v1" } } }, {})).toEqual([]);
+  });
+  it("§2, §2.2, §3.1 network rules name each broken rule; agent order is not a spec rule", () => {
+    const p = c.checkNetworks(sites.broken).join("\n");
+    for (const s of expected.brokenNetworkRules) expect(p).toContain(s);
+    expect(p).not.toContain("first agent");
+    const reordered = { tools: [{ name: "b", function: { description: "d", parameters: {} }, instructions: "i" }, { name: "a", function: { description: "d", parameters: {} }, instructions: "i", tools: ["b"] }] };
+    expect(c.networkProblems(reordered, "a", [])).toEqual([]);
+  });
+  it("§3.3 links.json accepts any concrete http(s) peer URL; design §2.2 scans descriptions too", () => {
+    const links = (v: string) => c.checkLinks({ ...sites.good, links: { ...sites.good.links, json: { version: 1, networks: { spendwrit_buyer: { p: v } } } } });
+    for (const ok of ["https://x.example/supplier-a", "https://x.example/n.v2", "http://127.0.0.1:8788/n"]) expect(links(ok)).toEqual([]);
+    for (const bad of ["http://x.example/n", "/relative/n", "ftp://x.example/n"]) expect(links(bad)).not.toEqual([]);
+    expect(c.checkInstructions(sites.broken).join("\n")).toContain(".function.description");
+  });
+});

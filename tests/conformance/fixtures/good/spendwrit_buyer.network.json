@@ -1,0 +1,156 @@
+{
+ "metadata": {
+  "description": "Fixture buyer desk (synthetic)."
+ },
+ "max_steps": 12,
+ "commondefs": {
+  "replacement_strings": {
+   "site_name": "Juniper Bakery Buyer Desk"
+  }
+ },
+ "tools": [
+  {
+   "name": "front_desk",
+   "function": {
+    "description": "Talks to the visitor and routes.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "request": {
+       "type": "string",
+       "description": "The request in plain language."
+      }
+     },
+     "required": [
+      "request"
+     ]
+    }
+   },
+   "instructions": "You are the assistant on {site_name}. Route requests to the right agent.",
+   "tools": [
+    "requisition_agent",
+    "quote_collector",
+    "policy_explainer",
+    "receipt_explainer"
+   ]
+  },
+  {
+   "name": "requisition_agent",
+   "function": {
+    "description": "Drafts requisitions.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "request": {
+       "type": "string",
+       "description": "The request in plain language."
+      }
+     },
+     "required": [
+      "request"
+     ]
+    }
+   },
+   "instructions": "Turn the visitor's request into a requisition.",
+   "tools": [
+    "website_create_requisition",
+    "website_get_request_status"
+   ]
+  },
+  {
+   "name": "quote_collector",
+   "function": {
+    "description": "Collects quotes.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "request": {
+       "type": "string",
+       "description": "The request in plain language."
+      }
+     },
+     "required": [
+      "request"
+     ]
+    }
+   },
+   "instructions": "Ask supplier storefronts questions and request binding quotes.",
+   "tools": [
+    "website_request_quotes",
+    "https://spendwrit-supplier-a.pages.dev/spendwrit_supplier_a"
+   ]
+  },
+  {
+   "name": "policy_explainer",
+   "function": {
+    "description": "Explains decisions.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "request": {
+       "type": "string",
+       "description": "The request in plain language."
+      }
+     },
+     "required": [
+      "request"
+     ]
+    }
+   },
+   "instructions": "Explain decisions from reason codes only.",
+   "tools": [
+    "website_get_decision",
+    {
+     "url": "/mcp",
+     "tools": [
+      "check_purchase_authority"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "receipt_explainer",
+   "function": {
+    "description": "Explains receipts.",
+    "parameters": {
+     "type": "object",
+     "properties": {
+      "request": {
+       "type": "string",
+       "description": "The request in plain language."
+      }
+     },
+     "required": [
+      "request"
+     ]
+    }
+   },
+   "instructions": "Explain the receipt chain.",
+   "tools": [
+    {
+     "url": "/mcp",
+     "tools": [
+      "verify_receipt",
+      "get_mandate"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "website_create_requisition",
+   "toolbox": "website_create_requisition"
+  },
+  {
+   "name": "website_request_quotes",
+   "toolbox": "website_request_quotes"
+  },
+  {
+   "name": "website_get_request_status",
+   "toolbox": "website_get_request_status"
+  },
+  {
+   "name": "website_get_decision",
+   "toolbox": "website_get_decision"
+  }
+ ]
+}
