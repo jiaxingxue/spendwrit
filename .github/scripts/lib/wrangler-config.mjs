@@ -358,11 +358,48 @@ export function previewSafety(cfg, productionWorkers = new Set()) {
   return { ok: true, reason: null };
 }
 
-/** previewSafety for a config file; unreadable or unparseable configs are refused. */
-export function previewSafetyOfFile(configPath, productionWorkers) {
+const nonEmpty = (v) => typeof v === "string" && v !== "";
+
+/**
+ * Whether every [env.preview] D1 binding is a pinned preview database (targets.json).
+ * Fail closed: each binding needs a database_name and database_id, the pair must equal one of
+ * previewD1 exactly, and neither may equal any production D1 name or ID, from productionD1
+ * (repo-wide) or the config's own top level. No pins means no preview D1 is accepted.
+ * @param {Record<string, any>} cfg  parsed config
+ * @param {{ previewD1?: { database_name: string, database_id: string }[], productionD1?: { database_name: string, database_id: string }[] }} [pins]
+ * @returns {{ ok: boolean, reason: string | null }}
+ */
+export function previewD1Pinned(cfg, pins = {}) {
+  const list = cfg?.env?.preview?.d1_databases;
+  if (list === undefined) return { ok: true, reason: null };
+  if (!Array.isArray(list)) return { ok: false, reason: "[env.preview] d1_databases is not a list" };
+  const prodNames = new Set();
+  const prodIds = new Set();
+  for (const d of [...(pins.productionD1 ?? []), ...(Array.isArray(cfg.d1_databases) ? cfg.d1_databases : [])]) {
+    if (nonEmpty(d?.database_name)) prodNames.add(d.database_name);
+    if (nonEmpty(d?.database_id)) prodIds.add(d.database_id);
+  }
+  const allowed = pins.previewD1 ?? [];
+  for (const d of list) {
+    const label = `[env.preview] D1 ${d?.binding ?? "(no binding)"}`;
+    if (!nonEmpty(d?.database_name) || !nonEmpty(d?.database_id)) return { ok: false, reason: `${label} must set both database_name and database_id` };
+    if (prodNames.has(d.database_name) || prodIds.has(d.database_id)) return { ok: false, reason: `${label} is a production D1 database (${d.database_name} ${d.database_id})` };
+    if (!allowed.some((a) => a.database_name === d.database_name && a.database_id === d.database_id))
+      return { ok: false, reason: `${label} (${d.database_name} ${d.database_id}) is not a pinned preview database (previewD1 in targets.json)` };
+  }
+  return { ok: true, reason: null };
+}
+
+/**
+ * previewSafety and previewD1Pinned for a config file; unreadable or unparseable configs are
+ * refused.
+ */
+export function previewSafetyOfFile(configPath, productionWorkers, d1Pins = {}) {
   if (!existsSync(configPath)) return { ok: false, reason: "config file missing" };
   try {
-    return previewSafety(parseWranglerConfig(readFileSync(configPath, "utf8"), configPath), productionWorkers);
+    const cfg = parseWranglerConfig(readFileSync(configPath, "utf8"), configPath);
+    const safety = previewSafety(cfg, productionWorkers);
+    return safety.ok ? previewD1Pinned(cfg, d1Pins) : safety;
   } catch (err) {
     return { ok: false, reason: `config could not be read (${err.message}), so no preview` };
   }

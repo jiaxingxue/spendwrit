@@ -18,8 +18,8 @@
 //
 // Workers whose config has [[d1_databases]] with migrations_dir get
 // `wrangler d1 migrations apply <database_name> --remote` right before their
-// deploy (previews: --env preview, and only databases that differ from every
-// production one). Preview workers also get the previewSecrets listed in
+// deploy (previews: --env preview, and only databases pinned as previewD1 in
+// targets.json that differ from every production one). Preview workers also get the previewSecrets listed in
 // targets.json (only names in PREVIEW_SECRET_ALLOWLIST), value on stdin.
 //
 // Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment for
@@ -37,7 +37,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } 
 import path from "node:path";
 import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
 import { loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, resolveTargets } from "./lib/targets.mjs";
-import { parseWranglerConfig } from "./lib/wrangler-config.mjs";
+import { parseWranglerConfig, previewD1Pinned } from "./lib/wrangler-config.mjs";
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -200,12 +200,14 @@ function d1List(cfg) {
 /**
  * wrangler argument lists that apply D1 migrations for one worker config, one
  * per [[d1_databases]] entry with a migrations_dir. Preview mode reads only
- * [env.preview] and refuses any database whose name or ID is a production one.
+ * [env.preview], refuses any database whose name or ID is a production one, and
+ * refuses unless every preview D1 binding is pinned in d1Pins.previewD1 (targets.json;
+ * no pins: any preview D1 is refused).
  * @param {Record<string, any>} cfg  parsed wrangler config
- * @param {{ mode: "preview" | "production", configFile: string }} opts
+ * @param {{ mode: "preview" | "production", configFile: string, d1Pins?: { previewD1?: object[], productionD1?: object[] } }} opts
  * @returns {string[][]}
  */
-export function d1MigrationCommands(cfg, { mode, configFile }) {
+export function d1MigrationCommands(cfg, { mode, configFile, d1Pins = {} }) {
   const prod = d1List(cfg);
   const dbs = mode === "preview" ? d1List(cfg?.env?.preview) : prod;
   const out = [];
@@ -225,6 +227,10 @@ export function d1MigrationCommands(cfg, { mode, configFile }) {
     const args = ["d1", "migrations", "apply", target, "--remote", "--config", configFile];
     if (mode === "preview") args.push("--env", "preview");
     out.push(args);
+  }
+  if (mode === "preview") {
+    const pinned = previewD1Pinned(cfg, d1Pins);
+    if (!pinned.ok) throw new Error(`${configFile}: refusing to migrate or deploy a preview: ${pinned.reason}`);
   }
   return out;
 }
@@ -252,7 +258,7 @@ export function deployWorker(runner, root, worker, { mode }) {
     args.push("--env", "preview");
   }
   const cwd = path.join(root, worker.dir);
-  const migrations = d1MigrationCommands(readWorkerConfig(root, worker), { mode, configFile: worker.config });
+  const migrations = d1MigrationCommands(readWorkerConfig(root, worker), { mode, configFile: worker.config, d1Pins: worker.d1Pins });
   for (const m of migrations) runner.run(wranglerBin(root), m, { cwd });
   runner.run(wranglerBin(root), args, { cwd });
   return { skipped: null, migrated: migrations.map((m) => m[3]) };

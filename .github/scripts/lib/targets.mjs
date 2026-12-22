@@ -12,6 +12,7 @@ const SECRET = /^[A-Z][A-Z0-9_]*$/;
  * mocks, so integration keys never qualify; adding a name here is a Tier C change.
  */
 export const PREVIEW_SECRET_ALLOWLIST = Object.freeze(["SESSION_HMAC_KEY"]);
+const D1_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REL = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/;
 
 function isDir(p) {
@@ -51,6 +52,11 @@ export function validateTargets(t) {
     for (const s of w.runtimeSecrets ?? []) if (!SECRET.test(s)) fail(`bad secret name ${s}`);
     if (w.previewSecrets !== undefined && !Array.isArray(w.previewSecrets)) fail(`previewSecrets of ${w.name} must be a list`);
     for (const s of w.previewSecrets ?? []) if (!PREVIEW_SECRET_ALLOWLIST.includes(s)) fail(`${s} may not be pushed into a preview Worker (allowed: ${PREVIEW_SECRET_ALLOWLIST.join(", ")})`);
+    for (const field of ["productionD1", "previewD1"]) {
+      if (w[field] === undefined) continue;
+      if (!Array.isArray(w[field])) fail(`${field} of ${w.name} must be a list`);
+      for (const d of w[field]) if (!NAME.test(d?.database_name ?? "") || !D1_ID.test(d?.database_id ?? "")) fail(`bad ${field} entry for ${w.name}`);
+    }
     for (const k of w.keys ?? []) {
       if (!SECRET.test(k.secret ?? "")) fail(`bad key secret ${k.secret}`);
       if (!["ES256", "Ed25519"].includes(k.alg)) fail(`bad key alg ${k.alg}`);
@@ -58,14 +64,23 @@ export function validateTargets(t) {
       if (!ids.has(k.publish?.site) || !REL.test(k.publish?.file ?? "")) fail(`bad publish target for ${k.purpose}`);
     }
   }
+  const prod = productionD1Of(t);
+  for (const w of t.workers)
+    for (const d of w.previewD1 ?? [])
+      if (prod.some((p) => p.database_name === d.database_name || p.database_id === d.database_id)) fail(`previewD1 of ${w.name} names a production D1 database`);
+}
+
+/** Every worker's productionD1 entries (repo-wide list of production D1 databases). */
+export function productionD1Of(t) {
+  return t.workers.flatMap((w) => w.productionD1 ?? []);
 }
 
 /**
  * Which targets exist in the tree at root.
  * @returns {{
  *   pages: { id, project, urlEnv, source: { dir, config?, output, publicDir } }[],
- *   workers: { name, dir, config, runtimeSecrets, previewSecrets, keys, hasPreviewEnv, preview: { ok, reason } }[],
- *   unlisted: { name: null, dir, config, hasPreviewEnv, preview: { ok, reason } }[],
+ *   workers: { name, dir, config, runtimeSecrets, previewSecrets, keys, d1Pins, hasPreviewEnv, preview: { ok, reason } }[],
+ *   unlisted: { name: null, dir, config, d1Pins, hasPreviewEnv, preview: { ok, reason } }[],
  *   missingPages: string[], missingWorkers: string[]
  * }}
  */
@@ -81,6 +96,7 @@ export function resolveTargets(targets, root = ".") {
   const missingWorkers = [];
   const referenced = new Set();
   const productionWorkers = new Set(targets.workers.map((w) => w.name));
+  const productionD1 = productionD1Of(targets);
   for (const w of targets.workers) {
     for (const s of w.sources) referenced.add(path.join(s.dir, s.config));
     const source = w.sources.find((s) => existsSync(path.join(root, s.dir, s.config)));
@@ -92,8 +108,9 @@ export function resolveTargets(targets, root = ".") {
         runtimeSecrets: w.runtimeSecrets ?? [],
         previewSecrets: w.previewSecrets ?? [],
         keys: w.keys ?? [],
+        d1Pins: { previewD1: w.previewD1 ?? [], productionD1 },
         hasPreviewEnv: hasPreviewEnv(path.join(root, source.dir, source.config)),
-        preview: previewSafetyOfFile(path.join(root, source.dir, source.config), productionWorkers)
+        preview: previewSafetyOfFile(path.join(root, source.dir, source.config), productionWorkers, { previewD1: w.previewD1 ?? [], productionD1 })
       });
     } else missingWorkers.push(w.name);
   }
@@ -108,8 +125,9 @@ export function resolveTargets(targets, root = ".") {
           name: null,
           dir: path.join("services", entry.name),
           config: "wrangler.toml",
+          d1Pins: { previewD1: [], productionD1 },
           hasPreviewEnv: hasPreviewEnv(path.join(root, rel)),
-          preview: previewSafetyOfFile(path.join(root, rel), productionWorkers)
+          preview: previewSafetyOfFile(path.join(root, rel), productionWorkers, { previewD1: [], productionD1 })
         });
       }
     }
