@@ -1,0 +1,39 @@
+{
+  "recording_id": "rec_j3_low_confidence_match",
+  "source": "Hand-written synthetic recording (no live Jev before Batch C, Wed 23 Dec). Not a real Jev answer.",
+  "model_version": "jev-prompts-0.0.0-unreleased",
+  "latency_ms": 910,
+  "request": {
+    "kind": "J3",
+    "input": {
+      "requested": {
+        "description": "Ergonomic office chairs with lumbar support for the bakery office and front desk",
+        "requirements": [
+          "ergonomic",
+          "lumbar support",
+          "adjustable height"
+        ]
+      },
+      "quoted": {
+        "sku": "A-CHAIR-TASK-140",
+        "title": "Task chair, lumbar cushion available as an extra",
+        "attributes": [
+          "adjustable height",
+          "mesh back"
+        ]
+      }
+    }
+  },
+  "answer": {
+    "label": "match",
+    "confidence": 0.58
+  },
+  "expected": {
+    "status": "ok",
+    "label": "match",
+    "outcome_floor": "ESCALATE_REVIEW",
+    "reason_code": "J3_MATCH",
+    "low_confidence": true
+  },
+  "synthetic": true
+}

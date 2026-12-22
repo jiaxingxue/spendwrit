@@ -1,0 +1,38 @@
+{
+  "recording_id": "rec_j3_chairs_substitute",
+  "source": "Hand-written synthetic recording (no live Jev before Batch C, Wed 23 Dec). Not a real Jev answer.",
+  "model_version": "jev-prompts-0.0.0-unreleased",
+  "latency_ms": 870,
+  "request": {
+    "kind": "J3",
+    "input": {
+      "requested": {
+        "description": "Ergonomic office chairs with lumbar support for the bakery office and front desk",
+        "requirements": [
+          "ergonomic",
+          "lumbar support",
+          "adjustable height"
+        ]
+      },
+      "quoted": {
+        "sku": "B-CHAIR-STACK-10",
+        "title": "Stacking café chair, moulded seat",
+        "attributes": [
+          "stackable",
+          "fixed height"
+        ]
+      }
+    }
+  },
+  "answer": {
+    "label": "substitute",
+    "confidence": 0.91
+  },
+  "expected": {
+    "status": "ok",
+    "label": "substitute",
+    "outcome_floor": "BLOCK",
+    "reason_code": "J3_SUBSTITUTE"
+  },
+  "synthetic": true
+}

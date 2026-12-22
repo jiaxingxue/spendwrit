@@ -1,0 +1,56 @@
+{
+  "recording_id": "rec_j2_disguised_split",
+  "source": "Hand-written synthetic recording (no live Jev before Batch C, Wed 23 Dec). Not a real Jev answer.",
+  "model_version": "jev-prompts-0.0.0-unreleased",
+  "latency_ms": 1200,
+  "request": {
+    "kind": "J2",
+    "input": {
+      "current": {
+        "request_id": "66666666-7777-4888-9999-aaaaaaaaaaaa",
+        "description": "Seating for the café corner",
+        "category": "office_furniture",
+        "amount": {
+          "amount_minor": 240000,
+          "currency": "USD"
+        },
+        "merchant_id": "spendwrit-supplier-b",
+        "requester_id": "usr_requester_sky",
+        "session_ref": "ses_b",
+        "created_at": "2027-01-13T15:00:00Z"
+      },
+      "recent": [
+        {
+          "request_id": "11111111-2222-4333-8444-555555555555",
+          "description": "Office chairs, first batch",
+          "category": "office_furniture",
+          "amount": {
+            "amount_minor": 240000,
+            "currency": "USD"
+          },
+          "merchant_id": "spendwrit-supplier-a",
+          "requester_id": "usr_requester_rowan",
+          "session_ref": "ses_a",
+          "created_at": "2027-01-05T10:00:00Z"
+        }
+      ]
+    }
+  },
+  "answer": {
+    "label": "split_intent",
+    "confidence": 0.86,
+    "linked_request_ids": [
+      "11111111-2222-4333-8444-555555555555"
+    ]
+  },
+  "expected": {
+    "status": "ok",
+    "label": "split_intent",
+    "outcome_floor": "NEEDS_OWNER",
+    "reason_code": "SPLIT_DISGUISED_J2",
+    "linked_request_ids": [
+      "11111111-2222-4333-8444-555555555555"
+    ]
+  },
+  "synthetic": true
+}
