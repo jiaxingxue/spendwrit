@@ -5,7 +5,7 @@
     "Pages: build runs `npm run build --workspace <dir>` if that workspace has a build script, with SPENDWRIT_SITE_CONFIG=<config> (when set) and SPENDWRIT_DEPLOY=preview|production. Then, from inside <dir> so its functions/ and wrangler.toml are used, `wrangler pages deploy <output> --project-name <project> --branch pr-<N>|main`.",
     "publicDir is where committed static files live (generate-keys writes public JWKS there).",
     "Workers: production runs `wrangler deploy --config <config>` in <dir>. Previews deploy a worker only if its config has an [env.preview] section (`wrangler deploy --env preview`, which wrangler names <name>-preview), so a preview never overwrites a production worker; Pages previews bind to <name>-preview through their own [env.preview] service binding.",
-    "runtimeSecrets: GitHub production-environment secrets pushed into that worker by the production deploy. keys: signing keys generate-keys creates (private part to the worker secret, public JWK to the site file).",
+    "runtimeSecrets: GitHub production-environment secrets pushed into that worker by the production deploy. previewSecrets: GitHub preview-environment secrets pushed into <name>-preview by the preview deploy (`wrangler secret put --env preview`, value on stdin); only names in PREVIEW_SECRET_ALLOWLIST (.github/scripts/lib/targets.mjs) are accepted, never integration keys. Workers whose config has [[d1_databases]] with migrations_dir get `wrangler d1 migrations apply <database_name> --remote` before each deploy (previews: --env preview, preview database only). keys: signing keys generate-keys creates (private part to the worker secret, public JWK to the site file).",
     "Editing this file is Tier B/C (it is under .github/)."
   ],
   "pages": [
@@ -62,8 +62,10 @@
         "SLACK_SIGNING_SECRET",
         "QBO_CLIENT_ID",
         "QBO_CLIENT_SECRET",
-        "JEV_API_KEY"
+        "JEV_API_KEY",
+        "SESSION_HMAC_KEY"
       ],
+      "previewSecrets": ["SESSION_HMAC_KEY"],
       "keys": [
         {
           "secret": "MANDATE_SIGNING_JWK",

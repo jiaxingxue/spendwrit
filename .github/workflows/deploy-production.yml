@@ -4,8 +4,8 @@
 #   build  (no secrets) npm ci + each site's build script; the output goes on
 #          as an artifact. Builds run code a Tier A PR can change, so they
 #          never run where a secret is present (SETUP.md, "Why builds have no secrets").
-#   deploy (production) npm ci --ignore-scripts, then only wrangler: deploy
-#          each worker, push runtime secrets into the right worker, create
+#   deploy (production) npm ci --ignore-scripts, then only wrangler: apply
+#          D1 migrations and deploy each worker, push runtime secrets into the right worker, create
 #          missing Pages projects, deploy each site from the build artifact
 #   smoke  (no secrets) official checker + conformance against production URLs
 #   tag    deploy-<UTC timestamp> on success (the only job with contents: write)
@@ -113,12 +113,14 @@ jobs:
           QBO_CLIENT_ID: ${{ secrets.QBO_CLIENT_ID }}
           QBO_CLIENT_SECRET: ${{ secrets.QBO_CLIENT_SECRET }}
           JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
+          SESSION_HMAC_KEY: ${{ secrets.SESSION_HMAC_KEY }}
           STRIPE_SIM_ACQUIRER_KEY: ${{ secrets.STRIPE_SIM_ACQUIRER_KEY }}
         run: |
           set -euo pipefail
-          # Mapping (from .github/deploy/targets.json): the nine integration secrets go to
-          # spendwrit-authority; STRIPE_SIM_ACQUIRER_KEY goes to spendwrit-sim-acquirer only.
-          allowed=" LLM_DEFAULT_KEY LLM_DEFAULT_BASE_URL STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET JEV_API_KEY STRIPE_SIM_ACQUIRER_KEY "
+          # Mapping (from .github/deploy/targets.json): the nine integration secrets and
+          # SESSION_HMAC_KEY go to spendwrit-authority; STRIPE_SIM_ACQUIRER_KEY goes to
+          # spendwrit-sim-acquirer only.
+          allowed=" LLM_DEFAULT_KEY LLM_DEFAULT_BASE_URL STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET JEV_API_KEY SESSION_HMAC_KEY STRIPE_SIM_ACQUIRER_KEY "
           echo "## Runtime secrets" >> "$GITHUB_STEP_SUMMARY"
           node .github/scripts/deploy.mjs secret-plan > "$RUNNER_TEMP/secret-plan.txt"
           if [ ! -s "$RUNNER_TEMP/secret-plan.txt" ]; then

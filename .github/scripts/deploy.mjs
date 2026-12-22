@@ -16,6 +16,12 @@
 //                                             outputs SPENDWRIT_*_URL and summary
 //   add --dry-run to print the commands instead of running them.
 //
+// Workers whose config has [[d1_databases]] with migrations_dir get
+// `wrangler d1 migrations apply <database_name> --remote` right before their
+// deploy (previews: --env preview, and only databases that differ from every
+// production one). Preview workers also get the previewSecrets listed in
+// targets.json (only names in PREVIEW_SECRET_ALLOWLIST), value on stdin.
+//
 // Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment for
 // preview/production (wrangler reads them). It never prints either.
 //
@@ -30,7 +36,8 @@ import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
-import { loadTargets, pagesUrl, resolveTargets } from "./lib/targets.mjs";
+import { loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, resolveTargets } from "./lib/targets.mjs";
+import { parseWranglerConfig } from "./lib/wrangler-config.mjs";
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -54,16 +61,23 @@ export function makeRunner({ dryRun = false, log = [] } = {}) {
   return {
     log,
     dryRun,
-    /** `env` adds to process.env; `cleanEnv` replaces it entirely. */
-    run(cmd, args, { cwd, env, cleanEnv, allowFail = false, capture = false } = {}) {
+    /**
+     * `env` adds to process.env; `cleanEnv` replaces it entirely. `input` is
+     * written to stdin and never logged (the log only records that there was one).
+     */
+    run(cmd, args, { cwd, env, cleanEnv, allowFail = false, capture = false, input } = {}) {
       const fullEnv = cleanEnv ?? { ...process.env, ...(env ?? {}) };
-      log.push({ cwd: cwd ?? ".", cmd, args, env: cleanEnv ? Object.keys(cleanEnv) : env ? Object.keys(env) : [] });
+      const entry = { cwd: cwd ?? ".", cmd, args, env: cleanEnv ? Object.keys(cleanEnv) : env ? Object.keys(env) : [] };
+      if (input !== undefined) entry.stdin = true;
+      log.push(entry);
       if (dryRun) return { status: 0, stdout: "", stderr: "" };
+      const stdin = input !== undefined ? "pipe" : "ignore";
       const res = spawnSync(cmd, args, {
         cwd,
         env: fullEnv,
         encoding: "utf8",
-        stdio: capture ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"],
+        input,
+        stdio: capture ? [stdin, "pipe", "pipe"] : [stdin, "inherit", "inherit"],
         maxBuffer: 64 * 1024 * 1024
       });
       if (res.error) throw res.error;
@@ -179,15 +193,93 @@ export function deployPages(runner, root, page, { branch, mode, prebuilt }) {
   });
 }
 
-/** Deploy one worker. In preview mode only workers whose [env.preview] is safe. */
+function d1List(cfg) {
+  return Array.isArray(cfg?.d1_databases) ? cfg.d1_databases : [];
+}
+
+/**
+ * wrangler argument lists that apply D1 migrations for one worker config, one
+ * per [[d1_databases]] entry with a migrations_dir. Preview mode reads only
+ * [env.preview] and refuses any database whose name or ID is a production one.
+ * @param {Record<string, any>} cfg  parsed wrangler config
+ * @param {{ mode: "preview" | "production", configFile: string }} opts
+ * @returns {string[][]}
+ */
+export function d1MigrationCommands(cfg, { mode, configFile }) {
+  const prod = d1List(cfg);
+  const dbs = mode === "preview" ? d1List(cfg?.env?.preview) : prod;
+  const out = [];
+  for (const db of dbs) {
+    if (!db || typeof db.migrations_dir !== "string" || db.migrations_dir === "") continue;
+    const target = typeof db.database_name === "string" && db.database_name !== "" ? db.database_name : db.binding;
+    if (typeof target !== "string" || target === "") throw new Error(`${configFile}: a D1 database with migrations_dir has no database_name or binding`);
+    if (mode === "preview") {
+      const clash = prod.some(
+        (p) =>
+          (typeof p?.database_name === "string" && p.database_name === db.database_name) ||
+          (typeof p?.database_id === "string" && p.database_id !== "" && p.database_id === db.database_id) ||
+          (db.database_name === undefined && p?.binding === db.binding)
+      );
+      if (clash) throw new Error(`${configFile}: refusing to migrate ${target} in a preview: it is (or may resolve to) a production database`);
+    }
+    const args = ["d1", "migrations", "apply", target, "--remote", "--config", configFile];
+    if (mode === "preview") args.push("--env", "preview");
+    out.push(args);
+  }
+  return out;
+}
+
+/** The parsed config; a config this reader can't parse is fatal only if it mentions D1 migrations. */
+function readWorkerConfig(root, worker) {
+  const file = path.join(root, worker.dir, worker.config);
+  const text = readFileSync(file, "utf8");
+  try {
+    return parseWranglerConfig(text, file);
+  } catch (err) {
+    if (/migrations_dir/.test(text)) throw new Error(`${worker.dir}/${worker.config}: could not read its D1 migrations (${err.message})`, { cause: err });
+    return {};
+  }
+}
+
+/**
+ * Deploy one worker, applying its D1 migrations first. In preview mode only
+ * workers whose [env.preview] is safe, and only their preview databases.
+ */
 export function deployWorker(runner, root, worker, { mode }) {
   const args = ["deploy", "--config", worker.config];
   if (mode === "preview") {
     if (!worker.preview?.ok) return { skipped: worker.preview?.reason ?? "no [env.preview] in its wrangler config, so a preview would overwrite production" };
     args.push("--env", "preview");
   }
-  runner.run(wranglerBin(root), args, { cwd: path.join(root, worker.dir) });
-  return { skipped: null };
+  const cwd = path.join(root, worker.dir);
+  const migrations = d1MigrationCommands(readWorkerConfig(root, worker), { mode, configFile: worker.config });
+  for (const m of migrations) runner.run(wranglerBin(root), m, { cwd });
+  runner.run(wranglerBin(root), args, { cwd });
+  return { skipped: null, migrated: migrations.map((m) => m[3]) };
+}
+
+/**
+ * Push a preview worker's previewSecrets (targets.json) into <name>-preview
+ * with `wrangler secret put --env preview`. Values come from env and go on
+ * stdin only: never in argv, the runner log or the output. Names outside
+ * PREVIEW_SECRET_ALLOWLIST are refused; unset values are skipped.
+ * @returns {string[]} summary lines (names only)
+ */
+export function pushPreviewSecrets(runner, root, worker, env) {
+  const notes = [];
+  if (!worker.preview?.ok) return notes;
+  for (const name of worker.previewSecrets ?? []) {
+    if (!PREVIEW_SECRET_ALLOWLIST.includes(name)) throw new Error(`refusing to push ${name} into a preview Worker: not in the preview allowlist`);
+    const value = env[name];
+    if (typeof value !== "string" || value === "") {
+      notes.push(`${name} not set in the preview environment, skipped`);
+      continue;
+    }
+    // capture: wrangler's own output stays out of the log too.
+    runner.run(wranglerBin(root), ["secret", "put", name, "--config", worker.config, "--env", "preview"], { cwd: path.join(root, worker.dir), input: value, capture: true });
+    notes.push(`${name} updated`);
+  }
+  return notes;
 }
 
 function anyTargets(resolved) {
@@ -264,8 +356,10 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
     if (!args.dryRun) requireCloudflare(env);
     const notes = [];
     for (const w of [...resolved.workers, ...resolved.unlisted]) {
-      const { skipped } = deployWorker(runner, root, w, { mode: "preview" });
-      notes.push(`- Worker \`${w.dir}/${w.config}\`: ${skipped ? `not deployed (${skipped})` : `deployed as ${w.name ?? "its config name"}-preview`}`);
+      const { skipped, migrated } = deployWorker(runner, root, w, { mode: "preview" });
+      const secrets = skipped ? [] : pushPreviewSecrets(runner, root, w, env);
+      const extra = [...(migrated?.length ? [`D1 migrations applied to ${migrated.join(", ")}`] : []), ...secrets];
+      notes.push(`- Worker \`${w.dir}/${w.config}\`: ${skipped ? `not deployed (${skipped})` : `deployed as ${w.name ?? "its config name"}-preview`}${extra.length ? `; ${extra.join("; ")}` : ""}`);
     }
     if (resolved.pages.length > 0) ensurePagesProjects(runner, root, resolved.pages);
     const urls = [];
@@ -285,8 +379,8 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
     const lines = [];
     if (args.phase === "workers") {
       for (const w of [...resolved.workers, ...resolved.unlisted]) {
-        deployWorker(runner, root, w, { mode: "production" });
-        lines.push(`- Worker ${w.name ?? `from ${w.dir}/${w.config} (not in targets.json)`} deployed`);
+        const { migrated } = deployWorker(runner, root, w, { mode: "production" });
+        lines.push(`- Worker ${w.name ?? `from ${w.dir}/${w.config} (not in targets.json)`} deployed${migrated.length ? ` (D1 migrations applied to ${migrated.join(", ")})` : ""}`);
       }
       setOutput("workers", JSON.stringify(resolved.workers.map((w) => w.name)));
     } else if (args.phase === "pages") {

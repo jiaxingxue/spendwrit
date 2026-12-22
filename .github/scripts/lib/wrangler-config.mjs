@@ -322,6 +322,7 @@ function bindingKinds(cfg) {
  *   - [env.preview] must exist;
  *   - every binding kind the top level declares (D1, KV, R2, Durable Objects,
  *     queues, ...) must be declared again under [env.preview];
+ *   - if production pins a D1 database_id, every preview D1 pins its own;
  *   - no preview binding may point at the same data as production (same D1
  *     database_id/name, KV id, R2 bucket, queue, ...), and no Durable Object
  *     may name a production Worker as its script_name;
@@ -336,6 +337,11 @@ export function previewSafety(cfg, productionWorkers = new Set()) {
   if (!preview || typeof preview !== "object") return { ok: false, reason: "no [env.preview] in its wrangler config, so a preview would overwrite production" };
   const missing = bindingKinds(cfg).filter((k) => !bindingKinds(preview).includes(k));
   if (missing.length > 0) return { ok: false, reason: `[env.preview] does not declare its own ${missing.join(", ")}` };
+  // A production D1 pinned by database_id needs a preview D1 pinned by its own database_id, so
+  // the preview never resolves a database by name alone.
+  const prodD1Ids = (Array.isArray(cfg.d1_databases) ? cfg.d1_databases : []).some((d) => typeof d?.database_id === "string" && d.database_id !== "");
+  const unpinned = (Array.isArray(preview.d1_databases) ? preview.d1_databases : []).filter((d) => !(typeof d?.database_id === "string" && d.database_id !== ""));
+  if (prodD1Ids && unpinned.length > 0) return { ok: false, reason: `[env.preview] D1 ${unpinned.map((d) => d?.binding).join(", ")} has no database_id of its own` };
   const prod = bindingIdentities(cfg);
   const shared = [...bindingIdentities(preview)].filter((id) => prod.has(id));
   if (shared.length > 0) return { ok: false, reason: `[env.preview] shares production data: ${shared.join("; ")}` };
