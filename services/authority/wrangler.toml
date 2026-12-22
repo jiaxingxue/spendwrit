@@ -1,0 +1,55 @@
+# SpendWrit authority Worker (WS4). Sandbox only; all data is synthetic.
+#
+# No secrets in this file. Runtime secrets (SESSION_HMAC_KEY, and the Batch C keys listed in
+# .github/deploy/targets.json) are Worker secrets pushed by the production deploy, never committed.
+# The preview Worker gets only SESSION_HMAC_KEY (its own value, from the `preview` environment;
+# previewSecrets in targets.json).
+# The Worker is reached only through the buyer site's Pages Functions and a service binding
+# (spike S3), so it has no public route and no workers.dev URL.
+#
+# D1: two databases Chris created, production spendwrit-authority and preview
+# spendwrit-authority-preview. Their database_ids below are identifiers, not secrets. previewSafety
+# (.github/scripts/lib/wrangler-config.mjs) refuses a preview that shares either the name or the ID
+# with production. Local runs (wrangler dev --local, Miniflare) ignore the IDs.
+# Migrations: the deploy (.github/scripts/deploy.mjs) runs
+# `wrangler d1 migrations apply <database_name> --remote [--env preview]` before each deploy;
+# by hand: wrangler d1 migrations apply AUTHORITY_DB [--env preview] (--local or --remote).
+
+name = "spendwrit-authority"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[vars]
+DEPLOYMENT = "production"
+RUNTIME_VERSION = "authority-0.1.0"
+BUYER_ORIGIN = "https://spendwrit-buyer.pages.dev"
+SUPPLIER_TIMEOUT_MS = "8000"
+
+[[d1_databases]]
+binding = "AUTHORITY_DB"
+database_name = "spendwrit-authority"
+database_id = "c66e9486-795d-4f17-b90e-5e2a9f900dcc"
+migrations_dir = "migrations"
+
+# PR previews: deployed by CI as spendwrit-authority-preview with its own D1 database, never the
+# production one (previewSafety in .github/scripts/lib/wrangler-config.mjs). Mocks only: synthetic
+# in-process suppliers, no integration keys.
+[env.preview]
+name = "spendwrit-authority-preview"
+workers_dev = false
+preview_urls = false
+
+[env.preview.vars]
+DEPLOYMENT = "preview"
+RUNTIME_VERSION = "authority-0.1.0-preview"
+BUYER_ORIGIN = "https://spendwrit-buyer.pages.dev"
+SUPPLIER_MODE = "fixtures"
+SUPPLIER_TIMEOUT_MS = "8000"
+
+[[env.preview.d1_databases]]
+binding = "AUTHORITY_DB"
+database_name = "spendwrit-authority-preview"
+database_id = "1e4252f1-6165-42f6-bfbe-00232a0651bb"
+migrations_dir = "migrations"

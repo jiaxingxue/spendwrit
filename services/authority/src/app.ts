@@ -1,0 +1,89 @@
+/**
+ * HTTP routing for the authority API (contracts openapi/authority.yaml, operations implemented on
+ * Day 4: createRequisition, requestQuotes, getDecision, getRequestStatus). Served same-origin at
+ * /api/* through the buyer's Pages Functions and a service binding (spike S3).
+ *
+ * Not routed yet (404 until then): approvals, step-up challenge (Day 6 / Day 11), kill switch
+ * (WS5, Day 5), receipts and chain export, /.well-known/jwks.json (WS3 #14).
+ */
+import { IDEMPOTENCY_HEADER } from "@spendwrit/contracts";
+import { json, problem, ProblemError } from "./http.js";
+import { REQUEST_ID_PATTERN } from "./ids.js";
+import type { AuthorityService } from "./service.js";
+import type { PersonaResolver } from "./session.js";
+
+const MAX_BODY_BYTES = 64 * 1024;
+
+export interface App {
+  fetch(request: Request, schedule: (work: Promise<unknown>) => void): Promise<Response>;
+}
+
+async function readJson(request: Request, request_id: string): Promise<unknown> {
+  const type = request.headers.get("content-type") ?? "";
+  if (!/^application\/json\b/i.test(type)) {
+    throw new ProblemError("invalidRequest", { request_id, detail: "Content-Type must be application/json" });
+  }
+  const text = await request.text();
+  if (text.length > MAX_BODY_BYTES) {
+    throw new ProblemError("invalidRequest", { request_id, detail: "body too large" });
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new ProblemError("invalidRequest", { request_id, detail: "body is not valid JSON" });
+  }
+}
+
+function idempotencyKey(request: Request): string {
+  const key = request.headers.get(IDEMPOTENCY_HEADER);
+  if (key === null || !REQUEST_ID_PATTERN.test(key)) {
+    throw new ProblemError("idempotencyKeyMissing");
+  }
+  return key;
+}
+
+export function createApp(service: AuthorityService, sessions: PersonaResolver): App {
+  return {
+    async fetch(request, schedule) {
+      const url = new URL(request.url);
+      const path = url.pathname;
+      try {
+        if (!path.startsWith("/api/")) {
+          throw new ProblemError("notFound");
+        }
+        const persona = await sessions.resolve(request);
+        if (!persona) {
+          throw new ProblemError("sessionRequired");
+        }
+        let m: RegExpMatchArray | null;
+        if (path === "/api/requisitions" && request.method === "POST") {
+          const key = idempotencyKey(request);
+          const result = await service.createRequisition(persona, key, await readJson(request, key));
+          return json(result.ack, result.status);
+        }
+        if ((m = path.match(/^\/api\/requisitions\/([^/]+)\/quote-requests$/)) && request.method === "POST") {
+          const key = idempotencyKey(request);
+          const result = await service.requestQuotes(persona, key, decodeURIComponent(m[1]!), await readJson(request, key), schedule);
+          return json(result.ack, result.status);
+        }
+        if ((m = path.match(/^\/api\/requisitions\/([^/]+)\/decision$/)) && request.method === "GET") {
+          return json(await service.getDecision(persona, decodeURIComponent(m[1]!)));
+        }
+        if ((m = path.match(/^\/api\/requests\/([^/]+)\/status$/)) && request.method === "GET") {
+          return json(await service.getStatus(persona, decodeURIComponent(m[1]!)));
+        }
+        throw new ProblemError("notFound");
+      } catch (error) {
+        if (error instanceof ProblemError) {
+          return problem(error.kind, error.options);
+        }
+        // Never leak internals. The write may or may not have committed: the client reads status.
+        console.error("authority: unhandled error", (error as Error)?.message);
+        return new Response(JSON.stringify({ type: "https://spendwrit.dev/problems/internal", title: "The authority could not complete this request; check the request status before trying anything again", status: 500, reason_code: "OUTCOME_UNKNOWN" }), {
+          status: 500,
+          headers: { "content-type": "application/problem+json", "cache-control": "no-store" }
+        });
+      }
+    }
+  };
+}

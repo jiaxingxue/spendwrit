@@ -4,11 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { checkMustReject } from "../check-must-reject.mjs";
-import { assertPreviewBranch, buildPages, main as deployMain, makeRunner, projectNames, scrubEnv, urlsFor } from "../deploy.mjs";
+import { assertPreviewBranch, buildPages, d1MigrationCommands, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
 import { generateKeys, main as generateMain } from "../generate-keys.mjs";
-import { parseToml, parseWranglerConfig, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
+import { parseToml, parseWranglerConfig, previewD1Pinned, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
 import { assertPublicJwk, generateJwkPair, mergeJwks, thumbprint, toPublicJwk } from "../lib/jwk.mjs";
-import { branchAlias, hasPreviewEnv, loadTargets, pagesUrl, resolveTargets, validateTargets } from "../lib/targets.mjs";
+import { branchAlias, hasPreviewEnv, loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, productionD1Of, resolveTargets, validateTargets } from "../lib/targets.mjs";
 import { publish } from "../publish-jwks.mjs";
 
 const REAL_TARGETS = readFileSync(new URL("../../deploy/targets.json", import.meta.url), "utf8");
@@ -424,4 +424,245 @@ test("must-reject fixtures: present and parse", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+const REAL_AUTHORITY = readFileSync(new URL("../../../services/authority/wrangler.toml", import.meta.url), "utf8");
+const PROD_WORKERS = new Set(JSON.parse(REAL_TARGETS).workers.map((w) => w.name));
+
+test("authority wrangler.toml: preview is safe and its D1 database_id differs from production", () => {
+  const cfg = parseToml(REAL_AUTHORITY);
+  assert.deepEqual(previewSafety(cfg, PROD_WORKERS), { ok: true, reason: null });
+  const [prod] = cfg.d1_databases;
+  const [prev] = cfg.env.preview.d1_databases;
+  assert.equal(prod.database_name, "spendwrit-authority");
+  assert.equal(prev.database_name, "spendwrit-authority-preview");
+  assert.match(prod.database_id, /^[0-9a-f-]{36}$/);
+  assert.match(prev.database_id, /^[0-9a-f-]{36}$/);
+  assert.notEqual(prev.database_id, prod.database_id);
+  assert.deepEqual(d1MigrationCommands(cfg, { mode: "production", configFile: "wrangler.toml" }), [
+    ["d1", "migrations", "apply", "spendwrit-authority", "--remote", "--config", "wrangler.toml"]
+  ]);
+  const t = JSON.parse(REAL_TARGETS);
+  const d1Pins = { previewD1: t.workers.find((w) => w.name === "spendwrit-authority").previewD1, productionD1: productionD1Of(t) };
+  assert.deepEqual(previewD1Pinned(cfg, d1Pins), { ok: true, reason: null });
+  assert.deepEqual(d1MigrationCommands(cfg, { mode: "preview", configFile: "wrangler.toml", d1Pins }), [
+    ["d1", "migrations", "apply", "spendwrit-authority-preview", "--remote", "--config", "wrangler.toml", "--env", "preview"]
+  ]);
+});
+
+test("preview safety: D1 database_id must be the preview's own", () => {
+  const base = { name: "w", d1_databases: [{ binding: "DB", database_name: "sw", database_id: "id-prod" }] };
+  assert.match(previewSafety({ ...base, env: { preview: { d1_databases: [{ binding: "DB", database_name: "sw-preview", database_id: "id-prod" }] } } }).reason, /shares production data: d1_databases database_id=id-prod/);
+  assert.match(previewSafety({ ...base, env: { preview: { d1_databases: [{ binding: "DB", database_name: "sw-preview" }] } } }).reason, /DB has no database_id of its own/);
+  assert.equal(previewSafety({ name: "w", d1_databases: [{ binding: "DB", database_name: "sw" }], env: { preview: { d1_databases: [{ binding: "DB", database_name: "sw-preview" }] } } }).ok, true, "unpinned production may stay unpinned");
+});
+
+test("d1MigrationCommands: only databases with migrations_dir; previews never touch a production database", () => {
+  const prod = [{ binding: "DB", database_name: "sw", database_id: "p", migrations_dir: "migrations" }, { binding: "CACHE", database_name: "cache", database_id: "c" }];
+  const opts = { configFile: "w.toml" };
+  assert.deepEqual(d1MigrationCommands({ d1_databases: prod }, { ...opts, mode: "production" }), [["d1", "migrations", "apply", "sw", "--remote", "--config", "w.toml"]]);
+  assert.deepEqual(d1MigrationCommands({ d1_databases: prod }, { ...opts, mode: "preview" }), [], "no [env.preview]: nothing");
+  assert.deepEqual(d1MigrationCommands({}, { ...opts, mode: "production" }), []);
+  const withPreview = (d1) => ({ d1_databases: prod, env: { preview: { d1_databases: d1 } } });
+  assert.throws(() => d1MigrationCommands(withPreview([{ binding: "DB", database_name: "sw", database_id: "x", migrations_dir: "m" }]), { ...opts, mode: "preview" }), /production database/);
+  assert.throws(() => d1MigrationCommands(withPreview([{ binding: "DB", database_name: "sw-preview", database_id: "p", migrations_dir: "m" }]), { ...opts, mode: "preview" }), /production database/);
+  assert.throws(() => d1MigrationCommands(withPreview([{ binding: "DB", migrations_dir: "m" }]), { ...opts, mode: "preview" }), /production database/, "a bare binding could resolve to production");
+  const d1Pins = { previewD1: [{ database_name: "sw-preview", database_id: "q" }], productionD1: [{ database_name: "sw", database_id: "p" }] };
+  assert.deepEqual(d1MigrationCommands(withPreview([{ binding: "DB", database_name: "sw-preview", database_id: "q", migrations_dir: "m" }]), { ...opts, mode: "preview", d1Pins }), [
+    ["d1", "migrations", "apply", "sw-preview", "--remote", "--config", "w.toml", "--env", "preview"]
+  ]);
+});
+
+test("targets.json: SESSION_HMAC_KEY goes to the authority in production and preview; previewSecrets has an allowlist", () => {
+  const t = JSON.parse(REAL_TARGETS);
+  const authority = t.workers.find((w) => w.name === "spendwrit-authority");
+  assert.ok(authority.runtimeSecrets.includes("SESSION_HMAC_KEY"));
+  assert.deepEqual(authority.previewSecrets, ["SESSION_HMAC_KEY"]);
+  assert.deepEqual([...PREVIEW_SECRET_ALLOWLIST], ["SESSION_HMAC_KEY"]);
+  for (const w of t.workers) if (w.name !== "spendwrit-authority") assert.equal(w.previewSecrets, undefined, `${w.name} gets no preview secrets`);
+  const withPreviewSecrets = (list) => ({ ...t, workers: t.workers.map((w) => (w.name === authority.name ? { ...w, previewSecrets: list } : w)) });
+  assert.throws(() => validateTargets(withPreviewSecrets(["STRIPE_SECRET_KEY"])), /may not be pushed into a preview Worker/);
+  assert.throws(() => validateTargets(withPreviewSecrets("SESSION_HMAC_KEY")), /must be a list/);
+});
+
+const D1_WORKER = `name = "spendwrit-authority"
+[[d1_databases]]
+binding = "AUTHORITY_DB"
+database_name = "spendwrit-authority"
+database_id = "c66e9486-795d-4f17-b90e-5e2a9f900dcc"
+migrations_dir = "migrations"
+[env.preview]
+name = "spendwrit-authority-preview"
+[[env.preview.d1_databases]]
+binding = "AUTHORITY_DB"
+database_name = "spendwrit-authority-preview"
+database_id = "1e4252f1-6165-42f6-bfbe-00232a0651bb"
+migrations_dir = "migrations"
+`;
+
+test("preview deploy: migrate the preview D1, deploy, then push SESSION_HMAC_KEY on stdin only", async () => {
+  const dir = tree({ "services/authority/wrangler.toml": D1_WORKER });
+  const value = "synthetic-preview-hmac-value";
+  try {
+    await withActionsFiles(dir, async () => {
+      const { runner } = await deployMain(["preview", "--pr", "7", "--dry-run"], { SESSION_HMAC_KEY: value, STRIPE_SECRET_KEY: "nope" }, dir);
+      const cmds = runner.log.map((l) => `${path.relative(dir, l.cwd)}: ${path.basename(l.cmd)} ${l.args.join(" ")}${l.stdin ? " <stdin" : ""}`);
+      assert.deepEqual(cmds, [
+        "services/authority: wrangler d1 migrations apply spendwrit-authority-preview --remote --config wrangler.toml --env preview",
+        "services/authority: wrangler deploy --config wrangler.toml --env preview",
+        "services/authority: wrangler secret put SESSION_HMAC_KEY --config wrangler.toml --env preview <stdin"
+      ]);
+      assert.ok(!JSON.stringify(runner.log).includes(value), "the value is not in the runner log");
+      assert.ok(!cmds.some((c) => /STRIPE|spendwrit-authority(?!-preview)\b --remote/.test(c)));
+      const sum = readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8");
+      assert.match(sum, /D1 migrations applied to spendwrit-authority-preview; SESSION_HMAC_KEY updated/);
+      assert.ok(!sum.includes(value));
+
+      const unset = await deployMain(["preview", "--pr", "7", "--dry-run"], {}, dir);
+      assert.ok(!unset.runner.log.some((l) => l.args[0] === "secret"), "unset: nothing pushed");
+      assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /SESSION_HMAC_KEY not set in the preview environment, skipped/);
+
+      const prod = await deployMain(["production", "--phase", "workers", "--dry-run"], { SESSION_HMAC_KEY: value }, dir);
+      assert.deepEqual(prod.runner.log.map((l) => l.args.join(" ")), [
+        "d1 migrations apply spendwrit-authority --remote --config wrangler.toml",
+        "deploy --config wrangler.toml"
+      ], "production secrets are pushed by the workflow, not deploy.mjs");
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const PROD_D1_ID = "c66e9486-795d-4f17-b90e-5e2a9f900dcc";
+const PREVIEW_D1_ID = "1e4252f1-6165-42f6-bfbe-00232a0651bb";
+const previewOnlyD1 = (name, id) => `name = "spendwrit-authority"
+[env.preview]
+name = "spendwrit-authority-preview"
+[[env.preview.d1_databases]]
+binding = "AUTHORITY_DB"
+database_name = "${name}"
+database_id = "${id}"
+migrations_dir = "migrations"
+`;
+
+test("targets.json pins the authority's production and preview D1 databases", () => {
+  const t = JSON.parse(REAL_TARGETS);
+  const authority = t.workers.find((w) => w.name === "spendwrit-authority");
+  assert.deepEqual(authority.productionD1, [{ database_name: "spendwrit-authority", database_id: PROD_D1_ID }]);
+  assert.deepEqual(authority.previewD1, [{ database_name: "spendwrit-authority-preview", database_id: PREVIEW_D1_ID }]);
+  const withPreviewD1 = (list) => ({ ...t, workers: t.workers.map((w) => (w.name === authority.name ? { ...w, previewD1: list } : w)) });
+  assert.throws(() => validateTargets(withPreviewD1([{ database_name: "x-preview", database_id: PROD_D1_ID }])), /names a production D1/);
+  assert.throws(() => validateTargets(withPreviewD1([{ database_name: "spendwrit-authority", database_id: PREVIEW_D1_ID }])), /names a production D1/);
+  assert.throws(() => validateTargets(withPreviewD1([{ database_name: "x", database_id: "not-a-uuid" }])), /bad previewD1 entry/);
+  assert.throws(() => validateTargets(withPreviewD1("x")), /must be a list/);
+});
+
+test("preview refuses a production D1 placed only under [env.preview] (security review repro)", async () => {
+  // No top-level D1, so the per-config comparison in previewSafety finds nothing to compare.
+  for (const [name, id] of [["spendwrit-authority", PROD_D1_ID], ["spendwrit-authority", PREVIEW_D1_ID], ["spendwrit-authority-preview", PROD_D1_ID]]) {
+    const cfg = parseToml(previewOnlyD1(name, id));
+    assert.equal(previewSafety(cfg, PROD_WORKERS).ok, true, "the old guard alone passes it");
+    const t = JSON.parse(REAL_TARGETS);
+    const d1Pins = { previewD1: t.workers[0].previewD1, productionD1: productionD1Of(t) };
+    assert.match(previewD1Pinned(cfg, d1Pins).reason, /is a production D1 database/);
+    assert.throws(() => d1MigrationCommands(cfg, { mode: "preview", configFile: "wrangler.toml", d1Pins }), /refusing to migrate or deploy a preview/);
+    const dir = tree({ "services/authority/wrangler.toml": previewOnlyD1(name, id) });
+    try {
+      await withActionsFiles(dir, async () => {
+        const { runner } = await deployMain(["preview", "--pr", "7", "--dry-run"], { SESSION_HMAC_KEY: "synthetic" }, dir);
+        assert.deepEqual(runner.log, [], "nothing migrated, deployed or pushed");
+        assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /not deployed \(.*production D1 database/);
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("preview refuses an unpinned D1 and accepts only the pinned pair", async () => {
+  const t = JSON.parse(REAL_TARGETS);
+  const d1Pins = { previewD1: t.workers[0].previewD1, productionD1: productionD1Of(t) };
+  const other = "0f0f0f0f-0000-4000-8000-000000000000";
+  assert.match(previewD1Pinned(parseToml(previewOnlyD1("spendwrit-authority-preview", other)), d1Pins).reason, /not a pinned preview database/);
+  assert.match(previewD1Pinned(parseToml(previewOnlyD1("some-other-db", PREVIEW_D1_ID)), d1Pins).reason, /not a pinned preview database/);
+  assert.match(previewD1Pinned(parseToml(previewOnlyD1("spendwrit-authority-preview", PREVIEW_D1_ID)), {}).reason, /not a pinned preview database/, "no pins: refused");
+  assert.match(previewD1Pinned({ env: { preview: { d1_databases: [{ binding: "DB", database_name: "spendwrit-authority-preview" }] } } }, d1Pins).reason, /both database_name and database_id/);
+  assert.throws(() => d1MigrationCommands(parseToml(previewOnlyD1("spendwrit-authority-preview", other)), { mode: "preview", configFile: "w.toml", d1Pins }), /not a pinned preview database/);
+  const unpinned = tree({ "services/authority/wrangler.toml": previewOnlyD1("spendwrit-authority-preview", other) });
+  try {
+    await withActionsFiles(unpinned, async () => {
+      const { runner } = await deployMain(["preview", "--pr", "7", "--dry-run"], {}, unpinned);
+      assert.deepEqual(runner.log, []);
+      assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /not deployed \(.*not a pinned preview database/);
+    });
+  } finally {
+    rmSync(unpinned, { recursive: true, force: true });
+  }
+  // Happy path: the pinned pair deploys and migrates only the preview database.
+  const ok = tree({ "services/authority/wrangler.toml": previewOnlyD1("spendwrit-authority-preview", PREVIEW_D1_ID) });
+  try {
+    await withActionsFiles(ok, async () => {
+      const { runner } = await deployMain(["preview", "--pr", "7", "--dry-run"], {}, ok);
+      assert.deepEqual(runner.log.map((l) => l.args.join(" ")), [
+        "d1 migrations apply spendwrit-authority-preview --remote --config wrangler.toml --env preview",
+        "deploy --config wrangler.toml --env preview"
+      ]);
+    });
+  } finally {
+    rmSync(ok, { recursive: true, force: true });
+  }
+});
+
+test("pushPreviewSecrets refuses names outside the allowlist and unsafe previews", () => {
+  const runner = makeRunner({ dryRun: true });
+  const w = { dir: "services/x", config: "wrangler.toml", preview: { ok: true }, previewSecrets: ["STRIPE_SECRET_KEY"] };
+  assert.throws(() => pushPreviewSecrets(runner, "/r", w, { STRIPE_SECRET_KEY: "v" }), /not in the preview allowlist/);
+  assert.deepEqual(pushPreviewSecrets(runner, "/r", { ...w, preview: { ok: false }, previewSecrets: ["SESSION_HMAC_KEY"] }, { SESSION_HMAC_KEY: "v" }), []);
+  assert.equal(runner.log.length, 0);
+});
+
+test("runner: input goes to the child's stdin and is never logged", () => {
+  const runner = makeRunner();
+  const res = runner.run(process.execPath, ["-e", "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>process.stdout.write(String(d.length)))"], { input: "synthetic-secret", capture: true });
+  assert.equal(res.stdout, "16");
+  assert.equal(runner.log[0].stdin, true);
+  assert.ok(!JSON.stringify(runner.log).includes("synthetic-secret"));
+});
+
+test("runner: targets.json secret names never reach a child's env; the secret goes only on stdin to secret put", () => {
+  const names = secretNamesOf(JSON.parse(REAL_TARGETS));
+  for (const n of ["SESSION_HMAC_KEY", "STRIPE_SECRET_KEY", "STRIPE_SIM_ACQUIRER_KEY", "LLM_DEFAULT_BASE_URL"]) assert.ok(names.has(n), n);
+  // The default strip list is this repository's targets.json.
+  assert.deepEqual([...makeRunner({ dryRun: true }).stripNames].sort(), [...names].sort());
+
+  const printEnv = ["-e", "process.stdout.write(JSON.stringify(Object.keys(process.env)))"];
+  const saved = { SESSION_HMAC_KEY: process.env.SESSION_HMAC_KEY, STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY };
+  process.env.SESSION_HMAC_KEY = "synthetic-hmac";
+  process.env.STRIPE_SECRET_KEY = "synthetic-stripe";
+  try {
+    const runner = makeRunner();
+    const inherited = JSON.parse(runner.run(process.execPath, printEnv, { capture: true }).stdout);
+    assert.ok(!inherited.includes("SESSION_HMAC_KEY") && !inherited.includes("STRIPE_SECRET_KEY"));
+    assert.ok(inherited.includes("PATH"));
+    // Not via `env` or `cleanEnv` either.
+    const added = JSON.parse(runner.run(process.execPath, printEnv, { capture: true, env: { SESSION_HMAC_KEY: "x", SPENDWRIT_DEPLOY: "preview" } }).stdout);
+    assert.ok(!added.includes("SESSION_HMAC_KEY") && added.includes("SPENDWRIT_DEPLOY"));
+    const clean = JSON.parse(runner.run(process.execPath, printEnv, { capture: true, cleanEnv: { PATH: process.env.PATH, JEV_API_KEY: "x" } }).stdout);
+    assert.ok(!clean.includes("JEV_API_KEY"));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+
+  // pushPreviewSecrets: the value goes only as stdin input to `wrangler secret put`.
+  const runner = makeRunner({ dryRun: true });
+  const calls = [];
+  const spy = { ...runner, run: (cmd, args, opts) => (calls.push({ args, opts }), runner.run(cmd, args, opts)) };
+  const w = { dir: "services/x", config: "wrangler.toml", preview: { ok: true }, previewSecrets: ["SESSION_HMAC_KEY"] };
+  pushPreviewSecrets(spy, "/r", w, { SESSION_HMAC_KEY: "synthetic-hmac" });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args.slice(0, 3), ["secret", "put", "SESSION_HMAC_KEY"]);
+  assert.equal(calls[0].opts.input, "synthetic-hmac");
+  assert.equal(calls[0].opts.env, undefined);
+  assert.ok(!JSON.stringify(runner.log).includes("synthetic-hmac"));
 });
