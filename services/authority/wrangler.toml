@@ -33,7 +33,8 @@ database_name = "spendwrit-authority"
 database_id = "c66e9486-795d-4f17-b90e-5e2a9f900dcc"
 migrations_dir = "migrations"
 
-# PR previews: deployed by CI as spendwrit-authority-preview with its own D1 database, never the
+# PR previews: deployed by CI into the separate preview Cloudflare account as
+# spendwrit-authority-preview with its own D1 database, never the
 # production one (previewSafety in .github/scripts/lib/wrangler-config.mjs). Mocks only: synthetic
 # in-process suppliers, no integration keys.
 [env.preview]
@@ -44,7 +45,10 @@ preview_urls = false
 [env.preview.vars]
 DEPLOYMENT = "preview"
 RUNTIME_VERSION = "authority-0.1.0-preview"
-BUYER_ORIGIN = "https://spendwrit-buyer.pages.dev"
+# The preview buyer project in the separate preview account (previewProject in targets.json).
+# Each PR is served at its branch alias https://pr-<N>.spendwrit-pv-buyer.pages.dev; this var is
+# static, so it names the project origin.
+BUYER_ORIGIN = "https://spendwrit-pv-buyer.pages.dev"
 SUPPLIER_MODE = "fixtures"
 SUPPLIER_TIMEOUT_MS = "8000"
 
