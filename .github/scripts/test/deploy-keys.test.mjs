@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { checkMustReject } from "../check-must-reject.mjs";
-import { assertPreviewBranch, buildPages, d1MigrationCommands, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, urlsFor } from "../deploy.mjs";
+import { assertPreviewBranch, buildPages, d1MigrationCommands, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
 import { generateKeys, main as generateMain } from "../generate-keys.mjs";
 import { parseToml, parseWranglerConfig, previewD1Pinned, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
 import { assertPublicJwk, generateJwkPair, mergeJwks, thumbprint, toPublicJwk } from "../lib/jwk.mjs";
@@ -627,4 +627,42 @@ test("runner: input goes to the child's stdin and is never logged", () => {
   assert.equal(res.stdout, "16");
   assert.equal(runner.log[0].stdin, true);
   assert.ok(!JSON.stringify(runner.log).includes("synthetic-secret"));
+});
+
+test("runner: targets.json secret names never reach a child's env; the secret goes only on stdin to secret put", () => {
+  const names = secretNamesOf(JSON.parse(REAL_TARGETS));
+  for (const n of ["SESSION_HMAC_KEY", "STRIPE_SECRET_KEY", "STRIPE_SIM_ACQUIRER_KEY", "LLM_DEFAULT_BASE_URL"]) assert.ok(names.has(n), n);
+  // The default strip list is this repository's targets.json.
+  assert.deepEqual([...makeRunner({ dryRun: true }).stripNames].sort(), [...names].sort());
+
+  const printEnv = ["-e", "process.stdout.write(JSON.stringify(Object.keys(process.env)))"];
+  const saved = { SESSION_HMAC_KEY: process.env.SESSION_HMAC_KEY, STRIPE_SECRET_KEY: process.env.STRIPE_SECRET_KEY };
+  process.env.SESSION_HMAC_KEY = "synthetic-hmac";
+  process.env.STRIPE_SECRET_KEY = "synthetic-stripe";
+  try {
+    const runner = makeRunner();
+    const inherited = JSON.parse(runner.run(process.execPath, printEnv, { capture: true }).stdout);
+    assert.ok(!inherited.includes("SESSION_HMAC_KEY") && !inherited.includes("STRIPE_SECRET_KEY"));
+    assert.ok(inherited.includes("PATH"));
+    // Not via `env` or `cleanEnv` either.
+    const added = JSON.parse(runner.run(process.execPath, printEnv, { capture: true, env: { SESSION_HMAC_KEY: "x", SPENDWRIT_DEPLOY: "preview" } }).stdout);
+    assert.ok(!added.includes("SESSION_HMAC_KEY") && added.includes("SPENDWRIT_DEPLOY"));
+    const clean = JSON.parse(runner.run(process.execPath, printEnv, { capture: true, cleanEnv: { PATH: process.env.PATH, JEV_API_KEY: "x" } }).stdout);
+    assert.ok(!clean.includes("JEV_API_KEY"));
+  } finally {
+    for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+
+  // pushPreviewSecrets: the value goes only as stdin input to `wrangler secret put`.
+  const runner = makeRunner({ dryRun: true });
+  const calls = [];
+  const spy = { ...runner, run: (cmd, args, opts) => (calls.push({ args, opts }), runner.run(cmd, args, opts)) };
+  const w = { dir: "services/x", config: "wrangler.toml", preview: { ok: true }, previewSecrets: ["SESSION_HMAC_KEY"] };
+  pushPreviewSecrets(spy, "/r", w, { SESSION_HMAC_KEY: "synthetic-hmac" });
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].args.slice(0, 3), ["secret", "put", "SESSION_HMAC_KEY"]);
+  assert.equal(calls[0].opts.input, "synthetic-hmac");
+  assert.equal(calls[0].opts.env, undefined);
+  assert.ok(!JSON.stringify(runner.log).includes("synthetic-hmac"));
 });

@@ -55,18 +55,29 @@ you couldn't approve your own gate.
   `previewSecrets` (targets.json) into `<name>-preview`, and `deploy.mjs`
   refuses any name outside its allowlist (today only `SESSION_HMAC_KEY`). Use
   a different value from production's.
-- **Preview token = production for Pages (accepted risk).** Previews deploy to
-  the SAME Pages projects as production (branch `pr-<N>`), and Cloudflare
-  can't scope a token to one branch or project. So anyone holding the preview
-  token could run `wrangler pages deploy --branch main` and replace a
-  production site. Our scripts refuse any preview branch but `pr-<N>`, but a
-  PR that edits `preview.yml` runs its own copy, so treat this token as
-  production-equivalent for Pages. It is accepted under build plan section 5
-  because the token is narrow and replaceable. D1: Edit cannot be limited to
-  one database, so the token could also reach the production D1 database
-  (synthetic data only); our scripts only ever migrate the preview database.
-  If it leaks, roll it in Cloudflare and re-set the `preview` secret, then roll back any Pages
-  deployment from the dashboard. It can't read any Worker secret.
+- **What the preview token can reach (open decision: Chris is deciding).**
+  The preview job runs the PR's OWN copy of `preview.yml` and of the scripts
+  under `.github/scripts/`, with the preview token and `SESSION_HMAC_KEY` in
+  its environment. Our scripts refuse any Pages branch but `pr-<N>`, only
+  deploy `<name>-preview` Workers and only migrate the pinned preview
+  database, but a same-repo PR can change those scripts and the workflow, so
+  none of that is a boundary against the PR. Cloudflare can't scope these
+  permissions to one project, Worker or database: with Pages: Edit, Workers
+  Scripts: Edit and D1: Edit on the one account that also holds production, a
+  same-repo PR can replace a production site (`wrangler pages deploy --branch
+  main`), deploy over the production Workers (code that can then read their
+  secrets at runtime) or overwrite those secrets, and read or change the
+  production D1 database (synthetic data only). Treat the preview token as production-equivalent. The options:
+  1. **A separate preview Cloudflare account**, so the preview token holds no
+     permission on production at all (its own Pages projects, Workers and D1).
+  2. **A required reviewer on the `preview` environment**, so no preview job
+     gets the token until you have read the PR's workflow and script changes.
+  3. **Accept the risk** as it stands, relying on the token being narrow and
+     replaceable.
+  Chris is deciding which. Until then, if the token leaks, roll it in
+  Cloudflare and re-set the `preview` secret, then check the production
+  Workers, their secrets and D1, and roll back any Pages deployment from the
+  dashboard.
 
 ## 5. Settings > Rules > Rulesets > New branch ruleset `main`
 

@@ -30,11 +30,15 @@
 // workflows run `build` in a job with no secrets and pass the output as an
 // artifact; `build` refuses to start if a Cloudflare variable is set, and
 // runs each build with secret-looking variables stripped anyway. The deploy
-// jobs only run wrangler (installed with npm ci --ignore-scripts).
+// jobs only run wrangler (installed with npm ci --ignore-scripts). Every
+// child process (wrangler included) gets an environment with each
+// runtimeSecrets/previewSecrets name from targets.json removed; a secret is
+// passed only on stdin to the one `wrangler secret put` that stores it.
 
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
 import { loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, resolveTargets } from "./lib/targets.mjs";
 import { parseWranglerConfig, previewD1Pinned } from "./lib/wrangler-config.mjs";
@@ -56,17 +60,45 @@ function wranglerBin(root) {
   return path.resolve(root, "node_modules/.bin/wrangler");
 }
 
-/** A command runner; in dry-run mode it records instead of running. */
-export function makeRunner({ dryRun = false, log = [] } = {}) {
+/**
+ * Every runtimeSecrets and previewSecrets name in targets.json. The runner
+ * strips these from every child's environment: a secret reaches wrangler only
+ * as stdin `input` to the one `wrangler secret put` that needs it.
+ */
+export function secretNamesOf(targets) {
+  const names = new Set();
+  for (const w of targets?.workers ?? []) for (const s of [...(w.runtimeSecrets ?? []), ...(w.previewSecrets ?? [])]) names.add(s);
+  return names;
+}
+
+/** The secret names from this repository's own targets.json (next to this script). */
+function defaultStripNames() {
+  return secretNamesOf(loadTargets(path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")));
+}
+
+/** A copy of env without the given names. */
+export function withoutNames(env, names) {
+  return Object.fromEntries(Object.entries(env).filter(([k, v]) => v !== undefined && !names.has(k)));
+}
+
+/**
+ * A command runner; in dry-run mode it records instead of running. `strip`
+ * (default: every runtimeSecrets/previewSecrets name in targets.json) is
+ * removed from every child's environment, whatever `env`/`cleanEnv` say.
+ */
+export function makeRunner({ dryRun = false, log = [], strip } = {}) {
+  const stripNames = strip ?? defaultStripNames();
   return {
     log,
     dryRun,
+    stripNames,
     /**
      * `env` adds to process.env; `cleanEnv` replaces it entirely. `input` is
      * written to stdin and never logged (the log only records that there was one).
+     * Names in `stripNames` never reach the child: pass a secret as `input`.
      */
     run(cmd, args, { cwd, env, cleanEnv, allowFail = false, capture = false, input } = {}) {
-      const fullEnv = cleanEnv ?? { ...process.env, ...(env ?? {}) };
+      const fullEnv = withoutNames(cleanEnv ?? { ...process.env, ...(env ?? {}) }, stripNames);
       const entry = { cwd: cwd ?? ".", cmd, args, env: cleanEnv ? Object.keys(cleanEnv) : env ? Object.keys(env) : [] };
       if (input !== undefined) entry.stdin = true;
       log.push(entry);
@@ -316,8 +348,9 @@ export function urlsFor(resolved, { mode, pr }) {
 export async function main(argv = process.argv.slice(2), env = process.env, root = ".") {
   const args = parseArgs(argv);
   const command = args._[0];
-  const resolved = resolveTargets(loadTargets(root), root);
-  const runner = makeRunner({ dryRun: Boolean(args.dryRun) });
+  const targets = loadTargets(root);
+  const resolved = resolveTargets(targets, root);
+  const runner = makeRunner({ dryRun: Boolean(args.dryRun), strip: secretNamesOf(targets) });
 
   if (command === "plan") {
     setOutput("any", anyTargets(resolved));
