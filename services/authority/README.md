@@ -13,7 +13,23 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 | `getDecision` | `GET /api/requisitions/{id}/decision` | Latest `PolicyOutcome` (pre-check, then award). Scoped to the caller's org: another org's requisition is 404, like an unknown one. |
 | `getRequestStatus` | `GET /api/requests/{request_id}/status` | `known: false` for an ID never received, and for another org's request. A round still at `quotes_requested` after 120 s (its background work died) is moved to `outcome_unknown` here. |
 
-Every route needs the persona session cookie `__Host-spendwrit_session` (HMAC, key in the Worker secret `SESSION_HMAC_KEY`; no key = every request is 401). Everything else in the OpenAPI is 404 until its day (below). No route sends CORS headers.
+### Payments (WS5, `payments/`)
+
+| Operation | Route | Notes |
+|---|---|---|
+| Stripe real-time authorization | `POST /api/stripe/issuing-authorization` | No session: authenticated by `Stripe-Signature` (HMAC-SHA256, 5-minute tolerance, `STRIPE_WEBHOOK_SECRET`). Bad or missing signature: 401. Answers `{"approved": bool}` with `Stripe-Version` (pinned `2026-12-16.endive`). Declines by default; deadline 1500 ms; no Jev. Writes a `webhook-decision` record (table `payment_webhook_decisions`) and an `authorization_decided` receipt after the response. |
+| `getKillSwitch` | `GET /api/kill-switch` | Kill-switch state for the caller's org. |
+| `setKillSwitch` | `POST /api/kill-switch` | Owner only, `Idempotency-Key`. Engage: flag on and every open mandate revoked in one D1 transaction (the webhook declines from that commit), then every active card frozen at Stripe in parallel. The receipt records each card's freeze outcome; `kill_switch.cards_frozen` is `pass` only if all froze. Replaying an engage retries failed freezes. Release: flag off only; revoked mandates stay revoked. Passkey step-up is a seam until Day 11: engage accepts a well-formed `step_up`, release is refused (403 `STEP_UP_PASSKEY_REQUIRED`). |
+
+`Payments.mintCard(closedMandate)` mints the single-use card (cap = mandate amount, `per_authorization` and `all_time`; category and country locked; merchant locked at the webhook) for checkout to call once WS2 issues the mandate. It refuses while the kill switch is engaged (checked first, and again by a conditional insert; a card minted during an engage is frozen and gets no row). Stripe is reached only through `StripeIssuingClient`: `HttpStripeIssuingClient` refuses any key but `sk_test_`/`rk_test_`; preview uses `MockStripeIssuingClient` (`STRIPE_MODE = "mock"`). Tables: migration `0003_payments.sql`.
+
+The buyer site's `/api/*` forwarder must pass the raw body and the `Stripe-Signature` header to this route unchanged.
+
+**Go-live (Batch C, build plan item 13):** in the Stripe Dashboard, set the real-time authorization endpoint's timeout default to **Decline** and keep Issuing Autopilot off. The 401, 405, 413 and 503 answers, a Worker crash and no response at all rely on that setting: Stripe applies it, not this code.
+
+Known limits: used single-use cards stay `active` at Stripe (the webhook declines them; cancelling after use is a follow-up, and the kill switch freezes every active card, one call each). The decision record is written after the response, best effort.
+
+Every other route needs the persona session cookie `__Host-spendwrit_session` (HMAC, key in the Worker secret `SESSION_HMAC_KEY`; no key = every request is 401). Everything else in the OpenAPI is 404 until its day (below). No route sends CORS headers.
 
 ## Rules it keeps
 
@@ -36,7 +52,7 @@ Every route needs the persona session cookie `__Host-spendwrit_session` (HMAC, k
 | `SupplierClient` (`src/suppliers.ts`) | `FixtureSupplierClient` (preview and local only, refused in production): three synthetic suppliers signing real ES256 quotes with throwaway in-memory keys | HTTP client with RFC 9421 signatures (Web Bot Auth -01) and supplier JWKS (WS6, Day 5–6) |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 
-Not today, by build-plan day: approval cards, durable wait (Durable Object alarm, spike S2), Slack and the inbox (Day 6); passkey step-up and solo mode (Day 11); closed mandate, card and kill switch writes (WS2/WS5, Day 5–6); QBO and MCP (WS8, Day 11). The API works with no MCP. `evaluateApproval` (SoD at the approval stage) is ready for the Day 6 approval route.
+Not today, by build-plan day: approval cards, durable wait (Durable Object alarm, spike S2), Slack and the inbox (Day 6); passkey step-up and solo mode (Day 11); closed mandate issue and the checkout call to `Payments.mintCard` (WS2/WS5, Day 6); QBO and MCP (WS8, Day 11). The API works with no MCP. `evaluateApproval` (SoD at the approval stage) is ready for the Day 6 approval route.
 
 Decision 12 (`X-SpendWrit-Simulate: budget-spent`) belongs to `/llm/default`, which the buyer site's Pages Function serves (contracts `llm/default-endpoint.md`, producer WS7), so this Worker has no hook for it.
 
