@@ -4,9 +4,11 @@
 #   build  (no secrets) npm ci + each site's build script; the output goes on
 #          as an artifact. Builds run code a Tier A PR can change, so they
 #          never run where a secret is present (SETUP.md, "Why builds have no secrets").
-#   deploy (production) npm ci --ignore-scripts, then only wrangler: deploy
-#          each worker, push runtime secrets into the right worker, create
-#          missing Pages projects, deploy each site from the build artifact
+#   deploy (production) npm ci --ignore-scripts, then only wrangler: apply
+#          D1 migrations and deploy each worker, push runtime secrets into the right worker, create
+#          missing Pages projects, deploy each site from the build artifact,
+#          then top up the Stripe sandbox Issuing balance if it is low
+#          (continue-on-error: never blocks the deploy)
 #   smoke  (no secrets) official checker + conformance against production URLs
 #   tag    deploy-<UTC timestamp> on success (the only job with contents: write)
 #   on-failure  (any of plan, build, deploy, smoke failed) summary says to open a revert PR
@@ -113,12 +115,14 @@ jobs:
           QBO_CLIENT_ID: ${{ secrets.QBO_CLIENT_ID }}
           QBO_CLIENT_SECRET: ${{ secrets.QBO_CLIENT_SECRET }}
           JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
+          SESSION_HMAC_KEY: ${{ secrets.SESSION_HMAC_KEY }}
           STRIPE_SIM_ACQUIRER_KEY: ${{ secrets.STRIPE_SIM_ACQUIRER_KEY }}
         run: |
           set -euo pipefail
-          # Mapping (from .github/deploy/targets.json): the nine integration secrets go to
-          # spendwrit-authority; STRIPE_SIM_ACQUIRER_KEY goes to spendwrit-sim-acquirer only.
-          allowed=" LLM_DEFAULT_KEY LLM_DEFAULT_BASE_URL STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET JEV_API_KEY STRIPE_SIM_ACQUIRER_KEY "
+          # Mapping (from .github/deploy/targets.json): the nine integration secrets and
+          # SESSION_HMAC_KEY go to spendwrit-authority; STRIPE_SIM_ACQUIRER_KEY goes to
+          # spendwrit-sim-acquirer only.
+          allowed=" LLM_DEFAULT_KEY LLM_DEFAULT_BASE_URL STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET JEV_API_KEY SESSION_HMAC_KEY STRIPE_SIM_ACQUIRER_KEY "
           echo "## Runtime secrets" >> "$GITHUB_STEP_SUMMARY"
           node .github/scripts/deploy.mjs secret-plan > "$RUNNER_TEMP/secret-plan.txt"
           if [ ! -s "$RUNNER_TEMP/secret-plan.txt" ]; then
@@ -141,6 +145,29 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node .github/scripts/deploy.mjs production --phase pages --prebuilt "$RUNNER_TEMP/site-builds"
+      # Stripe SANDBOX Issuing balance: if below $500, one test-helper top-up
+      # to $1,000 (stripe-sandbox-fund.mjs; refuses any key but sk_test_).
+      # Last step, after every deploy, and continue-on-error so a Stripe
+      # problem never fails or undoes the app deploy, smoke or tag. A separate
+      # job would need the `production` environment (and so a second approval
+      # from Chris on every deploy) to read the key. Only STRIPE_SECRET_KEY is
+      # passed here, not the Cloudflare token; the script uses Node's fetch and
+      # no dependency.
+      - name: Fund Stripe sandbox Issuing balance
+        id: stripe-fund
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+        run: node .github/scripts/stripe-sandbox-fund.mjs
+      - name: Report Stripe sandbox funding failure
+        if: steps.stripe-fund.outcome == 'failure'
+        run: |
+          echo "::error title=Stripe sandbox funding failed::The app deploy succeeded; the Stripe sandbox Issuing balance was NOT topped up. See the job summary."
+          {
+            echo ""
+            echo "**Stripe sandbox Issuing funding FAILED.** The app deploy is unaffected. Fix the cause (see the line above) and re-run this workflow, or top up by hand: Stripe Dashboard (sandbox) > Balances > Issuing balance > Add to balance."
+          } >> "$GITHUB_STEP_SUMMARY"
 
   smoke:
     name: smoke

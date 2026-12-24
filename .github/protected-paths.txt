@@ -54,6 +54,9 @@ packages/receipts/
 # Payments: Issuing cards, authorization webhook, spending controls, kill switch.
 services/authority/payments/
 
+# D1 migrations for every Worker (the deploys apply them to the remote databases).
+services/*/migrations/
+
 # Sim-acquirer Worker (holds the restricted Stripe key).
 services/sim-acquirer/
 

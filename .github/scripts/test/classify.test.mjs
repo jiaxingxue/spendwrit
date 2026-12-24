@@ -37,6 +37,22 @@ test("Tier B: protected path, including the old name of a rename", async () => {
   assert.deepEqual(r.matched.map((x) => x.path), ["packages/mandates/x.ts"]);
 });
 
+test("Tier B: D1 migrations under services/<name>/migrations/", async () => {
+  const r = await classify({
+    files: [
+      { filename: "services/authority/migrations/0002_add_table.sql", status: "added" },
+      { filename: "services/authority/src/index.ts", status: "modified" }
+    ],
+    labels: [],
+    protectedPathsText: PROTECTED,
+    readBase: none,
+    readHead: none,
+    workspaceNames: new Set()
+  });
+  assert.equal(r.tier, "B");
+  assert.deepEqual(r.matched.map((x) => x.path), ["services/authority/migrations/0002_add_table.sql"]);
+});
+
 test("Tier B: label tier-b", async () => {
   const r = await classify({ files: [{ filename: "README.md", status: "modified" }], labels: ["docs", "tier-b"], protectedPathsText: PROTECTED, readBase: none, readHead: none, workspaceNames: new Set() });
   assert.equal(r.tier, "B");

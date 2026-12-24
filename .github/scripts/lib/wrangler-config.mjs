@@ -322,6 +322,7 @@ function bindingKinds(cfg) {
  *   - [env.preview] must exist;
  *   - every binding kind the top level declares (D1, KV, R2, Durable Objects,
  *     queues, ...) must be declared again under [env.preview];
+ *   - if production pins a D1 database_id, every preview D1 pins its own;
  *   - no preview binding may point at the same data as production (same D1
  *     database_id/name, KV id, R2 bucket, queue, ...), and no Durable Object
  *     may name a production Worker as its script_name;
@@ -336,6 +337,11 @@ export function previewSafety(cfg, productionWorkers = new Set()) {
   if (!preview || typeof preview !== "object") return { ok: false, reason: "no [env.preview] in its wrangler config, so a preview would overwrite production" };
   const missing = bindingKinds(cfg).filter((k) => !bindingKinds(preview).includes(k));
   if (missing.length > 0) return { ok: false, reason: `[env.preview] does not declare its own ${missing.join(", ")}` };
+  // A production D1 pinned by database_id needs a preview D1 pinned by its own database_id, so
+  // the preview never resolves a database by name alone.
+  const prodD1Ids = (Array.isArray(cfg.d1_databases) ? cfg.d1_databases : []).some((d) => typeof d?.database_id === "string" && d.database_id !== "");
+  const unpinned = (Array.isArray(preview.d1_databases) ? preview.d1_databases : []).filter((d) => !(typeof d?.database_id === "string" && d.database_id !== ""));
+  if (prodD1Ids && unpinned.length > 0) return { ok: false, reason: `[env.preview] D1 ${unpinned.map((d) => d?.binding).join(", ")} has no database_id of its own` };
   const prod = bindingIdentities(cfg);
   const shared = [...bindingIdentities(preview)].filter((id) => prod.has(id));
   if (shared.length > 0) return { ok: false, reason: `[env.preview] shares production data: ${shared.join("; ")}` };
@@ -352,11 +358,48 @@ export function previewSafety(cfg, productionWorkers = new Set()) {
   return { ok: true, reason: null };
 }
 
-/** previewSafety for a config file; unreadable or unparseable configs are refused. */
-export function previewSafetyOfFile(configPath, productionWorkers) {
+const nonEmpty = (v) => typeof v === "string" && v !== "";
+
+/**
+ * Whether every [env.preview] D1 binding is a pinned preview database (targets.json).
+ * Fail closed: each binding needs a database_name and database_id, the pair must equal one of
+ * previewD1 exactly, and neither may equal any production D1 name or ID, from productionD1
+ * (repo-wide) or the config's own top level. No pins means no preview D1 is accepted.
+ * @param {Record<string, any>} cfg  parsed config
+ * @param {{ previewD1?: { database_name: string, database_id: string }[], productionD1?: { database_name: string, database_id: string }[] }} [pins]
+ * @returns {{ ok: boolean, reason: string | null }}
+ */
+export function previewD1Pinned(cfg, pins = {}) {
+  const list = cfg?.env?.preview?.d1_databases;
+  if (list === undefined) return { ok: true, reason: null };
+  if (!Array.isArray(list)) return { ok: false, reason: "[env.preview] d1_databases is not a list" };
+  const prodNames = new Set();
+  const prodIds = new Set();
+  for (const d of [...(pins.productionD1 ?? []), ...(Array.isArray(cfg.d1_databases) ? cfg.d1_databases : [])]) {
+    if (nonEmpty(d?.database_name)) prodNames.add(d.database_name);
+    if (nonEmpty(d?.database_id)) prodIds.add(d.database_id);
+  }
+  const allowed = pins.previewD1 ?? [];
+  for (const d of list) {
+    const label = `[env.preview] D1 ${d?.binding ?? "(no binding)"}`;
+    if (!nonEmpty(d?.database_name) || !nonEmpty(d?.database_id)) return { ok: false, reason: `${label} must set both database_name and database_id` };
+    if (prodNames.has(d.database_name) || prodIds.has(d.database_id)) return { ok: false, reason: `${label} is a production D1 database (${d.database_name} ${d.database_id})` };
+    if (!allowed.some((a) => a.database_name === d.database_name && a.database_id === d.database_id))
+      return { ok: false, reason: `${label} (${d.database_name} ${d.database_id}) is not a pinned preview database (previewD1 in targets.json)` };
+  }
+  return { ok: true, reason: null };
+}
+
+/**
+ * previewSafety and previewD1Pinned for a config file; unreadable or unparseable configs are
+ * refused.
+ */
+export function previewSafetyOfFile(configPath, productionWorkers, d1Pins = {}) {
   if (!existsSync(configPath)) return { ok: false, reason: "config file missing" };
   try {
-    return previewSafety(parseWranglerConfig(readFileSync(configPath, "utf8"), configPath), productionWorkers);
+    const cfg = parseWranglerConfig(readFileSync(configPath, "utf8"), configPath);
+    const safety = previewSafety(cfg, productionWorkers);
+    return safety.ok ? previewD1Pinned(cfg, d1Pins) : safety;
   } catch (err) {
     return { ok: false, reason: `config could not be read (${err.message}), so no preview` };
   }

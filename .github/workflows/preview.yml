@@ -5,10 +5,15 @@
 # preview-deploy: same-repo PRs only, environment `preview` (no reviewer;
 #   holds ONLY the narrow preview CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID).
 #   npm ci --ignore-scripts, then only wrangler: deploys each site's prebuilt
-#   output to its Pages project on branch pr-<N> (never main), and each worker
+#   output to its preview Pages project (previewProject in targets.json, in the
+#   separate preview Cloudflare account) on branch pr-<N> (never main), and each worker
 #   whose [env.preview] declares its own bindings (none shared with
-#   production) as <name>-preview. Previews run on mocks only: no Stripe,
-#   Slack, QBO, Jev or model keys exist in the `preview` environment.
+#   production) as <name>-preview, after applying its D1 migrations to its
+#   preview database only. Previews run on mocks only: no Stripe, Slack, QBO,
+#   Jev or model keys exist in the `preview` environment. The one runtime
+#   secret previews get is SESSION_HMAC_KEY (preview value, different from
+#   production), pushed only into <name>-preview workers that list it under
+#   previewSecrets in targets.json; deploy.mjs refuses any other name.
 # e2e-preview: no secrets. Playwright E2E and the official checker against the
 #   preview URLs. Passes with a note while no sites/ directory exists; fails
 #   when sites exist but no preview was deployed (fork PR, missing token or a
@@ -16,8 +21,8 @@
 #
 # Note: a PR that edits this workflow runs its own copy, so it can reach the
 # preview token before Chris sees it (build plan section 5); keep that token
-# narrow and replaceable. Previews share the production Pages projects, so the
-# token is production-equivalent for Pages (SETUP.md, "Preview token").
+# narrow and replaceable. Previews live in a separate Cloudflare account (decided
+# 22 Dec), so the token reaches only that account (SETUP.md, "Preview account").
 name: Preview
 
 on:
@@ -95,6 +100,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Value goes to `wrangler secret put --env preview` on stdin only (never argv or logs).
+          SESSION_HMAC_KEY: ${{ secrets.SESSION_HMAC_KEY }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: node .github/scripts/deploy.mjs preview --pr "$PR_NUMBER" --prebuilt "$RUNNER_TEMP/site-builds"
 

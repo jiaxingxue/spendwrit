@@ -1,0 +1,25 @@
+{
+  "name": "@spendwrit/authority",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit authority Worker (WS4): requisitions, quote intake and award on D1, policy via policy-guard + Cedar, request IDs and idempotency, status lookup. Sandbox only; all data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test": "vitest run --root ../.. --project unit services/authority",
+    "test:workerd": "vitest run --config vitest.workerd.config.ts",
+    "dev": "wrangler dev --env preview --local",
+    "db:migrate:local": "wrangler d1 migrations apply AUTHORITY_DB --env preview --local"
+  },
+  "dependencies": {
+    "@spendwrit/contracts": "1.0.0",
+    "@spendwrit/policy-guard": "0.1.0"
+  }
+}

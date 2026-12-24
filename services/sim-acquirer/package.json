@@ -1,0 +1,16 @@
+{
+  "name": "@spendwrit/sim-acquirer",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit sim-acquirer Worker (WS5): turns a supplier's authorize request into a Stripe Issuing test-helper authorization with that supplier's merchant data. Decides nothing; acquiring is simulated. Sandbox only; all data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run --root ../.. --project unit services/sim-acquirer",
+    "dev": "wrangler dev --env preview --local"
+  },
+  "dependencies": {
+    "@spendwrit/contracts": "1.0.0"
+  }
+}

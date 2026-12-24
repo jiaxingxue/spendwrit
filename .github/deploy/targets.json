@@ -2,22 +2,25 @@
   "_doc": [
     "The one mapping from repository directories to Cloudflare projects, read by .github/scripts/deploy.mjs (preview and production deploys) and .github/scripts/generate-keys.mjs.",
     "A target is deployed only when one of its sources exists in the repository. Sources are tried in order; the first whose dir (and, for workers, config file) exists wins.",
-    "Pages: build runs `npm run build --workspace <dir>` if that workspace has a build script, with SPENDWRIT_SITE_CONFIG=<config> (when set) and SPENDWRIT_DEPLOY=preview|production. Then, from inside <dir> so its functions/ and wrangler.toml are used, `wrangler pages deploy <output> --project-name <project> --branch pr-<N>|main`.",
+    "Pages: build runs `npm run build --workspace <dir>` if that workspace has a build script, with SPENDWRIT_SITE_CONFIG=<config> (when set) and SPENDWRIT_DEPLOY=preview|production. Then, from inside <dir> so its functions/ and wrangler.toml are used, `wrangler pages deploy <output> --project-name <project> --branch main` (production) or `--project-name <previewProject> --branch pr-<N>` (previews).",
+    "previewProject: the Pages project previews deploy to (and create), in the separate preview Cloudflare account (SETUP.md, \"Preview account\"). pages.dev names are global, so it must differ from every production project; the preview URL is https://pr-<N>.<previewProject>.pages.dev.",
     "publicDir is where committed static files live (generate-keys writes public JWKS there).",
     "Workers: production runs `wrangler deploy --config <config>` in <dir>. Previews deploy a worker only if its config has an [env.preview] section (`wrangler deploy --env preview`, which wrangler names <name>-preview), so a preview never overwrites a production worker; Pages previews bind to <name>-preview through their own [env.preview] service binding.",
-    "runtimeSecrets: GitHub production-environment secrets pushed into that worker by the production deploy. keys: signing keys generate-keys creates (private part to the worker secret, public JWK to the site file).",
+    "runtimeSecrets: GitHub production-environment secrets pushed into that worker by the production deploy. previewSecrets: GitHub preview-environment secrets pushed into <name>-preview by the preview deploy (`wrangler secret put --env preview`, value on stdin); only names in PREVIEW_SECRET_ALLOWLIST (.github/scripts/lib/targets.mjs) are accepted, never integration keys. productionD1 / previewD1: the D1 databases (database_name + database_id) pinned for that worker. A preview deploys or migrates a worker only if every [env.preview] D1 binding matches one of its previewD1 pairs exactly and none matches any worker's productionD1 name or ID (no pins: no preview D1 at all). Workers whose config has [[d1_databases]] with migrations_dir get `wrangler d1 migrations apply <database_name> --remote` before each deploy (previews: --env preview, preview database only). keys: signing keys generate-keys creates (private part to the worker secret, public JWK to the site file).",
     "Editing this file is Tier B/C (it is under .github/)."
   ],
   "pages": [
     {
       "id": "buyer",
       "project": "spendwrit-buyer",
+      "previewProject": "spendwrit-pv-buyer",
       "urlEnv": "SPENDWRIT_BUYER_URL",
       "sources": [{ "dir": "sites/buyer", "output": "public", "publicDir": "public" }]
     },
     {
       "id": "supplier-a",
       "project": "spendwrit-supplier-a",
+      "previewProject": "spendwrit-pv-supplier-a",
       "urlEnv": "SPENDWRIT_SUPPLIER_A_URL",
       "sources": [
         { "dir": "sites/supplier-a", "output": "public", "publicDir": "public" },
@@ -27,6 +30,7 @@
     {
       "id": "supplier-b",
       "project": "spendwrit-supplier-b",
+      "previewProject": "spendwrit-pv-supplier-b",
       "urlEnv": "SPENDWRIT_SUPPLIER_B_URL",
       "sources": [
         { "dir": "sites/supplier-b", "output": "public", "publicDir": "public" },
@@ -36,6 +40,7 @@
     {
       "id": "supplier-c",
       "project": "spendwrit-supplier-c",
+      "previewProject": "spendwrit-pv-supplier-c",
       "urlEnv": "SPENDWRIT_SUPPLIER_C_URL",
       "sources": [
         { "dir": "sites/supplier-c", "output": "public", "publicDir": "public" },
@@ -45,6 +50,7 @@
     {
       "id": "verifier",
       "project": "spendwrit-verifier",
+      "previewProject": "spendwrit-pv-verifier",
       "urlEnv": "SPENDWRIT_VERIFIER_URL",
       "sources": [{ "dir": "sites/verifier", "output": "public", "publicDir": "public" }]
     }
@@ -62,8 +68,12 @@
         "SLACK_SIGNING_SECRET",
         "QBO_CLIENT_ID",
         "QBO_CLIENT_SECRET",
-        "JEV_API_KEY"
+        "JEV_API_KEY",
+        "SESSION_HMAC_KEY"
       ],
+      "previewSecrets": ["SESSION_HMAC_KEY"],
+      "productionD1": [{ "database_name": "spendwrit-authority", "database_id": "c66e9486-795d-4f17-b90e-5e2a9f900dcc" }],
+      "previewD1": [{ "database_name": "spendwrit-authority-preview", "database_id": "dedbe92c-a4d4-4172-9a8d-2b117b7352fb" }],
       "keys": [
         {
           "secret": "MANDATE_SIGNING_JWK",

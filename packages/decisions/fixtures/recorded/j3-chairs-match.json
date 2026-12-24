@@ -1,0 +1,40 @@
+{
+  "recording_id": "rec_j3_chairs_match",
+  "source": "Hand-written synthetic recording (no live Jev before Batch C, Wed 23 Dec). Not a real Jev answer.",
+  "model_version": "jev-prompts-0.0.0-unreleased",
+  "latency_ms": 850,
+  "request": {
+    "kind": "J3",
+    "input": {
+      "requested": {
+        "description": "Ergonomic office chairs with lumbar support for the bakery office and front desk",
+        "requirements": [
+          "ergonomic",
+          "lumbar support",
+          "adjustable height"
+        ]
+      },
+      "quoted": {
+        "sku": "A-CHAIR-ERGO-220",
+        "title": "ErgoLine 220 ergonomic chair, lumbar support",
+        "attributes": [
+          "ergonomic",
+          "lumbar support",
+          "adjustable height",
+          "5-year warranty"
+        ]
+      }
+    }
+  },
+  "answer": {
+    "label": "match",
+    "confidence": 0.94
+  },
+  "expected": {
+    "status": "ok",
+    "label": "match",
+    "outcome_floor": "APPROVE_WITHIN_LIMIT",
+    "reason_code": "J3_MATCH"
+  },
+  "synthetic": true
+}

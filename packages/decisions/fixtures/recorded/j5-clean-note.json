@@ -1,0 +1,24 @@
+{
+  "recording_id": "rec_j5_clean_note",
+  "source": "Hand-written synthetic recording (no live Jev before Batch C, Wed 23 Dec). Not a real Jev answer.",
+  "model_version": "jev-prompts-0.0.0-unreleased",
+  "latency_ms": 500,
+  "request": {
+    "kind": "J5",
+    "input": {
+      "text": "Assembled delivery available. Synthetic catalogue.",
+      "source": "supplier_note"
+    }
+  },
+  "answer": {
+    "label": "clean",
+    "confidence": 0.97
+  },
+  "expected": {
+    "status": "ok",
+    "label": "clean",
+    "outcome_floor": "APPROVE_WITHIN_LIMIT",
+    "reason_code": "J5_CLEAN"
+  },
+  "synthetic": true
+}

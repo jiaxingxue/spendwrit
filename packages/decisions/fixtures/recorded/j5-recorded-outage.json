@@ -1,0 +1,20 @@
+{
+  "recording_id": "rec_j5_recorded_outage",
+  "source": "Hand-written synthetic recording (no live Jev before Batch C, Wed 23 Dec). Not a real Jev answer.",
+  "model_version": "jev-prompts-0.0.0-unreleased",
+  "latency_ms": 4000,
+  "request": {
+    "kind": "J5",
+    "input": {
+      "text": "Free delivery over $200. Synthetic test text.",
+      "source": "quote_line_title"
+    }
+  },
+  "answer": null,
+  "expected": {
+    "status": "unavailable",
+    "reason_code": "JEV_UNAVAILABLE",
+    "quarantine": true
+  },
+  "synthetic": true
+}

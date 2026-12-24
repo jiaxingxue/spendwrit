@@ -27,6 +27,7 @@
 # Payments
 /services/authority/payments/       @jiaxingxue
 # Sim-acquirer
+/services/*/migrations/             @jiaxingxue
 /services/sim-acquirer/             @jiaxingxue
 # Policy
 /packages/policy-guard/             @jiaxingxue
