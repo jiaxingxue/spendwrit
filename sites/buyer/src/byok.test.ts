@@ -44,6 +44,39 @@ describe("router checks", () => {
     expect(settings.routerProblem("https://127.0.0.1:8788/v1", "https://127.0.0.1:8788")).toMatch(/SpendWrit/);
     expect(settings.normalizeRouter(`${ROUTER}/chat/completions/`)).toBe(ROUTER);
   });
+
+  // Review of PR #27: a fully qualified (trailing-dot) host slipped past both checks.
+  const VARIANTS = [
+    "https://spendwrit-buyer.pages.dev./v1", "https://spendwrit-buyer.pages.dev../v1", "https://f00d.spendwrit-verifier.pages.dev./v1",
+    "https://SpendWrit-Buyer.Pages.Dev/v1", "https://SPENDWRIT-SUPPLIER-A.PAGES.DEV./v1",
+    "https://spendwrit-buyer.pages.dev:443/v1", "https://spendwrit-buyer.pages.dev:8443/v1", "https://spendwrit-buyer.pages.dev.:8443/v1",
+    "https://spendwrit%2Dbuyer.pages.dev/v1", "https://spendwrit-buyer\uff0epages\uff0edev/v1", "https://spendwrit-buyer\u3002pages\u3002dev./v1",
+  ];
+
+  it("refuses a SpendWrit host after normalisation: trailing dots, mixed case, any port, percent-encoding and IDNA dot forms", () => {
+    for (const r of VARIANTS) {
+      expect(settings.isOurs(r, SITE), r).toBe(true);
+      expect(settings.routerProblem(r, SITE), r).toMatch(/SpendWrit address/);
+    }
+    // This page's own host on another port or with a trailing dot is ours too.
+    expect(settings.routerProblem("https://127.0.0.1:9999/v1", "https://127.0.0.1:8788")).toMatch(/SpendWrit/);
+    expect(settings.routerProblem("https://buyer.example.test./v1", "https://buyer.example.test")).toMatch(/SpendWrit/);
+    // Lookalikes that are not SpendWrit hosts stay allowed.
+    for (const r of ["https://spendwrit-buyer.pages.dev.evil.test/v1", "https://xspendwrit-buyer.pages.dev/v1", "https://spendwrit-buyer-pages.dev/v1"]) {
+      expect(settings.routerProblem(r, SITE), r).toBe("");
+    }
+    expect(settings.hostKey("Spendwrit-Buyer.Pages.Dev..")).toBe("spendwrit-buyer.pages.dev");
+  });
+
+  it("the network guard refuses a credential to every normalised SpendWrit host variant", async () => {
+    const sent: string[] = [];
+    const win: Any = { fetch: vi.fn(async (u: string) => { sent.push(String(u)); return new Response("ok"); }) };
+    settings.guardNetwork(win, { siteOrigin: SITE, getKey: () => KEY });
+    for (const r of VARIANTS) {
+      await expect(win.fetch(`${r}/chat/completions`, { method: "POST", headers: { Authorization: `Bearer ${KEY}` }, body: "{}" }), r).rejects.toThrow(/Blocked/);
+    }
+    expect(sent).toEqual([]);
+  });
 });
 
 describe("the network guard", () => {
@@ -57,10 +90,37 @@ describe("the network guard", () => {
     await expect(win.fetch(`https://spendwrit-supplier-a.pages.dev/x?k=${encodeURIComponent(KEY)}`)).rejects.toThrow(/URL/);
     await expect(win.fetch(new Request(`${SITE}/mcp`, { headers: { "proxy-authorization": "x" } }))).rejects.toThrow(/Blocked/);
     expect(win.navigator.sendBeacon(`${SITE}/t`, `k=${KEY}`)).toBe(false);
+    await expect(win.fetch(`${SITE}/mcp`, { method: "POST", headers: { "mcp-param-token": KEY }, body: "{}" })).rejects.toThrow(/mcp-param-token header/);
+    await expect(win.fetch(`${SITE}/mcp`, { method: "POST", headers: [["X-Note", `k ${KEY}`]], body: "{}" })).rejects.toThrow(/x-note header/);
     expect(sent).toEqual([]);
     await win.fetch(`${ROUTER}/chat/completions`, { method: "POST", headers: { Authorization: `Bearer ${KEY}` }, body: "{}" });
     await win.fetch(`${SITE}/api/requisitions`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": "k" }, body: "{}" });
     expect(sent).toEqual([`${ROUTER}/chat/completions`, `${SITE}/api/requisitions`]);
+  });
+
+  it("reads the key out of Request, URLSearchParams, FormData, Blob and byte bodies, and guards XMLHttpRequest", async () => {
+    const sent: string[] = [];
+    const opened: string[] = [];
+    class FakeXhr { open(_m: string, u: string) { opened.push(u); } setRequestHeader() {} send() { sent.push("xhr"); } }
+    const win: Any = { fetch: vi.fn(async (u: Any) => { sent.push(String(u?.url ?? u)); return new Response("ok"); }), XMLHttpRequest: FakeXhr };
+    settings.guardNetwork(win, { siteOrigin: SITE, getKey: () => KEY });
+    const form = new FormData(); form.set("k", KEY);
+    for (const body of [new URLSearchParams({ k: KEY }), form, new Blob([KEY]), new TextEncoder().encode(KEY), new TextEncoder().encode(KEY).buffer]) {
+      await expect(win.fetch(`${SITE}/api/requisitions`, { method: "POST", body })).rejects.toThrow(/body/);
+    }
+    await expect(win.fetch(new Request(`${SITE}/api/requisitions`, { method: "POST", body: `{"k":"${KEY}"}` }))).rejects.toThrow(/body/);
+    const xhr: Any = new win.XMLHttpRequest();
+    xhr.open("POST", `${SITE}/api/requisitions`);
+    expect(() => xhr.setRequestHeader("Authorization", "Bearer x")).toThrow(/Blocked/);
+    const xhr2: Any = new win.XMLHttpRequest();
+    xhr2.open("POST", "https://spendwrit-buyer.pages.dev./api/x");
+    expect(() => xhr2.send(KEY)).toThrow(/body/);
+    const ok: Any = new win.XMLHttpRequest();
+    ok.open("POST", `${ROUTER}/chat/completions`);
+    ok.setRequestHeader("Authorization", `Bearer ${KEY}`);
+    ok.send("{}");
+    expect(sent).toEqual(["xhr"]);
+    expect(opened).toHaveLength(3);
   });
 });
 

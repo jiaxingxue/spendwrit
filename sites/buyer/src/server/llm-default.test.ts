@@ -123,10 +123,150 @@ describe("/llm/default: forwarding to the default router", () => {
     const router = mockRouter();
     expect((await handleDefault({ request: new Request("https://buyer.test/llm/default/chat/completions"), env }, { fetch: router.fetch })).status).toBe(405);
     expect((await handleDefault({ request: new Request("https://buyer.test/llm/default/embeddings", { method: "POST", body: "{}" }), env }, { fetch: router.fetch })).status).toBe(404);
-    expect((await handleDefault({ request: new Request("https://buyer.test/llm/default/chat/completions", { method: "POST", body: "{nope" }), env }, { fetch: router.fetch })).status).toBe(400);
+    expect((await handleDefault({ request: new Request("https://buyer.test/llm/default/chat/completions", { method: "POST", headers: { "content-type": "application/json" }, body: "{nope" }), env }, { fetch: router.fetch })).status).toBe(400);
     expect((await handleDefault({ request: chatRequest({ messages: [] }), env }, { fetch: router.fetch })).status).toBe(400);
     expect((await handleDefault({ request: chatRequest({ messages: [{ role: "user", content: "x".repeat(300 * 1024) }] }), env }, { fetch: router.fetch })).status).toBe(413);
     expect(router.sent).toHaveLength(0);
+  });
+});
+
+describe("/llm/default: only the request shape the site pays for (review of PR #27)", () => {
+  const fn = (name: string) => ({ type: "function", function: { name, description: "d", parameters: { type: "object", properties: {} } } });
+  const send = async (body: object, headers: Record<string, string> = {}, env: LlmEnv = { ...ENV, LLM_BUDGET: namespace().ns }) => {
+    const router = mockRouter();
+    const res = await handleDefault({ request: chatRequest(body, headers), env }, { fetch: router.fetch });
+    return { res, router };
+  };
+
+  it("rebuilds messages and function tools field by field; extra fields and options are dropped", async () => {
+    const { res, router } = await send({
+      model: "x", stream: false, temperature: 0.3, top_p: 0.9, parallel_tool_calls: false, tool_choice: "auto",
+      web_search_options: { search_context_size: "high" }, plugins: [{ id: "web" }], modalities: ["text", "audio"], audio: { voice: "x" }, reasoning: { effort: "high" }, n: 4,
+      messages: [
+        { role: "system", content: "front_desk", cache_control: { type: "ephemeral" } },
+        { role: "user", content: [{ type: "text", text: "Hi", cache_control: { type: "ephemeral" } }], name: "v" },
+        { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "requisition_agent", arguments: "{}" }, extra: 1 }], annotations: [1] },
+        { role: "tool", tool_call_id: "c1", name: "requisition_agent", content: "{}" },
+      ],
+      tools: [{ ...fn("requisition_agent"), function: { ...fn("requisition_agent").function, strict: true, extra: 1 }, cache_control: {} }],
+    });
+    expect(res.status).toBe(200);
+    expect(router.sent[0]!.body).toEqual({
+      model: "mock/small-model", max_tokens: 1024, stream: false, temperature: 0.3, top_p: 0.9, parallel_tool_calls: false, tool_choice: "auto",
+      messages: [
+        { role: "system", content: "front_desk" },
+        { role: "user", content: [{ type: "text", text: "Hi" }] },
+        { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "requisition_agent", arguments: "{}" } }] },
+        { role: "tool", tool_call_id: "c1", name: "requisition_agent", content: "{}" },
+      ],
+      tools: [{ type: "function", function: { name: "requisition_agent", description: "d", parameters: { type: "object", properties: {} }, strict: true } }],
+    });
+  });
+
+  it("refuses provider server tools (web search and others) with a 400 and calls nothing", async () => {
+    for (const t of [{ type: "openrouter:web_search" }, { type: "web_search" }, { type: "web_search_preview" }, { type: "file_search" }, { type: "code_interpreter" },
+      { type: "web_search_20250305", name: "web_search" }, { type: "mcp", server_url: "https://x.test" }, { type: "function" }, { type: "function", function: { name: "" } }, "web_search"]) {
+      const { res, router } = await send({ messages: [{ role: "user", content: "Hi" }], tools: [fn("ok"), t] });
+      expect(res.status, JSON.stringify(t)).toBe(400);
+      expect(await res.text()).toMatch(/function tools/);
+      expect(router.sent).toHaveLength(0);
+    }
+  });
+
+  it("refuses image, audio, file and other non-text content parts with a 400 and calls nothing", async () => {
+    for (const part of [{ type: "image_url", image_url: { url: "https://x.test/a.png" } }, { type: "input_audio", input_audio: { data: "AA==", format: "wav" } },
+      { type: "file", file: { filename: "a.pdf", file_data: "data:application/pdf;base64,AA==" } }, { type: "input_file", file_id: "f" }, { type: "text" }, "text"]) {
+      const { res, router } = await send({ messages: [{ role: "user", content: [{ type: "text", text: "Read this" }, part] }] });
+      expect(res.status, JSON.stringify(part)).toBe(400);
+      expect(await res.text()).toMatch(/text only/);
+      expect(router.sent).toHaveLength(0);
+    }
+  });
+
+  it("refuses unknown roles, malformed tool calls and malformed tool messages", async () => {
+    for (const messages of [[{ role: "function", name: "f", content: "x" }], [{ role: "user" }], ["hi"],
+      [{ role: "assistant", content: null, tool_calls: [{ id: "c", type: "web_search_call" }] }], [{ role: "tool", content: "{}" }]]) {
+      const { res, router } = await send({ messages });
+      expect(res.status, JSON.stringify(messages)).toBe(400);
+      expect(router.sent).toHaveLength(0);
+    }
+  });
+
+  it("refuses a bad shape the same way when the budget is spent (simulate header)", async () => {
+    const { res } = await send({ messages: [{ role: "user", content: "Hi" }], tools: [{ type: "openrouter:web_search" }] }, { [SIMULATE_HEADER]: SIMULATE_BUDGET_SPENT });
+    expect(res.status).toBe(400);
+  });
+
+  it("drops tool_choice and parallel_tool_calls without tools, and out-of-range or non-standard values", () => {
+    const config = configFrom(ENV)!;
+    expect(upstreamBody({ messages: [], tool_choice: "required", parallel_tool_calls: true, temperature: 9, top_p: "1" }, config, false)).toEqual({ model: "mock/small-model", messages: [], max_tokens: 1024, stream: false });
+    expect(upstreamBody({ messages: [], tools: [fn("a")], tool_choice: { type: "allowed_tools", mode: "auto" } }, config, false).tool_choice).toBeUndefined();
+    expect(upstreamBody({ messages: [], tools: [fn("a")], tool_choice: { type: "function", function: { name: "a", x: 1 } } }, config, false).tool_choice).toEqual({ type: "function", function: { name: "a" } });
+  });
+});
+
+describe("/llm/default: abuse limits (review of PR #27)", () => {
+  it("accepts only Content-Type: application/json (a cross-site simple text/plain POST gets 415)", async () => {
+    const router = mockRouter();
+    const env = { ...ENV, LLM_BUDGET: namespace().ns };
+    for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", ""]) {
+      const request = new Request("https://buyer.test/llm/default/chat/completions", { method: "POST", headers: type ? { "content-type": type } : {}, body: JSON.stringify(hello(false)) });
+      if (!type) request.headers.delete("content-type");
+      expect((await handleDefault({ request, env }, { fetch: router.fetch })).status, type).toBe(415);
+    }
+    expect((await handleDefault({ request: chatRequest(hello(false), { "content-type": "Application/JSON; charset=utf-8" }), env }, { fetch: router.fetch })).status).toBe(200);
+    expect(router.sent).toHaveLength(1);
+  });
+
+  it("refuses a browser Origin other than the site's own with 403; its own Origin and no Origin are served", async () => {
+    const router = mockRouter();
+    const env = { ...ENV, LLM_BUDGET: namespace().ns };
+    expect((await handleDefault({ request: chatRequest(hello(false), { origin: "https://evil.test" }), env }, { fetch: router.fetch })).status).toBe(403);
+    expect((await handleDefault({ request: chatRequest(hello(false), { origin: "null" }), env }, { fetch: router.fetch })).status).toBe(403);
+    expect(router.sent).toHaveLength(0);
+    expect((await handleDefault({ request: chatRequest(hello(false), { origin: "https://buyer.test" }), env }, { fetch: router.fetch })).status).toBe(200);
+    expect((await handleDefault({ request: chatRequest(hello(false)), env }, { fetch: router.fetch })).status).toBe(200);
+  });
+
+  for (const status of [402, 429]) {
+    for (const stream of [false, true]) {
+      it(`an upstream ${status} (key out of credit or rate limited, stream ${stream}) is the 200 quota-out reply and refunds the reservation`, async () => {
+        const router = mockRouter({ status });
+        const { ns, storage } = namespace();
+        const res = await handleDefault({ request: chatRequest(hello(stream)), env: { ...ENV, LLM_BUDGET: ns } }, { fetch: router.fetch });
+        expect(res.status).toBe(200);
+        const text = stream ? (await readSse(res)).chunks.map((c) => c.choices[0].delta.content ?? "").join("") : (await res.json()).choices[0].message.content;
+        expect(text).toBe(QUOTA_OUT_TEXT);
+        expect(storage.m.get("spent")).toBe(0);
+      });
+    }
+  }
+
+  it("a failure while reading a non-streamed answer is a 502, not an unhandled error, and charges the worst case", async () => {
+    const { ns, storage } = namespace();
+    const body = new ReadableStream({ pull(c) { c.error(new Error("timed out")); } });
+    const fetch = vi.fn(async () => new Response(body, { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof globalThis.fetch;
+    const env = { ...ENV, LLM_BUDGET: ns, LLM_PRICE_INPUT_MICROS_PER_MTOK: "1000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "2000000" };
+    const request = chatRequest(hello(false));
+    const bytes = (await request.clone().arrayBuffer()).byteLength;
+    const res = await handleDefault({ request, env }, { fetch });
+    expect(res.status).toBe(502);
+    expect(storage.m.get("spent")).toBe(Math.max(1000, bytes + 1024 * 2));
+  });
+
+  it("an aborted stream is still settled, at the worst case for the request rather than the flat reservation", async () => {
+    const router = mockRouter({ cost: 0.0002 });
+    const { ns, storage } = namespace();
+    const waits: Promise<unknown>[] = [];
+    const env = { ...ENV, LLM_BUDGET: ns, LLM_PRICE_INPUT_MICROS_PER_MTOK: "3000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "15000000" };
+    const request = chatRequest(hello(true));
+    const bytes = (await request.clone().arrayBuffer()).byteLength;
+    const res = await handleDefault({ request, env, waitUntil: (p) => waits.push(p) }, { fetch: router.fetch });
+    const reader = res.body!.getReader();
+    await reader.read();
+    await reader.cancel("visitor aborted");
+    await Promise.all(waits);
+    expect(storage.m.get("spent")).toBe(Math.ceil((bytes * 3_000_000 + 1024 * 15_000_000) / 1_000_000));
   });
 });
 
@@ -208,7 +348,7 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
     const agent = await ask({ messages: [{ role: "user", content: `Please handle: ${GUIDED_PROMPTS[0]}.` }], tools: [tool("website_get_request_status"), tool("website_create_requisition")] });
     expect(agent.message.tool_calls[0].function.name).toBe("website_create_requisition");
     expect(JSON.parse(agent.message.tool_calls[0].function.arguments)).toEqual({ items: [{ description: "Ergonomic office chairs", quantity: 20, requirements: ["lumbar support"] }], budget_cap: { amount_minor: 600000, currency: "USD" }, need_by: "2027-01-30" });
-    const after = await ask({ messages: [{ role: "user", content: GUIDED_PROMPTS[0] }, { role: "assistant", content: null }, { role: "tool", content: "{}" }], tools: [tool("website_create_requisition")] });
+    const after = await ask({ messages: [{ role: "user", content: GUIDED_PROMPTS[0] }, { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "website_create_requisition", arguments: "{}" } }] }, { role: "tool", tool_call_id: "c1", content: "{}" }], tools: [tool("website_create_requisition")] });
     expect(after.finish_reason).toBe("stop");
     expect(after.message.content).toMatch(/scripted/);
     expect((await ask(hello(false))).message.content).toBe(QUOTA_OUT_TEXT);

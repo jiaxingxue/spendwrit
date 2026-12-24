@@ -82,4 +82,30 @@ describe("Pages Functions", () => {
       expect(sent.headers.get("stripe-version"), `${method} ${path}`).toBeNull();
     }
   });
+
+  it("MCP 2026-07-28 Streamable HTTP: Origin, MCP-Protocol-Version, Mcp-Method, Mcp-Name and Mcp-Param-* reach the authority", async () => {
+    const headers = {
+      origin: "https://buyer.test", accept: "application/json, text/event-stream", "content-type": "application/json",
+      "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "website_create_requisition",
+      "Mcp-Param-Region": "us-west1", "mcp-param-greeting": "=?base64?SGVsbG8sIOS4lueVjA==?=", "mcp-param-": "empty name", "mcp-paramx": "no", authorization: "Bearer sk-test-VISITOR-KEY-DO-NOT-SEND",
+    };
+    const sent = await scrubbed(new Request("https://buyer.test/mcp", { method: "POST", headers, body: "{}" }));
+    expect(sent.headers.get("origin")).toBe("https://buyer.test");
+    expect(sent.headers.get("mcp-protocol-version")).toBe("2026-07-28");
+    expect(sent.headers.get("mcp-method")).toBe("tools/call");
+    expect(sent.headers.get("mcp-name")).toBe("website_create_requisition");
+    expect(sent.headers.get("mcp-param-region")).toBe("us-west1");
+    expect(sent.headers.get("mcp-param-greeting")).toBe("=?base64?SGVsbG8sIOS4lueVjA==?=");
+    expect(sent.headers.get("mcp-param-")).toBeNull();
+    expect(sent.headers.get("mcp-paramx")).toBeNull();
+    expect(sent.headers.get("authorization")).toBeNull();
+  });
+
+  it("the Stripe webhook route does not forward a cookie; other routes still do", async () => {
+    const stripe = await scrubbed(new Request(`https://buyer.test${STRIPE_WEBHOOK.path}`, { method: "POST", headers: { cookie: "s=1", "stripe-signature": "t=1,v1=00" }, body: "{}" }));
+    expect(stripe.headers.get("cookie")).toBeNull();
+    expect(stripe.headers.get("stripe-signature")).toBe("t=1,v1=00");
+    const api = await scrubbed(new Request("https://buyer.test/api/requisitions", { method: "POST", headers: { cookie: "s=1" }, body: "{}" }));
+    expect(api.headers.get("cookie")).toBe("s=1");
+  });
 });

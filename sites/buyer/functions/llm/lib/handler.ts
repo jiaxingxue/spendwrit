@@ -23,8 +23,11 @@ export type LlmContext = { request: Request; env: LlmEnv; waitUntil?: (p: Promis
 
 /** Largest request body accepted (the network's prompts plus tool schemas fit well within it). */
 export const MAX_BODY_BYTES = 256 * 1024;
-/** Request fields passed upstream; everything else (model, provider routing, plugins, ...) is dropped. */
-const PASSED = ["messages", "tools", "tool_choice", "temperature", "top_p", "parallel_tool_calls"] as const;
+/** Most tool definitions one request may carry (the network's site actions fit well within it). */
+export const MAX_TOOLS = 128;
+
+/** A request /llm/default will not pay for as sent; the reason goes back as a 400 plain-text message. */
+export class RefusedShape extends Error {}
 
 const DOWN = "The site's default model is not answering right now. Please try again in a moment, or add your own model key in Settings.";
 
@@ -74,10 +77,110 @@ export function costMicros(usage: Usage | null | undefined, config: Config): num
   return config.reserve;
 }
 
-/** The body sent upstream: the visitor's conversation, the site's model and a capped max_tokens. */
+type Obj = Record<string, unknown>;
+const isObj = (v: unknown): v is Obj => typeof v === "object" && v !== null && !Array.isArray(v);
+const refuse = (why: string): never => { throw new RefusedShape(why); };
+
+/**
+ * Message content as text only: a string, or an array of `text` parts rebuilt as
+ * `{type:"text", text}` (dropping cache_control and any other part option). Image, audio,
+ * file and every other part type is refused: on the site's key they could start paid
+ * parsing or vision calls the design does not fund.
+ */
+function textContent(content: unknown, nullable: boolean): string | null | { type: "text"; text: string }[] {
+  if (typeof content === "string") return content;
+  if (content === null || content === undefined) return nullable ? null : refuse("A message has no content.");
+  if (!Array.isArray(content)) return refuse("Message content must be text.");
+  return content.map((part) => {
+    if (!isObj(part) || part.type !== "text" || typeof part.text !== "string") {
+      return refuse("The site's default model takes text only: image, audio and file parts are not accepted. Add your own model key in Settings to send them.");
+    }
+    return { type: "text" as const, text: part.text };
+  });
+}
+
+/** One message of the conversation, rebuilt from the fields chat completions defines for its role. */
+function message(m: unknown): Obj {
+  if (!isObj(m)) return refuse("Each message must be an object.");
+  const role = m.role;
+  if (role === "system" || role === "developer" || role === "user") return { role, content: textContent(m.content, false) };
+  if (role === "assistant") {
+    const out: Obj = { role, content: textContent(m.content, true) };
+    if (m.tool_calls !== undefined) {
+      if (!Array.isArray(m.tool_calls)) refuse("tool_calls must be a list.");
+      out.tool_calls = (m.tool_calls as unknown[]).map((c) => {
+        const fn = isObj(c) ? c.function : undefined;
+        if (!isObj(c) || c.type !== "function" || typeof c.id !== "string" || !isObj(fn) || typeof fn.name !== "string" || typeof fn.arguments !== "string") {
+          return refuse("Only function tool calls are accepted.");
+        }
+        return { id: c.id, type: "function", function: { name: fn.name, arguments: fn.arguments } };
+      });
+    }
+    return out;
+  }
+  if (role === "tool") {
+    if (typeof m.tool_call_id !== "string") refuse("A tool message needs its tool_call_id.");
+    const out: Obj = { role, tool_call_id: m.tool_call_id, content: textContent(m.content, false) };
+    if (typeof m.name === "string") out.name = m.name;
+    return out;
+  }
+  return refuse("A message has an unknown role.");
+}
+
+/**
+ * One tool definition: only `type: "function"` (the site actions the runtime offers the
+ * model), rebuilt as {name, description, parameters, strict}. Provider server tools (web
+ * search, code execution, file search, ...) and every other type are refused, since the
+ * provider would bill them to the site key.
+ */
+function tool(t: unknown): Obj {
+  const fn = isObj(t) ? t.function : undefined;
+  if (!isObj(t) || t.type !== "function" || !isObj(fn) || typeof fn.name !== "string" || !fn.name) {
+    return refuse("The site's default model takes only function tools (the site's own actions); provider tools such as web search are not accepted.");
+  }
+  const out: Obj = { name: fn.name };
+  if (typeof fn.description === "string") out.description = fn.description;
+  if (fn.parameters !== undefined) out.parameters = isObj(fn.parameters) ? fn.parameters : refuse("Tool parameters must be a JSON Schema object.");
+  if (typeof fn.strict === "boolean") out.strict = fn.strict;
+  return { type: "function", function: out };
+}
+
+/** tool_choice: "auto", "none", "required" or one named function; anything else is dropped. */
+function toolChoice(c: unknown): unknown {
+  if (c === "auto" || c === "none" || c === "required") return c;
+  if (isObj(c) && c.type === "function" && isObj(c.function) && typeof c.function.name === "string") return { type: "function", function: { name: c.function.name } };
+  return undefined;
+}
+
+const finite = (v: unknown, lo: number, hi: number) => (typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : undefined);
+
+/**
+ * The visitor's part of the upstream body, built field by field from an allowlist: the text
+ * conversation, function tools, tool_choice, temperature, top_p and parallel_tool_calls.
+ * Every other field (model, provider routing, plugins, web search options, modalities, ...)
+ * is dropped; a content part or tool the site will not pay for throws RefusedShape.
+ */
+export function allowedFields(body: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  out.messages = Array.isArray(body.messages) ? body.messages.map(message) : refuse("The request needs a non-empty messages list.");
+  if (body.tools !== undefined) {
+    if (!Array.isArray(body.tools)) refuse("tools must be a list.");
+    const tools = body.tools as unknown[];
+    if (tools.length > MAX_TOOLS) refuse(`At most ${MAX_TOOLS} tools are accepted.`);
+    if (tools.length) out.tools = tools.map(tool);
+  }
+  const choice = out.tools ? toolChoice(body.tool_choice) : undefined;
+  if (choice !== undefined) out.tool_choice = choice;
+  const temperature = finite(body.temperature, 0, 2), topP = finite(body.top_p, 0, 1);
+  if (temperature !== undefined) out.temperature = temperature;
+  if (topP !== undefined) out.top_p = topP;
+  if (out.tools && typeof body.parallel_tool_calls === "boolean") out.parallel_tool_calls = body.parallel_tool_calls;
+  return out;
+}
+
+/** The body sent upstream: the allowed visitor fields, the site's model and a capped max_tokens. */
 export function upstreamBody(body: Record<string, unknown>, config: Config, stream: boolean): Record<string, unknown> {
-  const out: Record<string, unknown> = { model: config.model };
-  for (const k of PASSED) if (body[k] !== undefined) out[k] = body[k];
+  const out: Record<string, unknown> = { model: config.model, ...allowedFields(body) };
   const asked = Number(body.max_tokens ?? body.max_completion_tokens);
   out.max_tokens = Number.isFinite(asked) && asked >= 1 ? Math.min(Math.floor(asked), config.maxTokens) : config.maxTokens;
   out.stream = stream;
@@ -85,11 +188,27 @@ export function upstreamBody(body: Record<string, unknown>, config: Config, stre
   return out;
 }
 
-/** Pass an SSE body through unchanged while reading the last `usage` it carries. */
-export function usageTap(onDone: (usage: Usage | null) => void): TransformStream<Uint8Array, Uint8Array> {
+/**
+ * The most a call can cost when its usage is unknown: every request byte as one input token,
+ * plus max_tokens of output, at the configured prices; never less than the reservation.
+ */
+export function worstCaseMicros(requestBytes: number, config: Config): number {
+  if (!Number.isFinite(config.priceIn) || !Number.isFinite(config.priceOut)) return config.reserve;
+  return Math.max(config.reserve, Math.ceil((requestBytes * config.priceIn + config.maxTokens * config.priceOut) / 1_000_000));
+}
+
+/**
+ * Pass an SSE body through unchanged while reading the last `usage` it carries. `onDone`
+ * runs once when the stream ends (or fails); `onCancel` runs instead when the reader cancels
+ * it, as when the visitor aborts, so an aborted call is still settled.
+ */
+export function usageTap(source: ReadableStream<Uint8Array>, onDone: (usage: Usage | null) => void, onCancel: () => void): ReadableStream<Uint8Array> {
   const decoder = new TextDecoder();
+  const reader = source.getReader();
   let pending = "";
   let usage: Usage | null = null;
+  let settled = false;
+  const once = (f: () => void) => { if (!settled) { settled = true; f(); } };
   const scan = (line: string) => {
     const data = line.startsWith("data:") ? line.slice(5).trim() : "";
     if (!data.includes("\"usage\"")) return;
@@ -98,17 +217,31 @@ export function usageTap(onDone: (usage: Usage | null) => void): TransformStream
       if (u && typeof u === "object") usage = u;
     } catch { /* not JSON: ignore */ }
   };
-  return new TransformStream({
-    transform(chunk, controller) {
-      controller.enqueue(chunk);
-      pending += decoder.decode(chunk, { stream: true });
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      let next: ReadableStreamReadResult<Uint8Array>;
+      try {
+        next = await reader.read();
+      } catch (e) {
+        once(onCancel); // the upstream broke mid-call: charge the worst case
+        controller.error(e);
+        return;
+      }
+      if (next.done) {
+        scan(pending + decoder.decode());
+        once(() => onDone(usage));
+        controller.close();
+        return;
+      }
+      controller.enqueue(next.value);
+      pending += decoder.decode(next.value, { stream: true });
       const lines = pending.split("\n");
       pending = lines.pop() ?? "";
       lines.forEach(scan);
     },
-    flush() {
-      scan(pending + decoder.decode());
-      onDone(usage);
+    async cancel(reason) {
+      once(onCancel);
+      await reader.cancel(reason).catch(() => undefined);
     },
   });
 }
@@ -124,6 +257,13 @@ export async function handleDefault(context: LlmContext, deps: { fetch?: typeof 
   const path = new URL(request.url).pathname.replace(/^\/llm\/default/, "").replace(/\/+$/, "");
   if (path !== "/chat/completions") return plainError(404, "Not found. The default model answers POST /llm/default/chat/completions.");
   if (request.method !== "POST") return new Response("Method not allowed.", { status: 405, headers: { allow: "POST", "cache-control": "no-store" } });
+  // application/json only: a cross-site page then needs a CORS preflight (which this route
+  // never grants), so it cannot spend the budget from a visitor's browser with a simple
+  // text/plain POST. A browser Origin other than this site's is refused for the same reason.
+  const type = (request.headers.get("content-type") ?? "").split(";")[0]!.trim().toLowerCase();
+  if (type !== "application/json") return plainError(415, "The default model accepts only Content-Type: application/json.");
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== new URL(request.url).origin) return plainError(403, "The site's default model answers only this site's own pages.");
 
   const raw = await request.arrayBuffer();
   if (raw.byteLength > MAX_BODY_BYTES) return plainError(413, "This request is too large for the site's default model.");
@@ -137,6 +277,14 @@ export async function handleDefault(context: LlmContext, deps: { fetch?: typeof 
     return plainError(400, "The request needs a non-empty messages list.");
   }
   const stream = body.stream === true;
+  // The request shape is checked before anything else, so a refused part or tool is refused
+  // the same way whether or not the budget is spent.
+  try {
+    allowedFields(body);
+  } catch (e) {
+    if (e instanceof RefusedShape) return plainError(400, e.message);
+    throw e;
+  }
 
   // Test hook (DECISIONS #12): only ever the no-cost reply; nothing is counted or forwarded.
   if (request.headers.get(SIMULATE_HEADER) === SIMULATE_BUDGET_SPENT) return noCostReply(body, stream);
@@ -173,14 +321,25 @@ export async function handleDefault(context: LlmContext, deps: { fetch?: typeof 
   if (!upstream.ok || !upstream.body) {
     await upstream.body?.cancel().catch(() => undefined);
     await settle(0);
+    // 402 (the site key is out of credit) and 429 (rate limited) are a spent budget, not an outage.
+    if (upstream.status === 402 || upstream.status === 429) return noCostReply(body, stream);
     return plainError(502, DOWN);
   }
   const headers = { "content-type": upstream.headers.get("content-type") ?? (stream ? "text/event-stream" : "application/json"), "cache-control": "no-store" };
   if (stream) {
-    const out = upstream.body.pipeThrough(usageTap((usage) => { void settle(costMicros(usage, config)); }));
+    // A stream the visitor aborts never reaches flush, so it is charged the worst case for this
+    // request (its whole body as input, max_tokens as output) rather than only the reservation.
+    const worst = worstCaseMicros(raw.byteLength, config);
+    const out = usageTap(upstream.body, (usage) => { void settle(costMicros(usage, config)); }, () => { void settle(worst); });
     return new Response(out, { status: 200, headers });
   }
-  const text = await upstream.text();
+  let text: string;
+  try {
+    text = await upstream.text();
+  } catch {
+    await settle(worstCaseMicros(raw.byteLength, config)); // the call may have run: charge the worst case
+    return plainError(502, DOWN);
+  }
   let usage: Usage | null = null;
   try { usage = (JSON.parse(text) as { usage?: Usage }).usage ?? null; } catch { /* keep the reservation */ }
   await settle(costMicros(usage, config));

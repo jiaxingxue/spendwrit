@@ -17,12 +17,26 @@ export type Context = { request: Request; env: Env };
 /** Request headers never forwarded: model or provider credentials of any kind (none is on the allowlist). */
 export const DROPPED_HEADERS = ["authorization", "proxy-authorization", "x-api-key", "api-key", "anthropic-api-key", "openai-api-key", "x-goog-api-key"];
 
-/** Request headers forwarded on every /api/* and /mcp call. Anything else is dropped. */
+/** Request headers forwarded on every /api/* and /mcp call (Stripe's webhook drops `cookie`). Anything else is dropped. */
 export const FORWARDED_HEADERS = [
   "accept", "accept-language", "content-type", "cookie", "idempotency-key", "user-agent",
-  // MCP 2026-07-28 Streamable HTTP
-  "mcp-protocol-version", "mcp-session-id", "last-event-id",
+  // MCP 2026-07-28 Streamable HTTP (docs/specification/2026-07-28/basic/transports/
+  // streamable-http.mdx): the server MUST validate Origin; every POST carries
+  // MCP-Protocol-Version and Mcp-Method, and tools/call, resources/read and prompts/get
+  // carry Mcp-Name (servers reject a request whose headers are missing or differ from the body).
+  "origin", "mcp-protocol-version", "mcp-method", "mcp-name",
+  // Earlier MCP versions only: 2026-07-28 removed sessions and resumable streams, and its
+  // servers ignore these. Kept so an older client still reaches the authority unchanged.
+  "mcp-session-id", "last-event-id",
 ];
+
+/**
+ * MCP 2026-07-28 `Mcp-Param-{Name}` headers, mirrored by clients from tool arguments marked
+ * `x-mcp-header`. The names depend on each tool's schema, so they pass by prefix. They carry
+ * argument values only; the browser guard (public/settings.js) refuses any header value with
+ * the visitor's model key in it.
+ */
+export const FORWARDED_PREFIXES = ["mcp-param-"];
 
 /**
  * Stripe's real-time Issuing authorization webhook (WS5, PR #24): the authority checks the
@@ -31,11 +45,16 @@ export const FORWARDED_HEADERS = [
  */
 export const STRIPE_WEBHOOK = { method: "POST", path: "/api/stripe/issuing-authorization", headers: ["stripe-signature", "stripe-version"] } as const;
 
-/** The headers forwarded for `request`: the allowlist, plus Stripe's for the webhook route only. */
+/**
+ * The headers forwarded for `request`: the allowlist and any `Mcp-Param-*` it carries; on
+ * the Stripe webhook route, plus Stripe's and without `cookie` (Stripe sends no session).
+ */
 export function forwardedHeaderNames(request: Request): string[] {
   const { pathname } = new URL(request.url);
   const stripe = request.method === STRIPE_WEBHOOK.method && pathname === STRIPE_WEBHOOK.path;
-  return stripe ? [...FORWARDED_HEADERS, ...STRIPE_WEBHOOK.headers] : FORWARDED_HEADERS;
+  const prefixed = [...request.headers.keys()].filter((h) => FORWARDED_PREFIXES.some((p) => h.startsWith(p) && h.length > p.length));
+  const base = stripe ? [...FORWARDED_HEADERS.filter((h) => h !== "cookie"), ...STRIPE_WEBHOOK.headers] : [...FORWARDED_HEADERS];
+  return [...base, ...prefixed];
 }
 
 /**

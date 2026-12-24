@@ -11,7 +11,7 @@
 // - The activity panel names the router of each model call, never the key.
 // The runtime (runtime/, protected) is not changed: this module sets the engine's router the
 // same way the runtime's boot does, with the runtime's own selectTopRouter and LlmClient.
-/* global window, sessionStorage, localStorage, AbortSignal, URL */
+/* global window, sessionStorage, localStorage, AbortSignal, URL, URLSearchParams, FormData, Blob, Request, TextDecoder */
 
 /** Production hosts of the five SpendWrit sites, and their Pages preview subdomains. */
 export const SPENDWRIT_HOST = /^(?:[a-z0-9-]+\.)?spendwrit-(?:buyer|supplier-a|supplier-b|supplier-c|verifier)\.pages\.dev$/i;
@@ -28,11 +28,22 @@ const TAB_ITEMS = ["nsweb-byok-router", "nsweb-byok-model", "nsweb-byok-tab-key"
 const STORED_PROFILES = "nsweb-byok-profiles-v1";
 const PROFILE_COOKIE = "nsweb_byok_profiles_v1";
 
-/** True when `url` is on this page's origin or any SpendWrit origin. */
+/**
+ * A host as compared against SpendWrit's: the URL parser's hostname (already lowercased,
+ * percent-decoded and IDNA/punycode-mapped, so "SPENDWRIT-buyer．pages．dev" is
+ * "spendwrit-buyer.pages.dev"), with any trailing dots of the fully qualified form removed.
+ * The port is not part of it, so every port of a SpendWrit host counts as SpendWrit.
+ */
+export function hostKey(hostname) {
+  return String(hostname || "").toLowerCase().replace(/\.+$/, "");
+}
+
+/** True when `url` is on this page's host or any SpendWrit host (any scheme or port). */
 export function isOurs(url, siteOrigin) {
-  let u;
-  try { u = new URL(url, siteOrigin); } catch { return true; } // unparseable: treat as ours, fail closed
-  return u.origin === new URL(siteOrigin).origin || SPENDWRIT_HOST.test(u.hostname);
+  let u, site;
+  try { u = new URL(url, siteOrigin); site = new URL(siteOrigin); } catch { return true; } // unparseable: treat as ours, fail closed
+  const host = hostKey(u.hostname);
+  return !host || host === hostKey(site.hostname) || SPENDWRIT_HOST.test(host);
 }
 
 /** Why `value` can't be a BYOK router, or "" when it can. */
@@ -53,38 +64,92 @@ export function normalizeRouter(value) {
   return String(value || "").trim().replace(/\/+$/, "").replace(/\/chat\/completions$/, "");
 }
 
-const headerNames = (headers) => {
+/** [name, value] pairs of a Headers object, an array of pairs or a plain record; names lowercased. */
+const headerPairs = (headers) => {
   if (!headers) return [];
-  if (typeof headers.keys === "function") return [...headers.keys()].map((k) => k.toLowerCase());
-  if (Array.isArray(headers)) return headers.map(([k]) => String(k).toLowerCase());
-  return Object.keys(headers).map((k) => k.toLowerCase());
+  const pairs = Array.isArray(headers) ? headers : typeof headers.entries === "function" ? [...headers.entries()] : Object.entries(headers);
+  return pairs.map(([k, v]) => [String(k).toLowerCase(), String(v)]);
 };
 
 /** Why a request must not be sent (credential or key to a SpendWrit origin), or "". */
 export function leakReason(url, { headers, body } = {}, { siteOrigin, key }) {
   if (!isOurs(url, siteOrigin)) return "";
-  const credential = headerNames(headers).find((h) => CREDENTIAL_HEADERS.includes(h));
+  const pairs = headerPairs(headers);
+  const credential = pairs.map(([h]) => h).find((h) => CREDENTIAL_HEADERS.includes(h));
   if (credential) return `a ${credential} header`;
   if (key && key.length >= 8) {
+    const carrier = pairs.find(([, v]) => v.includes(key));
+    if (carrier) return `the model key in a ${carrier[0]} header`;
     if (String(url).includes(key) || String(url).includes(encodeURIComponent(key))) return "the model key in the URL";
-    if (typeof body === "string" && body.includes(key)) return "the model key in the body";
+    if (bodyText(body).includes(key)) return "the model key in the body";
   }
   return "";
 }
 
-/** Wrap fetch and sendBeacon: refuse any request to a SpendWrit origin that carries a credential or the key. */
+/**
+ * The text of a request body, as far as it can be read without consuming it: strings,
+ * URLSearchParams, FormData string fields, ArrayBuffer and typed-array bytes (as UTF-8) and,
+ * when `allowAsync`, Blobs. Anything else gives "".
+ */
+export function bodyText(body) {
+  if (body === undefined || body === null) return "";
+  if (typeof body === "string") return body;
+  if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) return `${body.toString()}\n${[...body.values()].join("\n")}`;
+  if (typeof FormData !== "undefined" && body instanceof FormData) return [...body.values()].filter((v) => typeof v === "string").join("\n");
+  if (body instanceof ArrayBuffer) return new TextDecoder().decode(body);
+  if (ArrayBuffer.isView(body)) return new TextDecoder().decode(new Uint8Array(body.buffer, body.byteOffset, body.byteLength));
+  return "";
+}
+
+const blocked = (url, siteOrigin, reason) => new TypeError(`Blocked: a request to ${new URL(url, siteOrigin).host} carried ${reason}. SpendWrit never receives model keys.`);
+
+/**
+ * Wrap fetch, sendBeacon and XMLHttpRequest: refuse any request to a SpendWrit host that
+ * carries a credential header or the key. Defence in depth: the key is only ever handed to
+ * the runtime's LLM client for the visitor's own router.
+ */
 export function guardNetwork(win, { siteOrigin, getKey }) {
   const original = win.fetch.bind(win);
-  win.fetch = (input, init = {}) => {
+  win.fetch = async (input, init = {}) => {
+    const isRequest = typeof Request !== "undefined" && input instanceof Request;
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input?.url ?? String(input);
     const headers = init.headers ?? (typeof input === "object" && input && "headers" in input ? input.headers : undefined);
-    const reason = leakReason(url, { headers, body: init.body }, { siteOrigin, key: getKey() });
-    if (reason) return Promise.reject(new TypeError(`Blocked: a request to ${new URL(url, siteOrigin).host} carried ${reason}. SpendWrit never receives model keys.`));
+    let body = init.body;
+    if (typeof Blob !== "undefined" && body instanceof Blob) body = await body.text();
+    else if (body === undefined && isRequest && input.body) body = await input.clone().text();
+    const reason = leakReason(url, { headers, body }, { siteOrigin, key: getKey() });
+    if (reason) throw blocked(url, siteOrigin, reason);
     return original(input, init);
   };
   const beacon = win.navigator?.sendBeacon?.bind(win.navigator);
   if (beacon) {
-    win.navigator.sendBeacon = (url, data) => (leakReason(url, { body: typeof data === "string" ? data : undefined }, { siteOrigin, key: getKey() }) ? false : beacon(url, data));
+    win.navigator.sendBeacon = (url, data) => (leakReason(url, { body: data }, { siteOrigin, key: getKey() }) || (typeof Blob !== "undefined" && data instanceof Blob && isOurs(url, siteOrigin) && getKey()) ? false : beacon(url, data));
+  }
+  const XHR = win.XMLHttpRequest?.prototype;
+  if (XHR) {
+    const open = XHR.open, setHeader = XHR.setRequestHeader, send = XHR.send;
+    const state = new WeakMap();
+    XHR.open = function (method, url, ...rest) {
+      state.set(this, { url: String(url), headers: [] });
+      return open.call(this, method, url, ...rest);
+    };
+    XHR.setRequestHeader = function (name, value) {
+      const st = state.get(this);
+      if (st) {
+        st.headers.push([name, value]);
+        const reason = leakReason(st.url, { headers: st.headers }, { siteOrigin, key: getKey() });
+        if (reason) throw blocked(st.url, siteOrigin, reason);
+      }
+      return setHeader.call(this, name, value);
+    };
+    XHR.send = function (body) {
+      const st = state.get(this);
+      if (st) {
+        const reason = leakReason(st.url, { headers: st.headers, body }, { siteOrigin, key: getKey() });
+        if (reason) throw blocked(st.url, siteOrigin, reason);
+      }
+      return send.call(this, body);
+    };
   }
 }
 
