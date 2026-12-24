@@ -1,0 +1,129 @@
+// AI model settings (public/settings.js): BYOK straight from the browser (spec MVP Profile 0.3
+// §4; design §3 BYOK row). Runs the vendored runtime's own router selection and LLM client
+// against a mock fetch, so it proves where the key goes without a browser.
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+const settings: Any = await import(new URL("../public/settings.js", import.meta.url).href);
+const engineMod: Any = await import(new URL("../runtime/vendor/engine.js", import.meta.url).href);
+const llmMod: Any = await import(new URL("../runtime/vendor/llm.js", import.meta.url).href);
+const manifest = (await import("../public/agent-manifest.json", { with: { type: "json" } })).default;
+
+const SITE = "https://spendwrit-buyer.pages.dev";
+const KEY = "sk-test-VISITOR-KEY-DO-NOT-SEND";
+const ROUTER = "https://byok-router.test/v1";
+const runtime = { selectTopRouter: engineMod.selectTopRouter, LlmClient: llmMod.LlmClient };
+
+class MemStore {
+  m = new Map<string, string>();
+  getItem(k: string) { return this.m.get(k) ?? null; }
+  setItem(k: string, v: string) { this.m.set(k, String(v)); }
+  removeItem(k: string) { this.m.delete(k); }
+}
+
+const sse = "data: {\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+function engine() {
+  return { top: { manifest, llm: null as Any }, trace: { start: () => "s", update() {}, end() {}, fail() {}, note() {} }, registry: { cache: new Map([["peer", {}]]) } } as Any;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("router checks", () => {
+  it("accepts any https OpenAI-compatible base URL, including the four presets", () => {
+    for (const r of ["https://openrouter.ai/api/v1", "https://api.otari.ai/api/v1", "https://api.openai.com/v1", "https://api.anthropic.com/v1", "https://llm.example.org/openai/v1", ROUTER]) {
+      expect(settings.routerProblem(r, SITE), r).toBe("");
+    }
+  });
+
+  it("refuses SpendWrit origins (production and preview), this page's origin, http, credentials in the URL and query strings", () => {
+    for (const r of [`${SITE}/llm/default`, "/llm/default", "https://spendwrit-supplier-b.pages.dev/v1", "https://f00d.spendwrit-verifier.pages.dev/v1", "https://SPENDWRIT-BUYER.pages.dev/v1",
+      "http://byok-router.test/v1", "https://user:pw@byok-router.test/v1", `${ROUTER}?key=${KEY}`, `${ROUTER}#k`, "", "not a url"]) {
+      expect(settings.routerProblem(r, SITE), r).not.toBe("");
+    }
+    expect(settings.routerProblem("https://127.0.0.1:8788/v1", "https://127.0.0.1:8788")).toMatch(/SpendWrit/);
+    expect(settings.normalizeRouter(`${ROUTER}/chat/completions/`)).toBe(ROUTER);
+  });
+});
+
+describe("the network guard", () => {
+  it("refuses any request to a SpendWrit origin that carries a credential header or the key; lets the visitor's router have it", async () => {
+    const sent: string[] = [];
+    const win: Any = { fetch: vi.fn(async (u: string) => { sent.push(String(u)); return new Response("ok"); }), navigator: { sendBeacon: vi.fn(() => true) } };
+    settings.guardNetwork(win, { siteOrigin: SITE, getKey: () => KEY });
+    await expect(win.fetch(`${SITE}/api/requisitions`, { method: "POST", headers: { Authorization: "Bearer x" }, body: "{}" })).rejects.toThrow(/Blocked/);
+    await expect(win.fetch("/llm/default/chat/completions", { method: "POST", headers: new Headers({ "x-api-key": "x" }) })).rejects.toThrow(/Blocked/);
+    await expect(win.fetch(`${SITE}/api/requisitions`, { method: "POST", body: JSON.stringify({ note: KEY }) })).rejects.toThrow(/body/);
+    await expect(win.fetch(`https://spendwrit-supplier-a.pages.dev/x?k=${encodeURIComponent(KEY)}`)).rejects.toThrow(/URL/);
+    await expect(win.fetch(new Request(`${SITE}/mcp`, { headers: { "proxy-authorization": "x" } }))).rejects.toThrow(/Blocked/);
+    expect(win.navigator.sendBeacon(`${SITE}/t`, `k=${KEY}`)).toBe(false);
+    expect(sent).toEqual([]);
+    await win.fetch(`${ROUTER}/chat/completions`, { method: "POST", headers: { Authorization: `Bearer ${KEY}` }, body: "{}" });
+    await win.fetch(`${SITE}/api/requisitions`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": "k" }, body: "{}" });
+    expect(sent).toEqual([`${ROUTER}/chat/completions`, `${SITE}/api/requisitions`]);
+  });
+});
+
+describe("applying a setup to the running engine", () => {
+  it("BYOK: the key goes only to the visitor's router as Authorization; delete puts the site's /llm/default back with no key", async () => {
+    const calls: { url: string; headers: Record<string, string>; body: string }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: Any) => { calls.push({ url, headers: init.headers, body: init.body }); return new Response(sse, { headers: { "content-type": "text/event-stream" } }); }));
+    const e = engine();
+    settings.applySetup(e, { router: ROUTER, model: "scripted-model", key: KEY }, runtime);
+    expect(e.registry.cache.size).toBe(0); // partner networks recompile with the new router
+    expect(e.publisherFundedLLM).toBe(false);
+    await e.top.llm.chat({ model: e.modelOverride, messages: [{ role: "user", content: "hi" }] });
+    expect(calls[0]!.url).toBe(`${ROUTER}/chat/completions`);
+    expect(calls[0]!.headers.Authorization).toBe(`Bearer ${KEY}`);
+    expect(calls[0]!.body).not.toContain(KEY);
+
+    settings.applySetup(e, null, runtime);
+    expect(e.byokKey).toBe("");
+    expect(e.publisherFundedLLM).toBe(true);
+    await e.top.llm.chat({ model: "default", messages: [{ role: "user", content: "hi" }] });
+    expect(calls[1]!.url).toBe("/llm/default/chat/completions");
+    expect(calls[1]!.headers.Authorization).toBeUndefined();
+    expect(JSON.stringify(calls[1])).not.toContain(KEY);
+  });
+
+  it("a key with the site's own default router as its router never reaches /llm/default (runtime upgrades to byok_router)", () => {
+    const e = engine();
+    const selected = settings.applySetup(e, { router: "/llm/default", model: "m", key: KEY }, runtime);
+    expect(selected.baseUrl).toBe(manifest.llm_router.byok_router);
+    expect(e.top.llm.baseUrl).toBe("https://openrouter.ai/api/v1");
+  });
+});
+
+describe("storage: this tab only", () => {
+  it("stores the setup in the runtime's sessionStorage slots, and Delete removes every copy, the stock panel's too", () => {
+    const session = new MemStore();
+    const local = new MemStore();
+    const doc = { cookie: "" };
+    settings.storeSetup(session, { router: ROUTER, model: "m", key: KEY });
+    expect(Object.fromEntries(session.m)).toEqual({ "nsweb-byok-tab-key": KEY, "nsweb-byok-model": "m", "nsweb-byok-router": ROUTER });
+    local.setItem("nsweb-byok-profiles-v1", JSON.stringify({ profiles: [{ key: KEY }] }));
+    local.setItem("spendwrit.persona", "manager");
+    session.setItem("nsweb-byok-key", KEY);
+    const keys = new Proxy(local, { ownKeys: () => [...local.m.keys()], getOwnPropertyDescriptor: () => ({ enumerable: true, configurable: true }) });
+    settings.forgetEverything({ session, local: keys, doc });
+    expect([...session.m.keys()]).toEqual([]);
+    expect([...local.m.keys()]).toEqual(["spendwrit.persona"]);
+    expect(doc.cookie).toMatch(/^nsweb_byok_profiles_v1=; Path=\/; Max-Age=0/);
+  });
+
+  it("the page scripts never write a key to localStorage, a cookie, IndexedDB or the URL", async () => {
+    const { readFileSync } = await import("node:fs");
+    for (const f of ["../public/settings.js", "../public/site.js"]) {
+      const src = readFileSync(new URL(f, import.meta.url), "utf8");
+      expect(src, f).not.toMatch(/localStorage\.setItem|local\.setItem|indexedDB\.open|caches\.open|history\.(push|replace)State/);
+      expect(src.match(/\.cookie\s*=[^=]/g) ?? [], f).toHaveLength(f.endsWith("settings.js") ? 1 : 0); // the one write expires the stock panel's cookie
+    }
+  });
+});
+
+describe("activity panel", () => {
+  it("names /llm/default for the site's model and the router host for BYOK, never a key", () => {
+    expect(settings.routerLabel(`${SITE}/llm/default/chat/completions`, SITE)).toMatch(/^\/llm\/default/);
+    expect(settings.routerLabel(`${ROUTER}/chat/completions`, SITE)).toBe("byok-router.test (your own router)");
+  });
+});

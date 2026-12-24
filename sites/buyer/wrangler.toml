@@ -15,3 +15,16 @@ compatibility_date = "2026-12-01"
 # [[env.preview.services]]
 # binding = "AUTHORITY"
 # service = "spendwrit-authority-preview"
+
+# /llm/default (functions/llm/). Server-side only, never sent to the browser:
+#   LLM_DEFAULT_KEY        secret, production environment only (build plan §4 item 7)
+#   LLM_DEFAULT_BASE_URL   https://openrouter.ai/api/v1 (DECISIONS #14)
+#   LLM_DEFAULT_MODEL      the small model chosen on Day 1
+# Budget counter: a Durable Object (class LlmBudget in functions/llm/lib/budget.ts) hosted by a
+# Worker and bound here. Not configured yet, so /llm/default fails closed with the no-cost reply:
+#
+# [[durable_objects.bindings]]
+# name = "LLM_BUDGET"
+# class_name = "LlmBudget"
+# script_name = "<worker that exports LlmBudget>"
+

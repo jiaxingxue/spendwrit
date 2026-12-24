@@ -3,7 +3,9 @@
 // (runtime/, built from the protected sites/buyer/runtime/vendor/) is not changed here:
 // its patched confirmation dialog already carries the write-confirm-* test IDs.
 // The page must keep working when the assistant fails to load.
+// AI model settings (BYOK straight from the browser) and the activity panel: ./settings.js.
 /* global document, window, sessionStorage, MutationObserver, console, URL */
+import { guardNetwork, mountActivity, mountSettings } from "./settings.js";
 
 const PERSONAS = ["requester", "manager", "receiver", "owner", "solo-owner"];
 
@@ -49,16 +51,29 @@ export function tagChat(root) {
 export async function startAssistant() {
   const status = document.querySelector("#assistant-status");
   const siteBase = new URL("./", import.meta.url).href;
+  const siteOrigin = new URL(siteBase).origin;
+  let engine = null;
+  // Before the runtime loads: no request to a SpendWrit origin may carry a credential or the key.
+  guardNetwork(window, { siteOrigin, getKey: () => engine?.byokKey || "" });
+  let resolveReady;
+  mountSettings(document, { siteOrigin, ready: new Promise((ok) => { resolveReady = ok; }) });
   try {
     const { boot } = await import("./runtime/index.js");
+    const [{ selectTopRouter }, { LlmClient }, { API_KEY_PROVIDERS }, { normalizeModelName }] = await Promise.all([
+      import("./runtime/engine.js"), import("./runtime/llm.js"), import("./runtime/ui.js"), import("./runtime/model.js"),
+    ]);
     const booted = await boot("#agent-app", {
       originUrl: siteBase,
       sandboxWorkerUrl: new URL("runtime/sandbox-worker.js", siteBase).href,
     });
+    engine = booted.engine;
+    mountActivity(document, booted.trace, siteOrigin);
+    resolveReady({ engine, runtime: { selectTopRouter, LlmClient, normalizeModelName, providers: API_KEY_PROVIDERS } });
     tagChat(document.querySelector("#agent-app"));
     status.textContent = "Assistant connected. Actions that change something ask you first.";
     return booted.engine;
   } catch (error) {
+    resolveReady(null);
     status.textContent = "The assistant could not load. The rest of the page still works.";
     console.error("Assistant startup failed", error);
     return null;
