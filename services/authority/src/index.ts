@@ -3,8 +3,10 @@
  * here, server side), the Jev seam, the receipt seam and the supplier seam. Sandbox only; all data
  * is synthetic. No secret is read from config: SESSION_HMAC_KEY is a Worker secret.
  */
+import { CONTRACT_VERSION } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
+import { deadlineFrom, Payments, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
 import { createApp } from "./app.js";
 import type { D1DatabaseLike } from "./d1.js";
 import { NoOpinionDecisionClient } from "./decisions.js";
@@ -16,7 +18,7 @@ import { hmacSessionResolver } from "./session.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, type SupplierClient } from "./suppliers.js";
 
-export interface Env {
+export interface Env extends PaymentsEnv {
   AUTHORITY_DB: D1DatabaseLike;
   /** "production" | "preview" | "local" (wrangler vars). */
   DEPLOYMENT: string;
@@ -66,9 +68,26 @@ export default {
     if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(env.BUYER_ORIGIN ?? "") || !env.RUNTIME_VERSION) {
       return problem("misconfigured", { detail: "BUYER_ORIGIN or RUNTIME_VERSION is missing" });
     }
+    const store = new Store(env.AUTHORITY_DB);
+    const payments = new Payments({
+      db: env.AUTHORITY_DB,
+      core: store,
+      stripe: stripeClientFor(env),
+      webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+      cardholder: env.STRIPE_ISSUING_CARDHOLDER,
+      now: () => Date.now(),
+      ids: randomIds,
+      receipts,
+      versions: { policy_version: JUNIPER_BAKERY_POLICY.policy_version, model_version: "none", runtime_version: env.RUNTIME_VERSION, contract_version: CONTRACT_VERSION },
+      deadlineMs: deadlineFrom(env)
+    });
+    // The authorization webhook has a 2-second budget: answer it before building the policy engine.
+    if (payments.isWebhook(request)) {
+      return payments.webhook(request, (work) => ctx.waitUntil(work));
+    }
     const timeout = Number(env.SUPPLIER_TIMEOUT_MS ?? "8000");
     const service = new AuthorityService({
-      store: new Store(env.AUTHORITY_DB),
+      store,
       engine: policyEngine(env.RUNTIME_VERSION),
       decisions,
       receipts,
@@ -81,7 +100,7 @@ export default {
       supplierTimeoutMs: Number.isSafeInteger(timeout) && timeout >= 100 && timeout <= 20000 ? timeout : 8000,
       jevDeadlineMs: 1500
     });
-    const app = createApp(service, hmacSessionResolver(env.SESSION_HMAC_KEY, () => Math.floor(Date.now() / 1000)));
+    const app = createApp(service, hmacSessionResolver(env.SESSION_HMAC_KEY, () => Math.floor(Date.now() / 1000)), payments);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };
