@@ -45,6 +45,12 @@ function fromBase64url(text: string): Uint8Array<ArrayBuffer> | null {
   const padded = text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (text.length % 4)) % 4);
   try {
     const binary = atob(padded);
+    // Canonical encoding only: refuse non-zero padding bits, so each byte
+    // string has exactly one accepted text (a flipped low bit in the last
+    // character must not still verify).
+    if (btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "") !== text) {
+      return null;
+    }
     const out = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i++) {
       out[i] = binary.charCodeAt(i);
