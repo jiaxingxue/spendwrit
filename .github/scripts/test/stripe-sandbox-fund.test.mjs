@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { URLSearchParams } from "node:url";
-import { ADDRESS_POLLS, DEMO_PURCHASE, FA_STRIPE_VERSION, FLOOR, TARGET, fundSandbox, redactor, topUpAmount, usd } from "../stripe-sandbox-fund.mjs";
+import { ADDRESS_POLLS, DEMO_PURCHASE, RESTRICTION_CODES, FA_STRIPE_VERSION, FLOOR, TARGET, fundSandbox, redactor, topUpAmount, usd } from "../stripe-sandbox-fund.mjs";
 
 // Synthetic, obviously fake keys (never real), built at test time so the
 // secret scan doesn't see a key shape in the source.
@@ -38,8 +39,9 @@ function run(opts) {
 const V1_NO_ISSUING = { object: "balance", livemode: false, available: [{ amount: 0, currency: "usd" }], pending: [] };
 const FA = "fa_test_SYNTHETIC0001";
 const ADDR = "finaddr_test_SYNTHETIC0001";
-function fa(available, { inbound = 0, id = FA, status = "open", livemode = false, currencies = ["usd"] } = {}) {
+function fa(available, { inbound = 0, id = FA, status = "open", livemode = false, currencies = ["usd"], statusDetails } = {}) {
   return {
+    ...(statusDetails === undefined ? {} : { status_details: statusDetails }),
     id,
     object: "v2.money_management.financial_account",
     balance: { available: { usd: { value: available, currency: "usd" } }, inbound_pending: { usd: { value: inbound, currency: "usd" } }, outbound_pending: { usd: { value: 0, currency: "usd" } } },
@@ -259,10 +261,10 @@ test("v2: a new address that is pending is re-read a bounded number of times", a
   const stillPending = Array.from({ length: ADDRESS_POLLS }, () => json(200, faList(addr("pending"))));
   m = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0))), json(200, faList()), json(200, addr("pending")), ...stillPending);
   res = await run({ key: TEST_KEY, fetch: m.fn });
-  assert.deepEqual([res.r.status, res.r.exitCode], ["error", 1]);
+  assert.deepEqual([res.r.status, res.r.exitCode], ["blocked", 1]);
   assert.equal(m.calls.filter((c) => c.url.includes("/credit")).length, 0);
   assert.equal(m.calls.filter((c) => c.init.method === "POST").length, 1);
-  assert.match(res.out, /still pending; the next deploy will credit it; balance stays \$0\.00/);
+  assert.match(res.out, /^- NOT FUNDED: Stripe reports financial address pending \(.*the next deploy will credit it\); balance stays \$0\.00\. No credit was made\. The app deploy is unaffected\.$/);
 
   // An address already pending from an earlier run: no new one is created.
   m = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0))), json(200, faList(addr("pending"))), json(200, faList(addr())), json(200, ACCEPTED));
@@ -303,8 +305,8 @@ test("v2: unreadable balance value is an error", async () => {
 test("v2: credit refused or not accepted: exit 1, one attempt, enum fields only", async () => {
   let m = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0))), json(200, faList(addr())), json(400, { error: { type: "invalid_request_error", code: "financial_addresses_api_only_in_sandbox", message: `free text ${TEST_KEY}` } }));
   let res = await run({ key: TEST_KEY, fetch: m.fn });
-  assert.deepEqual([res.r.status, res.r.exitCode, m.calls.length], ["error", 1, 4]);
-  assert.match(res.out, /crediting \$1,000\.00 failed: HTTP 400 \(invalid_request_error, financial_addresses_api_only_in_sandbox\); balance stays \$0\.00/);
+  assert.deepEqual([res.r.status, res.r.exitCode, m.calls.length], ["blocked", 1, 4]);
+  assert.match(res.out, /NOT FUNDED: Stripe reports Stripe refused to credit \$1,000\.00 by test helper: HTTP 400 \(invalid_request_error, financial_addresses_api_only_in_sandbox\); balance stays \$0\.00/);
   assert.ok(!res.out.includes("free text"));
   assert.ok(!res.out.includes(TEST_KEY));
 
@@ -321,12 +323,108 @@ test("v2: HTTP errors on the account list or address create are reported without
 
   m = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0))), json(200, faList()), json(400, { error: { type: TEST_KEY } }));
   res = await run({ key: TEST_KEY, fetch: m.fn });
-  assert.equal(res.r.status, "error");
-  assert.match(res.out, /create a USD financial address failed: HTTP 400; balance stays/);
+  assert.equal(res.r.status, "blocked");
+  assert.match(res.out, /Stripe refused to create a USD financial address: HTTP 400; balance stays/);
   assert.ok(!res.out.includes(TEST_KEY));
 });
 
 test("DEMO_PURCHASE is the decision-15 award total ($4,780.80) and exceeds today's TARGET", () => {
   assert.equal(DEMO_PURCHASE, 478_080);
   assert.ok(DEMO_PURCHASE > TARGET);
+});
+
+// ---- v2: restricted account, unusable address, refused credit ----
+
+const FREE_TEXT = "Provide additional information to use your account";
+/** No output line may carry the key, Stripe's free text or any URL. */
+function assertClean(out) {
+  assert.ok(!out.includes(TEST_KEY), out);
+  assert.ok(!out.includes(FREE_TEXT), out);
+  assert.ok(!/https?:\/\//.test(out), out);
+}
+const credits = (calls) => calls.filter((c) => c.url.includes("/credit")).length;
+
+test("v2: account not open (pending): one NOT FUNDED line, no address lookup, no credit", async () => {
+  const { fn, calls } = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0, { status: "pending" }))));
+  const { r, out } = await run({ key: TEST_KEY, fetch: fn });
+  assert.deepEqual([r.status, r.exitCode, calls.length], ["blocked", 1, 2]);
+  assert.equal(out, "- NOT FUNDED: Stripe reports financial account not open: pending. No credit was made. The app deploy is unaffected.");
+});
+
+test("v2: open account with a status_details entry is treated as restricted, even above the floor", async () => {
+  for (const [details, expected] of [
+    [{ restricted: { reason: "requirements_past_due", message: FREE_TEXT } }, "financial account restricted: restricted: requirements_past_due"],
+    [{ restricted: { code: "pending_onboarding" } }, "financial account restricted: restricted: pending_onboarding"],
+    [{ restricted: { reason: FREE_TEXT } }, "financial account restricted: restricted"]
+  ]) {
+    for (const balance of [0, 250_000]) {
+      const { fn, calls } = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(balance, { statusDetails: details }))));
+      const { r, out } = await run({ key: TEST_KEY, fetch: fn });
+      assert.deepEqual([r.status, r.exitCode, calls.length], ["blocked", 1, 2]);
+      assert.equal(out, `- NOT FUNDED: Stripe reports ${expected}. No credit was made. The app deploy is unaffected.`);
+      assertClean(out);
+    }
+  }
+  // A null status_details (or null entries) is not a restriction.
+  const { fn } = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(250_000, { statusDetails: { closed: null } }))));
+  assert.equal((await run({ key: TEST_KEY, fetch: fn })).r.status, "above-floor");
+});
+
+test("v2: closed account is skipped; only a closed one left means no USD account", async () => {
+  const closed = fa(0, { status: "closed", statusDetails: { closed: { reason: "account_closed" } } });
+  const { fn, calls } = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(closed)));
+  const { r, out } = await run({ key: TEST_KEY, fetch: fn });
+  assert.deepEqual([r.status, r.exitCode, calls.length], ["error", 1, 2]);
+  assert.match(out, /no USD financial account/);
+});
+
+test("v2: address create refused with a restriction code: financial account restricted, no credit", async () => {
+  for (const errCode of RESTRICTION_CODES) {
+    const { fn, calls } = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0))), json(200, faList()), json(400, { error: { type: "invalid_request_error", code: errCode, message: FREE_TEXT } }));
+    const { r, out } = await run({ key: TEST_KEY, fetch: fn });
+    assert.deepEqual([r.status, r.exitCode, credits(calls)], ["blocked", 1, 0]);
+    assert.equal(out, `- NOT FUNDED: Stripe reports financial account restricted: ${errCode} (create a USD financial address: HTTP 400 (invalid_request_error, ${errCode})); balance stays $0.00. No credit was made. The app deploy is unaffected.`);
+    assertClean(out);
+  }
+});
+
+test("v2: only failed or archived addresses: a new one is created; a new one that fails means no credit", async () => {
+  const failedOld = addr("failed");
+  let m = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0))), json(200, faList(failedOld, addr("archived"))), json(200, addr("active")), json(200, ACCEPTED));
+  let res = await run({ key: TEST_KEY, fetch: m.fn });
+  assert.equal(res.r.status, "funded");
+  assert.equal(m.calls[3].init.method, "POST");
+
+  m = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0))), json(200, faList()), json(200, addr("failed")));
+  res = await run({ key: TEST_KEY, fetch: m.fn });
+  assert.deepEqual([res.r.status, res.r.exitCode, credits(m.calls)], ["blocked", 1, 0]);
+  assert.match(res.out, /^- NOT FUNDED: Stripe reports financial address failed \(/);
+
+  // Pending, then failed on a re-read: stop at once, no credit.
+  m = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0))), json(200, faList(addr("pending"))), json(200, faList(addr("failed"))));
+  res = await run({ key: TEST_KEY, fetch: m.fn });
+  assert.deepEqual([res.r.status, credits(m.calls), m.calls.length], ["blocked", 0, 4]);
+  assert.match(res.out, /financial address failed \(the USD address did not become active\)/);
+});
+
+test("v2: credit refused (4xx) with a restriction code: one clear line, one attempt, exit 1 only", async () => {
+  const { fn, calls } = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0))), json(200, faList(addr())), json(400, { error: { type: "invalid_request_error", code: "financial_account_capability_restricted", message: FREE_TEXT } }));
+  const { r, out } = await run({ key: TEST_KEY, fetch: fn });
+  assert.deepEqual([r.status, r.exitCode, credits(calls), calls.length], ["blocked", 1, 1, 4]);
+  assert.equal(out, "- NOT FUNDED: Stripe reports financial account restricted: financial_account_capability_restricted (credit $1,000.00 by test helper: HTTP 400 (invalid_request_error, financial_account_capability_restricted)); balance stays $0.00. No credit was made. The app deploy is unaffected.");
+  assertClean(out);
+});
+
+test("v2: credit 5xx is a FAILED line (not NOT FUNDED), still exit 1 and one attempt", async () => {
+  const { fn, calls } = mockFetch(json(200, V1_NO_ISSUING), json(200, faList(fa(0))), json(200, faList(addr())), json(503, { error: { type: "api_error" } }));
+  const { r, out } = await run({ key: TEST_KEY, fetch: fn });
+  assert.deepEqual([r.status, r.exitCode, credits(calls)], ["error", 1, 1]);
+  assert.match(out, /^- FAILED: .*crediting \$1,000\.00 failed: HTTP 503 \(api_error\); balance stays \$0\.00/);
+});
+
+test("workflow: the funding step stays continue-on-error and its summary text has no links", () => {
+  const yml = readFileSync(new URL("../../workflows/deploy-production.yml", import.meta.url), "utf8");
+  const step = yml.slice(yml.indexOf("- name: Fund Stripe sandbox Issuing balance"), yml.indexOf("- name: Report Stripe sandbox funding failure"));
+  assert.match(step, /continue-on-error: true/);
+  assert.ok(!/onboard|connect\.stripe|https?:\/\//i.test(yml.slice(yml.indexOf("- name: Fund Stripe sandbox"), yml.indexOf("smoke:"))));
 });

@@ -49,15 +49,49 @@ you couldn't approve your own gate.
 - **Stripe sandbox Issuing balance (automatic):** you don't need to top it
   up by hand. On every production deploy, after the Workers and sites are
   deployed (so only once you have approved the `production` environment), the
-  deploy job reads the sandbox Issuing balance (`GET /v1/balance`,
-  `issuing.available`, USD). If it is below $500 it makes one call to Stripe's
-  test-only `POST /v1/test_helpers/issuing/fund_balance` to bring it back to
-  $1,000 (so one deploy adds at most $1,000 of test funds). It refuses to run
-  unless `STRIPE_SECRET_KEY` starts with `sk_test_`, and skips when that
-  secret isn't set. A Stripe error shows in the job summary as a failure but
-  doesn't stop or undo the deploy; to top up by hand, use the Stripe Dashboard
-  (sandbox) > Balances > Issuing balance > Add to balance. Floor and target
-  are constants in `.github/scripts/stripe-sandbox-fund.mjs`.
+  deploy job's last step runs `.github/scripts/stripe-sandbox-fund.mjs`. It
+  refuses to run unless `STRIPE_SECRET_KEY` starts with `sk_test_`, skips when
+  that secret isn't set, and adds at most $1,000 of test funds per deploy. It
+  reads `GET /v1/balance` and handles two setups:
+  - **v1 Issuing balance** (`issuing.available`, USD): if below $500, one call
+    to the test-only `POST /v1/test_helpers/issuing/fund_balance` brings it
+    back to $1,000.
+  - **v2 financial account** ("Issuing for your business": no
+    `issuing.available`): it lists the financial accounts and needs exactly
+    one USD one (Stripe-Version `2026-12-16.preview`). Before any credit it
+    reads that account's `status` and `status_details`: if the status is not
+    `open` (Stripe documents `open`, `pending`, `closed`) or any
+    `status_details` entry is set, it makes no further request. If available
+    plus inbound pending is below $500 it finds the account's USD financial
+    address: uses an `active` one, waits briefly (3 re-reads, 2 s apart) for a
+    `pending` one, or creates one when there is none (`failed` and `archived`
+    ones don't count). If Stripe refuses the create, or the address is
+    `failed` or still `pending`, it makes no credit. Otherwise it makes one
+    test-helper credit (`ach`) to bring the account back to about $1,000.
+
+  Every outcome is one line in the job summary, made only of amounts, HTTP
+  statuses and Stripe's enum-like codes (never the key, Stripe's free-text
+  messages or any link). When Stripe reports that the account can't take money
+  the line reads `NOT FUNDED: Stripe reports ...`, for example
+  `financial account not open: pending`, `financial account restricted:
+  financial_account_capability_restricted (...)` (the create or credit was
+  refused with one of the documented restriction codes:
+  `financial_account_capability_not_enabled`,
+  `financial_account_capability_restricted`,
+  `financial_account_feature_restricted`,
+  `financial_account_not_in_open_status`, `storer_capability_missing`,
+  `storer_capability_not_active`), `financial address pending`, or `Stripe
+  refused to credit $... by test helper: HTTP 400 (...)` for any other 4xx.
+  Other errors read `FAILED: ...`. Either way the step exits 1 so the run
+  shows it, but the step is continue-on-error: it never stops or undoes the
+  app deploy, smoke or tag, and a refused credit is never retried within the
+  run. A sandbox USD financial account that the Dashboard shows greyed out at
+  $0.00 asking for more information is expected to give a `NOT FUNDED` line;
+  ask Chris before changing anything in Stripe, and don't complete live-account
+  onboarding for this. To top up by hand otherwise, use the Stripe Dashboard
+  (sandbox) > Balances > Issuing balance > Add to balance, or for a financial
+  account, Balances > Add funds > Manually transfer from your bank account >
+  Sandbox shortcut. Floor and target are constants in the script.
 - **Preview token scope:** Account > Cloudflare Pages: Edit, Workers
   Scripts: Edit (preview Workers are named `<name>-preview`; also covers
   `wrangler secret put`), and D1: Edit (the preview deploy applies migrations

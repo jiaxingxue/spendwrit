@@ -148,7 +148,8 @@ jobs:
       # Stripe SANDBOX Issuing funds (v1 Issuing balance, or the v2 financial
       # account behind "Issuing for your business"): if below $500, one
       # test-helper top-up to $1,000 (stripe-sandbox-fund.mjs; refuses any key
-      # but sk_test_).
+      # but sk_test_; makes no credit when Stripe reports the financial
+      # account restricted or its address not active).
       # Last step, after every deploy, and continue-on-error so a Stripe
       # problem never fails or undoes the app deploy, smoke or tag. A separate
       # job would need the `production` environment (and so a second approval
@@ -169,6 +170,8 @@ jobs:
           {
             echo ""
             echo "**Stripe sandbox Issuing funding FAILED.** The app deploy is unaffected. Fix the cause (see the line above) and re-run this workflow, or top up by hand in the Stripe Dashboard (sandbox): Balances > Issuing balance > Add to balance, or, for a financial account (Issuing for your business), Balances > Add funds > Manually transfer from your bank account > Sandbox shortcut."
+            echo ""
+            echo "If the line above says NOT FUNDED (financial account restricted or not open, financial address pending or failed, or Stripe refused the credit), a manual top-up will likely be refused too: see .github/SETUP.md (Stripe sandbox Issuing balance) before doing anything in Stripe."
           } >> "$GITHUB_STEP_SUMMARY"
 
   smoke:

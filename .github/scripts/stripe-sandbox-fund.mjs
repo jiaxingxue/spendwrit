@@ -15,28 +15,43 @@
 //
 //   B. Financial account (v2, "Issuing for your business"): no
 //      issuing.available, because the cards draw on a v2 FinancialAccount.
-//      a. GET  /v2/money_management/financial_accounts: exactly one open
-//         account holding usd, else stop (never guess between accounts).
-//      b. Read balance.available.usd.value (+ inbound_pending.usd.value, so
+//      a. GET  /v2/money_management/financial_accounts: exactly one
+//         (non-closed) account holding usd, else stop (never guess between
+//         accounts).
+//      b. Read its status first. Not "open" (Stripe documents open, pending,
+//         closed), or any non-null entry under status_details (documented:
+//         status_details.closed.reason), means restricted: no further
+//         request, one "NOT FUNDED" line naming what Stripe reports.
+//      c. Read balance.available.usd.value (+ inbound_pending.usd.value, so
 //         a credit still in flight is not topped up twice).
-//      c. Only if below FLOOR: GET /v2/money_management/financial_addresses
+//      d. Only if below FLOOR: GET /v2/money_management/financial_addresses
 //         ?financial_account=fa_...; use an active usd bank_account address,
-//         or create one (POST, JSON) if there is none, waiting briefly for it
-//         to become active.
-//      d. ONE call to the sandbox-only test helper POST
+//         wait briefly for a pending one, or create one (POST, JSON) if there
+//         is none (failed and archived ones don't count). If Stripe refuses
+//         the create, or the address ends up failed or still pending: no
+//         credit, one "NOT FUNDED" line.
+//      e. ONE call to the sandbox-only test helper POST
 //         /v2/money_management/test_helpers/financial_addresses/{id}/credit
 //         with JSON {"amount":{"value":N,"currency":"usd"},"network":"ach"}.
+//         A 4xx is reported as "Stripe refused the credit" with its error
+//         code (restriction codes such as financial_account_capability_restricted
+//         or storer_capability_not_active read "financial account restricted").
 //      v2 requests send JSON and Stripe-Version FA_STRIPE_VERSION.
 //      Docs: https://docs.stripe.com/issuing/for-your-business.md,
-//      https://docs.stripe.com/global-payouts/testing.md and
+//      https://docs.stripe.com/global-payouts/testing.md,
+//      https://docs.stripe.com/api/v2/money-management/financial-accounts/object.md,
+//      https://docs.stripe.com/api/v2/money-management/financial-addresses/object.md,
+//      https://docs.stripe.com/api/v2/money-management/financial-addresses/create.md and
 //      https://docs.stripe.com/api/v2/money-management/financial-addresses/credit.md
 //
 //   Either way a run adds at most TARGET - (what is already there), once.
 //
 // Env: STRIPE_SECRET_KEY (production environment). Unset or empty: skipped
-// (exit 0), like the other Batch C secrets. Output: amounts, object kinds and
-// HTTP statuses only. The key, request headers and response bodies are never
-// printed.
+// (exit 0), like the other Batch C secrets. Output: amounts, object kinds,
+// HTTP statuses and Stripe's enum-like codes only. The key, request headers,
+// response bodies and Stripe's free-text messages are never printed. Every
+// "FAILED" or "NOT FUNDED" outcome exits 1 so the workflow flags it; the step
+// is continue-on-error, so the app deploy is never affected.
 
 import { setTimeout as delay } from "node:timers/promises";
 import { URLSearchParams } from "node:url";
@@ -85,23 +100,54 @@ export function topUpAmount(available, floor = FLOOR, target = TARGET) {
   return Math.min(target, target - Math.max(0, available));
 }
 
-/** Short, key-free description of a failed Stripe response. */
-async function describeFailure(res) {
-  let detail = "";
+/**
+ * Stripe error codes (create / credit a FinancialAddress, 2026-12-16.preview
+ * reference) that mean the financial account itself can't take money yet.
+ */
+export const RESTRICTION_CODES = new Set([
+  "financial_account_capability_not_enabled",
+  "financial_account_capability_restricted",
+  "financial_account_feature_restricted",
+  "financial_account_not_in_open_status",
+  "storer_capability_missing",
+  "storer_capability_not_active"
+]);
+
+/** A Stripe value safe to print: enum-like or nothing. */
+function code(v) {
+  return typeof v === "string" && STRIPE_CODE.test(v) ? v : undefined;
+}
+
+/** Key-free facts about a failed Stripe response: HTTP status and enum-like error fields only. */
+async function failureInfo(res) {
+  let type;
+  let errCode;
   try {
     const body = await res.json();
-    const type = body?.error?.type;
-    const code = body?.error?.code;
     // Only enum-like fields: Stripe's free-text `message` can echo part of the key.
-    const parts = [type, code].filter((v) => typeof v === "string" && STRIPE_CODE.test(v));
-    if (parts.length) detail = ` (${parts.join(", ")})`;
+    type = code(body?.error?.type);
+    errCode = code(body?.error?.code);
   } catch {
     // no JSON body
   }
-  return `HTTP ${res.status}${detail}`;
+  const parts = [type, errCode].filter(Boolean);
+  return { status: res.status, code: errCode, text: `HTTP ${res.status}${parts.length ? ` (${parts.join(", ")})` : ""}` };
+}
+
+/** Short, key-free description of a failed Stripe response. */
+async function describeFailure(res) {
+  return (await failureInfo(res)).text;
 }
 
 class FundError extends Error {}
+/** Stripe reports the account or address can't take a credit: no credit was (or will be) made. */
+class NotFunded extends FundError {}
+
+/** A Stripe 4xx on an address create or credit, as a NotFunded (restricted code named as such). */
+function refused(what, info) {
+  if (info.code && RESTRICTION_CODES.has(info.code)) return new NotFunded(`financial account restricted: ${info.code} (${what}: ${info.text})`);
+  return new NotFunded(`Stripe refused to ${what}: ${info.text}`);
+}
 
 /**
  * @param {object} o
@@ -109,7 +155,7 @@ class FundError extends Error {}
  * @param {typeof fetch} o.fetch       injected for tests
  * @param {(line: string) => void} o.log  receives every output line
  * @param {(ms: number) => Promise<void>} [o.sleep]  injected for tests
- * @returns {Promise<{ status: "skipped" | "refused" | "above-floor" | "funded" | "error", exitCode: number, setup?: "issuing_balance" | "financial_account", available?: number, amount?: number }>}
+ * @returns {Promise<{ status: "skipped" | "refused" | "above-floor" | "funded" | "blocked" | "error", exitCode: number, setup?: "issuing_balance" | "financial_account", available?: number, amount?: number }>}
  */
 export async function fundSandbox({ key, fetch: doFetch, log, floor = FLOOR, target = TARGET, sleep = (ms) => delay(ms) }) {
   if (!(Number.isSafeInteger(floor) && Number.isSafeInteger(target) && floor > 0 && target >= floor)) {
@@ -132,21 +178,32 @@ export async function fundSandbox({ key, fetch: doFetch, log, floor = FLOOR, tar
     if (issuing !== undefined) throw new FundError("balance has an unreadable issuing.available");
     return await fundFinancialAccount({ doFetch, log, floor, target, sleep, auth: { ...auth, "Stripe-Version": FA_STRIPE_VERSION } });
   } catch (err) {
+    if (err instanceof NotFunded) {
+      log(`- NOT FUNDED: Stripe reports ${err.message}. No credit was made. The app deploy is unaffected.`);
+      return { status: "blocked", exitCode: 1 };
+    }
     if (!(err instanceof FundError)) throw err;
     log(`- FAILED: Stripe sandbox Issuing funding: ${err.message}. The app deploy is unaffected.`);
     return { status: "error", exitCode: 1 };
   }
 }
 
-/** GET (or POST with a JSON body) and parse JSON; any failure becomes a key-free FundError. */
-async function getJson(doFetch, url, headers, what, post) {
+/**
+ * GET (or POST with a JSON body) and parse JSON; any failure becomes a key-free
+ * FundError. With `onRefused`, a 4xx becomes whatever error it returns.
+ */
+async function getJson(doFetch, url, headers, what, post, onRefused) {
   let res;
   try {
     res = await doFetch(url, post === undefined ? { method: "GET", headers } : { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(post) });
   } catch {
     throw new FundError(`could not reach Stripe to ${what} (network error)`);
   }
-  if (!res.ok) throw new FundError(`${what} failed: ${await describeFailure(res)}`);
+  if (!res.ok) {
+    const info = await failureInfo(res);
+    if (onRefused && info.status >= 400 && info.status < 500) throw onRefused(info);
+    throw new FundError(`${what} failed: ${info.text}`);
+  }
   try {
     return await res.json();
   } catch {
@@ -194,6 +251,28 @@ function holdsUsd(fa) {
   return (Array.isArray(held) && held.includes(CURRENCY)) || fa?.balance?.available?.[CURRENCY] !== undefined;
 }
 
+/**
+ * What Stripe reports that stops this account taking a credit, or undefined.
+ * Documented: status open | pending | closed, and status_details.closed.reason.
+ * Any other non-null status_details entry is treated as a restriction too and
+ * reported by its key (and its `reason` or `code`, if enum-like).
+ */
+function accountRestriction(fa) {
+  const details = fa?.status_details;
+  const entries = details && typeof details === "object" ? Object.entries(details).filter(([, v]) => v !== null && v !== undefined) : [];
+  const named = entries.map(([k, v]) => {
+    const why = code(v?.reason) ?? code(v?.code);
+    return `${code(k) ?? "unknown"}${why ? `: ${why}` : ""}`;
+  });
+  if (fa?.status !== "open") return `financial account not open: ${code(fa?.status) ?? "unknown status"}${named.length ? ` (${named.join(", ")})` : ""}`;
+  if (named.length) return `financial account restricted: ${named.join(", ")}`;
+  return undefined;
+}
+
+function isUsdAddressOf(a, faId) {
+  return a?.financial_account === faId && (a?.bank_account?.currency === CURRENCY || a?.settlement_currency === CURRENCY);
+}
+
 function isActiveUsdAddress(a, faId) {
   return a?.status === "active" && a?.type === "bank_account" && a?.financial_account === faId && (a?.bank_account?.currency === CURRENCY || a?.settlement_currency === CURRENCY) && FINADDR_ID.test(String(a?.id)) && a?.livemode !== true;
 }
@@ -203,11 +282,14 @@ async function fundFinancialAccount({ doFetch, auth, log, floor, target, sleep }
   const list = await getJson(doFetch, `${API}/v2/money_management/financial_accounts?limit=20`, auth, "list the financial accounts (no issuing.available, so the v2 financial account setup was tried)");
   if (!Array.isArray(list?.data)) throw new FundError("financial account list has no data array");
   if (list.data.some((fa) => fa?.livemode === true)) throw new FundError("financial account list has a livemode: true account; refusing to fund");
-  const open = list.data.filter((fa) => fa?.status === "open" && holdsUsd(fa));
-  if (open.length === 0) throw new FundError("no issuing.available and no open USD financial account (is Issuing enabled on the sandbox account?)");
-  if (open.length > 1 || list.next_page_url) throw new FundError(`found ${open.length} open USD financial accounts${list.next_page_url ? " (and more pages)" : ""}; refusing to guess which one backs Issuing`);
-  const fa = open[0];
+  // Closed accounts are left out of the list by default (financial-accounts/list.md).
+  const usdAccounts = list.data.filter((fa) => fa?.status !== "closed" && holdsUsd(fa));
+  if (usdAccounts.length === 0) throw new FundError("no issuing.available and no USD financial account (is Issuing enabled on the sandbox account?)");
+  if (usdAccounts.length > 1 || list.next_page_url) throw new FundError(`found ${usdAccounts.length} USD financial accounts${list.next_page_url ? " (and more pages)" : ""}; refusing to guess which one backs Issuing`);
+  const fa = usdAccounts[0];
   if (!FA_ID.test(String(fa.id))) throw new FundError("financial account id is malformed");
+  const restriction = accountRestriction(fa);
+  if (restriction) throw new NotFunded(restriction);
 
   const available = usdValue(fa.balance?.available, "available");
   const inbound = usdValue(fa.balance?.inbound_pending, "inbound_pending");
@@ -237,7 +319,15 @@ async function fundFinancialAccount({ doFetch, auth, log, floor, target, sleep }
   } catch {
     throw new FundError(`could not reach Stripe to credit ${usd(amount)} (network error)${stays}`);
   }
-  if (!res.ok) throw new FundError(`crediting ${usd(amount)} failed: ${await describeFailure(res)}${stays}`);
+  if (!res.ok) {
+    const info = await failureInfo(res);
+    if (info.status >= 400 && info.status < 500) {
+      const err = refused(`credit ${usd(amount)} by test helper`, info);
+      err.message += stays;
+      throw err;
+    }
+    throw new FundError(`crediting ${usd(amount)} failed: ${info.text}${stays}`);
+  }
   let sim;
   try {
     sim = await res.json();
@@ -260,23 +350,27 @@ async function usdAddress({ doFetch, auth, faId, sleep }) {
   let addresses = await read();
   let active = addresses.find((a) => isActiveUsdAddress(a, faId));
   if (active) return active.id;
-  const pending = addresses.some((a) => a?.status === "pending" && a?.financial_account === faId);
+  // failed and archived addresses can't be used (financial-addresses/object.md); only a pending one is worth waiting for.
+  const pending = addresses.some((a) => a?.status === "pending" && isUsdAddressOf(a, faId));
   if (!pending) {
-    const created = await getJson(doFetch, `${API}/v2/money_management/financial_addresses`, auth, "create a USD financial address", {
+    const what = "create a USD financial address";
+    const created = await getJson(doFetch, `${API}/v2/money_management/financial_addresses`, auth, what, {
       financial_account: faId,
       type: "bank_account",
       bank_account: { currency: CURRENCY }
-    });
+    }, (info) => refused(what, info));
     if (isActiveUsdAddress(created, faId)) return created.id;
-    if (created?.status !== "pending") throw new FundError("the new financial address is not active or pending");
+    if (created?.status !== "pending") throw new NotFunded(`financial address ${code(created?.status) ?? "in an unknown status"} (the new USD address is not active or pending)`);
   }
   for (let i = 0; i < ADDRESS_POLLS; i += 1) {
     await sleep(ADDRESS_POLL_MS);
     addresses = await read();
     active = addresses.find((a) => isActiveUsdAddress(a, faId));
     if (active) return active.id;
+    const failed = addresses.find((a) => isUsdAddressOf(a, faId) && (a?.status === "failed" || a?.status === "archived"));
+    if (failed && !addresses.some((a) => a?.status === "pending" && isUsdAddressOf(a, faId))) throw new NotFunded(`financial address ${failed.status} (the USD address did not become active)`);
   }
-  throw new FundError("the USD financial address is still pending; the next deploy will credit it");
+  throw new NotFunded("financial address pending (the USD address is not active yet; the next deploy will credit it)");
 }
 
 /** Never let the key reach any output, whatever a message contains. */
