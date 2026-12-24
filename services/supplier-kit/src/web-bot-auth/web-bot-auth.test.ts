@@ -9,11 +9,11 @@ import { describe, expect, it } from "vitest";
 import { BUYER, CONFIGS } from "../configs.js";
 import { KvSessionStore, MemoryKv } from "../store.js";
 import { golden, makeWbaKey, MockDirectoryHost, schemaErrors, T, type TestWbaKey } from "../test-support.js";
-import { DIRECTORY_PATH, directoryUrl, parseDirectory, KeyDirectoryCache, NEGATIVE_TTL_S, REFETCH_GAP_S } from "./directory.js";
+import { DIRECTORY_PATH, directoryUrl, parseDirectory, KeyDirectoryCache, MAX_DIRECTORY_KEYS, NEGATIVE_TTL_S, REFETCH_GAP_S, type KeyDirectoryCacheOptions } from "./directory.js";
 import { ed25519Thumbprint, signatureBase } from "./message.js";
 import { parseDictionary, serializeDictionary, type InnerList } from "./sf.js";
 import { signRequest, type SignOptions } from "./signer.js";
-import { ADMISSION_CODES, verifyRequest, type VerifyOptions } from "./verify.js";
+import { ADMISSION_CODES, MAX_SIGNED_BODY_BYTES, verifyRequest, type VerifyOptions } from "./verify.js";
 
 const QUOTES_URL = `${CONFIGS.a.supplier.origin}/api/quotes`;
 // The authority sends the body as its JCS (RFC 8785) bytes, as the golden content_digest assumes.
@@ -28,11 +28,11 @@ interface Setup {
   sign: (overrides?: Partial<SignOptions>, init?: { url?: string; body?: string; headers?: Record<string, string> }) => Promise<Request>;
 }
 
-async function setup(): Promise<Setup> {
+async function setup(cacheOptions: KeyDirectoryCacheOptions = {}): Promise<Setup> {
   const key = await makeWbaKey();
   const host = new MockDirectoryHost([key.publicJwk]);
   const clock = { now: T.quoteIssued };
-  const options: VerifyOptions = { trustedAgents: [BUYER.origin], directory: new KeyDirectoryCache(host.fetch, () => clock.now), nonces: new KvSessionStore(new MemoryKv()), now: () => clock.now };
+  const options: VerifyOptions = { trustedAgents: [BUYER.origin], directory: new KeyDirectoryCache(host.fetch, () => clock.now, cacheOptions), nonces: new KvSessionStore(new MemoryKv()), now: () => clock.now };
   const sign: Setup["sign"] = async (overrides = {}, init = {}) => {
     const request = new Request(init.url ?? QUOTES_URL, { method: "POST", body: init.body ?? BODY, headers: { "content-type": "application/json", ...init.headers } });
     const headers = await signRequest(request, { key, signatureAgent: BUYER.origin, created: clock.now, ...overrides });
@@ -177,6 +177,8 @@ describe("RFC 9421 admission (supplier side)", () => {
     expect(await code(alter(signed, { headers: { "signature-agent": null } }), s.options)).toBe("signature_agent_missing");
     expect(await code(alter(signed, { headers: { "signature-agent": `"${BUYER.origin}"` } }), s.options)).toBe("signature_agent_malformed");
     expect(await code(alter(signed, { headers: { "signature-agent": `sig2="${BUYER.origin}"` } }), s.options)).toBe("signature_agent_malformed");
+    // A member with parameters must be ignored (draft -01), so it counts as missing.
+    expect(await code(alter(signed, { headers: { "signature-agent": `sig1="${BUYER.origin}";x=1` } }), s.options)).toBe("signature_agent_malformed");
     expect(await code(await s.sign({ signatureAgent: "https://spendwrit-buyer-evil.pages.dev" }), s.options)).toBe("signature_agent_untrusted");
     expect(s.host.requests).toEqual([]);
   });
@@ -223,6 +225,57 @@ describe("RFC 9421 admission (supplier side)", () => {
     expect(down.host.requests.length).toBe(1);
     down.clock.now += NEGATIVE_TTL_S;
     expect(await code(await down.sign(), down.options)).toBe("ok");
+  });
+
+  it("keeps serving good cached keys when a refetch forced by an unknown keyid fails (§6.10)", async () => {
+    // The attack: anyone can copy the public Signature-Agent value and send an unknown keyid
+    // while the buyer's directory is briefly down. That must not evict the good key.
+    const s = await setup();
+    expect(await code(await s.sign(), s.options)).toBe("ok");
+    s.clock.now += REFETCH_GAP_S;
+    s.host.status = 500;
+    const stranger = await makeWbaKey();
+    expect(await code(await s.sign({ key: stranger }), s.options)).toBe("key_unknown");
+    expect(s.host.requests.length).toBe(2);
+    expect(await code(await s.sign(), s.options)).toBe("ok");
+    // The failure backs off: another unknown keyid right away makes no new fetch.
+    expect(await code(await s.sign({ key: stranger }), s.options)).toBe("key_unknown");
+    expect(s.host.requests.length).toBe(2);
+    // Once the good copy's own validity (max-age=300) has passed, a failing directory fails closed.
+    s.clock.now += 300;
+    expect(await code(await s.sign(), s.options)).toBe("directory_unavailable");
+  });
+
+  it("times out a stalled directory fetch, failing closed for unknown keys only", async () => {
+    const cold = await setup({ fetchTimeoutMs: 20 });
+    cold.host.stall = true;
+    expect(await code(await cold.sign(), cold.options)).toBe("directory_unavailable");
+
+    const s = await setup({ fetchTimeoutMs: 20 });
+    expect(await code(await s.sign(), s.options)).toBe("ok");
+    s.clock.now += REFETCH_GAP_S;
+    s.host.stall = true;
+    const rotated = await makeWbaKey();
+    s.host.keys = [s.key.publicJwk, rotated.publicJwk];
+    // An unknown keyid starts a fetch that never settles; it and the known key, which shares
+    // that in-flight fetch's wait, both answer within the timeout.
+    const [unknown, known] = await Promise.all([code(await s.sign({ key: rotated }), s.options), code(await s.sign(), s.options)]);
+    expect(unknown).toBe("directory_unavailable");
+    expect(known).toBe("ok");
+    expect(s.host.requests.length).toBe(2);
+    // The stuck promise is not reused forever: a later request starts a fresh fetch.
+    s.clock.now += 1;
+    s.host.stall = false;
+    expect(await code(await s.sign({ key: rotated }), s.options)).toBe("ok");
+    expect(s.host.requests.length).toBe(3);
+  });
+
+  it("refuses an oversized body after the signature check, and a directory with too many keys", async () => {
+    const s = await setup();
+    const big = JSON.stringify({ synthetic: true, pad: "x".repeat(MAX_SIGNED_BODY_BYTES) });
+    expect(await code(await s.sign({}, { body: big }), s.options)).toBe("body_too_large");
+    const many = await Promise.all(Array.from({ length: MAX_DIRECTORY_KEYS + 1 }, () => makeWbaKey()));
+    await expect(parseDirectory(JSON.stringify({ keys: many.map((k) => k.publicJwk) }))).rejects.toThrow(/more than/);
   });
 
   it("ignores private, non-Ed25519 and expired keys in the directory", async () => {

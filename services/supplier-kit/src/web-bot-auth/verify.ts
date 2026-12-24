@@ -9,30 +9,35 @@
  * a real one):
  *  1. `Signature-Input` and `Signature` are present, parse as Dictionaries, and exactly one
  *     signature carries `tag="web-bot-auth"`.
- *  2. `Signature-Agent` is present, is a Dictionary with a String member for that label, and
- *     names a trusted agent (the buyer origin, or its well-known directory URL).
+ *  2. `Signature-Agent` is present, is a Dictionary with a String member for that label (with
+ *     no parameters), and names a trusted agent (the buyer origin, or its well-known directory URL).
  *  3. Parameters: `created`, `expires`, `keyid` and `nonce` present; `alg`, if present, is
  *     `ed25519`; `expires - created` is between 1 and 300 s; `created` is not more than the
  *     skew allowance in the future; `expires` has not passed.
  *  4. Covered components include `@method`, `@authority`, `@path`, `content-digest`,
- *     `signature-agent;key="<label>"` and any extra the route requires; `Content-Digest`
- *     matches the body bytes.
+ *     `signature-agent;key="<label>"` and any extra the route requires; `Content-Digest` is
+ *     present.
  *  5. `keyid` is in the agent's key directory (cached lookup) and the Ed25519 signature over
  *     the RFC 9421 signature base verifies.
- *  6. The (keyid, nonce) pair has not been seen before; it is remembered until `expires`.
+ *  6. Only then is the body read (at most 64 KiB) and checked against `Content-Digest`.
+ *  7. The (keyid, nonce) pair has not been seen before; it is remembered until `expires`.
  */
 import type { KeyDirectoryCache } from "./directory.js";
-import { directoryUrl } from "./directory.js";
+import { directoryUrl, readCapped } from "./directory.js";
 import { ComponentError, componentId, contentDigestMatches, signatureBase, utf8 } from "./message.js";
 import { isInnerList, param, parseDictionary, SfError, type Dictionary, type InnerList } from "./sf.js";
 import { WEB_BOT_AUTH_TAG } from "./signer.js";
 
 export const MAX_VALIDITY_S = 300;
 export const CLOCK_SKEW_S = 30;
+/** Largest body admission will read to check Content-Digest (the checkout limit). */
+export const MAX_SIGNED_BODY_BYTES = 64 * 1024;
 const NONCE = /^[A-Za-z0-9_\-+/=]{22,128}$/;
 const KEYID = /^[A-Za-z0-9_-]{43}$/;
 
-/** Every way admission can refuse a request. Shown to the caller in the problem `type` and detail. */
+/** Every way admission can refuse a request, in the order checked (`content_digest_mismatch` is
+ * also returned after `body_too_large`, for a body that does not match). Shown to the caller in
+ * the problem `type` and detail. */
 export const ADMISSION_CODES = [
   "signature_missing",
   "signature_malformed",
@@ -41,15 +46,16 @@ export const ADMISSION_CODES = [
   "signature_agent_untrusted",
   "signature_params_invalid",
   "alg_not_allowed",
+  "nonce_missing",
   "components_missing",
+  "validity_too_long",
   "signature_not_yet_valid",
   "signature_expired",
-  "validity_too_long",
-  "nonce_missing",
   "content_digest_mismatch",
   "key_unknown",
   "directory_unavailable",
   "signature_invalid",
+  "body_too_large",
   "nonce_replayed"
 ] as const;
 export type AdmissionCode = (typeof ADMISSION_CODES)[number];
@@ -105,7 +111,8 @@ export async function verifyRequest(request: Request, options: VerifyOptions): P
   if (agentRaw === null) return deny("signature_agent_missing", "the Signature-Agent header is required (Web Bot Auth)");
   const agents = dict(agentRaw);
   const agentMember = agents?.get(label);
-  if (!agentMember || isInnerList(agentMember) || typeof agentMember.value !== "string") return deny("signature_agent_malformed", `Signature-Agent must be a Dictionary with a String member "${label}"`);
+  // The draft says verifiers MUST ignore a member with parameters, so it counts as absent.
+  if (!agentMember || isInnerList(agentMember) || typeof agentMember.value !== "string" || agentMember.params.length !== 0) return deny("signature_agent_malformed", `Signature-Agent must be a Dictionary with a String member "${label}" and no parameters`);
   const agent = agentMember.value;
   const dirUrl = directoryUrl(agent);
   const trusted = options.trustedAgents.map(directoryUrl).filter((u): u is string => u !== undefined);
@@ -132,8 +139,7 @@ export async function verifyRequest(request: Request, options: VerifyOptions): P
   if (expires <= now) return deny("signature_expired", "the signature has expired");
 
   const digest = request.headers.get("content-digest");
-  const body = new Uint8Array(await request.clone().arrayBuffer());
-  if (digest === null || !(await contentDigestMatches(digest, body))) return deny("content_digest_mismatch", "Content-Digest does not match the body");
+  if (digest === null) return deny("content_digest_mismatch", "Content-Digest is required");
 
   const found = await options.directory.lookup(dirUrl, keyid, now);
   if (!found.ok) return deny(found.code, found.detail);
@@ -146,6 +152,11 @@ export async function verifyRequest(request: Request, options: VerifyOptions): P
     throw err;
   }
   if (!(await crypto.subtle.verify("Ed25519", found.key.key, signature, utf8(base)))) return deny("signature_invalid", "the signature does not verify against the agent's key");
+
+  // The body is read only once the signature holds, and never past MAX_SIGNED_BODY_BYTES.
+  const body = await readCapped(request.clone(), MAX_SIGNED_BODY_BYTES);
+  if (!body) return deny("body_too_large", `a signed request body may be at most ${MAX_SIGNED_BODY_BYTES} bytes`);
+  if (!(await contentDigestMatches(digest, body))) return deny("content_digest_mismatch", "Content-Digest does not match the body");
 
   if (!(await options.nonces.claimNonce(`${keyid}:${nonce}`, expires + CLOCK_SKEW_S, now))) return deny("nonce_replayed", "this nonce was already used");
   return { ok: true, keyid, agent, label, nonce, created, expires };

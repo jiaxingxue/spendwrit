@@ -78,11 +78,14 @@ export class MockDirectoryHost {
   requests: string[] = [];
   keys: TestWbaKey["publicJwk"][];
   status = 200;
+  /** When set, a fetch never settles and ignores its abort signal (a stuck shared fetch). */
+  stall = false;
   constructor(keys: TestWbaKey["publicJwk"][]) {
     this.keys = keys;
   }
   readonly fetch: FetchLike = async (input) => {
     this.requests.push(input);
+    if (this.stall) return new Promise<Response>(() => undefined);
     if (input !== `${BUYER.origin}/.well-known/http-message-signatures-directory` || this.status !== 200) return new Response("no", { status: this.status === 200 ? 404 : this.status });
     return new Response(JSON.stringify(await directoryDocument(this.keys)), { headers: { "content-type": DIRECTORY_MEDIA_TYPE, "cache-control": "max-age=300" } });
   };
