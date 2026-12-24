@@ -73,7 +73,7 @@
       ],
       "previewSecrets": ["SESSION_HMAC_KEY"],
       "productionD1": [{ "database_name": "spendwrit-authority", "database_id": "c66e9486-795d-4f17-b90e-5e2a9f900dcc" }],
-      "previewD1": [{ "database_name": "spendwrit-authority-preview", "database_id": "1e4252f1-6165-42f6-bfbe-00232a0651bb" }],
+      "previewD1": [{ "database_name": "spendwrit-authority-preview", "database_id": "dedbe92c-a4d4-4172-9a8d-2b117b7352fb" }],
       "keys": [
         {
           "secret": "MANDATE_SIGNING_JWK",

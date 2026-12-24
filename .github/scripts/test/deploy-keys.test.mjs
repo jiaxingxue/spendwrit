@@ -557,7 +557,7 @@ name = "spendwrit-authority-preview"
 [[env.preview.d1_databases]]
 binding = "AUTHORITY_DB"
 database_name = "spendwrit-authority-preview"
-database_id = "1e4252f1-6165-42f6-bfbe-00232a0651bb"
+database_id = "dedbe92c-a4d4-4172-9a8d-2b117b7352fb"
 migrations_dir = "migrations"
 `;
 
@@ -595,7 +595,7 @@ test("preview deploy: migrate the preview D1, deploy, then push SESSION_HMAC_KEY
 });
 
 const PROD_D1_ID = "c66e9486-795d-4f17-b90e-5e2a9f900dcc";
-const PREVIEW_D1_ID = "1e4252f1-6165-42f6-bfbe-00232a0651bb";
+const PREVIEW_D1_ID = "dedbe92c-a4d4-4172-9a8d-2b117b7352fb";
 const previewOnlyD1 = (name, id) => `name = "spendwrit-authority"
 [env.preview]
 name = "spendwrit-authority-preview"

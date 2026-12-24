@@ -64,5 +64,5 @@ WEBHOOK_DEADLINE_MS = "1500"
 [[env.preview.d1_databases]]
 binding = "AUTHORITY_DB"
 database_name = "spendwrit-authority-preview"
-database_id = "1e4252f1-6165-42f6-bfbe-00232a0651bb"
+database_id = "dedbe92c-a4d4-4172-9a8d-2b117b7352fb"
 migrations_dir = "migrations"
