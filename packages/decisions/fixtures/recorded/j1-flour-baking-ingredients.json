@@ -1,0 +1,29 @@
+{
+  "recording_id": "rec_j1_flour_baking_ingredients",
+  "source": "Hand-written synthetic recording (no live Jev before Batch C, Wed 23 Dec). Not a real Jev answer.",
+  "model_version": "jev-prompts-0.0.0-unreleased",
+  "latency_ms": 580,
+  "request": {
+    "kind": "J1",
+    "input": {
+      "description": "Unbleached bread flour, 25 kg sacks",
+      "quantity": 8,
+      "merchant_id": "spendwrit-supplier-c"
+    }
+  },
+  "answer": {
+    "label": "categorized",
+    "confidence": 0.97,
+    "category": "baking_ingredients",
+    "ledger_account": "Cost of Goods Sold: Ingredients"
+  },
+  "expected": {
+    "status": "ok",
+    "label": "categorized",
+    "outcome_floor": "APPROVE_WITHIN_LIMIT",
+    "reason_code": "J1_CATEGORY_ASSIGNED",
+    "category": "baking_ingredients",
+    "ledger_account": "Cost of Goods Sold: Ingredients"
+  },
+  "synthetic": true
+}

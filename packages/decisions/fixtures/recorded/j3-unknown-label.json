@@ -1,0 +1,35 @@
+{
+  "recording_id": "rec_j3_unknown_label",
+  "source": "Hand-written synthetic recording (no live Jev before Batch C, Wed 23 Dec). Not a real Jev answer.",
+  "model_version": "jev-prompts-0.0.0-unreleased",
+  "latency_ms": 800,
+  "request": {
+    "kind": "J3",
+    "input": {
+      "requested": {
+        "description": "Ergonomic office chairs with lumbar support for the bakery office and front desk",
+        "requirements": [
+          "ergonomic",
+          "lumbar support",
+          "adjustable height"
+        ]
+      },
+      "quoted": {
+        "sku": "A-CHAIR-ERGO-221",
+        "title": "ErgoLine 221 ergonomic chair",
+        "attributes": [
+          "ergonomic"
+        ]
+      }
+    }
+  },
+  "answer": {
+    "label": "probably_fine",
+    "confidence": 0.99
+  },
+  "expected": {
+    "status": "unavailable",
+    "reason_code": "JEV_UNAVAILABLE"
+  },
+  "synthetic": true
+}

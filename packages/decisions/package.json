@@ -1,0 +1,31 @@
+{
+  "name": "@spendwrit/decisions",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit WS9 decisions (Jev): DecisionClient shell, recorded-decision replay client, theta config and the stricter-only combiner. Server side only; never in the payment authorization path. All sample data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./combiner": {
+      "types": "./combiner/index.ts",
+      "default": "./combiner/index.ts"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "combiner",
+    "fixtures",
+    "README.md"
+  ],
+  "dependencies": {
+    "@spendwrit/contracts": "1.0.0"
+  },
+  "devDependencies": {
+    "fast-check": "5.0.1"
+  }
+}
