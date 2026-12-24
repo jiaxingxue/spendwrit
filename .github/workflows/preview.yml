@@ -5,7 +5,8 @@
 # preview-deploy: same-repo PRs only, environment `preview` (no reviewer;
 #   holds ONLY the narrow preview CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID).
 #   npm ci --ignore-scripts, then only wrangler: deploys each site's prebuilt
-#   output to its Pages project on branch pr-<N> (never main), and each worker
+#   output to its preview Pages project (previewProject in targets.json, in the
+#   separate preview Cloudflare account) on branch pr-<N> (never main), and each worker
 #   whose [env.preview] declares its own bindings (none shared with
 #   production) as <name>-preview, after applying its D1 migrations to its
 #   preview database only. Previews run on mocks only: no Stripe, Slack, QBO,
@@ -20,8 +21,8 @@
 #
 # Note: a PR that edits this workflow runs its own copy, so it can reach the
 # preview token before Chris sees it (build plan section 5); keep that token
-# narrow and replaceable. Previews share the production Pages projects, so the
-# token is production-equivalent for Pages (SETUP.md, "Preview token").
+# narrow and replaceable. Previews live in a separate Cloudflare account (decided
+# 22 Dec), so the token reaches only that account (SETUP.md, "Preview account").
 name: Preview
 
 on:

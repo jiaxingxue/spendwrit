@@ -7,7 +7,7 @@ function base64url(bytes: Uint8Array): string {
   return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export type IdPrefix = "req" | "dec" | "qrq" | "awd" | "rcpt";
+export type IdPrefix = "req" | "dec" | "qrq" | "awd" | "rcpt" | "whd" | "ksw";
 
 export interface IdSource {
   next(prefix: IdPrefix): string;

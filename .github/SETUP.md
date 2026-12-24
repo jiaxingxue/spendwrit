@@ -32,7 +32,7 @@ you couldn't approve your own gate.
 | Environment | Required reviewer | Deployment branches | Secrets |
 |---|---|---|---|
 | `tier-b` | you | No restriction | none |
-| `preview` | none | No restriction | `CLOUDFLARE_API_TOKEN` (the narrow **preview** token), `CLOUDFLARE_ACCOUNT_ID`, `SESSION_HMAC_KEY` (preview value, not production's) |
+| `preview` | none | No restriction | `CLOUDFLARE_API_TOKEN` (the narrow **preview** token, from the preview account), `CLOUDFLARE_ACCOUNT_ID` (the preview account's), `SESSION_HMAC_KEY` (preview value, not production's) |
 | `production` | you | Selected branches: `main` only | every secret in build plan section 4 (list below) |
 | `keys` | you | Selected branches: `main` only | `CLOUDFLARE_API_TOKEN` (the production token), `CLOUDFLARE_ACCOUNT_ID` |
 
@@ -46,38 +46,56 @@ you couldn't approve your own gate.
   `SLACK_SIGNING_SECRET`, `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `JEV_API_KEY`.
   The production deploy pushes each one into its Worker only when it is set, so
   missing Batch C secrets don't break a deploy.
-- **Preview token scope:** Account > Cloudflare Pages: Edit, Workers
-  Scripts: Edit (preview Workers are named `<name>-preview`; also covers
-  `wrangler secret put`), and D1: Edit (the preview deploy applies migrations
-  to `spendwrit-authority-preview`). A PR that edits a workflow can reach this
-  token before you see it, so keep it narrow and replaceable.
+- **Stripe sandbox Issuing balance (automatic):** you don't need to top it
+  up by hand. On every production deploy, after the Workers and sites are
+  deployed (so only once you have approved the `production` environment), the
+  deploy job reads the sandbox Issuing balance (`GET /v1/balance`,
+  `issuing.available`, USD). If it is below $500 it makes one call to Stripe's
+  test-only `POST /v1/test_helpers/issuing/fund_balance` to bring it back to
+  $1,000 (so one deploy adds at most $1,000 of test funds). It refuses to run
+  unless `STRIPE_SECRET_KEY` starts with `sk_test_`, and skips when that
+  secret isn't set. A Stripe error shows in the job summary as a failure but
+  doesn't stop or undo the deploy; to top up by hand, use the Stripe Dashboard
+  (sandbox) > Balances > Issuing balance > Add to balance. Floor and target
+  are constants in `.github/scripts/stripe-sandbox-fund.mjs`.
+- **Preview account (decided 22 Dec: a separate Cloudflare account).** PR
+  previews deploy into their own Cloudflare account, never the production
+  one. It holds only the preview Pages projects (`previewProject` in
+  `.github/deploy/targets.json`: `spendwrit-pv-buyer`, `spendwrit-pv-supplier-a`,
+  `-b`, `-c`, `spendwrit-pv-verifier`; pages.dev names are global, so they
+  can't reuse the production names), the `<name>-preview` Workers and the
+  preview D1 database. Each PR is served at
+  `https://pr-<N>.<previewProject>.pages.dev`. The preview deploy creates
+  missing preview Pages projects itself. In that account, create the preview
+  D1 database and pin its `database_name` and `database_id` as `previewD1` in
+  targets.json and in `services/authority/wrangler.toml` `[env.preview]`.
+- **Preview token scope:** created in the preview account, scoped to **that
+  account only**: Account > Cloudflare Pages: Edit, Workers Scripts: Edit
+  (preview Workers are named `<name>-preview`; also covers
+  `wrangler secret put`), and D1: Edit (the preview deploy applies
+  migrations to the preview database). The `preview` environment's
+  `CLOUDFLARE_ACCOUNT_ID` is the preview account's ID. A PR that edits a
+  workflow can reach this token before you see it, so keep it narrow and
+  replaceable.
 - **Preview secrets:** the preview deploy pushes only the names in a worker's
   `previewSecrets` (targets.json) into `<name>-preview`, and `deploy.mjs`
   refuses any name outside its allowlist (today only `SESSION_HMAC_KEY`). Use
   a different value from production's.
-- **What the preview token can reach (open decision: Chris is deciding).**
-  The preview job runs the PR's OWN copy of `preview.yml` and of the scripts
-  under `.github/scripts/`, with the preview token and `SESSION_HMAC_KEY` in
-  its environment. Our scripts refuse any Pages branch but `pr-<N>`, only
-  deploy `<name>-preview` Workers and only migrate the pinned preview
-  database, but a same-repo PR can change those scripts and the workflow, so
-  none of that is a boundary against the PR. Cloudflare can't scope these
-  permissions to one project, Worker or database: with Pages: Edit, Workers
-  Scripts: Edit and D1: Edit on the one account that also holds production, a
-  same-repo PR can replace a production site (`wrangler pages deploy --branch
-  main`), deploy over the production Workers (code that can then read their
-  secrets at runtime) or overwrite those secrets, and read or change the
-  production D1 database (synthetic data only). Treat the preview token as production-equivalent. The options:
-  1. **A separate preview Cloudflare account**, so the preview token holds no
-     permission on production at all (its own Pages projects, Workers and D1).
-  2. **A required reviewer on the `preview` environment**, so no preview job
-     gets the token until you have read the PR's workflow and script changes.
-  3. **Accept the risk** as it stands, relying on the token being narrow and
-     replaceable.
-  Chris is deciding which. Until then, if the token leaks, roll it in
-  Cloudflare and re-set the `preview` secret, then check the production
-  Workers, their secrets and D1, and roll back any Pages deployment from the
-  dashboard.
+- **What the preview token can reach.** The preview job runs the PR's OWN
+  copy of `preview.yml` and of the scripts under `.github/scripts/`, with the
+  preview token and `SESSION_HMAC_KEY` in its environment. Our scripts refuse
+  any Pages branch but `pr-<N>`, only deploy `<name>-preview` Workers and
+  only migrate the pinned preview database, but a same-repo PR can change
+  those scripts and the workflow, so none of that is a boundary against the
+  PR. Cloudflare can't scope these permissions to one project, Worker or
+  database, so the boundary is the account: the preview token holds no
+  permission on the production account (production sites, Workers, their
+  secrets and the production D1). **Remaining exposure:** a same-repo PR can
+  do anything those three permissions allow **inside the preview account**:
+  replace or delete other PRs' previews, deploy any Worker there, read or
+  change the preview D1 (synthetic data only), and read the preview
+  `SESSION_HMAC_KEY`. If the token leaks, roll it in the preview account and
+  re-set the `preview` secret; nothing in production needs checking.
 
 ## 5. Settings > Rules > Rulesets > New branch ruleset `main`
 
@@ -165,8 +183,8 @@ you seeing it. So nothing like that ever runs in a job that holds a secret:
   - a package.json or lockfile the PR doesn't delete but that can't be read
     (for example a fork commit) is Tier B.
 - **Remaining exposure, accepted:** the preview workflow runs the PR's own
-  copy of `preview.yml`, so a PR can reach the preview token (see "Preview
-  token" above).
+  copy of `preview.yml`, so a PR can reach the preview token; that token only
+  reaches the separate preview account (see "Preview token scope" above).
 
 ## Keys (Generate keys workflow)
 
