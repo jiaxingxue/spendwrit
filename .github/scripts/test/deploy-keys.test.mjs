@@ -4,11 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { checkMustReject } from "../check-must-reject.mjs";
-import { assertPreviewBranch, buildPages, d1MigrationCommands, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
+import { assertPreviewBranch, buildPages, d1MigrationCommands, deployPages, ensurePagesProjects, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
 import { generateKeys, main as generateMain } from "../generate-keys.mjs";
 import { parseToml, parseWranglerConfig, previewD1Pinned, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
 import { assertPublicJwk, generateJwkPair, mergeJwks, thumbprint, toPublicJwk } from "../lib/jwk.mjs";
-import { branchAlias, hasPreviewEnv, loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, productionD1Of, resolveTargets, validateTargets } from "../lib/targets.mjs";
+import { branchAlias, hasPreviewEnv, loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, productionD1Of, projectFor, resolveTargets, validateTargets } from "../lib/targets.mjs";
 import { publish } from "../publish-jwks.mjs";
 
 const REAL_TARGETS = readFileSync(new URL("../../deploy/targets.json", import.meta.url), "utf8");
@@ -104,11 +104,11 @@ test("preview dry run: build without secrets, then deploy only preview-safe work
       assert.deepEqual(cmds, [
         "services/authority: wrangler deploy --config wrangler.toml --env preview",
         ".: wrangler pages project list --json",
-        ".: wrangler pages project create spendwrit-buyer --production-branch main",
-        `sites/buyer: wrangler pages deploy ${path.join(out, "buyer")} --project-name spendwrit-buyer --branch pr-42 --commit-dirty=true`
+        ".: wrangler pages project create spendwrit-pv-buyer --production-branch main",
+        `sites/buyer: wrangler pages deploy ${path.join(out, "buyer")} --project-name spendwrit-pv-buyer --branch pr-42 --commit-dirty=true`
       ]);
       assert.ok(!cmds.some((c) => c.includes("npm")), "the deploy step never builds");
-      assert.match(readFileSync(process.env.GITHUB_OUTPUT, "utf8"), /^SPENDWRIT_BUYER_URL=https:\/\/pr-42\.spendwrit-buyer\.pages\.dev$/m);
+      assert.match(readFileSync(process.env.GITHUB_OUTPUT, "utf8"), /^SPENDWRIT_BUYER_URL=https:\/\/pr-42\.spendwrit-pv-buyer\.pages\.dev$/m);
       assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /sim-acquirer.*not deployed/s);
 
       await assert.rejects(() => deployMain(["preview", "--pr", "42", "--dry-run"], {}, dir), /--prebuilt/);
@@ -118,6 +118,67 @@ test("preview dry run: build without secrets, then deploy only preview-safe work
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("previews use previewProject (separate preview account); production keeps project", () => {
+  const t = JSON.parse(REAL_TARGETS);
+  assert.deepEqual(t.pages.map((p) => p.previewProject), ["spendwrit-pv-buyer", "spendwrit-pv-supplier-a", "spendwrit-pv-supplier-b", "spendwrit-pv-supplier-c", "spendwrit-pv-verifier"]);
+  const page = { id: "buyer", project: "spendwrit-buyer", previewProject: "spendwrit-pv-buyer", urlEnv: "SPENDWRIT_BUYER_URL", source: { dir: "sites/buyer", output: "public", publicDir: "public" } };
+  assert.equal(projectFor(page, "preview"), "spendwrit-pv-buyer");
+  assert.equal(projectFor(page, "production"), "spendwrit-buyer");
+  assert.throws(() => projectFor({ ...page, previewProject: undefined }, "preview"), /no valid previewProject, refusing/);
+  assert.throws(() => projectFor(page, "staging"), /unknown deploy mode/);
+
+  assert.deepEqual(urlsFor({ pages: [page] }, { mode: "preview", pr: "9" }), [{ id: "buyer", urlEnv: "SPENDWRIT_BUYER_URL", url: "https://pr-9.spendwrit-pv-buyer.pages.dev" }]);
+  assert.deepEqual(urlsFor({ pages: [page] }, { mode: "production" }), [{ id: "buyer", urlEnv: "SPENDWRIT_BUYER_URL", url: "https://spendwrit-buyer.pages.dev" }]);
+
+  const cmds = (mode) => {
+    const runner = makeRunner({ dryRun: true, strip: new Set() });
+    ensurePagesProjects(runner, "/r", [page], mode);
+    deployPages(runner, "/r", page, { branch: mode === "preview" ? "pr-9" : "main", mode, prebuilt: "/p" });
+    return runner.log.map((l) => l.args.join(" "));
+  };
+  assert.deepEqual(cmds("preview"), ["pages project list --json", "pages project create spendwrit-pv-buyer --production-branch main", "pages deploy /p/buyer --project-name spendwrit-pv-buyer --branch pr-9 --commit-dirty=true"]);
+  assert.deepEqual(cmds("production"), ["pages project list --json", "pages project create spendwrit-buyer --production-branch main", "pages deploy /p/buyer --project-name spendwrit-buyer --branch main --commit-dirty=true"]);
+});
+
+test("production dry run deploys pages to project and outputs production URLs", async () => {
+  const dir = tree({ "sites/verifier/public/index.html": "x" });
+  try {
+    await withActionsFiles(dir, async () => {
+      const out = path.join(dir, "prebuilt");
+      mkdirSync(path.join(out, "verifier"), { recursive: true });
+      const { runner } = await deployMain(["production", "--phase", "pages", "--prebuilt", out, "--dry-run"], {}, dir);
+      assert.deepEqual(runner.log.map((l) => l.args.join(" ")).slice(1), [
+        "pages project create spendwrit-verifier --production-branch main",
+        `pages deploy ${path.join(out, "verifier")} --project-name spendwrit-verifier --branch main --commit-dirty=true`
+      ]);
+      assert.ok(!runner.log.some((l) => l.args.join(" ").includes("spendwrit-pv-")), "production never touches a preview project");
+      assert.match(readFileSync(process.env.GITHUB_STEP_SUMMARY, "utf8"), /verifier: https:\/\/spendwrit-verifier\.pages\.dev/);
+
+      await deployMain(["urls", "--mode", "preview", "--pr", "5"], {}, dir);
+      await deployMain(["urls", "--mode", "production"], {}, dir);
+      const outputs = readFileSync(process.env.GITHUB_OUTPUT, "utf8");
+      assert.match(outputs, /^SPENDWRIT_VERIFIER_URL=https:\/\/pr-5\.spendwrit-pv-verifier\.pages\.dev$/m);
+      assert.match(outputs, /^SPENDWRIT_VERIFIER_URL=https:\/\/spendwrit-verifier\.pages\.dev$/m);
+      await assert.rejects(() => deployMain(["urls"], {}, dir), /--mode preview\|production/);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("targets.json: previewProject is required, validated like project and never a production project", () => {
+  const t = JSON.parse(REAL_TARGETS);
+  const withPage0 = (patch) => ({ ...t, pages: [{ ...t.pages[0], ...patch }, ...t.pages.slice(1)] });
+  assert.throws(() => validateTargets(withPage0({ previewProject: undefined })), /bad previewProject name for buyer/);
+  assert.throws(() => validateTargets(withPage0({ previewProject: "Spendwrit_PV" })), /bad previewProject name/);
+  assert.throws(() => validateTargets(withPage0({ previewProject: "-pv-buyer" })), /bad previewProject name/);
+  assert.throws(() => validateTargets(withPage0({ previewProject: `pv-${"x".repeat(60)}` })), /bad previewProject name/);
+  assert.throws(() => validateTargets(withPage0({ previewProject: "spendwrit-buyer" })), /listed twice/);
+  assert.throws(() => validateTargets(withPage0({ previewProject: "spendwrit-verifier" })), /listed twice/);
+  assert.throws(() => validateTargets(withPage0({ previewProject: "spendwrit-pv-verifier" })), /listed twice/);
+  assert.throws(() => validateTargets(withPage0({ project: "spendwrit-pv-supplier-a" })), /listed twice/);
 });
 
 test("build refuses to run with Cloudflare credentials and strips secret-looking variables", () => {
@@ -496,7 +557,7 @@ name = "spendwrit-authority-preview"
 [[env.preview.d1_databases]]
 binding = "AUTHORITY_DB"
 database_name = "spendwrit-authority-preview"
-database_id = "1e4252f1-6165-42f6-bfbe-00232a0651bb"
+database_id = "dedbe92c-a4d4-4172-9a8d-2b117b7352fb"
 migrations_dir = "migrations"
 `;
 
@@ -534,7 +595,7 @@ test("preview deploy: migrate the preview D1, deploy, then push SESSION_HMAC_KEY
 });
 
 const PROD_D1_ID = "c66e9486-795d-4f17-b90e-5e2a9f900dcc";
-const PREVIEW_D1_ID = "1e4252f1-6165-42f6-bfbe-00232a0651bb";
+const PREVIEW_D1_ID = "dedbe92c-a4d4-4172-9a8d-2b117b7352fb";
 const previewOnlyD1 = (name, id) => `name = "spendwrit-authority"
 [env.preview]
 name = "spendwrit-authority-preview"
