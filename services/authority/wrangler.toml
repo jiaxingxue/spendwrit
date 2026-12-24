@@ -26,6 +26,11 @@ DEPLOYMENT = "production"
 RUNTIME_VERSION = "authority-0.1.0"
 BUYER_ORIGIN = "https://spendwrit-buyer.pages.dev"
 SUPPLIER_TIMEOUT_MS = "8000"
+# Payments (WS5). STRIPE_SECRET_KEY (sandbox sk_test_/rk_test_) and STRIPE_WEBHOOK_SECRET are Worker
+# secrets from targets.json runtimeSecrets, never here. STRIPE_ISSUING_CARDHOLDER (the sandbox
+# cardholder ich_... cards are issued to; an identifier, not a secret) is added here once Chris
+# creates it; until then minting a card is refused.
+WEBHOOK_DEADLINE_MS = "1500"
 
 [[d1_databases]]
 binding = "AUTHORITY_DB"
@@ -51,6 +56,10 @@ RUNTIME_VERSION = "authority-0.1.0-preview"
 BUYER_ORIGIN = "https://spendwrit-pv-buyer.pages.dev"
 SUPPLIER_MODE = "fixtures"
 SUPPLIER_TIMEOUT_MS = "8000"
+# In-memory Stripe Issuing (synthetic cards; refused when DEPLOYMENT is production). No Stripe
+# secrets in preview: without STRIPE_WEBHOOK_SECRET the webhook refuses every request.
+STRIPE_MODE = "mock"
+WEBHOOK_DEADLINE_MS = "1500"
 
 [[env.preview.d1_databases]]
 binding = "AUTHORITY_DB"

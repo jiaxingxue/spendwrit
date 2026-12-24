@@ -1,0 +1,28 @@
+# SpendWrit sim-acquirer Worker (WS5). SIMULATED acquiring; sandbox only; all data is synthetic.
+#
+# No secrets in this file. Production gets STRIPE_SIM_ACQUIRER_KEY (a restricted Stripe test key,
+# Issuing test helpers only) as a Worker secret from .github/deploy/targets.json runtimeSecrets; the
+# Worker refuses every request unless that key starts with rk_test_ or sk_test_.
+# Reached only through service bindings from the supplier Workers, so it has no route and no
+# workers.dev URL.
+
+name = "spendwrit-sim-acquirer"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[vars]
+DEPLOYMENT = "production"
+SIM_ACQUIRER_MODE = "stripe"
+
+# PR previews: spendwrit-sim-acquirer-preview. No secrets (targets.json has no previewSecrets for it);
+# an in-memory mock answers instead of Stripe.
+[env.preview]
+name = "spendwrit-sim-acquirer-preview"
+workers_dev = false
+preview_urls = false
+
+[env.preview.vars]
+DEPLOYMENT = "preview"
+SIM_ACQUIRER_MODE = "mock"

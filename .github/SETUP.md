@@ -46,6 +46,18 @@ you couldn't approve your own gate.
   `SLACK_SIGNING_SECRET`, `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `JEV_API_KEY`.
   The production deploy pushes each one into its Worker only when it is set, so
   missing Batch C secrets don't break a deploy.
+- **Stripe sandbox Issuing balance (automatic):** you don't need to top it
+  up by hand. On every production deploy, after the Workers and sites are
+  deployed (so only once you have approved the `production` environment), the
+  deploy job reads the sandbox Issuing balance (`GET /v1/balance`,
+  `issuing.available`, USD). If it is below $500 it makes one call to Stripe's
+  test-only `POST /v1/test_helpers/issuing/fund_balance` to bring it back to
+  $1,000 (so one deploy adds at most $1,000 of test funds). It refuses to run
+  unless `STRIPE_SECRET_KEY` starts with `sk_test_`, and skips when that
+  secret isn't set. A Stripe error shows in the job summary as a failure but
+  doesn't stop or undo the deploy; to top up by hand, use the Stripe Dashboard
+  (sandbox) > Balances > Issuing balance > Add to balance. Floor and target
+  are constants in `.github/scripts/stripe-sandbox-fund.mjs`.
 - **Preview account (decided 22 Dec: a separate Cloudflare account).** PR
   previews deploy into their own Cloudflare account, never the production
   one. It holds only the preview Pages projects (`previewProject` in

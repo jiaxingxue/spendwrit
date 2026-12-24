@@ -3,10 +3,15 @@
  * Day 4: createRequisition, requestQuotes, getDecision, getRequestStatus). Served same-origin at
  * /api/* through the buyer's Pages Functions and a service binding (spike S3).
  *
- * Not routed yet (404 until then): approvals, step-up challenge (Day 6 / Day 11), kill switch
- * (WS5, Day 5), receipts and chain export, /.well-known/jwks.json (WS3 #14).
+ * Payments (WS5, ../payments): POST /api/stripe/issuing-authorization is routed before the session
+ * check (Stripe has no session; its Stripe-Signature authenticates it), GET/POST /api/kill-switch
+ * after it.
+ *
+ * Not routed yet (404 until then): approvals, step-up challenge (Day 6 / Day 11), receipts and
+ * chain export, /.well-known/jwks.json (WS3 #14).
  */
 import { IDEMPOTENCY_HEADER } from "@spendwrit/contracts";
+import type { Payments } from "../payments/src/index.js";
 import { json, problem, ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
 import type { AuthorityService } from "./service.js";
@@ -42,7 +47,7 @@ function idempotencyKey(request: Request): string {
   return key;
 }
 
-export function createApp(service: AuthorityService, sessions: PersonaResolver): App {
+export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null): App {
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);
@@ -50,6 +55,9 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver):
       try {
         if (!path.startsWith("/api/")) {
           throw new ProblemError("notFound");
+        }
+        if (payments?.isWebhook(request)) {
+          return await payments.webhook(request, schedule);
         }
         const persona = await sessions.resolve(request);
         if (!persona) {
@@ -68,6 +76,16 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver):
         }
         if ((m = path.match(/^\/api\/requisitions\/([^/]+)\/decision$/)) && request.method === "GET") {
           return json(await service.getDecision(persona, decodeURIComponent(m[1]!)));
+        }
+        if (path === "/api/kill-switch" && payments) {
+          if (request.method === "GET") {
+            return json(await payments.killSwitch.state(persona));
+          }
+          if (request.method === "POST") {
+            const key = idempotencyKey(request);
+            const result = await payments.killSwitch.set(persona, key, await readJson(request, key));
+            return json(result.ack, result.status);
+          }
         }
         if ((m = path.match(/^\/api\/requests\/([^/]+)\/status$/)) && request.method === "GET") {
           return json(await service.getStatus(persona, decodeURIComponent(m[1]!)));
