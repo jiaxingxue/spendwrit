@@ -283,7 +283,13 @@ describe("RFC 9421 admission (supplier side)", () => {
     const expired = await makeWbaKey();
     s.host.keys = [{ ...expired.publicJwk, exp: s.clock.now - 1 } as TestWbaKey["publicJwk"]];
     expect(await code(await s.sign({ key: expired }), s.options)).toBe("key_unknown");
-    const keys = await parseDirectory(JSON.stringify({ keys: [{ ...s.key.publicJwk, d: "c3ludGhldGljLXByaXZhdGUta2V5LW5vdC1yZWFsLXg" }, { kty: "EC", crv: "P-256", x: "AA", y: "AA" }, { ...s.key.publicJwk, use: "enc" }, s.key.publicJwk] }));
+    const keys = await parseDirectory(JSON.stringify({ keys: [{ ...s.key.publicJwk, d: syntheticPrivateD() }, { kty: "EC", crv: "P-256", x: "AA", y: "AA" }, { ...s.key.publicJwk, use: "enc" }, s.key.publicJwk] }));
     expect([...keys.keys()]).toEqual([s.key.keyid]);
   });
 });
+
+/** A random, synthetic private-key member, made at run time so no key-shaped literal sits in the repo. */
+function syntheticPrivateD(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
