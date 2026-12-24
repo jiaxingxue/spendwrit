@@ -15,6 +15,7 @@
 import { type AuthorizeRequest, type UcpCheckout, type UcpLineItem, type UcpTotal } from "@spendwrit/contracts";
 import { parseStrictJson, sha256B64u, signCheckout, verifyCompleteRequest } from "@spendwrit/mandates";
 import { applyBasisPoints, checkoutUnitPrice, findSku } from "../catalogue.js";
+import { admissionStatus } from "../admission.js";
 import type { KitDeps } from "../deps.js";
 import { publicJwks } from "../keys.js";
 import { OVERCHARGE_MINOR, RAISE_PRICE_BP } from "../misbehaviour.js";
@@ -323,7 +324,8 @@ export async function handleCheckout(deps: KitDeps, op: CheckoutOp, request: Req
   if (headers) return headers;
   if (write) {
     const admission = await deps.admission(request);
-    if (!admission.allowed) return fail(401, "unauthorized", admission.detail);
+    // RFC 9421 admission refusal: the UCP message code is `unauthorized`; the content leads with the admission code.
+    if (!admission.allowed) return fail(admissionStatus(admission.code), "unauthorized", `${admission.code}: ${admission.detail}`);
   }
   if (id !== undefined && !SESSION_ID.test(id)) return fail(404, "not_found", "checkout session not found");
 

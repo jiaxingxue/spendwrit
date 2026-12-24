@@ -3,7 +3,8 @@
  * idempotency records (declared in wrangler.{a,b,c}.toml with a SQLite-backed migration). One
  * named instance per supplier Worker. Storage calls run behind the object's input gate, so every
  * operation of KvSessionStore is atomic. `DurableSessionStore` is the Worker-side client.
- * TODO(build plan Day 9, WS6): expire sessions and idempotency rows with an alarm.
+ * It also holds the RFC 9421 admission nonces (claimNonce: first use wins).
+ * TODO(build plan Day 9, WS6): expire sessions, idempotency rows and spent nonces with an alarm.
  */
 import { KvSessionStore, type IdempotencyClaim, type KvLike, type SessionRecord, type SessionStore, type StoredResponse } from "./store.js";
 
@@ -18,7 +19,8 @@ type Op =
   | { op: "cas"; expectedVersion: number; next: SessionRecord }
   | { op: "claim"; scope: string; key: string; bodyHash: string }
   | { op: "finish"; scope: string; key: string; response: StoredResponse }
-  | { op: "release"; scope: string; key: string };
+  | { op: "release"; scope: string; key: string }
+  | { op: "nonce"; key: string; expiresAt: number; now: number };
 
 export class SupplierState {
   private readonly store: KvSessionStore;
@@ -46,6 +48,8 @@ export class SupplierState {
       case "release":
         await this.store.release(body.scope, body.key);
         return Response.json({ value: true });
+      case "nonce":
+        return Response.json({ value: await this.store.claimNonce(body.key, body.expiresAt, body.now) });
       default:
         return new Response("unknown op", { status: 400 });
     }
@@ -88,5 +92,8 @@ export class DurableSessionStore implements SessionStore {
   }
   async release(scope: string, key: string): Promise<void> {
     await this.call({ op: "release", scope, key });
+  }
+  claimNonce(key: string, expiresAt: number, now: number): Promise<boolean> {
+    return this.call({ op: "nonce", key, expiresAt, now });
   }
 }
