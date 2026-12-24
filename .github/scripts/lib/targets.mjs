@@ -36,6 +36,7 @@ export function validateTargets(t) {
     if (!NAME.test(p.id ?? "") || ids.has(p.id)) fail(`bad or duplicate page id ${p.id}`);
     ids.add(p.id);
     if (!NAME.test(p.project ?? "")) fail(`bad project name for ${p.id}`);
+    if (!NAME.test(p.previewProject ?? "")) fail(`bad previewProject name for ${p.id}`);
     if (!/^SPENDWRIT_[A-Z0-9_]+_URL$/.test(p.urlEnv ?? "")) fail(`bad urlEnv for ${p.id}`);
     if (!Array.isArray(p.sources) || p.sources.length === 0) fail(`${p.id} has no sources`);
     for (const s of p.sources) {
@@ -43,6 +44,14 @@ export function validateTargets(t) {
       if (s.config !== undefined && !/^[a-z0-9-]+$/.test(s.config)) fail(`bad config for ${p.id}`);
     }
   }
+  // pages.dev names are global and previews live in their own Cloudflare account, so no project
+  // name may appear twice, and a previewProject may never be a production project.
+  const projects = new Set();
+  for (const p of t.pages)
+    for (const n of [p.project, p.previewProject]) {
+      if (projects.has(n)) fail(`Pages project ${n} is listed twice (previewProject must differ from every project)`);
+      projects.add(n);
+    }
   const names = new Set();
   for (const w of t.workers) {
     if (!NAME.test(w.name ?? "") || names.has(w.name)) fail(`bad or duplicate worker name ${w.name}`);
@@ -78,7 +87,7 @@ export function productionD1Of(t) {
 /**
  * Which targets exist in the tree at root.
  * @returns {{
- *   pages: { id, project, urlEnv, source: { dir, config?, output, publicDir } }[],
+ *   pages: { id, project, previewProject, urlEnv, source: { dir, config?, output, publicDir } }[],
  *   workers: { name, dir, config, runtimeSecrets, previewSecrets, keys, d1Pins, hasPreviewEnv, preview: { ok, reason } }[],
  *   unlisted: { name: null, dir, config, d1Pins, hasPreviewEnv, preview: { ok, reason } }[],
  *   missingPages: string[], missingWorkers: string[]
@@ -89,7 +98,7 @@ export function resolveTargets(targets, root = ".") {
   const missingPages = [];
   for (const p of targets.pages) {
     const source = p.sources.find((s) => isDir(path.join(root, s.dir)));
-    if (source) pages.push({ id: p.id, project: p.project, urlEnv: p.urlEnv, source });
+    if (source) pages.push({ id: p.id, project: p.project, previewProject: p.previewProject, urlEnv: p.urlEnv, source });
     else missingPages.push(p.id);
   }
   const workers = [];
@@ -133,6 +142,17 @@ export function resolveTargets(targets, root = ".") {
     }
   }
   return { pages, workers, unlisted, missingPages, missingWorkers };
+}
+
+/**
+ * The Pages project a page deploys to: previewProject (separate preview account) for previews,
+ * project for production. Throws rather than fall back to the production project.
+ */
+export function projectFor(page, mode) {
+  if (mode === "production") return page.project;
+  if (mode !== "preview") throw new Error(`unknown deploy mode ${mode}`);
+  if (!NAME.test(page.previewProject ?? "")) throw new Error(`${page.id}: no valid previewProject, refusing to deploy a preview into the production project`);
+  return page.previewProject;
 }
 
 /** Whether a wrangler TOML config declares an [env.preview] environment. */
