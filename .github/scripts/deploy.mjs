@@ -7,7 +7,7 @@
 //                                             the environment) and copy its output
 //                                             to <dir>/<page id>/
 //   node deploy.mjs preview --pr <N> --prebuilt <dir>
-//                                             Pages previews (branch pr-<N>) + preview workers
+//                                             Pages previews (previewProject, branch pr-<N>) + preview workers
 //   node deploy.mjs production --phase workers wrangler deploy each existing worker
 //   node deploy.mjs production --phase pages --prebuilt <dir>
 //                                             create missing Pages projects, deploy sites
@@ -23,7 +23,10 @@
 // targets.json (only names in PREVIEW_SECRET_ALLOWLIST), value on stdin.
 //
 // Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment for
-// preview/production (wrangler reads them). It never prints either.
+// preview/production (wrangler reads them). It never prints either. Previews
+// run with the `preview` environment's token and account ID: a separate
+// Cloudflare account that holds only previewProject Pages projects,
+// <name>-preview Workers and the preview D1 (SETUP.md, "Preview account").
 //
 // Security: site build scripts, bundler configs and dependencies can be
 // changed by a Tier A PR, so they never run where a secret is present. The
@@ -40,7 +43,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
-import { loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, resolveTargets } from "./lib/targets.mjs";
+import { loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, projectFor, resolveTargets } from "./lib/targets.mjs";
 import { parseWranglerConfig, previewD1Pinned } from "./lib/wrangler-config.mjs";
 
 function parseArgs(argv) {
@@ -153,20 +156,24 @@ export function projectNames(stdout) {
   return names;
 }
 
-/** Create any missing Pages projects (production branch main). */
-export function ensurePagesProjects(runner, root, pages) {
+/**
+ * Create any missing Pages projects (production branch main): project in production,
+ * previewProject in preview mode (the preview account).
+ */
+export function ensurePagesProjects(runner, root, pages, mode) {
   const wrangler = wranglerBin(root);
   const list = runner.run(wrangler, ["pages", "project", "list", "--json"], { cwd: root, capture: true, allowFail: true });
   const existing = list.status === 0 ? projectNames(list.stdout ?? "") : new Set();
   const created = [];
   for (const p of pages) {
-    if (existing.has(p.project)) continue;
-    const res = runner.run(wrangler, ["pages", "project", "create", p.project, "--production-branch", "main"], { cwd: root, capture: true, allowFail: true });
+    const project = projectFor(p, mode);
+    if (existing.has(project)) continue;
+    const res = runner.run(wrangler, ["pages", "project", "create", project, "--production-branch", "main"], { cwd: root, capture: true, allowFail: true });
     const out = `${res.stdout ?? ""}${res.stderr ?? ""}`;
     if (res.status !== 0 && !/already exists|8000002/i.test(out)) {
-      throw new Error(`could not create Pages project ${p.project}:\n${out}`);
+      throw new Error(`could not create Pages project ${project}:\n${out}`);
     }
-    if (res.status === 0) created.push(p.project);
+    if (res.status === 0) created.push(project);
   }
   return created;
 }
@@ -212,14 +219,14 @@ export function buildPages(runner, root, pages, { mode, out, env = process.env }
   return built;
 }
 
-/** Deploy one Pages target from its prebuilt output (never builds here). */
+/** Deploy one Pages target from its prebuilt output (never builds here); previews go to previewProject. */
 export function deployPages(runner, root, page, { branch, mode, prebuilt }) {
   if (mode === "preview") assertPreviewBranch(branch);
   if (!prebuilt) throw new Error("--prebuilt <dir> is required: sites are built in a job without secrets");
   const out = path.resolve(prebuilt, page.id);
   if (!runner.dryRun && !(existsSync(out) && statSync(out).isDirectory())) throw new Error(`${page.id}: no prebuilt output at ${out}`);
   // From inside the site dir so its functions/ and wrangler.toml apply.
-  runner.run(wranglerBin(root), ["pages", "deploy", out, "--project-name", page.project, "--branch", branch, "--commit-dirty=true"], {
+  runner.run(wranglerBin(root), ["pages", "deploy", out, "--project-name", projectFor(page, mode), "--branch", branch, "--commit-dirty=true"], {
     cwd: path.join(root, page.source.dir),
     env: { SPENDWRIT_DEPLOY: mode }
   });
@@ -331,7 +338,7 @@ export function planSummary(resolved) {
     return lines.join("\n");
   }
   lines.push("| Target | Source | Cloudflare name |", "|---|---|---|");
-  for (const p of resolved.pages) lines.push(`| ${p.id} (Pages) | \`${p.source.dir}\`${p.source.config ? ` config ${p.source.config}` : ""} | ${p.project} |`);
+  for (const p of resolved.pages) lines.push(`| ${p.id} (Pages) | \`${p.source.dir}\`${p.source.config ? ` config ${p.source.config}` : ""} | ${p.project} (previews: ${p.previewProject ?? "none"}) |`);
   for (const w of resolved.workers) lines.push(`| Worker | \`${w.dir}/${w.config}\` | ${w.name} |`);
   for (const w of resolved.unlisted) lines.push(`| Worker (not in targets.json) | \`${w.dir}/${w.config}\` | name from its config |`);
   if (resolved.missingPages.length + resolved.missingWorkers.length > 0) {
@@ -342,7 +349,7 @@ export function planSummary(resolved) {
 
 export function urlsFor(resolved, { mode, pr }) {
   const branch = mode === "preview" ? `pr-${pr}` : undefined;
-  return resolved.pages.map((p) => ({ id: p.id, urlEnv: p.urlEnv, url: pagesUrl(p.project, branch) }));
+  return resolved.pages.map((p) => ({ id: p.id, urlEnv: p.urlEnv, url: pagesUrl(projectFor(p, mode), branch) }));
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env, root = ".") {
@@ -369,6 +376,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
 
   if (command === "urls") {
     const mode = args.mode;
+    if (!["preview", "production"].includes(mode)) throw new Error("--mode preview|production is required");
     if (mode === "preview" && !/^\d+$/.test(args.pr ?? "")) throw new Error("--pr <number> is required for preview URLs");
     const urls = urlsFor(resolved, { mode, pr: args.pr });
     for (const u of urls) setOutput(u.urlEnv, u.url);
@@ -400,11 +408,11 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
       const extra = [...(migrated?.length ? [`D1 migrations applied to ${migrated.join(", ")}`] : []), ...secrets];
       notes.push(`- Worker \`${w.dir}/${w.config}\`: ${skipped ? `not deployed (${skipped})` : `deployed as ${w.name ?? "its config name"}-preview`}${extra.length ? `; ${extra.join("; ")}` : ""}`);
     }
-    if (resolved.pages.length > 0) ensurePagesProjects(runner, root, resolved.pages);
+    if (resolved.pages.length > 0) ensurePagesProjects(runner, root, resolved.pages, "preview");
     const urls = [];
     for (const p of resolved.pages) {
       deployPages(runner, root, p, { branch, mode: "preview", prebuilt: args.prebuilt });
-      const url = pagesUrl(p.project, branch);
+      const url = pagesUrl(projectFor(p, "preview"), branch);
       urls.push(`- ${p.id}: ${url}`);
       setOutput(p.urlEnv, url);
     }
@@ -423,11 +431,11 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
       }
       setOutput("workers", JSON.stringify(resolved.workers.map((w) => w.name)));
     } else if (args.phase === "pages") {
-      const created = resolved.pages.length > 0 ? ensurePagesProjects(runner, root, resolved.pages) : [];
+      const created = resolved.pages.length > 0 ? ensurePagesProjects(runner, root, resolved.pages, "production") : [];
       for (const c of created) lines.push(`- Created Pages project ${c}`);
       for (const p of resolved.pages) {
         deployPages(runner, root, p, { branch: "main", mode: "production", prebuilt: args.prebuilt });
-        lines.push(`- ${p.id}: ${pagesUrl(p.project)}`);
+        lines.push(`- ${p.id}: ${pagesUrl(projectFor(p, "production"))}`);
       }
     } else {
       throw new Error("--phase workers|pages is required");

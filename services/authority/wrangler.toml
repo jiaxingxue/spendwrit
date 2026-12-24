@@ -26,6 +26,11 @@ DEPLOYMENT = "production"
 RUNTIME_VERSION = "authority-0.1.0"
 BUYER_ORIGIN = "https://spendwrit-buyer.pages.dev"
 SUPPLIER_TIMEOUT_MS = "8000"
+# Payments (WS5). STRIPE_SECRET_KEY (sandbox sk_test_/rk_test_) and STRIPE_WEBHOOK_SECRET are Worker
+# secrets from targets.json runtimeSecrets, never here. STRIPE_ISSUING_CARDHOLDER (the sandbox
+# cardholder ich_... cards are issued to; an identifier, not a secret) is added here once Chris
+# creates it; until then minting a card is refused.
+WEBHOOK_DEADLINE_MS = "1500"
 
 [[d1_databases]]
 binding = "AUTHORITY_DB"
@@ -33,7 +38,8 @@ database_name = "spendwrit-authority"
 database_id = "c66e9486-795d-4f17-b90e-5e2a9f900dcc"
 migrations_dir = "migrations"
 
-# PR previews: deployed by CI as spendwrit-authority-preview with its own D1 database, never the
+# PR previews: deployed by CI into the separate preview Cloudflare account as
+# spendwrit-authority-preview with its own D1 database, never the
 # production one (previewSafety in .github/scripts/lib/wrangler-config.mjs). Mocks only: synthetic
 # in-process suppliers, no integration keys.
 [env.preview]
@@ -44,12 +50,19 @@ preview_urls = false
 [env.preview.vars]
 DEPLOYMENT = "preview"
 RUNTIME_VERSION = "authority-0.1.0-preview"
-BUYER_ORIGIN = "https://spendwrit-buyer.pages.dev"
+# The preview buyer project in the separate preview account (previewProject in targets.json).
+# Each PR is served at its branch alias https://pr-<N>.spendwrit-pv-buyer.pages.dev; this var is
+# static, so it names the project origin.
+BUYER_ORIGIN = "https://spendwrit-pv-buyer.pages.dev"
 SUPPLIER_MODE = "fixtures"
 SUPPLIER_TIMEOUT_MS = "8000"
+# In-memory Stripe Issuing (synthetic cards; refused when DEPLOYMENT is production). No Stripe
+# secrets in preview: without STRIPE_WEBHOOK_SECRET the webhook refuses every request.
+STRIPE_MODE = "mock"
+WEBHOOK_DEADLINE_MS = "1500"
 
 [[env.preview.d1_databases]]
 binding = "AUTHORITY_DB"
 database_name = "spendwrit-authority-preview"
-database_id = "1e4252f1-6165-42f6-bfbe-00232a0651bb"
+database_id = "dedbe92c-a4d4-4172-9a8d-2b117b7352fb"
 migrations_dir = "migrations"
