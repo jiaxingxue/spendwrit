@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { QUOTA_OUT_TEXT, SIMULATE_BUDGET_SPENT, SIMULATE_HEADER } from "../../../../packages/contracts/src/llm";
 import { BudgetLedger, LlmBudget, RESERVE_OPENS_AT, budgetClient, limitsFrom, spendable, type BudgetNamespace, type LedgerStorage } from "../../functions/llm/lib/budget";
-import { costMicros, configFrom, handleDefault, upstreamBody, visitorHash, type LlmEnv } from "../../functions/llm/lib/handler";
+import { UPSTREAM_DOWN, costMicros, configFrom, handleDefault, upstreamBody, visitorHash, type LlmEnv } from "../../functions/llm/lib/handler";
 import { GUIDED_PROMPTS } from "../../functions/llm/lib/script";
 
 const SITE_KEY = "sk-or-test-SITE-KEY-SERVER-ONLY";
@@ -114,7 +114,21 @@ describe("/llm/default: forwarding to the default router", () => {
     const res = await handleDefault({ request: chatRequest(hello(false)), env: { ...ENV, LLM_BUDGET: ns } }, { fetch: router.fetch });
     expect(res.status).toBe(502);
     expect(res.headers.get("content-type")).toContain("text/plain");
-    expect(await res.text()).not.toContain("upstream says no");
+    const text = await res.text();
+    expect(text).toBe(UPSTREAM_DOWN);
+    expect(text).not.toContain("upstream says no");
+    expect(storage.m.get("spent")).toBe(0);
+  });
+
+  it("an upstream that does not answer at all (network error or timeout) is the same visible 502 message", async () => {
+    const { ns, storage } = namespace();
+    const fetch = vi.fn(async () => { throw new TypeError("fetch failed"); }) as unknown as typeof globalThis.fetch;
+    for (const stream of [false, true]) {
+      const res = await handleDefault({ request: chatRequest(hello(stream)), env: { ...ENV, LLM_BUDGET: ns } }, { fetch });
+      expect(res.status).toBe(502);
+      expect(res.headers.get("content-type")).toContain("text/plain");
+      expect(await res.text()).toBe(UPSTREAM_DOWN);
+    }
     expect(storage.m.get("spent")).toBe(0);
   });
 
@@ -230,13 +244,18 @@ describe("/llm/default: abuse limits (review of PR #27)", () => {
 
   for (const status of [402, 429]) {
     for (const stream of [false, true]) {
-      it(`an upstream ${status} (key out of credit or rate limited, stream ${stream}) is the 200 quota-out reply and refunds the reservation`, async () => {
+      // Chris, 25 Dec: 200 only for the quota-out reply, which is our own budget counter; an
+      // upstream 402 or 429 is a real upstream failure, so a 502 with the visible message.
+      it(`an upstream ${status} (key out of credit or rate limited, stream ${stream}) is a real upstream failure: 502 with the visible message, reservation refunded`, async () => {
         const router = mockRouter({ status });
         const { ns, storage } = namespace();
         const res = await handleDefault({ request: chatRequest(hello(stream)), env: { ...ENV, LLM_BUDGET: ns } }, { fetch: router.fetch });
-        expect(res.status).toBe(200);
-        const text = stream ? (await readSse(res)).chunks.map((c) => c.choices[0].delta.content ?? "").join("") : (await res.json()).choices[0].message.content;
-        expect(text).toBe(QUOTA_OUT_TEXT);
+        expect(res.status).toBe(502);
+        expect(res.headers.get("content-type")).toContain("text/plain");
+        const text = await res.text();
+        expect(text).toBe(UPSTREAM_DOWN);
+        expect(text).not.toContain(QUOTA_OUT_TEXT);
+        expect(text).not.toContain("upstream says no");
         expect(storage.m.get("spent")).toBe(0);
       });
     }

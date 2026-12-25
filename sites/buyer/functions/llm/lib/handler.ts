@@ -9,7 +9,12 @@
 // - Budget, judging-week reserve, per-visitor limit and global rate limit (lib/budget.ts).
 //   At any limit, or when anything it needs is missing, it fails closed with the no-cost
 //   reply: HTTP 200, an ordinary assistant message (the quota-out text, or the guided demo's
-//   scripted answer), never an `error` member.
+//   scripted answer), never an `error` member. Only our own budget counter decides that.
+// - A real upstream failure (no answer, a timeout, any non-2xx status including 402 and 429,
+//   a body that breaks while read) is HTTP 502 with UPSTREAM_DOWN as plain text (Chris, 25 Dec:
+//   "keep 502 with a plain, visible message for a real upstream failure, and 200 only for the
+//   quota-out reply"). The vendored runtime shows a publisher-funded router's text/plain
+//   refusal as it is, as a visible error bubble in the chat (runtime llm.js, ui.js).
 // - It logs nothing: no headers, bodies, keys or visitor addresses.
 import { SIMULATE_BUDGET_SPENT, SIMULATE_HEADER } from "../../../../../packages/contracts/src/llm";
 import { budgetClient, type BudgetClient, type BudgetNamespace } from "./budget";
@@ -29,7 +34,8 @@ export const MAX_TOOLS = 128;
 /** A request /llm/default will not pay for as sent; the reason goes back as a 400 plain-text message. */
 export class RefusedShape extends Error {}
 
-const DOWN = "The site's default model is not answering right now. Please try again in a moment, or add your own model key in Settings.";
+/** The visible message of a 502: the upstream model failed, so the visitor can retry or bring a key. */
+export const UPSTREAM_DOWN = "The site's default model is unavailable right now. Try again, or add your own model key in Settings.";
 
 type Config = { base: string; key: string; model: string; maxTokens: number; reserve: number; priceIn: number; priceOut: number; timeoutMs: number };
 
@@ -316,14 +322,14 @@ export async function handleDefault(context: LlmContext, deps: { fetch?: typeof 
     });
   } catch {
     await settle(0);
-    return plainError(502, DOWN);
+    return plainError(502, UPSTREAM_DOWN);
   }
   if (!upstream.ok || !upstream.body) {
     await upstream.body?.cancel().catch(() => undefined);
     await settle(0);
-    // 402 (the site key is out of credit) and 429 (rate limited) are a spent budget, not an outage.
-    if (upstream.status === 402 || upstream.status === 429) return noCostReply(body, stream);
-    return plainError(502, DOWN);
+    // Every upstream refusal is a real upstream failure, 402 (the site key is out of credit) and
+    // 429 (rate limited) included: quota-out is only our own budget counter (Chris, 25 Dec).
+    return plainError(502, UPSTREAM_DOWN);
   }
   const headers = { "content-type": upstream.headers.get("content-type") ?? (stream ? "text/event-stream" : "application/json"), "cache-control": "no-store" };
   if (stream) {
@@ -338,7 +344,7 @@ export async function handleDefault(context: LlmContext, deps: { fetch?: typeof 
     text = await upstream.text();
   } catch {
     await settle(worstCaseMicros(raw.byteLength, config)); // the call may have run: charge the worst case
-    return plainError(502, DOWN);
+    return plainError(502, UPSTREAM_DOWN);
   }
   let usage: Usage | null = null;
   try { usage = (JSON.parse(text) as { usage?: Usage }).usage ?? null; } catch { /* keep the reservation */ }

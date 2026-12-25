@@ -2,6 +2,7 @@
 // §4; design §3 BYOK row). Runs the vendored runtime's own router selection and LLM client
 // against a mock fetch, so it proves where the key goes without a browser.
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { UPSTREAM_DOWN } from "../functions/llm/lib/handler";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -144,6 +145,16 @@ describe("applying a setup to the running engine", () => {
     expect(calls[1]!.url).toBe("/llm/default/chat/completions");
     expect(calls[1]!.headers.Authorization).toBeUndefined();
     expect(JSON.stringify(calls[1])).not.toContain(KEY);
+  });
+
+  it("a real upstream failure at /llm/default reaches the chat as its plain message, not swallowed and not reworded", async () => {
+    // The 502 the handler sends (functions/llm/lib/handler.ts); the vendored runtime's chat
+    // (ui.js) shows the thrown message as a visible "⚠️" bubble.
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(UPSTREAM_DOWN, { status: 502, headers: { "content-type": "text/plain; charset=utf-8" } })));
+    const e = engine();
+    settings.applySetup(e, null, runtime);
+    expect(e.publisherFundedLLM).toBe(true);
+    await expect(e.top.llm.chat({ model: "default", messages: [{ role: "user", content: "hi" }] })).rejects.toThrow(new Error(UPSTREAM_DOWN));
   });
 
   it("a key with the site's own default router as its router never reaches /llm/default (runtime upgrades to byok_router)", () => {
