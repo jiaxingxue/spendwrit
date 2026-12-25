@@ -659,6 +659,14 @@ export const webhookTimeoutDeclined = {
   latency_ms: 1900
 } satisfies WebhookDecision;
 
+/** The same approve on the simulated card network (P-WS5-5): every check ran unchanged; only the network differs. */
+export const webhookApprovedSimulatedNetwork = {
+  ...webhookApproved,
+  record_id: "whd_chairs_simnet_0001",
+  authorization_ref: "iauth_SIMNET_0001",
+  card_network: "simulated"
+} satisfies WebhookDecision;
+
 // ---------------------------------------------------------------- receipts
 
 type ReceiptBody = Omit<Receipt, "hash" | "signature" | "seq" | "prev_hash" | "chain_id">;
@@ -729,6 +737,41 @@ export const receiptChain = chain([
 
 export const receiptGenesis = receiptChain[0] as Receipt;
 export const receiptApproval = receiptChain[2] as Receipt;
+
+/**
+ * authorization_decided for webhookApprovedSimulatedNetwork, as the next link after receiptApproval
+ * (seq 3). Not part of receiptChain, so the judge-path chain export is unchanged. Carries the
+ * simulated card network marker and its fixed label (P-WS5-5).
+ */
+export const receiptAuthorizationSimulatedNetwork = ((): Receipt => {
+  const unsigned = {
+    receipt_id: "rcpt_authz_simnet_0001",
+    request_id: REQUEST_IDS.approval,
+    event: "authorization_decided",
+    actor: { actor_id: PEOPLE.authority, role: "system" },
+    subject: { mandate_id: webhookApprovedSimulatedNetwork.mandate_id, card_ref: webhookApprovedSimulatedNetwork.card_ref, authorization_ref: webhookApprovedSimulatedNetwork.authorization_ref, webhook_record_id: webhookApprovedSimulatedNetwork.record_id },
+    amount: usd(478080),
+    reason_codes: ["WEBHOOK_APPROVED"],
+    checks: [
+      { check: "webhook.amount", result: "pass" },
+      { check: "webhook.merchant", result: "pass" },
+      { check: "webhook.mandate", result: "pass" },
+      { check: "webhook.nonce", result: "pass" },
+      { check: "webhook.kill_switch", result: "pass" }
+    ],
+    approved_action_digest: APPROVED_ACTION_DIGEST,
+    card_network: "simulated",
+    card_network_label: "Simulated card network",
+    versions: VERSIONS,
+    recorded_at: webhookApprovedSimulatedNetwork.decided_at,
+    synthetic: true,
+    chain_id: receiptApproval.chain_id,
+    seq: receiptApproval.seq + 1,
+    prev_hash: receiptApproval.hash
+  } satisfies Omit<Receipt, "hash" | "signature">;
+  const hash = sha256b64u(jcs(unsigned));
+  return { ...unsigned, hash, signature: { kid: "authority-receipts-2027-01", alg: "ES256", jws: detachedJws({ alg: "ES256", kid: "authority-receipts-2027-01" }, `receipt:${hash}`) } };
+})();
 
 export const chainExportJudgePath = {
   format: "spendwrit-receipt-chain",
@@ -1082,8 +1125,8 @@ export const VALID_FIXTURES = {
     "instrument--chairs": ucpCompleteRequestChairs.payment.instruments[0]
   },
   "authorize-request": { "chairs-supplier-a": authorizeRequestChairs },
-  "webhook-decision": { "chairs-approved": webhookApproved, "overcharge-declined": webhookOverchargeDeclined, "timeout-declined-by-default": webhookTimeoutDeclined },
-  receipt: { "genesis-requisition-created": receiptGenesis, "approval-decided": receiptApproval },
+  "webhook-decision": { "chairs-approved": webhookApproved, "overcharge-declined": webhookOverchargeDeclined, "timeout-declined-by-default": webhookTimeoutDeclined, "chairs-approved-simulated-network": webhookApprovedSimulatedNetwork },
+  receipt: { "genesis-requisition-created": receiptGenesis, "approval-decided": receiptApproval, "authorization-decided-simulated-network": receiptAuthorizationSimulatedNetwork },
   "chain-export": { "chairs-judge-path": chainExportJudgePath },
   "decision-request": { j1: decisionRequestJ1, "j2-split": decisionRequestJ2, j3: decisionRequestJ3, j5: decisionRequestJ5 },
   "decision-response": { "j3-match": decisionResponseJ3Match, "j2-split-intent": decisionResponseJ2Split, unavailable: decisionResponseUnavailable },

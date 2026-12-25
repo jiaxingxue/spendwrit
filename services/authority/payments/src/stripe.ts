@@ -30,6 +30,12 @@ export interface CreateCardParams {
     allowed_categories?: string[];
     allowed_merchant_countries?: string[];
   };
+  /**
+   * Stripe-side single use: the card cancels itself after one payment (issuing/controls/
+   * lifecycle-controls). Standard "Issuing for your business" programs (reseller, on-demand and
+   * fulfillment) may only create single-use cards (issuing/for-your-business, Limits).
+   */
+  lifecycle_controls: { cancel_after: { payment_count: 1 } };
   metadata: Record<string, string>;
 }
 

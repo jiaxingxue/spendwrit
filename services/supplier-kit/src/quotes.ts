@@ -31,7 +31,7 @@ function need(condition: boolean, message: string): asserts condition {
 
 /**
  * Check a quote request body (schemas/quote-request.json `body`) addressed to this supplier.
- * TODO(build plan Day 5, WS6): RFC 9421 (Web Bot Auth) admission runs before this; see admission.ts.
+ * RFC 9421 (Web Bot Auth) admission runs before this; see admission.ts.
  */
 export function parseQuoteRequest(raw: unknown, config: SupplierConfig): QuoteRequest["body"] {
   need(isRecord(raw), "quote request body must be an object");

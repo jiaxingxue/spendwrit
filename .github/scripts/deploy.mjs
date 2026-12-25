@@ -37,6 +37,9 @@
 // child process (wrangler included) gets an environment with each
 // runtimeSecrets/previewSecrets name from targets.json removed; a secret is
 // passed only on stdin to the one `wrangler secret put` that stores it.
+// Every Worker command passes --config, so wrangler never follows a redirected
+// config (.wrangler/deploy/config.json); Pages can't take --config, so a
+// redirect in a site directory, its parents or the prebuilt output is refused.
 
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -44,7 +47,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
 import { loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, projectFor, resolveTargets } from "./lib/targets.mjs";
-import { parseWranglerConfig, previewD1Pinned } from "./lib/wrangler-config.mjs";
+import { pagesServiceSafetyOfDir, parseWranglerConfig, previewD1Pinned, REDIRECT_CONFIG, redirectsBelow } from "./lib/wrangler-config.mjs";
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -192,18 +195,31 @@ export function assertPreviewBranch(branch) {
 }
 
 /**
- * Build every Pages target that has a build script, with no secrets in the
- * environment, and copy each output dir to <out>/<page id>/.
+ * The origin a page is served from: https://pr-<N>.<previewProject>.pages.dev for a preview,
+ * https://<project>.pages.dev for production. The build gets it as SITE_ORIGIN and urlsFor
+ * reports it, so a site's absolute URLs (the buyer's /mcp peer and allowed_peers) name the
+ * origin it is actually deployed to.
  */
-export function buildPages(runner, root, pages, { mode, out, env = process.env }) {
+export function originFor(page, { mode, pr }) {
+  if (mode === "preview" && !/^\d+$/.test(String(pr ?? ""))) throw new Error("--pr <number> is required for a preview: each site is built for its own pr-<N> origin");
+  return pagesUrl(projectFor(page, mode), mode === "preview" ? `pr-${pr}` : undefined);
+}
+
+/**
+ * Build every Pages target that has a build script, with no secrets in the
+ * environment, and copy each output dir to <out>/<page id>/. Each build gets
+ * SITE_ORIGIN = that site's own origin (originFor), replacing any inherited value.
+ */
+export function buildPages(runner, root, pages, { mode, out, pr, env = process.env }) {
   const present = Object.keys(env).filter((k) => /^CLOUDFLARE_/.test(k) && env[k]);
   if (present.length > 0) throw new Error(`refusing to build with ${present.join(", ")} set: builds run PR-changeable code and must not see secrets`);
+  const origins = new Map(pages.map((page) => [page.id, originFor(page, { mode, pr })]));
   const outAbs = path.resolve(out);
   mkdirSync(outAbs, { recursive: true });
   const built = [];
   for (const page of pages) {
     const { dir, config, output } = page.source;
-    const buildEnv = { ...scrubEnv(env), SPENDWRIT_DEPLOY: mode };
+    const buildEnv = { ...scrubEnv(env), SPENDWRIT_DEPLOY: mode, SITE_ORIGIN: origins.get(page.id) };
     if (config) buildEnv.SPENDWRIT_SITE_CONFIG = config;
     else delete buildEnv.SPENDWRIT_SITE_CONFIG;
     if (hasBuildScript(root, dir)) runner.run("npm", ["run", "build", "--workspace", dir], { cwd: root, cleanEnv: buildEnv });
@@ -219,10 +235,38 @@ export function buildPages(runner, root, pages, { mode, out, env = process.env }
   return built;
 }
 
+/**
+ * Refuse unless every Pages site's service bindings are safe for mode (pagesServiceSafety):
+ * production binds only production Workers and never a -preview name; previews bind only
+ * <production Worker>-preview (and, given previewWorkers, only ones this preview deploys).
+ * Checked before anything deploys.
+ */
+export function assertPagesServices(root, pages, mode, productionWorkers, previewWorkers) {
+  for (const p of pages) {
+    const res = pagesServiceSafetyOfDir(path.join(root, p.source.dir), mode, productionWorkers, previewWorkers);
+    if (!res.ok) throw new Error(`refusing to deploy ${p.id} (${mode}): ${p.source.dir}: ${res.reason}`);
+  }
+}
+
+/**
+ * Refuse if the prebuilt output holds a wrangler redirected config (REDIRECT_CONFIG) at any depth.
+ * Wrangler does not read it from there today, but a build must never be able to plant one.
+ * (Worker deploys always pass an explicit --config, which makes wrangler skip the redirect;
+ * `wrangler pages deploy` refuses --config, so Pages sites rely on pagesServiceSafetyOfDir
+ * refusing any redirect in the site directory or its parents.)
+ */
+export function assertNoRedirectedConfig(prebuilt) {
+  if (!prebuilt) return;
+  const found = redirectsBelow(prebuilt);
+  if (found.length > 0) throw new Error(`refusing to deploy: the prebuilt output contains a wrangler redirected config (${REDIRECT_CONFIG}): ${found.map((f) => path.relative(prebuilt, f)).join(", ")}`);
+}
+
 /** Deploy one Pages target from its prebuilt output (never builds here); previews go to previewProject. */
-export function deployPages(runner, root, page, { branch, mode, prebuilt }) {
+export function deployPages(runner, root, page, { branch, mode, prebuilt, productionWorkers = new Set() }) {
   if (mode === "preview") assertPreviewBranch(branch);
+  assertPagesServices(root, [page], mode, productionWorkers);
   if (!prebuilt) throw new Error("--prebuilt <dir> is required: sites are built in a job without secrets");
+  assertNoRedirectedConfig(prebuilt);
   const out = path.resolve(prebuilt, page.id);
   if (!runner.dryRun && !(existsSync(out) && statSync(out).isDirectory())) throw new Error(`${page.id}: no prebuilt output at ${out}`);
   // From inside the site dir so its functions/ and wrangler.toml apply.
@@ -348,8 +392,7 @@ export function planSummary(resolved) {
 }
 
 export function urlsFor(resolved, { mode, pr }) {
-  const branch = mode === "preview" ? `pr-${pr}` : undefined;
-  return resolved.pages.map((p) => ({ id: p.id, urlEnv: p.urlEnv, url: pagesUrl(projectFor(p, mode), branch) }));
+  return resolved.pages.map((p) => ({ id: p.id, urlEnv: p.urlEnv, url: originFor(p, { mode, pr }) }));
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env, root = ".") {
@@ -358,6 +401,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
   const targets = loadTargets(root);
   const resolved = resolveTargets(targets, root);
   const runner = makeRunner({ dryRun: Boolean(args.dryRun), strip: secretNamesOf(targets) });
+  const productionWorkers = new Set(targets.workers.map((w) => w.name));
 
   if (command === "plan") {
     setOutput("any", anyTargets(resolved));
@@ -387,7 +431,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
   if (command === "build") {
     if (!["preview", "production"].includes(args.mode)) throw new Error("--mode preview|production is required");
     if (!args.out) throw new Error("--out <dir> is required");
-    const built = buildPages(runner, root, resolved.pages, { mode: args.mode, out: args.out, env });
+    const built = buildPages(runner, root, resolved.pages, { mode: args.mode, out: args.out, pr: args.pr, env });
     summary(`## Build (${args.mode}, no secrets)\n\n${built.length ? built.map((b) => `- ${b}`).join("\n") : "No sites to build."}`);
     return { resolved, runner, built };
   }
@@ -401,6 +445,10 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
       return { resolved, runner };
     }
     if (!args.dryRun) requireCloudflare(env);
+    // Workers first, then Pages, so each Pages service binding finds its <name>-preview Worker.
+    const previewWorkers = new Set(resolved.workers.filter((w) => w.preview?.ok).map((w) => `${w.name}-preview`));
+    assertPagesServices(root, resolved.pages, "preview", productionWorkers, previewWorkers);
+    if (resolved.pages.length > 0) assertNoRedirectedConfig(args.prebuilt);
     const notes = [];
     for (const w of [...resolved.workers, ...resolved.unlisted]) {
       const { skipped, migrated } = deployWorker(runner, root, w, { mode: "preview" });
@@ -411,7 +459,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
     if (resolved.pages.length > 0) ensurePagesProjects(runner, root, resolved.pages, "preview");
     const urls = [];
     for (const p of resolved.pages) {
-      deployPages(runner, root, p, { branch, mode: "preview", prebuilt: args.prebuilt });
+      deployPages(runner, root, p, { branch, mode: "preview", prebuilt: args.prebuilt, productionWorkers });
       const url = pagesUrl(projectFor(p, "preview"), branch);
       urls.push(`- ${p.id}: ${url}`);
       setOutput(p.urlEnv, url);
@@ -424,6 +472,10 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
   if (command === "production") {
     if (!args.dryRun) requireCloudflare(env);
     const lines = [];
+    // The workflow runs --phase workers before --phase pages, so a site's service bindings find
+    // their Workers; both phases refuse a site whose production bindings are unsafe.
+    if (args.phase === "workers" || args.phase === "pages") assertPagesServices(root, resolved.pages, "production", productionWorkers);
+    if (args.phase === "pages") assertNoRedirectedConfig(args.prebuilt);
     if (args.phase === "workers") {
       for (const w of [...resolved.workers, ...resolved.unlisted]) {
         const { migrated } = deployWorker(runner, root, w, { mode: "production" });
@@ -434,7 +486,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
       const created = resolved.pages.length > 0 ? ensurePagesProjects(runner, root, resolved.pages, "production") : [];
       for (const c of created) lines.push(`- Created Pages project ${c}`);
       for (const p of resolved.pages) {
-        deployPages(runner, root, p, { branch: "main", mode: "production", prebuilt: args.prebuilt });
+        deployPages(runner, root, p, { branch: "main", mode: "production", prebuilt: args.prebuilt, productionWorkers });
         lines.push(`- ${p.id}: ${pagesUrl(projectFor(p, "production"))}`);
       }
     } else {

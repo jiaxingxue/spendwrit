@@ -1,4 +1,4 @@
-import type { CardRef, Id, MandateId, MerchantId, RequestId, Timestamp } from "./common.js";
+import type { CardNetwork, CardRef, Id, MandateId, MerchantId, RequestId, Timestamp } from "./common.js";
 import type { Money } from "./money.js";
 import type { ReasonCode } from "./reason-codes.js";
 
@@ -26,6 +26,8 @@ interface WebhookDecisionBase {
   card_ref: CardRef;
   amount: Money;
   merchant: { merchant_id?: MerchantId; network_id: string; name: string; category_code: string };
+  /** Optional: which card network sent the authorization. */
+  card_network?: CardNetwork;
   received_at: Timestamp;
   decided_at: Timestamp;
   latency_ms: number;
