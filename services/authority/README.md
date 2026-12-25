@@ -50,9 +50,22 @@ Known limits: used single-use cards stay `active` at Stripe (the webhook decline
 | Switch persona | `POST /api/session` | Body `{"persona": "requester" \| "manager" \| "receiver" \| "owner" \| "solo-owner"}`. The authority maps it to a synthetic Juniper Bakery Co. actor and role and sets `__Host-spendwrit_session` (HttpOnly, Secure, SameSite=Strict, 8 h). The run claim is server-assigned and kept across switches. `Origin` must be `BUYER_ORIGIN`, or on `DEPLOYMENT = "preview"` only, that Pages project's PR alias `https://pr-<N>.<project>.pages.dev` (matched whole; production accepts `BUYER_ORIGIN` only); JSON only. No usable `SESSION_HMAC_KEY` (unset or under 32 bytes): 503, no cookie. |
 | Reset demo | `POST /api/session/reset` | Body `{}`. In one transaction, retires the old run's spend history (as `resetDemo`) and revokes its open mandates (cards), then issues the same persona on a fresh run, whose kill switch starts off. Other runs are untouched. Same Origin and JSON rules. Old-run requisitions stay readable only from that run's sessions. |
 
-Requisitions are scoped to the demo run too: another run's requisition answers 404 on `quote-requests` and `decision`. No rate limit on minting sessions yet (see the PR).
+Requisitions are scoped to the demo run too: another run's requisition answers 404 on `quote-requests` and `decision`. Both POSTs are rate limited: see "Rate limits" below.
 
 These are not in the frozen OpenAPI (it names only the `personaSession` security scheme); see the proposal in the PR.
+
+### Rate limits (`src/rate-limit.ts`, `[[ratelimits]]` in `wrangler.toml`)
+
+| What | Limit a minute | Counted by | Over the limit |
+|---|---|---|---|
+| `/mcp` `tools/call` | 60 | demo run (one browser's sandbox run) | tool error asking to wait a minute; nothing is read |
+| `/mcp` `tools/call`, all runs together | 600 | visitor address | the same tool error |
+| `POST /api/session` that starts a run, and `POST /api/session/reset` | 120 | visitor address | 429 `rate-limited`, `Retry-After: 60`; no cookie, no reset |
+| `POST /api/session` that switches persona inside a run | 120 | demo run | the same 429 |
+
+Judges in one office share an address, so the address limits are sized for a room: in one minute, 60 judges can each open the site and reset once, and each make 10 tool calls. One judge's use never counts against another's run. Discovery, `tools/list` and `GET /api/session` are not limited here (no D1).
+
+Counts are per Cloudflare location and approximate (Workers rate limiting binding). A missing or failing limiter lets calls through and logs it. The address is `cf-connecting-ip`, used only as a counter key, IPv6 by /64. The buyer's forwarder must pass that header (`sites/buyer/src/server/forward.ts`); until it does, all visitors share one address key.
 
 ### MCP (WS8, `mcp/`)
 
@@ -65,7 +78,7 @@ These are not in the frozen OpenAPI (it names only the `personaSession` security
 | Origin | Present and not the buyer site: 403. Production: exactly `BUYER_ORIGIN`; preview also `https://pr-<N>.<buyer host>` (string comparison of prefix, PR number and host; no pattern is built from the configured host); local also loopback. No CORS headers. |
 | HTTP | POST only (405, `Allow: POST`); `Content-Type: application/json` (415); `Accept` must allow JSON (406); body at most 16 KiB (413); one message per POST (no batches); notifications 202. |
 | `_meta` | Must be an object, and its protocol version a string; otherwise 400 `-32602` (invalid params). |
-| Rate limit | None in this Worker yet: the authority has no rate-limit store to reuse, and an in-isolate counter would not hold across isolates. To do before launch: a Cloudflare rate-limiting rule on `/mcp` `tools/call` (or the Workers rate-limit binding, a `wrangler.toml` change, Tier B), keyed by session. When the signed chain is wired, also bound the work one `verify_receipt` call does (receipt count and signature checks per call; see `packages/receipts/BENCH.md`). |
+| Rate limit | `tools/call` only: see "Rate limits" above. When the signed chain is wired, also bound the work one `verify_receipt` call does (receipt count and signature checks per call; see `packages/receipts/BENCH.md`). |
 | Persona | `server/discover` and `tools/list` need none. `tools/call` reads the session cookie; without one it answers a tool error and reads nothing. ID reads (`requisition_id`, `mandate_id`) are scoped to the persona's org and demo run: another org's or run's IDs look unknown (the REST `GET` decision route is run-scoped the same way). |
 | `check_purchase_authority` | `requisition_id`: the recorded decision. Otherwise `AuthorityService.dryRunPolicy`: the pre-check rules for the proposal in the caller's org and demo run, read-only, no Jev call (Jev can only raise). Unknown `merchant_id`: tool error. |
 | `get_mandate`, `verify_receipt` | Behind read seams (`mcp/src/sources.ts`). Production has no mandate store and no signed receipt chain yet, so both answer a plain tool error saying so. With a chain wired, `verify_receipt` runs `@spendwrit/receipts` `verifyChain` against the pinned JWKS and kids. |

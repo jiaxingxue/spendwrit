@@ -47,6 +47,24 @@ database_name = "spendwrit-authority"
 database_id = "c66e9486-795d-4f17-b90e-5e2a9f900dcc"
 migrations_dir = "migrations"
 
+# Rate limits (src/rate-limit.ts says what each one counts, and why judges sharing an office address
+# aren't blocked): calls per 60 seconds, per Cloudflare location, approximate. namespace_id only has
+# to be unique in the account.
+[[ratelimits]]
+name = "MCP_RUN_LIMITER"
+namespace_id = "7101"
+simple = { limit = 60, period = 60 }
+
+[[ratelimits]]
+name = "MCP_ADDRESS_LIMITER"
+namespace_id = "7102"
+simple = { limit = 600, period = 60 }
+
+[[ratelimits]]
+name = "SESSION_LIMITER"
+namespace_id = "7103"
+simple = { limit = 120, period = 60 }
+
 # PR previews: deployed by CI into the separate preview Cloudflare account as
 # spendwrit-authority-preview with its own D1 database, never the
 # production one (previewSafety in .github/scripts/lib/wrangler-config.mjs). Mocks only: synthetic
@@ -81,3 +99,18 @@ binding = "AUTHORITY_DB"
 database_name = "spendwrit-authority-preview"
 database_id = "dedbe92c-a4d4-4172-9a8d-2b117b7352fb"
 migrations_dir = "migrations"
+
+[[env.preview.ratelimits]]
+name = "MCP_RUN_LIMITER"
+namespace_id = "7201"
+simple = { limit = 60, period = 60 }
+
+[[env.preview.ratelimits]]
+name = "MCP_ADDRESS_LIMITER"
+namespace_id = "7202"
+simple = { limit = 600, period = 60 }
+
+[[env.preview.ratelimits]]
+name = "SESSION_LIMITER"
+namespace_id = "7203"
+simple = { limit = 120, period = 60 }

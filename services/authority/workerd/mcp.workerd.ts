@@ -60,7 +60,8 @@ beforeAll(async () => {
           name: "authority",
           compatibilityDate: "2026-12-01",
           manifest: { mainModule: "worker.mjs", modulesRoot: "/", modules: { "worker.mjs": { type: "esm", contents: out.outputFiles[0]!.text }, "cedar_wasm_bg.wasm": { type: "wasm", contents: WASM } } },
-          env: { AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` }, ...Object.fromEntries(Object.entries(vars).map(([k, value]) => [k, { type: "text" as const, value }])) }
+          // The real rate limiting binding, with a small run limit so the test reaches it.
+          env: { MCP_RUN_LIMITER: { type: "rate-limit", namespace: "1", simple: { limit: 5, period: 60 } }, AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` }, ...Object.fromEntries(Object.entries(vars).map(([k, value]) => [k, { type: "text" as const, value }])) }
         }
       }
     ]
@@ -118,5 +119,17 @@ describe("MCP server on workerd (preview deployment, PR alias origin)", () => {
     const status = await mf.dispatchFetch(`${PR_ALIAS}/api/requests/${crypto.randomUUID()}/status`, { headers: { cookie } });
     expect(status.status).toBe(200);
     expect((await mf.dispatchFetch(`${PR_ALIAS}/mcp/extra`, { method: "POST" })).status).toBe(404);
+  });
+
+  it("enforces the run limit through the real rate limiting binding, one run at a time", async () => {
+    const as = async (run: string) => ({ cookie: `__Host-spendwrit_session=${await signSession({ sub: "usr_requester_rowan", role: "requester", org: "org_juniper_bakery", exp: Math.floor(Date.now() / 1000) + 3600, run }, SESSION_KEY)}` });
+    const busy = await as("run_busy");
+    const call = async (headers: Record<string, string>) => (await legacy("tools/call", { name: "check_purchase_authority", arguments: PROPOSAL }, false, headers)).json?.result;
+    // Up to 11 calls: the binding's minute may turn over once in between.
+    let refused: Awaited<ReturnType<typeof call>>;
+    for (let i = 0; i < 11 && !refused?.isError; i++) refused = await call(busy);
+    expect(refused?.isError).toBe(true);
+    expect(refused?.content[0]?.text).toMatch(/Too many tool calls in the last minute/);
+    expect((await call(await as("run_neighbour")))?.isError).toBeUndefined();
   });
 });
