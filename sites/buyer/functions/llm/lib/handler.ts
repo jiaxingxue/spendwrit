@@ -311,14 +311,16 @@ export async function handleDefault(context: LlmContext, deps: { fetch?: typeof 
   if (!config || !budget) return noCostReply(body, stream);
 
   const reserved = config.reserve;
+  let visitor: string;
   try {
-    const decision = await budget.reserve(await visitorHash(request, config.key), reserved);
+    visitor = await visitorHash(request, config.key);
+    const decision = await budget.reserve(visitor, reserved);
     if (!decision.ok) return noCostReply(body, stream);
   } catch {
     return noCostReply(body, stream); // the counter is unreachable: never spend without it
   }
   const settle = (actual: number) => {
-    const p = budget.settle(reserved, actual).catch(() => undefined);
+    const p = budget.settle(visitor, reserved, actual).catch(() => undefined);
     if (context.waitUntil) context.waitUntil(p);
     return p;
   };

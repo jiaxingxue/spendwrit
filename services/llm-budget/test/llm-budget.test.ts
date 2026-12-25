@@ -113,7 +113,8 @@ describe("production limits: $25 total, $10 judging-week reserve from Sun 10 Jan
       totalMicros: 25_000_000,
       reserveMicros: 10_000_000,
       reserveOpensAt: Date.parse("2027-01-10T08:00:00Z"),
-      visitorDailyCalls: 40,
+      visitorDailyCalls: 200,
+      visitorDailyMicros: 1_000_000,
       globalPerMinute: 30,
     });
     expect(
@@ -165,6 +166,12 @@ describe("production limits: $25 total, $10 judging-week reserve from Sun 10 Jan
       ok: false,
       reason: "budget",
     });
+    expect(limitsFrom(PREVIEW)).toMatchObject({
+      totalMicros: 0,
+      visitorDailyCalls: 0,
+      visitorDailyMicros: 0,
+      globalPerMinute: 0,
+    });
   });
 });
 
@@ -196,16 +203,38 @@ describe("per-call numbers for anthropic/claude-haiku-5.5 (sites/buyer/wrangler.
     expect(worst).toBe(134_144);
     // At the base prices ($0.10/M in, $0.50/M out) the same call would be 26,829; an input that
     // large is always billed at the 100k+ tier, so the reservation uses that tier.
-    expect(Math.ceil((inputTokens * 100_000 + config.maxTokens * 500_000) / 1_000_000)).toBe(26_829);
+    expect(
+      Math.ceil(
+        (inputTokens * 100_000 + config.maxTokens * 500_000) / 1_000_000,
+      ),
+    ).toBe(26_829);
     expect(config.reserve).toBeGreaterThanOrEqual(worst);
     // The handler's own worst case (aborted streams) never exceeds the reservation either.
     expect(worstCaseMicros(MAX_BODY_BYTES, config)).toBe(config.reserve);
   });
 
-  it("per visitor: 40 calls a UTC day is at most $5.40 a day, about $0.06 at a typical call", () => {
+  it("per visitor: 200 calls and $1 a UTC day; 15 visitors at the cap drain the $15 before 10 Jan", async () => {
     const typical = Math.ceil((12_000 * 100_000 + 400 * 500_000) / 1_000_000); // 12k in, 400 out at the base prices
     expect(typical).toBe(1_400);
-    expect(40 * config.reserve).toBe(5_400_000);
-    expect(40 * typical).toBe(56_000);
+    expect(200 * typical).toBe(280_000); // 200 typical calls: about $0.28, under the $1 cap
+    expect(200 * config.reserve).toBe(27_000_000); // 200 worst-case calls would be $27: the $1 cap stops that
+    const limits = limitsFrom(PROD);
+    expect(Math.floor(limits.visitorDailyMicros / config.reserve)).toBe(7); // at most 7 worst-case calls in flight
+    expect(
+      (limits.totalMicros - limits.reserveMicros) / limits.visitorDailyMicros,
+    ).toBe(15);
+    // Worst case: every call settled at the full reservation. One visitor stops under $1.
+    const ledger = new BudgetLedger(
+      new MemStorage(),
+      { ...limits, globalPerMinute: 1_000_000 },
+      () => Date.parse("2027-01-09T12:00:00Z"),
+    );
+    let calls = 0;
+    while ((await ledger.reserve("v", config.reserve)).ok) {
+      await ledger.settle("v", config.reserve, config.reserve);
+      calls += 1;
+    }
+    expect(calls).toBe(7);
+    expect(await ledger.spent()).toBe(945_000);
   });
 });

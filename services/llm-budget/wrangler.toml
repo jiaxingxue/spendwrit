@@ -22,12 +22,15 @@ new_sqlite_classes = ["LlmBudget"]
 # Production limits (Chris, 25 Dec: $25 key limit, $10 kept for 10 to 18 Jan).
 #   Before LLM_RESERVE_OPENS_AT: at most TOTAL - RESERVE = $15 may be spent.
 #   From LLM_RESERVE_OPENS_AT (Sun 10 Jan 2027 00:00 PST): the rest of the $25.
-#   Per visitor: 40 model calls a UTC day (visitor hash); all visitors: 30 calls a minute.
+#   Per visitor (visitor hash, reset each UTC day): 200 model calls and at most $1 of spend,
+#   counted at settled cost (Chris, 25 Dec). A call is refused when the visitor's settled spend
+#   plus their in-flight reservations plus its own would pass $1. All visitors: 30 calls a minute.
 [vars]
 LLM_BUDGET_TOTAL_MICROS = "25000000"
 LLM_BUDGET_RESERVE_MICROS = "10000000"
 LLM_RESERVE_OPENS_AT = "2027-01-10T08:00:00Z"
-LLM_VISITOR_DAILY_CALLS = "40"
+LLM_VISITOR_DAILY_CALLS = "200"
+LLM_VISITOR_DAILY_MICROS = "1000000"
 LLM_GLOBAL_CALLS_PER_MINUTE = "30"
 
 # PR previews: spendwrit-llm-budget-preview in the preview account. Previews get no LLM key, so
@@ -42,4 +45,5 @@ LLM_BUDGET_TOTAL_MICROS = "0"
 LLM_BUDGET_RESERVE_MICROS = "0"
 LLM_RESERVE_OPENS_AT = "2027-01-10T08:00:00Z"
 LLM_VISITOR_DAILY_CALLS = "0"
+LLM_VISITOR_DAILY_MICROS = "0"
 LLM_GLOBAL_CALLS_PER_MINUTE = "0"

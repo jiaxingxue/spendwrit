@@ -444,7 +444,7 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
 describe("budget ledger (Durable Object)", () => {
   it("holds the judging-week reserve until Sun 10 Jan 2027 00:00 PT", () => {
     const limits = limitsFrom({});
-    expect(limits).toEqual({ totalMicros: 25_000_000, reserveMicros: 10_000_000, reserveOpensAt: RESERVE_OPENS_AT, visitorDailyCalls: 40, globalPerMinute: 30 });
+    expect(limits).toEqual({ totalMicros: 25_000_000, reserveMicros: 10_000_000, reserveOpensAt: RESERVE_OPENS_AT, visitorDailyCalls: 40, visitorDailyMicros: 1_000_000, globalPerMinute: 30 });
     expect(spendable(limits, Date.parse("2027-01-10T07:59:59Z"))).toBe(15_000_000);
     expect(spendable(limits, RESERVE_OPENS_AT)).toBe(25_000_000);
     expect(new Date(RESERVE_OPENS_AT).toLocaleString("en-US", { timeZone: "America/Los_Angeles" })).toBe("1/10/2027, 12:00:00 AM");
@@ -459,7 +459,7 @@ describe("budget ledger (Durable Object)", () => {
     now = RESERVE_OPENS_AT;
     expect(await ledger.reserve("v", 2000)).toEqual({ ok: true });
     expect(await ledger.reserve("v", 1)).toEqual({ ok: false, reason: "budget" });
-    await ledger.settle(2000, 500); // the real cost was lower
+    await ledger.settle("v", 2000, 500); // the real cost was lower
     expect(await ledger.spent()).toBe(1500);
     expect(await ledger.reserve("v", 1000)).toEqual({ ok: true });
   });
@@ -505,13 +505,132 @@ describe("budget ledger (Durable Object)", () => {
 
   it("the Durable Object client speaks /reserve and /settle and rejects malformed calls", async () => {
     const { ns, storage } = namespace();
+    const obj0 = () => new LlmBudget({ storage }, {});
     const client = budgetClient(ns);
     expect(await client.reserve("v", 10)).toEqual({ ok: true });
-    await client.settle(10, 3);
+    await client.settle("v", 10, 3);
     expect(storage.m.get("spent")).toBe(3);
-    const obj = new LlmBudget({ storage }, {});
+    expect(storage.m.get("v:v:paid")).toBe(3);
+    expect(storage.m.get("v:v:held")).toBe(0);
+    // /settle needs the visitor, so a settled cost always lands on that visitor's cap.
+    expect((await obj0().fetch(new Request("https://x/settle", { method: "POST", body: JSON.stringify({ reserved: 10, actual: 3 }) }))).status).toBe(404);
+    const obj = obj0();
     expect((await obj.fetch(new Request("https://x/reserve", { method: "POST", body: JSON.stringify({ visitor: 1, micros: -1 }) }))).status).toBe(404);
   });
+});
+
+describe("per-visitor spending cap: $1 a UTC day at settled cost (Chris, 25 Dec)", () => {
+  const T = Date.parse("2026-12-24T10:00:00Z");
+  const capped = (micros: string, now: () => number = () => T) => {
+    const storage = new MemStorage();
+    return { storage, ledger: new BudgetLedger(storage, limitsFrom({ LLM_VISITOR_DAILY_MICROS: micros, LLM_VISITOR_DAILY_CALLS: "1000", LLM_GLOBAL_CALLS_PER_MINUTE: "1000" }), now) };
+  };
+
+  it("defaults to $1 and refuses with reason visitor exactly past the cap", async () => {
+    expect(limitsFrom({}).visitorDailyMicros).toBe(1_000_000);
+    const { ledger } = capped("1000000");
+    expect(await ledger.reserve("a", 400_000)).toEqual({ ok: true });
+    expect(await ledger.reserve("a", 600_000)).toEqual({ ok: true }); // exactly $1: allowed
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    await ledger.settle("a", 400_000, 400_000);
+    await ledger.settle("a", 600_000, 600_000);
+    expect(await ledger.visitorSpend("a")).toEqual({ paid: 1_000_000, held: 0 });
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    expect(await ledger.spent()).toBe(1_000_000); // the refusals moved nothing
+  });
+
+  it("concurrent reserves for one visitor near the cap can't overshoot it", async () => {
+    const { ledger } = capped("1000000");
+    expect(await ledger.reserve("a", 135_000)).toEqual({ ok: true });
+    await ledger.settle("a", 135_000, 100_000); // $0.10 settled
+    const decisions = await Promise.all(Array.from({ length: 20 }, () => ledger.reserve("a", 135_000)));
+    const granted = decisions.filter((d) => d.ok).length;
+    expect(granted).toBe(Math.floor(900_000 / 135_000)); // 6 more fit under $1
+    expect(decisions.filter((d) => !d.ok)).toEqual(Array(20 - granted).fill({ ok: false, reason: "visitor" }));
+    const { paid, held } = await ledger.visitorSpend("a");
+    expect(paid + held).toBeLessThanOrEqual(1_000_000);
+    // Even if every one of them is settled at the worst case it reserved, the visitor stays under $1.
+    await Promise.all(Array.from({ length: granted }, () => ledger.settle("a", 135_000, 135_000)));
+    expect((await ledger.visitorSpend("a")).paid).toBe(100_000 + granted * 135_000);
+    expect((await ledger.visitorSpend("a")).paid).toBeLessThanOrEqual(1_000_000);
+  });
+
+  it("a new UTC day resets the cap", async () => {
+    let now = Date.parse("2026-12-24T23:59:59Z");
+    const { ledger } = capped("1000", () => now);
+    expect(await ledger.reserve("a", 1000)).toEqual({ ok: true });
+    await ledger.settle("a", 1000, 1000);
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    now = Date.parse("2026-12-25T00:00:00Z");
+    expect(await ledger.reserve("a", 1000)).toEqual({ ok: true });
+    expect(await ledger.visitorSpend("a")).toEqual({ paid: 0, held: 1000 });
+  });
+
+  it("a settled cost lower than the reservation frees room; a worst-case charge is counted in full", async () => {
+    const { ledger } = capped("1000");
+    expect(await ledger.reserve("a", 1000)).toEqual({ ok: true });
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" }); // held in flight
+    await ledger.settle("a", 1000, 200);
+    expect(await ledger.visitorSpend("a")).toEqual({ paid: 200, held: 0 });
+    expect(await ledger.reserve("a", 800)).toEqual({ ok: true });
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    // A timeout settled at the request's worst case (above the reservation) counts at that cost.
+    await ledger.settle("a", 800, 900);
+    expect(await ledger.visitorSpend("a")).toEqual({ paid: 1100, held: 0 });
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    // A call refunded because it never ran (settled at 0) gives its whole reservation back.
+    const fresh = capped("1000").ledger;
+    expect(await fresh.reserve("b", 1000)).toEqual({ ok: true });
+    await fresh.settle("b", 1000, 0);
+    expect(await fresh.reserve("b", 1000)).toEqual({ ok: true });
+  });
+
+  it("another visitor is unaffected", async () => {
+    const { ledger } = capped("1000");
+    expect(await ledger.reserve("a", 1000)).toEqual({ ok: true });
+    await ledger.settle("a", 1000, 1000);
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    expect(await ledger.reserve("b", 1000)).toEqual({ ok: true });
+    expect(await ledger.visitorSpend("b")).toEqual({ paid: 0, held: 1000 });
+  });
+
+  it("the global ledger is unchanged: spent still moves by reservation and settled cost only", async () => {
+    const { ledger } = capped("1000000");
+    expect(await ledger.reserve("a", 135_000)).toEqual({ ok: true });
+    expect(await ledger.spent()).toBe(135_000);
+    await ledger.settle("a", 135_000, 1_400);
+    expect(await ledger.spent()).toBe(1_400);
+  });
+
+  for (const stream of [false, true]) {
+    it(`through /llm/default (stream ${stream}): the cap's refusal is the same visible reply as the call-count limit`, async () => {
+      const ask = async (limits: Record<string, string>, calls: number) => {
+        const router = mockRouter({ cost: 0.001 }); // settled at 1,000 micro-dollars, the reservation
+        const { ns, storage } = namespace({ LLM_GLOBAL_CALLS_PER_MINUTE: "1000", ...limits });
+        const env = { ...ENV, LLM_BUDGET: ns };
+        const pending: Promise<unknown>[] = [];
+        const call = () => handleDefault({ request: chatRequest(hello(stream), { "cf-connecting-ip": "198.51.100.7" }), env, waitUntil: (p) => pending.push(p) }, { fetch: router.fetch });
+        for (let i = 0; i < calls; i++) {
+          const res = await call();
+          expect(res.status).toBe(200);
+          await res.text(); // a stream is settled when it ends
+          await Promise.all(pending);
+        }
+        const res = await call();
+        expect(router.sent).toHaveLength(calls); // the refused call never reached the router
+        return { res, storage };
+      };
+      const byCap = await ask({ LLM_VISITOR_DAILY_MICROS: "2500" }, 2); // 2 x 1,000 settled; a 3rd reservation would pass 2,500
+      const byCount = await ask({ LLM_VISITOR_DAILY_CALLS: "2" }, 2);
+      const paid = [...byCap.storage.m].find(([k]) => k.endsWith(":paid"));
+      expect(paid?.[1]).toBe(2_000); // the handler settles onto the visitor's own spend
+      const shape = async (r: Response) => ({ status: r.status, type: r.headers.get("content-type"), body: (await r.text()).replace(/"created":\d+/g, "") });
+      const a = await shape(byCap.res), b = await shape(byCount.res);
+      expect(a).toEqual(b);
+      expect(a.status).toBe(200);
+      expect(a.body).toContain(JSON.stringify(QUOTA_OUT_TEXT).slice(1, -1));
+    });
+  }
 });
 
 describe("helpers", () => {

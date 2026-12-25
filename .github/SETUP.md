@@ -56,7 +56,8 @@ you couldn't approve your own gate.
   `spendwrit-llm-budget` (`services/llm-budget`, no secrets, no URL), which the buyer
   binds as `LLM_BUDGET` (`script_name`); its `[vars]` hold the $25 total, the $10
   judging-week reserve, the date the reserve opens (`LLM_RESERVE_OPENS_AT`, Sun 10 Jan
-  2027 00:00 PST) and the per-visitor limit. The OpenRouter key's own $25 limit is the
+  2027 00:00 PST) and the per-visitor limits (200 calls and $1 of settled spend per
+  visitor per UTC day). The OpenRouter key's own $25 limit is the
   hard backstop behind it. Previews bind `spendwrit-llm-budget-preview`, whose budget is $0.
 - **Stripe sandbox Issuing balance (automatic):** you don't need to top it
   up by hand. On every production deploy, after the Workers and sites are
