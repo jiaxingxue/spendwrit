@@ -133,7 +133,7 @@ jobs:
             {
               echo ""
               echo "## Next step for the coordinator"
-              echo "Open a PR from \`${branch}\` to \`main\` (Tier B: published keys are protected paths). The required checks run when you open it. Merge it promptly: the Workers already sign with the new keys, which verify only once this PR is deployed."
+              echo "Open a PR from \`${branch}\` to \`main\` (Tier B: published keys are protected paths). The required checks run when you open it. Merge it promptly, then start Deploy production from \`main\` (a merge doesn't deploy): the Workers already sign with the new keys, which verify only once this PR is deployed."
             } >> "$GITHUB_STEP_SUMMARY"
           else
             echo "No new public keys, so no branch was pushed." >> "$GITHUB_STEP_SUMMARY"

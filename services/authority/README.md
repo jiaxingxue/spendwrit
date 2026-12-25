@@ -54,6 +54,24 @@ Requisitions are scoped to the demo run too: another run's requisition answers 4
 
 These are not in the frozen OpenAPI (it names only the `personaSession` security scheme); see the proposal in the PR.
 
+### MCP (WS8, `mcp/`)
+
+`POST /mcp` is the read-only MCP 2026-07-28 server (contracts `mcp/tools.json`), reached same-origin through the buyer site's `functions/mcp.ts`. Streamable HTTP, stateless, JSON answers only (no SSE). Tools: `check_purchase_authority`, `get_mandate`, `verify_receipt`; none writes, approves or pays.
+
+| Rule | Behaviour |
+|---|---|
+| Eras | 2026-07-28: no handshake; `_meta` protocol version and client capabilities on every request; `server/discover`. Also 2025-11-25 and 2025-06-18 with `initialize` (the buyer's pinned runtime speaks 2025-06-18). No session is minted; `Mcp-Session-Id` is ignored. |
+| Headers | `MCP-Protocol-Version` must match `_meta`; `Mcp-Method` (every request) and `Mcp-Name` (tools/call, base64 sentinel decoded) must match the body; required in the 2026-07-28 era, checked whenever sent. Mismatch or missing: 400 `-32020`. Unknown version: 400 `-32022` naming the supported ones. Unknown method: 404 `-32601`, and so is `initialize` framed as 2026-07-28 (version header or `_meta`). Notifications: 202, but an unsupported `MCP-Protocol-Version` is 400 `-32022` (2025-06-18). |
+| Origin | Present and not the buyer site: 403. Production: exactly `BUYER_ORIGIN`; preview also `https://pr-<N>.<buyer host>` (string comparison of prefix, PR number and host; no pattern is built from the configured host); local also loopback. No CORS headers. |
+| HTTP | POST only (405, `Allow: POST`); `Content-Type: application/json` (415); `Accept` must allow JSON (406); body at most 16 KiB (413); one message per POST (no batches); notifications 202. |
+| `_meta` | Must be an object, and its protocol version a string; otherwise 400 `-32602` (invalid params). |
+| Rate limit | None in this Worker yet: the authority has no rate-limit store to reuse, and an in-isolate counter would not hold across isolates. To do before launch: a Cloudflare rate-limiting rule on `/mcp` `tools/call` (or the Workers rate-limit binding, a `wrangler.toml` change, Tier B), keyed by session. When the signed chain is wired, also bound the work one `verify_receipt` call does (receipt count and signature checks per call; see `packages/receipts/BENCH.md`). |
+| Persona | `server/discover` and `tools/list` need none. `tools/call` reads the session cookie; without one it answers a tool error and reads nothing. ID reads (`requisition_id`, `mandate_id`) are scoped to the persona's org and demo run: another org's or run's IDs look unknown (the REST `GET` decision route is run-scoped the same way). |
+| `check_purchase_authority` | `requisition_id`: the recorded decision. Otherwise `AuthorityService.dryRunPolicy`: the pre-check rules for the proposal in the caller's org and demo run, read-only, no Jev call (Jev can only raise). Unknown `merchant_id`: tool error. |
+| `get_mandate`, `verify_receipt` | Behind read seams (`mcp/src/sources.ts`). Production has no mandate store and no signed receipt chain yet, so both answer a plain tool error saying so. With a chain wired, `verify_receipt` runs `@spendwrit/receipts` `verifyChain` against the pinned JWKS and kids. |
+
+`tools/list` serves the contract schemas with every `$ref` inlined; the root `oneOf` of `check_purchase_authority` and `verify_receipt` is moved into the description and enforced by the server (several model providers refuse a root composition keyword). Argument validators are hand-written (no `new Function` on Workers) and a unit test checks them against ajv and the contract.
+
 Every other route needs the persona session cookie `__Host-spendwrit_session` (HMAC, key in the Worker secret `SESSION_HMAC_KEY`; no key = every request is 401). Everything else in the OpenAPI is 404 until its day (below). No route sends CORS headers.
 
 ## Rules it keeps
@@ -77,7 +95,7 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 | `SupplierClient` (`src/suppliers.ts`) | `FixtureSupplierClient` (preview and local only, refused in production): three synthetic suppliers signing real ES256 quotes with throwaway in-memory keys | HTTP client with RFC 9421 signatures (Web Bot Auth -01) and supplier JWKS (WS6, Day 5–6) |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 
-Not today, by build-plan day: approval cards, durable wait (Durable Object alarm, spike S2), Slack and the inbox (Day 6); passkey step-up and solo mode (Day 11); closed mandate issue and the checkout call to `Payments.mintCard` (WS2/WS5, Day 6); QBO and MCP (WS8, Day 11). The API works with no MCP. `evaluateApproval` (SoD at the approval stage) is ready for the Day 6 approval route.
+Not today, by build-plan day: approval cards, durable wait (Durable Object alarm, spike S2), Slack and the inbox (Day 6); passkey step-up and solo mode (Day 11); closed mandate issue and the checkout call to `Payments.mintCard` (WS2/WS5, Day 6); QBO (WS8, Day 11). The API works with no MCP. `evaluateApproval` (SoD at the approval stage) is ready for the Day 6 approval route.
 
 Decision 12 (`X-SpendWrit-Simulate: budget-spent`) belongs to `/llm/default`, which the buyer site's Pages Function serves (contracts `llm/default-endpoint.md`, producer WS7), so this Worker has no hook for it.
 
