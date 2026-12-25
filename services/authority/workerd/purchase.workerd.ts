@@ -262,7 +262,7 @@ describe("a whole purchase on a preview", () => {
     const p = await purchase(visitor());
     expect(p.status).toMatchObject({ state: "outcome_unknown", reason_codes: expect.arrayContaining(["OUTCOME_UNKNOWN"]) });
     expect(completes()).toHaveLength(1);
-    expect(completes()[0]!.url.startsWith(SUPPLIER_A)).toBe(true);
+    expect(new URL(completes()[0]!.url).origin).toBe(SUPPLIER_A);
     expect((await verified(p.creating)).report.valid).toBe(true);
   });
 
