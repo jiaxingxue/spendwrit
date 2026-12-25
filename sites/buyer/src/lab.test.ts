@@ -82,7 +82,7 @@ describe("Conformance lab §6 check 7: the four errors come from the runtime", (
       expect(r.text).toMatch(reasons[kind]!);
       expect(r.text).toMatch(runtimeText[kind]!);
       expect(calls.filter((c) => c.url.endsWith("/chat/completions"))).toEqual([]);
-      expect(calls.filter((c) => !c.url.startsWith(BASE))).toEqual([]);
+      expect(calls.filter((c) => new URL(c.url).origin !== BASE)).toEqual([]);
       expect(asked).toEqual([]);
     });
   }

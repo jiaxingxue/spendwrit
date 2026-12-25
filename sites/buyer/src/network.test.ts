@@ -76,6 +76,16 @@ describe("spendwrit_buyer network build", () => {
       `allowed_peers lists the production origin ${PROD} on a build for ${PREVIEW}`,
     ]));
     const without = { ...manifest, allowed_peers: manifest.allowed_peers.filter((x: string) => x !== PROD) };
+    // A non-check build (SITE_ORIGIN = a preview) of a manifest with no own entry fails too:
+    // there is nothing to swap, so the preview's own origin is missing.
+    const pvWithout = b.manifestForOrigin(without, PREVIEW);
+    expect(pvWithout.allowed_peers).toEqual(without.allowed_peers);
+    expect(await b.networkProblems(previewNet, pvWithout, contract, PREVIEW)).toContain(
+      `allowed_peers lists the site's own origin ${PREVIEW} 0 times, not once (its MCP server, P-WS7-1)`);
+    // ...even for a network with no same-origin MCP reference.
+    const noMcp = { ...previewNet, tools: previewNet.tools.map((t: Any) => (Array.isArray(t.tools) ? { ...t, tools: t.tools.filter((r: Any) => typeof r === "string") } : t)) };
+    expect(await b.networkProblems(noMcp, pvWithout, contract, PREVIEW)).toContain(
+      `allowed_peers lists the site's own origin ${PREVIEW} 0 times, not once (its MCP server, P-WS7-1)`);
     expect(await b.networkProblems(published, without, contract)).toContain(`allowed_peers lists the site's own origin ${PROD} 0 times, not once (its MCP server, P-WS7-1)`);
     const twice = { ...manifest, allowed_peers: [...manifest.allowed_peers, PROD] };
     expect(await b.networkProblems(published, twice, contract)).toContain(`allowed_peers lists the site's own origin ${PROD} 2 times, not once (its MCP server, P-WS7-1)`);

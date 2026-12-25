@@ -5,10 +5,12 @@ no real money; all sample data is synthetic. Cloudflare Pages project `spendwrit
 static files in `public/` plus same-origin Pages Functions (DECISIONS S3).
 
 Day 3 skeleton: shell, pinned runtime with the write-confirm patch, network, manifest and
-public files, plus the Conformance lab (`/lab`, below). Day 5: BYOK straight from the browser
-(AI model settings), `/llm/default` (site-funded default model with budget, reserve and limits)
-and the `/api/*` header allowlist. Not here yet: the chat's full activity panel (Day 6; only
-model-call lines today), guided demo, approver inbox.
+public files, plus the judge-path surfaces: synthetic-data banner, labelled persona switch on
+the authority's signed session, the six-step guided demo with "Reset demo", and the Conformance
+lab (`/lab`, below). Day 5: BYOK straight from the browser (AI model settings), `/llm/default`
+(site-funded default model with budget, reserve and limits) and the `/api/*` header allowlist.
+Not here yet: the chat's full activity panel (Day 6; only model-call lines today), approver
+inbox, zero-key replay.
 
 ## Layout
 
@@ -17,6 +19,8 @@ model-call lines today), guided demo, approver inbox.
 | `runtime/vendor/` | Pinned agentic-web runtime (`c664b0f`) with the SpendWrit patch. Protected. See [`runtime/PATCH.md`](runtime/PATCH.md) and [`runtime/write-confirm.patch`](runtime/write-confirm.patch) |
 | `network/spendwrit_buyer.hocon` | Network source (design §2.2): `front_desk` + `requisition_agent`, `quote_collector`, `policy_explainer`, `receipt_explainer` |
 | `src/actions/dispatch.js` | Site-action dispatch for the frozen contract `packages/contracts/site-actions/buyer-actions.json`. Protected |
+| `public/persona.js` | Labelled persona switch. `POST /api/session {persona}` makes the authority sign the HttpOnly session cookie; `GET /api/session` reads it back; only a persona the authority confirmed is shown as acting; a failed switch re-reads the session and shows an error; without the authority (503) the persona shows as "unsigned" |
+| `public/guided-demo.js` | Guided judge demo (design §1): six steps, step buttons that use the persona switch and the chat, "Reset demo" (`POST /api/session/reset`, a fresh sandbox run, then reload). Steps 1 and 6's prompts match the scripted no-key fallback's `GUIDED_PROMPTS` (PR #27, `functions/llm/lib/script.ts`). A step stops if its persona switch fails |
 | `src/server/forward.ts` | Pages Functions helper: forwards to the authority Worker binding with an explicit request-header allowlist (with MCP 2026-07-28's `Origin`, `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*`) and the raw body (Stripe-Signature and Stripe-Version, and no cookie, only on `POST /api/stripe/issuing-authorization`); answers 503 until WS4 binds it |
 | `public/lab.html`, `lab.js`, `lab-checks.js` | Conformance lab (`/lab`, design §3.1): buttons for the seven MVP Profile 0.3 §6 checks and the four §6.7 errors, an activity panel and an exportable network log. Each check runs the runtime's own code (validator, peer gate, cycle check, call limits, consent, routing); see "Conformance lab" below |
 | `public/lab-fixtures/` | Synthetic, deliberately invalid network for the "invalid network" case. Listed in no manifest |
@@ -52,6 +56,19 @@ the network JSON, `links.json` and `.well-known/*`; Pages adds it to every stati
 default, so the HTML pages detach it. Strict CSP on HTML (`script-src 'self'`, Trusted
 Types with the runtime's `agentify-website` policy, `connect-src 'self' https:` so a
 visitor's own router is reached straight from the browser). `bridge/` stays framable.
+`frame-src` on `/`, `/index.html`, `/lab` and `/lab.html` is `'self'` plus exactly the three
+supplier bridge folders (Chris's choice on the PR #34 review), with no wildcards:
+`https://spendwrit-supplier-{a,b,c}.pages.dev/bridge/` in production, and on a preview built for
+`https://pr-<N>.spendwrit-pv-buyer.pages.dev` that PR's
+`https://pr-<N>.spendwrit-pv-supplier-{a,b,c}.pages.dev/bridge/` only. `scripts/build.mjs`
+writes them from `SITE_ORIGIN`, `.github/deploy/targets.json` and each supplier manifest's
+`actions.bridge`; the committed `_headers` is the production build and `--check` keeps it so
+(after a local preview build, `git checkout sites/buyer/public/_headers`).
+The same build names the peer sites for its origin: a preview for PR <N> rewrites every supplier
+and Verifier origin in the network (tools, `link_labels`), `allowed_peers`, `links.json` and
+`index.html` to `https://pr-<N>.spendwrit-pv-<site>.pages.dev`, and refuses to build if any of
+those files still names a production host or another PR's host. Production output is
+byte-identical to the committed files (`src/preview-peers.test.ts`).
 
 ## Conformance lab (`/lab`)
 
@@ -68,10 +85,9 @@ visitor's own router is reached straight from the browser). `bridge/` stays fram
 
 Each error output shows a short label naming the reason, then the runtime's own message.
 
-Open (PR #34 review, owner's decision): the suppliers' manifests (#21) declare
-`actions.bridge`, and after consent the runtime frames that bridge on the supplier's origin
-(`registerRemoteActions`). `frame-src 'self'` refuses the frame, so checks 4 to 6 wait at the
-runtime's "Continue at …" prompt. `frame-src` is not widened here.
+The suppliers' manifests (#21) declare `actions.bridge` (`./bridge/action-bridge.html`), and
+after consent the runtime frames that bridge on the supplier's origin
+(`registerRemoteActions`), so the pages' `frame-src` allows it (see Headers).
 
 ## BYOK: a visitor's own key
 
