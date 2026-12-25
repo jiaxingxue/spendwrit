@@ -6,7 +6,7 @@
 import { CONTRACT_VERSION } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
-import { deadlineFrom, Payments, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
+import { cardNetworkModeFrom, deadlineFrom, Payments, simNetworkSecretFor, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
 import { createApp } from "./app.js";
 import type { D1DatabaseLike } from "./d1.js";
 import { NoOpinionDecisionClient } from "./decisions.js";
@@ -72,8 +72,11 @@ export default {
     const payments = new Payments({
       db: env.AUTHORITY_DB,
       core: store,
+      // Explicit only: no default, and nothing below can change it (a Stripe error stays an error).
+      network: cardNetworkModeFrom(env.CARD_NETWORK_MODE),
       stripe: stripeClientFor(env),
       webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+      simNetworkSecret: simNetworkSecretFor(env),
       cardholder: env.STRIPE_ISSUING_CARDHOLDER,
       now: () => Date.now(),
       ids: randomIds,

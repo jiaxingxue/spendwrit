@@ -17,7 +17,7 @@
  * conditional insert, so a mint racing an engage either lands before the engage commit (and is
  * revoked and frozen by it) or writes no row; in that case the new Stripe card is frozen at once.
  */
-import { CURRENCY_EXPONENTS, type CurrencyCode, type Money, type ReceiptId, type VersionTuple } from "@spendwrit/contracts";
+import { CARD_NETWORK_LABELS, CURRENCY_EXPONENTS, type CardNetwork, type CurrencyCode, type Money, type ReceiptId, type VersionTuple } from "@spendwrit/contracts";
 import type { IdSource } from "../../src/ids.js";
 import type { ReceiptLog } from "../../src/receipts.js";
 import { MCC_TO_STRIPE_CATEGORY } from "./mcc.js";
@@ -48,7 +48,10 @@ export interface MintedCard {
 
 export interface CardDeps {
   store: PaymentsStore;
+  /** Stripe Issuing (stripe mode) or the SimulatedCardIssuer (simulated mode); never chosen here. */
   stripe: StripeIssuingClient;
+  /** The network `stripe` belongs to, recorded on the card row and the receipt. */
+  network: CardNetwork;
   /** Stripe Issuing cardholder (ich_...) the sandbox cards are issued to (synthetic business). */
   cardholder: string;
   now: () => number;
@@ -120,6 +123,10 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
     if (existing.nonce !== input.nonce || existing.amount_minor !== input.amount.amount_minor || existing.currency !== input.amount.currency || existing.merchant_id !== input.merchant.merchant_id) {
       throw new MintRefused("payments: a card already exists for this mandate with different terms");
     }
+    if (existing.card_network !== deps.network) {
+      // CARD_NETWORK_MODE changed since this card was minted: refuse rather than bridge networks.
+      throw new MintRefused("payments: this mandate's card was minted on the other card network");
+    }
     return { card_ref: existing.card_ref as `ic_${string}`, card_kind: "single_use", mandate_id: input.mandate_id, expires_at: existing.expires_at, synthetic: true };
   }
 
@@ -149,6 +156,7 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
     expires_at_s: Math.floor(Date.parse(input.expires_at) / 1000),
     state: "open",
     stripe_status: card.status,
+    card_network: deps.network,
     created_at: at,
     updated_at: at
   });
@@ -172,6 +180,8 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
       subject: { mandate_id: input.mandate_id, card_ref: card.id as `ic_${string}` },
       amount: { amount_minor: input.amount.amount_minor, currency: input.amount.currency },
       checks: [{ check: "card.spending_controls", result: "pass" }],
+      card_network: deps.network,
+      card_network_label: CARD_NETWORK_LABELS[deps.network],
       versions: deps.versions,
       recorded_at: at,
       synthetic: true
