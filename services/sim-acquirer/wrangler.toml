@@ -14,10 +14,20 @@ preview_urls = false
 
 [vars]
 DEPLOYMENT = "production"
+# Card network: required, no default (missing or unknown refuses every request). Production stays
+# on Stripe Issuing test helpers for now. To flip to the "Simulated card network": set "simulated"
+# here and in services/authority/wrangler.toml, push SIM_NETWORK_WEBHOOK_SECRET as a Worker secret
+# (same value as the authority's), and uncomment the AUTHORITY binding below.
+CARD_NETWORK_MODE = "stripe"
 SIM_ACQUIRER_MODE = "stripe"
 
-# PR previews: spendwrit-sim-acquirer-preview. No secrets (targets.json has no previewSecrets for it);
-# an in-memory mock answers instead of Stripe.
+# Simulated mode only: the authority Worker, whose unchanged webhook decides every authorization.
+# [[services]]
+# binding = "AUTHORITY"
+# service = "spendwrit-authority"
+
+# PR previews: spendwrit-sim-acquirer-preview. No secrets (targets.json has no previewSecrets for
+# it). Previews run the "Simulated card network": no Stripe call; events go to the preview authority.
 [env.preview]
 name = "spendwrit-sim-acquirer-preview"
 workers_dev = false
@@ -25,4 +35,11 @@ preview_urls = false
 
 [env.preview.vars]
 DEPLOYMENT = "preview"
-SIM_ACQUIRER_MODE = "mock"
+CARD_NETWORK_MODE = "simulated"
+# NOT A SECRET, PREVIEW ONLY: a fixed, public test value, the same in the authority's
+# [env.preview.vars]; production refuses it. See services/authority/wrangler.toml.
+SIM_NETWORK_WEBHOOK_SECRET = "preview-only-preview-only-preview-only"
+
+[[env.preview.services]]
+binding = "AUTHORITY"
+service = "spendwrit-authority-preview"

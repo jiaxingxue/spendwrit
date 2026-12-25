@@ -31,6 +31,13 @@ SUPPLIER_TIMEOUT_MS = "8000"
 # cardholder ich_... cards are issued to; an identifier, not a secret) is added here once Chris
 # creates it; until then minting a card is refused.
 WEBHOOK_DEADLINE_MS = "1500"
+# Card network (services/authority/payments/src/network.ts). Required, no default: a missing or
+# unknown value refuses to mint and refuses every authorization. Production stays on Stripe Issuing
+# for now. To flip production to the "Simulated card network" (see PR body / README): set this to
+# "simulated" here and in services/sim-acquirer/wrangler.toml, push SIM_NETWORK_WEBHOOK_SECRET as a
+# Worker secret to both Workers (same random value, >= 32 chars, never STRIPE_WEBHOOK_SECRET),
+# and enable the sim-acquirer's AUTHORITY service binding. Nothing ever switches mode by itself.
+CARD_NETWORK_MODE = "stripe"
 
 [[d1_databases]]
 binding = "AUTHORITY_DB"
@@ -56,10 +63,16 @@ RUNTIME_VERSION = "authority-0.1.0-preview"
 BUYER_ORIGIN = "https://spendwrit-pv-buyer.pages.dev"
 SUPPLIER_MODE = "fixtures"
 SUPPLIER_TIMEOUT_MS = "8000"
-# In-memory Stripe Issuing (synthetic cards; refused when DEPLOYMENT is production). No Stripe
-# secrets in preview: without STRIPE_WEBHOOK_SECRET the webhook refuses every request.
-STRIPE_MODE = "mock"
 WEBHOOK_DEADLINE_MS = "1500"
+# Previews run the "Simulated card network": no Stripe call and no Stripe secret. Cards are
+# synthetic records; spendwrit-sim-acquirer-preview signs a Stripe-shaped authorization event and
+# delivers it over its AUTHORITY binding to this Worker's unchanged webhook.
+CARD_NETWORK_MODE = "simulated"
+# NOT A SECRET, PREVIEW ONLY: a fixed, public test value, the same in the sim-acquirer's
+# [env.preview.vars]. It only lets the two preview Workers recognise each other's synthetic events;
+# it guards nothing of value. Production refuses this exact value (PREVIEW_SIM_NETWORK_SECRET), and
+# a per-deploy random value needs a .github/ change (Tier C; see the PR body).
+SIM_NETWORK_WEBHOOK_SECRET = "preview-only-preview-only-preview-only"
 
 [[env.preview.d1_databases]]
 binding = "AUTHORITY_DB"

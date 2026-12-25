@@ -1,7 +1,8 @@
 # PR previews and the required check `e2e-preview`.
 #
 # preview-build: same-repo PRs only, no secrets. npm ci and each site's build
-#   script; the output goes on as an artifact.
+#   script, with SITE_ORIGIN set to that site's own preview origin
+#   (https://pr-<N>.<previewProject>.pages.dev); the output goes on as an artifact.
 # preview-deploy: same-repo PRs only, environment `preview` (no reviewer;
 #   holds ONLY the narrow preview CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID).
 #   npm ci --ignore-scripts, then only wrangler: deploys each site's prebuilt
@@ -58,7 +59,12 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Build sites (no secrets)
-        run: node .github/scripts/deploy.mjs build --mode preview --out "$RUNNER_TEMP/site-builds"
+        # Each site is built for its own preview origin, https://pr-<N>.<previewProject>.pages.dev
+        # (SITE_ORIGIN, set per site by deploy.mjs). The PR number comes in through env, never
+        # interpolated into the script.
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/deploy.mjs build --mode preview --pr "$PR_NUMBER" --out "$RUNNER_TEMP/site-builds"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site-builds-preview

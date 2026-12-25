@@ -199,18 +199,31 @@ export function assertPreviewBranch(branch) {
 }
 
 /**
- * Build every Pages target that has a build script, with no secrets in the
- * environment, and copy each output dir to <out>/<page id>/.
+ * The origin a page is served from: https://pr-<N>.<previewProject>.pages.dev for a preview,
+ * https://<project>.pages.dev for production. The build gets it as SITE_ORIGIN and urlsFor
+ * reports it, so a site's absolute URLs (the buyer's /mcp peer and allowed_peers) name the
+ * origin it is actually deployed to.
  */
-export function buildPages(runner, root, pages, { mode, out, env = process.env }) {
+export function originFor(page, { mode, pr }) {
+  if (mode === "preview" && !/^\d+$/.test(String(pr ?? ""))) throw new Error("--pr <number> is required for a preview: each site is built for its own pr-<N> origin");
+  return pagesUrl(projectFor(page, mode), mode === "preview" ? `pr-${pr}` : undefined);
+}
+
+/**
+ * Build every Pages target that has a build script, with no secrets in the
+ * environment, and copy each output dir to <out>/<page id>/. Each build gets
+ * SITE_ORIGIN = that site's own origin (originFor), replacing any inherited value.
+ */
+export function buildPages(runner, root, pages, { mode, out, pr, env = process.env }) {
   const present = Object.keys(env).filter((k) => /^CLOUDFLARE_/.test(k) && env[k]);
   if (present.length > 0) throw new Error(`refusing to build with ${present.join(", ")} set: builds run PR-changeable code and must not see secrets`);
+  const origins = new Map(pages.map((page) => [page.id, originFor(page, { mode, pr })]));
   const outAbs = path.resolve(out);
   mkdirSync(outAbs, { recursive: true });
   const built = [];
   for (const page of pages) {
     const { dir, config, output } = page.source;
-    const buildEnv = { ...scrubEnv(env), SPENDWRIT_DEPLOY: mode };
+    const buildEnv = { ...scrubEnv(env), SPENDWRIT_DEPLOY: mode, SITE_ORIGIN: origins.get(page.id) };
     if (config) buildEnv.SPENDWRIT_SITE_CONFIG = config;
     else delete buildEnv.SPENDWRIT_SITE_CONFIG;
     if (hasBuildScript(root, dir)) runner.run("npm", ["run", "build", "--workspace", dir], { cwd: root, cleanEnv: buildEnv });
@@ -356,8 +369,7 @@ export function planSummary(resolved) {
 }
 
 export function urlsFor(resolved, { mode, pr }) {
-  const branch = mode === "preview" ? `pr-${pr}` : undefined;
-  return resolved.pages.map((p) => ({ id: p.id, urlEnv: p.urlEnv, url: pagesUrl(projectFor(p, mode), branch) }));
+  return resolved.pages.map((p) => ({ id: p.id, urlEnv: p.urlEnv, url: originFor(p, { mode, pr }) }));
 }
 
 export async function main(argv = process.argv.slice(2), env = process.env, root = ".") {
@@ -397,7 +409,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
   if (command === "build") {
     if (!["preview", "production"].includes(args.mode)) throw new Error("--mode preview|production is required");
     if (!args.out) throw new Error("--out <dir> is required");
-    const built = buildPages(runner, root, resolved.pages, { mode: args.mode, out: args.out, env });
+    const built = buildPages(runner, root, resolved.pages, { mode: args.mode, out: args.out, pr: args.pr, env });
     summary(`## Build (${args.mode}, no secrets)\n\n${built.length ? built.map((b) => `- ${b}`).join("\n") : "No sites to build."}`);
     return { resolved, runner, built };
   }
