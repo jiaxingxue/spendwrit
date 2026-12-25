@@ -49,6 +49,11 @@ WEBHOOK_DEADLINE_MS = "1500"
 # back to Stripe Issuing: set "stripe" here and in services/sim-acquirer/wrangler.toml. Nothing
 # ever switches mode by itself.
 CARD_NETWORK_MODE = "simulated"
+# Approvals in Slack (src/slack.ts), production only. The channel's ID and the one Slack user who may
+# decide there are identifiers, not secrets. Off until both are here and SLACK_BOT_TOKEN and
+# SLACK_SIGNING_SECRET are Worker secrets; the approver inbox works either way.
+# SLACK_APPROVALS_CHANNEL = "C..."
+# SLACK_APPROVER_USER_ID = "U..."
 
 [[d1_databases]]
 binding = "AUTHORITY_DB"

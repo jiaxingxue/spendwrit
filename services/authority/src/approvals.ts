@@ -1,6 +1,6 @@
 /**
  * The approver inbox (contracts openapi/authority.yaml listApprovals, getApprovalCard,
- * decideApproval). Slack will call the same `decide`.
+ * decideApproval). Slack (slack.ts) calls the same `decide`.
  *
  *   - A card is built only from fields the supplier signed and the policy decision. The agent's note
  *     is labelled as such and decides nothing.
@@ -142,6 +142,12 @@ export class ApprovalStore {
 
   async get(scope: ReceiptScope, card_id: string, now_ms: number): Promise<CardRow | null> {
     const r = await this.core.db.prepare(`${ApprovalStore.#SELECT} WHERE c.card_id = ? AND c.org_id = ? AND c.demo_run = ?`).bind(card_id, scope.org_id, scope.demo_run).first();
+    return r ? this.#row(r, now_ms) : null;
+  }
+
+  /** A card by its ID alone, for callers that act on the card's own run (slack.ts). Never for a persona's request. */
+  async byId(card_id: string, now_ms: number): Promise<CardRow | null> {
+    const r = await this.core.db.prepare(`${ApprovalStore.#SELECT} WHERE c.card_id = ?`).bind(card_id).first();
     return r ? this.#row(r, now_ms) : null;
   }
 
