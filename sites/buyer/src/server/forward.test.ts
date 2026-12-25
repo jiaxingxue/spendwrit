@@ -3,7 +3,7 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { DROPPED_HEADERS, FORWARDED_HEADERS, STRIPE_WEBHOOK, forward, scrubbed } from "./forward";
+import { DROPPED_HEADERS, FORWARDED_HEADERS, SLACK_INTERACTIONS, STRIPE_WEBHOOK, forward, scrubbed } from "./forward";
 
 const FUNCTIONS = resolve(import.meta.dirname, "../../functions");
 const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
@@ -119,5 +119,19 @@ describe("Pages Functions", () => {
     expect(stripe.headers.get("stripe-signature")).toBe("t=1,v1=00");
     const api = await scrubbed(new Request("https://buyer.test/api/requisitions", { method: "POST", headers: { cookie: "s=1" }, body: "{}" }));
     expect(api.headers.get("cookie")).toBe("s=1");
+  });
+
+  it("Slack's signature, timestamp and raw body reach the authority on its own route only, without a cookie", async () => {
+    const headers = { "x-slack-signature": `v0=${"ab".repeat(32)}`, "x-slack-request-timestamp": "1799773200", "content-type": "application/x-www-form-urlencoded", cookie: "s=1", authorization: "Bearer sk-test-VISITOR-KEY-DO-NOT-SEND" };
+    const body = "payload=%7B%22type%22%3A+%22block_actions%22%7D&x=%C3";
+    const send = (method: string, path: string) => scrubbed(new Request(`https://buyer.test${path}`, { method, headers, ...(method === "POST" ? { body } : {}) }));
+    const sent = await send("POST", SLACK_INTERACTIONS.path);
+    expect(await sent.text()).toBe(body);
+    expect(Object.fromEntries(sent.headers)).toEqual({ "x-slack-signature": headers["x-slack-signature"], "x-slack-request-timestamp": "1799773200", "content-type": "application/x-www-form-urlencoded" });
+    for (const [method, path] of [["POST", "/api/requisitions"], ["GET", SLACK_INTERACTIONS.path], ["POST", `${SLACK_INTERACTIONS.path}/x`], ["POST", STRIPE_WEBHOOK.path], ["POST", "/mcp"]] as const) {
+      const other = await send(method, path);
+      expect([other.headers.get("x-slack-signature"), other.headers.get("x-slack-request-timestamp")], `${method} ${path}`).toEqual([null, null]);
+    }
+    expect((await scrubbed(new Request(`https://buyer.test${SLACK_INTERACTIONS.path}`, { method: "POST", headers: { "stripe-signature": "t=1" }, body }))).headers.get("stripe-signature")).toBeNull();
   });
 });

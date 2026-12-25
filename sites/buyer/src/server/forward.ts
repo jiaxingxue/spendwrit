@@ -17,7 +17,7 @@ export type Context = { request: Request; env: Env };
 /** Request headers never forwarded: model or provider credentials of any kind (none is on the allowlist). */
 export const DROPPED_HEADERS = ["authorization", "proxy-authorization", "x-api-key", "api-key", "anthropic-api-key", "openai-api-key", "x-goog-api-key"];
 
-/** Request headers forwarded on every /api/* and /mcp call (Stripe's webhook drops `cookie`). Anything else is dropped. */
+/** Request headers forwarded on every /api/* and /mcp call (Stripe's and Slack's routes drop `cookie`). Anything else is dropped. */
 export const FORWARDED_HEADERS = [
   "accept", "accept-language", "content-type", "cookie", "idempotency-key", "user-agent",
   // MCP 2026-07-28 Streamable HTTP (docs/specification/2026-07-28/basic/transports/
@@ -52,14 +52,20 @@ export const FORWARDED_PREFIXES = ["mcp-param-"];
 export const STRIPE_WEBHOOK = { method: "POST", path: "/api/stripe/issuing-authorization", headers: ["stripe-signature", "stripe-version"] } as const;
 
 /**
- * The headers forwarded for `request`: the allowlist and any `Mcp-Param-*` it carries; on
- * the Stripe webhook route, plus Stripe's and without `cookie` (Stripe sends no session).
+ * Slack's button clicks on approval cards: the authority checks the HMAC in X-Slack-Signature over
+ * the timestamp and the raw body, so all three pass unchanged, on this one route. No session cookie.
+ */
+export const SLACK_INTERACTIONS = { method: "POST", path: "/api/slack/interactions", headers: ["x-slack-signature", "x-slack-request-timestamp"] } as const;
+
+/**
+ * The headers forwarded for `request`: the allowlist and any `Mcp-Param-*` it carries; on the
+ * Stripe and Slack routes, plus that sender's own and without `cookie` (neither sends a session).
  */
 export function forwardedHeaderNames(request: Request): string[] {
   const { pathname } = new URL(request.url);
-  const stripe = request.method === STRIPE_WEBHOOK.method && pathname === STRIPE_WEBHOOK.path;
+  const signed = [STRIPE_WEBHOOK, SLACK_INTERACTIONS].find((r) => request.method === r.method && pathname === r.path);
   const prefixed = [...request.headers.keys()].filter((h) => FORWARDED_PREFIXES.some((p) => h.startsWith(p) && h.length > p.length));
-  const base = stripe ? [...FORWARDED_HEADERS.filter((h) => h !== "cookie"), ...STRIPE_WEBHOOK.headers] : [...FORWARDED_HEADERS];
+  const base = signed ? [...FORWARDED_HEADERS.filter((h) => h !== "cookie"), ...signed.headers] : [...FORWARDED_HEADERS];
   return [...base, ...prefixed];
 }
 
