@@ -1,7 +1,7 @@
 // The Verifier page's "Verify a receipt chain" section (index.html #verify). The controls are drawn
 // here because nothing on this section works without this script. Every value from a receipt is set
 // as text, never as HTML. The request ID travels in the URL fragment, which no server is sent:
-// whoever holds it can read that purchase's receipts.
+// whoever holds it can read the receipts of that sandbox run up to that purchase.
 import type { ChainExport, Receipt } from "@spendwrit/contracts";
 import type { ChainVerification, CheckResult } from "@spendwrit/receipts";
 import { REQUEST_ID, check, pinsFor, tampered, verifyPurchase, type Pins, type PinnedKeys, type Verdict } from "./check";
@@ -29,7 +29,7 @@ const EXPORT_CHECK: Record<string, string> = {
   issuer: "Issued by the buyer this Verifier trusts", jwks_uri: "Names that buyer's public keys", chain_id: "One chain throughout", from_seq: "Starts at the first receipt",
   length: "Stated length", head_hash: "Ends at the stated last hash", exported_at: "Export time", checkpoints: "Checkpoints", tsa_checkpoint: "Timestamp authority", external_records: "External records", trusted_point: "Known earlier point",
 };
-const WORD: Record<CheckResult, string> = { pass: "Pass", fail: "Fail", skipped: "Not needed" };
+const WORD: Record<Exclude<CheckResult, "skipped">, string> = { pass: "Pass", fail: "Fail" };
 
 function money(amount: Receipt["amount"]): string {
   if (!amount) return "";
@@ -37,9 +37,9 @@ function money(amount: Receipt["amount"]): string {
   return format.format(amount.amount_minor / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
 }
 
-function checkList(checks: { check: string; result: CheckResult; detail?: string }[], names: Record<string, string>): HTMLElement {
+function checkList(checks: { check: string; result: CheckResult; detail?: string }[], names: Record<string, string>, skipped = "Not needed"): HTMLElement {
   return el("ul", { class: "verify-checks" }, ...checks.map((c) =>
-    el("li", { "data-check": c.check, "data-result": c.result }, el("span", { class: "verify-result" }, WORD[c.result]), ` ${names[c.check] ?? c.check}`, c.result === "fail" && c.detail ? el("span", { class: "verify-detail" }, c.detail) : null)));
+    el("li", { "data-check": c.check, "data-result": c.result }, el("span", { class: "verify-result" }, c.result === "skipped" ? skipped : WORD[c.result]), ` ${names[c.check] ?? c.check}`, c.result === "fail" && c.detail ? el("span", { class: "verify-detail" }, c.detail) : null)));
 }
 
 function receiptItem(receipt: Receipt | undefined, index: number, report: ChainVerification): HTMLElement {
@@ -64,14 +64,14 @@ function brokenAt(report: ChainVerification): string {
 function results(verdict: Verdict, chain: ChainExport, pins: Pins, keys: PinnedKeys): HTMLElement {
   const { report, purchase } = verdict;
   const count = `${report.length} receipt${report.length === 1 ? "" : "s"}`;
-  const headline = verdict.ok ? `Verified: every check passed on ${count}.`
+  const headline = verdict.ok ? `Verified: every check that ran passed on ${count}.`
     : report.valid ? "Not verified: these receipts are genuine, but none of them records the request you asked about."
     : `Not verified: this chain fails its checks (${report.diagnosis}).`;
   return el("div", {},
     el("p", { class: "verify-verdict", "data-testid": "verify-verdict", "data-result": verdict.ok ? "pass" : "fail" }, el("strong", {}, headline), report.valid ? null : ` ${brokenAt(report)}`),
     purchase ? el("p", { class: "verify-outcome", "data-testid": "verify-outcome", "data-outcome": purchase.outcome }, el("strong", {}, "What the receipts record: "), purchase.text, ...purchase.networks.map((n) => el("span", { class: "tag" }, n))) : null,
     el("h3", {}, "The export"),
-    checkList(report.export_checks, EXPORT_CHECK),
+    checkList(report.export_checks, EXPORT_CHECK, "Not checked"),
     el("h3", {}, "Each receipt"),
     ...(Array.isArray(chain.receipts) ? chain.receipts : []).map((r, i) => receiptItem(r, i, report)),
     el("details", {}, el("summary", {}, "Which keys were trusted"),
@@ -108,7 +108,7 @@ export function mount(root: HTMLElement, origin = location.origin): void {
   root.replaceChildren(
     el("label", { for: "verify-request-id" }, "Request ID that created the purchase"),
     el("div", { class: "verify-row" }, input, button),
-    el("p", { id: "verify-hint", class: "note" }, "The Buyer Desk's purchase status links here with the ID filled in. Anyone who has this ID can read that purchase's receipts."),
+    el("p", { id: "verify-hint", class: "note" }, "The Buyer Desk's purchase status links here with the ID filled in. Anyone who has this ID can read that purchase's receipts and the earlier ones of the same sandbox run."),
     status, output);
 
   let latest = 0;

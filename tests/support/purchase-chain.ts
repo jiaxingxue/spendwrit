@@ -7,7 +7,7 @@ import { ReceiptChainWriter, buildJwks, exportChain, signApproval, type ReceiptD
 export const CREATE_ID = "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60";
 export const QUOTE_ID = "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d";
 const DIGEST = "6omp9Qpo2cP9ryrQqlFLFm2VIOg9VY7ZzdryvHWB-5k";
-export type Ending = "paid" | "stopped" | "declined" | "denied" | "unknown";
+export type Ending = "paid" | "stopped" | "declined" | "denied" | "unknown" | "charged twice" | "no quotes";
 
 export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer") {
   const [receipt, approval, mandate] = await Promise.all([generateEs256KeyPair(), generateEs256KeyPair(), generateEs256KeyPair()]);
@@ -31,6 +31,10 @@ export async function purchaseChain(issuer: `https://${string}`, ending: Ending 
   await add("requisition_created", { request_id: CREATE_ID, amount: { amount_minor: 600000, currency: "USD" } });
   await add("precheck_decided", { request_id: CREATE_ID });
   await add("quotes_requested");
+  if (ending === "no quotes") {
+    await add("outcome_unknown", { checks: fail });
+    return { chain: exportChain({ issuer, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z" }), jwks };
+  }
   await add("quote_received");
   await add("award_made");
   await add("approval_requested");
@@ -42,6 +46,7 @@ export async function purchaseChain(issuer: `https://${string}`, ending: Ending 
     await add("card_minted", { ...mandated, ...network });
     if (ending === "unknown") await add("outcome_unknown", { ...mandated, checks: fail });
     else await add("authorization_decided", { ...mandated, ...network, ...(ending === "declined" ? { checks: fail } : {}) });
+    if (ending === "charged twice") await add("authorization_decided", { ...mandated, ...network, checks: fail });
     if (ending === "paid") await add("order_confirmed", { ...mandated, ...network });
   }
   return { chain: exportChain({ issuer, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z" }), jwks };

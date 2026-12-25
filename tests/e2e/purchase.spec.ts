@@ -94,12 +94,24 @@ test.describe("approver inbox", () => {
     test(`design §2.3: a lost answer is looked up, never sent again (${known ? "it had arrived" : "it had not arrived"})`, async ({ page }) => {
       await isolate(page, [{ text: "Hello." }]);
       const a = await authority(page, { decide: (route) => route.abort("timedout") });
+      await page.clock.install();
       a.known = known;
       await page.goto("/");
       await tid(page, "approval-approve").click();
       await tid(page, "approval-confirm").click();
       if (known) await expect(tid(page, "approval-card")).toHaveAttribute("data-status", "approved");
-      else await expect(tid(page, "approval-result")).toContainText("did not receive that decision");
+      else {
+        // "No record" just after sending proves nothing: no second decision is offered, not even after a refresh.
+        await expect(tid(page, "approval-result")).toContainText("may still arrive");
+        await tid(page, "inbox-refresh").click();
+        await expect(tid(page, "inbox-status")).toHaveText("1 purchase.");
+        await expect(tid(page, "approval-result")).toContainText("may still arrive");
+        await expect(tid(page, "approval-approve")).toHaveCount(0);
+        await page.clock.fastForward(120_000);
+        await tid(page, "approval-check-status").click();
+        await expect(tid(page, "approval-result")).toContainText("did not receive that decision");
+        await expect(tid(page, "approval-approve")).toBeVisible();
+      }
       expect(a.decisions).toHaveLength(1);
     });
   }
@@ -170,7 +182,7 @@ test.describe("the independent Verifier", () => {
   test("@phone design §2.3 step 9: recomputes every check in the browser, then finds one edited amount", async ({ page }) => {
     await open(page);
     await expect(tid(page, "verify-verdict")).toHaveAttribute("data-result", "pass");
-    await expect(tid(page, "verify-verdict")).toContainText("every check passed on 12 receipts");
+    await expect(tid(page, "verify-verdict")).toContainText("every check that ran passed on 12 receipts");
     await expect(tid(page, "verify-outcome")).toContainText("Paid");
     await expect(tid(page, "verify-outcome")).toContainText("Simulated card network");
     await expect(tid(page, "verify-receipt")).toHaveCount(12);

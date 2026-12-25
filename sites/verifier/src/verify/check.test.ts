@@ -57,11 +57,17 @@ describe("one purchase", () => {
     expect(verdict).toMatchObject({ ok: true, bound: true, purchase: { outcome: "paid", networks: ["Simulated card network"] } });
   });
 
-  it.each([["stopped", "not_paid"], ["declined", "not_paid"], ["denied", "not_paid"], ["unknown", "unknown"]] as [Ending, string][])("a genuine chain of a purchase that was %s verifies but does not read as paid", async (ending, outcome) => {
+  it.each([["stopped", "not_paid"], ["declined", "not_paid"], ["denied", "not_paid"], ["unknown", "unknown"], ["charged twice", "unknown"], ["no quotes", "unknown"]] as [Ending, string][])("a genuine chain of a purchase that was %s verifies but does not read as paid", async (ending, outcome) => {
     const { chain, jwks } = await purchaseChain(BUYER, ending);
     const { verdict } = await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher);
     expect(verdict.ok).toBe(true);
     expect(verdict.purchase!.outcome).toBe(outcome);
+  });
+
+  it("an unknown quote round is not described as an unknown payment", async () => {
+    const { chain, jwks } = await purchaseChain(BUYER, "no quotes");
+    const { verdict } = await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher);
+    expect(verdict.purchase!.text).toContain("no card");
   });
 
   it("a genuine chain that does not hold the request asked about is not verified", async () => {

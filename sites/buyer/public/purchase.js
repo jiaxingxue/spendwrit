@@ -33,7 +33,7 @@ const STATES = {
   blocked: ["Blocked by policy", "No payment was made.", "bad", null, true],
   frozen: ["Frozen", "The kill switch is on, so nothing can be bought. No payment was made.", "bad", null],
   outcome_unknown: ["Outcome unknown", "The authority could not confirm what happened. It will not try again. Do not treat this as paid.", "warn", null],
-  not_found: ["Not received", "The authority has no record of this request, so nothing happened.", "warn", null, true],
+  not_found: ["No record yet", "The authority has no record of this request. If it was just sent, it may still arrive. Do not treat this as paid.", "warn", null],
 };
 
 /** How to show one status answer (null: it could not be read). */

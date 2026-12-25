@@ -12,6 +12,8 @@ import { el, money, readStatus, requestJson, when } from "./dom.js";
 export const NOTE_LABEL = "agent's note, not verified";
 const APPROVERS = ["manager", "owner", "solo_owner"];
 const REFRESH_MS = 15_000;
+/** A decision with no answer may still be on its way for this long; until then "no record" proves nothing. */
+const STILL_ARRIVING_MS = 60_000;
 const OUTCOME = {
   APPROVE_WITHIN_LIMIT: "Within the requester's limit",
   NEEDS_MANAGER: "Needs a manager's approval",
@@ -107,7 +109,9 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
   const reload = root.querySelector('[data-testid="inbox-refresh"]');
   let persona = null;
   let latest = 0;
-  const busy = new Set(); // cards being confirmed or sent: the list is not redrawn under them
+  const busy = new Set(); // cards being confirmed or sent: a quiet refresh waits for them
+  const sent = new Map(); // card → its item, while a sent decision has no known result: kept through every redraw
+  let drawn = "";
 
   function cardItem(card) {
     if (!readable(card)) return el("li", { class: "approval-card", "data-testid": "approval-card-unreadable" }, "This card is missing details an approver needs, so it can't be decided here.");
@@ -128,21 +132,22 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     };
 
     // Asking what happened changes nothing, so it may be repeated; the decision itself may not.
-    const check = async (request_id) => {
+    const check = async (request_id, sent_at) => {
       actions.replaceChildren();
       say("warn", "No clear answer came back. Checking what happened to request ", el("code", {}, request_id), "…");
       const now = await settle(api, request_id, timeoutMs);
-      if (now.kind !== "unknown") busy.delete(card.card_id);
+      const lost = now.kind === "not_received" && Date.now() - sent_at > STILL_ARRIVING_MS;
+      if (now.kind === "decided" || lost) { busy.delete(card.card_id); sent.delete(card.card_id); }
       if (now.kind === "decided") { finish(now.state); return; }
-      if (now.kind === "not_received") {
+      if (lost) {
         choices();
         say("warn", "The authority did not receive that decision, so this card is still open. You can decide again.");
         return;
       }
       const again = el("button", { type: "button", "data-testid": "approval-check-status" }, "Check status");
-      again.addEventListener("click", () => void check(request_id));
+      again.addEventListener("click", () => void check(request_id, sent_at));
       actions.replaceChildren(again);
-      say("warn", "Outcome unknown. The decision was not sent again. Request ", el("code", {}, request_id), ".");
+      say("warn", now.kind === "not_received" ? "Outcome unknown. The authority has no record of the decision yet, but it may still arrive. It was not sent again; check again in a minute. Request " : "Outcome unknown. The decision was not sent again. Request ", el("code", {}, request_id), ".");
     };
 
     const confirm = (decision) => {
@@ -163,8 +168,11 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       go.addEventListener("click", async () => {
         actions.replaceChildren();
         say("plain", "Sending your decision…");
+        const sent_at = Date.now();
+        sent.set(card.card_id, item);
         const answer = await decide(api, card, decision, request_id, timeoutMs);
-        if (answer.kind === "unknown") { await check(request_id); return; }
+        if (answer.kind === "unknown") { await check(request_id, sent_at + timeoutMs); return; }
+        sent.delete(card.card_id);
         busy.delete(card.card_id);
         if (answer.kind === "decided") { finish(answer.state); return; }
         choices();
@@ -186,7 +194,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     return item;
   }
 
-  const show = (text, items = []) => { line.textContent = text; list.replaceChildren(...items); };
+  const show = (text, items = []) => { drawn = ""; line.textContent = text; list.replaceChildren(...items); };
 
   async function refresh({ quiet = false } = {}) {
     if (quiet && busy.size > 0) return;
@@ -202,8 +210,14 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       if (!quiet) show(answer ? `The inbox could not be loaded (HTTP ${answer.status}). Select Refresh to try again.` : "The authority could not be reached. Select Refresh to try again.");
       return;
     }
+    const now = JSON.stringify([persona, items]);
+    if (quiet && now === drawn) return; // unchanged: keep the focus, an open note and any message
     busy.clear();
-    show(items.length === 0 ? "Nothing here." : `${items.length} purchase${items.length === 1 ? "" : "s"}.`, items.map(cardItem));
+    for (const id of sent.keys()) busy.add(id);
+    const others = items.filter((card) => !sent.has(card?.card_id));
+    const count = others.length + sent.size;
+    show(count === 0 ? "Nothing here." : `${count} purchase${count === 1 ? "" : "s"}.`, [...sent.values(), ...others.map(cardItem)]);
+    drawn = now;
   }
 
   reload?.addEventListener("click", () => void refresh());
@@ -212,7 +226,11 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
   show("Approvals need a session signed by the authority. There is none on this page yet.");
   return {
     refresh,
-    setPersona(view) { persona = view; return refresh(); },
+    setPersona(view) {
+      if (persona && view?.demo_run !== persona.demo_run) sent.clear(); // another run, or this one was reset
+      persona = view;
+      return refresh();
+    },
     focus() { const h = root.querySelector("h2"); h?.scrollIntoView({ block: "start" }); h?.focus(); },
   };
 }
