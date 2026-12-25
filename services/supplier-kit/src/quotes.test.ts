@@ -80,10 +80,29 @@ describe("signed quotes", () => {
     }
   });
 
-  it("denies every quote request by default until RFC 9421 admission lands (fail closed)", async () => {
+  it("denies an unsigned quote request (RFC 9421 admission on by default)", async () => {
     const h = await harness("a", { admission: "" });
     const response = await h.fetch("/api/quotes", { method: "POST", body: JSON.stringify(requestFor("a")) });
     expect(response.status).toBe(401);
-    expect(((await response.json()) as Record<string, unknown>).reason_code).toBe("QUOTE_REQUEST_DENIED");
+    const problem = (await response.json()) as Record<string, unknown>;
+    expect(problem.reason_code).toBe("QUOTE_REQUEST_DENIED");
+    expect(problem.type).toBe("https://spendwrit.dev/problems/admission-signature-missing");
+    expect(schemaErrors("api-error", problem)).toEqual([]);
+  });
+
+  it("issues a quote for a request the buyer signed (RFC 9421, Web Bot Auth)", async () => {
+    const h = await harness("a", { admission: "", now: T.quoteIssued });
+    const response = await h.fetch("/api/quotes", { method: "POST", body: JSON.stringify(requestFor("a")), sign: true });
+    expect(response.status).toBe(200);
+    expect(schemaErrors("signed-quote", await response.json())).toEqual([]);
+  });
+
+  it("denies a signed quote request whose body names another buyer origin", async () => {
+    const h = await harness("a", { admission: "", now: T.quoteIssued });
+    const body = requestFor("a");
+    body.buyer.origin = "https://spendwrit-buyer-evil.pages.dev" as typeof body.buyer.origin;
+    const response = await h.fetch("/api/quotes", { method: "POST", body: JSON.stringify(body), sign: true });
+    expect(response.status).toBe(401);
+    expect(((await response.json()) as Record<string, unknown>).type).toBe("https://spendwrit.dev/problems/admission-signature-agent-untrusted");
   });
 });
