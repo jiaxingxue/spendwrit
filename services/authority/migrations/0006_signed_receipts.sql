@@ -16,7 +16,7 @@ CREATE TABLE receipts (
   receipt_json TEXT NOT NULL,
   recorded_at TEXT NOT NULL,
   PRIMARY KEY (chain_id, seq)
-);
+) WITHOUT ROWID;
 CREATE INDEX receipts_by_request ON receipts (request_id, seq);
 
 -- Append-only: the database itself refuses to change or remove a sealed receipt.

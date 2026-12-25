@@ -4,8 +4,9 @@
  *   GET /api/receipts/{receipt_id}   one sealed receipt of the caller's own demo run (persona session)
  *   GET /api/receipts/chain          the signed chain export for the Verifier and verify_receipt
  *     ?request_id=   without a session: only the ID of the request that created the requisition. It is
- *                    a random UUID that stays between the visitor's browser and this Worker; the
- *                    quote round's ID goes to every supplier asked, so it opens nothing here. The
+ *                    a random UUID that no supplier is ever sent; the quote round's ID goes to every
+ *                    supplier asked, so it opens nothing here. Whoever is given an export holds it
+ *                    too, and can export that purchase again. The
  *                    export runs from the visitor's first receipt to that purchase's last, so it
  *                    verifies back to seq 0, and holds that visitor's run only.
  *                    With a session: any request of the caller's own run too.
