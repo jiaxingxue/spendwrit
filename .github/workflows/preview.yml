@@ -148,7 +148,7 @@ jobs:
             echo "No sites/<origin> directory exists yet: nothing to test against. Passing." >> "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
           elif [ "$EVENT_NAME" != "pull_request" ]; then
-            echo "Push to main: previews are PR-only; the production deploy's smoke job covers main. Passing." >> "$GITHUB_STEP_SUMMARY"
+            echo "Push to main: previews are PR-only; the smoke job of the next hand-started Deploy production run covers main. Passing." >> "$GITHUB_STEP_SUMMARY"
             echo "run=false" >> "$GITHUB_OUTPUT"
           elif [ "$PREVIEW_RESULT" != "success" ] || [ -z "$SPENDWRIT_BUYER_URL$SPENDWRIT_SUPPLIER_A_URL$SPENDWRIT_SUPPLIER_B_URL$SPENDWRIT_SUPPLIER_C_URL$SPENDWRIT_VERIFIER_URL" ]; then
             {

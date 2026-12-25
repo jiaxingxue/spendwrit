@@ -207,11 +207,27 @@ you every protected path). That is a second, independent lock.
   PRs from forks and from Dependabot get no preview (no secrets), so they fail
   `e2e-preview` once sites exist; merge those yourself if needed.
 - Until something exists under `sites/` or `services/`, the production deploy
-  does nothing and doesn't ask for approval. After that, every push to `main`
-  waits for you to approve `production`.
+  does nothing and doesn't ask for approval. After that, see "Deploying to
+  production" below.
 - **Generate keys** must run after the first production deploy (the Workers
   must exist). It pushes a branch `keys/jwks-<run id>`; the coordinator opens
   the PR, which is Tier B, and its checks run then (see "Keys").
+
+## Deploying to production
+
+Merging to `main` doesn't deploy. **Deploy production** is started by hand, once
+per batch of merges:
+
+1. Actions > **Deploy production** > **Run workflow**, with the branch set to
+   `main`. The coordinator may start it too. From any other branch the run
+   skips every job, and the `production` environment refuses that branch as well.
+2. Approve that one run when it asks for `production`. It deploys `main` as it
+   was when the run started, so merges made after that wait for the next run.
+   Only one run goes at a time: cancel or reject an older one that is still
+   waiting for approval, or the new one queues behind it.
+
+After a failure, start a new run once the fix or revert is on `main`. A re-run of
+the old one deploys the old commit again.
 
 ## Why builds have no secrets (and what counts as Tier B)
 
@@ -285,7 +301,7 @@ only reaches the site when the keys PR merges and deploys). So:
 1. Run **Generate keys** with `rotate` ticked. The Workers now sign with the
    new keys.
 2. The coordinator opens the PR from `keys/jwks-<run id>`; you merge it
-   (Tier B) and approve the production deploy.
+   (Tier B). Start **Deploy production** from `main` and approve it.
 3. From that deploy on, signatures from the new keys verify. Between step 1
    and step 3, new signatures don't verify, so rotate when no demo is running.
 

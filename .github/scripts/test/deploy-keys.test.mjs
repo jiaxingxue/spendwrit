@@ -1087,6 +1087,34 @@ test("deploy-production.yml: Pages secrets go to production only, on stdin, afte
   assert.ok(!previewWf.includes("LLM_DEFAULT_KEY"));
 });
 
+test("deploy-production.yml: started by hand only, from main only, behind the production approval, with every check kept", () => {
+  const block = (text, key) => text.match(new RegExp(`^${key}:\\n((?:(?: .*)?\\n)+)`, "m"))[1];
+  const triggers = block(WORKFLOW, "on").split("\n").filter((l) => /^ {2}[^\s#]/.test(l));
+  assert.deepEqual(triggers, ["  workflow_dispatch:"], "no push, schedule or other automatic trigger");
+  const jobs = Object.fromEntries(
+    block(WORKFLOW, "jobs").split(/^(?= {2}[A-Za-z0-9_-]+:)/m).filter((j) => j.trim()).map((j) => [j.match(/^ {2}([A-Za-z0-9_-]+):/)[1], j]),
+  );
+  assert.deepEqual(Object.keys(jobs), ["plan", "build", "deploy", "smoke", "tag", "on-failure"]);
+  // Every job-level condition, exactly: none may let a job run after a skipped one.
+  const conditions = Object.fromEntries(Object.entries(jobs).map(([name, job]) => [name, (job.match(/^ {4}["']?if["']?\s*:.*$/gm) ?? []).map((l) => l.trim())]));
+  assert.deepEqual(conditions, {
+    plan: ["if: github.ref == 'refs/heads/main'"],
+    build: ["if: needs.plan.outputs.any == 'true'"],
+    deploy: ["if: needs.plan.outputs.any == 'true'"],
+    smoke: [],
+    tag: [],
+    "on-failure": ["if: failure()"],
+  });
+  // Each later job needs the one before, so a run from another branch skips them all.
+  assert.match(jobs.build, /^ {4}needs: plan$/m);
+  assert.match(jobs.deploy, /^ {4}needs: \[plan, build\]$/m);
+  assert.match(jobs.deploy, /^ {4}environment: production$/m);
+  assert.match(jobs.smoke, /^ {4}needs: deploy$/m);
+  assert.match(jobs.tag, /^ {4}needs: smoke$/m);
+  assert.ok(jobs.deploy.includes("deploy.mjs check-runtime-secrets"));
+  assert.ok(jobs.smoke.includes("official-checker.sh") && jobs.smoke.includes("npm run test:conformance"));
+});
+
 test("workflows: the preview build gets the PR number through env (never inlined in run:); production builds with no PR", () => {
   const preview = readFileSync(new URL("../../workflows/preview.yml", import.meta.url), "utf8");
   const step = preview.slice(preview.indexOf("- name: Build sites (no secrets)"), preview.indexOf("- uses: actions/upload-artifact"));
