@@ -6,10 +6,10 @@
 import type { RequestId } from "@spendwrit/contracts";
 import { createApp } from "../../src/app.js";
 import { base64url, type IdPrefix, type IdSource } from "../../src/ids.js";
-import { InMemoryReceiptLog } from "../../src/receipts.js";
 import type { AuthorityService } from "../../src/service.js";
 import { hmacSessionResolver, signSession, type Persona } from "../../src/session.js";
 import { Store } from "../../src/store.js";
+import { TestReceiptLog } from "../../test/receipt-log.js";
 import { migratedDb } from "../../test/sqlite-d1.js";
 import { Payments, type CardNetworkMode, type ClosedMandateForCard, type StepUpVerifier } from "../src/index.js";
 import { signStripePayload } from "../src/signature.js";
@@ -34,6 +34,7 @@ export function chairsMandate(overrides: Partial<ClosedMandateForCard> = {}): Cl
     amount: { amount_minor: 478080, currency: "USD" },
     merchant: { merchant_id: "spendwrit-supplier-a", network_id: "SYNTHA0001", category_code: "5021", country: "US" },
     expires_at: "2027-01-13T17:30:00Z",
+    approved_action_digest: "c3ludGhldGljLWFwcHJvdmVkLWFjdGlvbi1kaWdlc3Q",
     ...overrides
   };
 }
@@ -119,7 +120,7 @@ export function paymentsHarness(options: PaymentsHarnessOptions = {}) {
   const d1 = migratedDb();
   const clock = { now: T0 };
   const stripe = new MockStripeIssuingClient();
-  const receipts = new InMemoryReceiptLog();
+  const receipts = new TestReceiptLog(d1);
   const ids = counterIds();
   // Made at test time, never stored (synthetic): webhook signing secret and session key.
   const secret = options.secret === null ? undefined : (options.secret ?? `whsec_${base64url(crypto.getRandomValues(new Uint8Array(24)))}`);

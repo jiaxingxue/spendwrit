@@ -40,6 +40,11 @@ export interface ClosedMandateForCard {
   merchant: { merchant_id: string; network_id: string; category_code?: string; country?: string };
   /** The mandate's expiry (RFC 3339 UTC). */
   expires_at: string;
+  /**
+   * What the approver approved (@spendwrit/receipts approvedActionDigest). The card_minted and
+   * authorization_decided receipts must name it, so no card is minted without it.
+   */
+  approved_action_digest: string;
 }
 
 /** contracts schemas/ucp-payment-handler.json (top level): what checkout passes as handler data. */
@@ -76,7 +81,8 @@ const PATTERNS = {
   mcc: /^[0-9]{4}$/,
   country: /^[A-Z]{2}$/,
   cardholder: /^ich_[A-Za-z0-9_]{6,64}$/,
-  demo_run: /^[A-Za-z0-9_-]{1,64}$/
+  demo_run: /^[A-Za-z0-9_-]{1,64}$/,
+  digest: /^[A-Za-z0-9_-]{43}$/
 };
 
 function iso(ms: number): string {
@@ -98,6 +104,7 @@ function check(input: ClosedMandateForCard, nowMs: number): void {
   if (!PATTERNS.network_id.test(input.merchant.network_id)) fail("network_id must be a synthetic network merchant ID");
   if (input.merchant.category_code !== undefined && !PATTERNS.mcc.test(input.merchant.category_code)) fail("category_code must be four digits");
   if (input.merchant.country !== undefined && !PATTERNS.country.test(input.merchant.country)) fail("country must be ISO 3166 alpha-2");
+  if (typeof input.approved_action_digest !== "string" || !PATTERNS.digest.test(input.approved_action_digest)) fail("approved_action_digest is missing or malformed");
   const exp = Date.parse(input.expires_at);
   if (!/Z$/.test(input.expires_at) || !Number.isFinite(exp) || exp <= nowMs) fail("mandate is expired or its expiry is unreadable");
 }
@@ -128,7 +135,7 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
   }
   const existing = await deps.store.cardByMandate(input.mandate_id);
   if (existing) {
-    if (existing.nonce !== input.nonce || existing.amount_minor !== input.amount.amount_minor || existing.currency !== input.amount.currency || existing.merchant_id !== input.merchant.merchant_id) {
+    if (existing.nonce !== input.nonce || existing.amount_minor !== input.amount.amount_minor || existing.currency !== input.amount.currency || existing.merchant_id !== input.merchant.merchant_id || existing.approved_action_digest !== input.approved_action_digest) {
       throw new MintRefused("payments: a card already exists for this mandate with different terms");
     }
     if (existing.card_network !== deps.network) {
@@ -167,7 +174,8 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
     card_network: deps.network,
     created_at: at,
     updated_at: at,
-    demo_run
+    demo_run,
+    approved_action_digest: input.approved_action_digest
   });
   if (!written) {
     // The kill switch was engaged while Stripe minted the card: freeze it, record nothing, refuse.
@@ -181,7 +189,7 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
   }
 
   try {
-    await deps.receipts.append({
+    await deps.receipts.append({ org_id: input.org_id, demo_run }, {
       receipt_id: deps.ids.next("rcpt") as ReceiptId,
       request_id: input.request_id,
       event: "card_minted",
@@ -189,6 +197,7 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
       subject: { mandate_id: input.mandate_id, card_ref: card.id as `ic_${string}` },
       amount: { amount_minor: input.amount.amount_minor, currency: input.amount.currency },
       checks: [{ check: "card.spending_controls", result: "pass" }],
+      approved_action_digest: input.approved_action_digest,
       card_network: deps.network,
       card_network_label: CARD_NETWORK_LABELS[deps.network],
       versions: deps.versions,

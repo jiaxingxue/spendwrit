@@ -56,7 +56,7 @@ import { askJev, combineWithJev, type JevVerdict } from "./decisions.js";
 import { ProblemError } from "./http.js";
 import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
-import type { ReceiptDraft, ReceiptLog } from "./receipts.js";
+import type { ReceiptDraft, ReceiptLog, ReceiptScope, StageCondition } from "./receipts.js";
 import type { Persona } from "./session.js";
 import { DEFAULT_DEMO_RUN, quarterOf, type Next, type RequestRow, type SpendRow, type Store, type VendorRow } from "./store.js";
 import { SUPPLIER_DIRECTORY, type QuoteRequestBody, type SupplierClient, type SupplierReply } from "./suppliers.js";
@@ -183,13 +183,13 @@ export class AuthorityService {
     return { status: 200, ack: { ...existing.ack, replayed: true } };
   }
 
-  private async receipt(draft: Omit<ReceiptDraft, "synthetic" | "recorded_at"> & { recorded_at?: string }): Promise<void> {
-    // TODO(WS3 #14): append inside the step's D1 batch. A failure here must not undo a committed step.
-    try {
-      await this.deps.receipts.append({ recorded_at: this.nowIso(), ...draft, synthetic: true });
-    } catch (error) {
-      console.error("authority: receipt append failed", draft.event, (error as Error).message);
-    }
+  /** The step's receipt as a statement for its D1 batch: the step and its receipt commit together. */
+  private receipt(scope: ReceiptScope, draft: Omit<ReceiptDraft, "synthetic">, onlyIf?: StageCondition): D1PreparedStatementLike {
+    return this.deps.receipts.stage(scope, { ...draft, synthetic: true }, onlyIf);
+  }
+
+  private async scopeOf(requisition: Pick<Requisition, "org_id" | "requisition_id">): Promise<ReceiptScope> {
+    return { org_id: requisition.org_id, demo_run: await this.store.demoRunOf(requisition.requisition_id) };
   }
 
   private versions(outcome?: PolicyOutcome): PolicyOutcome["versions"] {
@@ -291,12 +291,28 @@ export class AuthorityService {
     if (body.delivery_postcode !== undefined) requisition.delivery_postcode = body.delivery_postcode;
     const ack: WriteAck = { request_id, receipt_id, action: "create_requisition", state, requisition_id, accepted_at: created_at, replayed: false };
 
+    const actor = { actor_id: persona.actor_id, role: persona.role };
+    const scope: ReceiptScope = { org_id, demo_run: run };
     try {
       await this.store.db.batch([
         this.store.insertRequest({ request_id, action: "create_requisition", org_id, body_hash: hash, actor_id: persona.actor_id, requisition_id, receipt_id, state, outcome: decision.outcome, reason_codes: decision.reason_codes, next, ack, created_at }),
         this.store.insertRequisition(requisition, state),
         this.store.insertDecision(decision, 0),
-        this.store.insertSpend({ requisition_id, request_id, org_id, category, merchant_id: null, amount_minor: body.budget_cap.amount_minor, currency: body.budget_cap.currency, requester_id: persona.actor_id, description: items[0]!.description, created_at, demo_run: run }, state !== "blocked")
+        this.store.insertSpend({ requisition_id, request_id, org_id, category, merchant_id: null, amount_minor: body.budget_cap.amount_minor, currency: body.budget_cap.currency, requester_id: persona.actor_id, description: items[0]!.description, created_at, demo_run: run }, state !== "blocked"),
+        this.receipt(scope, { receipt_id, request_id, event: "requisition_created", actor, subject: { requisition_id }, amount: body.budget_cap, checks: [], versions: decision.versions, recorded_at: created_at }),
+        this.receipt(scope, {
+          receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
+          request_id,
+          event: "precheck_decided",
+          actor: { actor_id: "svc_authority", role: "system" },
+          subject: { requisition_id, decision_id: decision.decision_id },
+          amount: body.budget_cap,
+          outcome: decision.outcome,
+          reason_codes: decision.reason_codes,
+          checks: [{ check: "policy.precheck", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, j1.check, j2.check],
+          versions: decision.versions,
+          recorded_at: created_at
+        })
       ]);
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -307,21 +323,7 @@ export class AuthorityService {
       throw error;
     }
 
-    const actor = { actor_id: persona.actor_id, role: persona.role };
-    await this.receipt({ receipt_id, request_id, event: "requisition_created", actor, subject: { requisition_id }, amount: body.budget_cap, checks: [], versions: decision.versions, recorded_at: created_at });
-    await this.receipt({
-      receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
-      request_id,
-      event: "precheck_decided",
-      actor: { actor_id: "svc_authority", role: "system" },
-      subject: { requisition_id, decision_id: decision.decision_id },
-      amount: body.budget_cap,
-      outcome: decision.outcome,
-      reason_codes: decision.reason_codes,
-      checks: [{ check: "policy.precheck", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, j1.check, j2.check],
-      versions: decision.versions,
-      recorded_at: created_at
-    });
+    await this.deps.receipts.flush(scope);
     return { status: 201, ack };
   }
 
@@ -387,6 +389,16 @@ export class AuthorityService {
           .bind(s.quote_request_id, request_id, requisition_id, s.supplier.merchant_id, at, at, request_id)
       );
     }
+    const scope: ReceiptScope = { org_id: requisition.org_id, demo_run: demoRun(persona) };
+    const actor = { actor_id: persona.actor_id, role: persona.role };
+    // Queued only if the request row above was written: a refused round leaves no receipt either.
+    statements.push(
+      this.receipt(
+        scope,
+        { receipt_id, request_id, event: "quotes_requested", actor, subject: { requisition_id }, checks: sent.map(() => ({ check: "quote.request_sent", result: "pass" as const })), versions: this.versions(precheck), recorded_at: at },
+        { select: "SELECT 1 FROM requests WHERE request_id = ? AND receipt_id = ?", values: [request_id, receipt_id] }
+      )
+    );
     let results: unknown[];
     try {
       results = await this.store.db.batch(statements);
@@ -401,8 +413,7 @@ export class AuthorityService {
       throw new ProblemError("quoteRoundRefused", { request_id, detail: `Quotes were already requested for this requisition (state ${found.state}).` });
     }
 
-    const actor = { actor_id: persona.actor_id, role: persona.role };
-    await this.receipt({ receipt_id, request_id, event: "quotes_requested", actor, subject: { requisition_id }, checks: sent.map(() => ({ check: "quote.request_sent", result: "pass" as const })), versions: this.versions(precheck), recorded_at: at });
+    await this.deps.receipts.flush(scope);
     schedule(this.collectAndAward(request_id, requisition, precheck, sent));
     return { status: 202, ack };
   }
@@ -414,11 +425,13 @@ export class AuthorityService {
     } catch (error) {
       console.error("authority: quote round failed", (error as Error).message);
       const at = this.nowIso();
-      try {
-        await this.store.db.batch([this.store.updateRequestState(request_id, "outcome_unknown", null, ["OUTCOME_UNKNOWN"], "requester", at), this.store.updateRequisitionState(requisition.requisition_id, "outcome_unknown")]);
-      } finally {
-        await this.receipt({ receipt_id: this.deps.ids.next("rcpt") as ReceiptId, request_id, event: "outcome_unknown", actor: { actor_id: "svc_authority", role: "system" }, subject: { requisition_id: requisition.requisition_id }, reason_codes: ["OUTCOME_UNKNOWN"], checks: [{ check: "quote.round", result: "fail", reason_code: "OUTCOME_UNKNOWN" }], versions: this.versions(precheck), recorded_at: at });
-      }
+      const scope = await this.scopeOf(requisition);
+      await this.store.db.batch([
+        this.store.updateRequestState(request_id, "outcome_unknown", null, ["OUTCOME_UNKNOWN"], "requester", at),
+        this.store.updateRequisitionState(requisition.requisition_id, "outcome_unknown"),
+        this.receipt(scope, { receipt_id: this.deps.ids.next("rcpt") as ReceiptId, request_id, event: "outcome_unknown", actor: { actor_id: "svc_authority", role: "system" }, subject: { requisition_id: requisition.requisition_id }, reason_codes: ["OUTCOME_UNKNOWN"], checks: [{ check: "quote.round", result: "fail", reason_code: "OUTCOME_UNKNOWN" }], versions: this.versions(precheck), recorded_at: at })
+      ]);
+      await this.deps.receipts.flush(scope);
     }
   }
 
@@ -689,13 +702,12 @@ export class AuthorityService {
       // TODO(Day 6, WS4 approvals): for pending_approval, build the approval card from signed fields
       // and gate data, start the durable wait (Durable Object alarm, spike S2) and post to Slack.
     }
-    await this.store.db.batch(statements);
-
+    const scope = await this.scopeOf(requisition);
     const system = { actor_id: "svc_authority", role: "system" } as const;
     for (const a of assessed) {
       const subject: ReceiptDraft["subject"] = { requisition_id: requisition.requisition_id };
       if (a.payload) subject.quote_id = a.payload.quote_id;
-      await this.receipt({
+      statements.push(this.receipt(scope, {
         receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
         request_id,
         event: a.reply === "unknown" ? "outcome_unknown" : "quote_received",
@@ -706,10 +718,10 @@ export class AuthorityService {
         checks: a.checks,
         versions: this.versions(precheck),
         recorded_at: at
-      });
+      }));
     }
     if (award && decision) {
-      await this.receipt({
+      statements.push(this.receipt(scope, {
         receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
         request_id,
         event: "award_made",
@@ -721,8 +733,10 @@ export class AuthorityService {
         checks: [{ check: "award.best_compliant", result: "pass", reason_code: "AWARD_BEST_COMPLIANT" }, { check: "policy.award", result: decision.outcome === "BLOCK" ? "fail" : "pass" }],
         versions: decision.versions,
         recorded_at: at
-      });
+      }));
     }
+    await this.store.db.batch(statements);
+    await this.deps.receipts.flush(scope);
   }
 
   // ================================================================ reads
@@ -761,10 +775,15 @@ export class AuthorityService {
   /** Stale-round recovery (see quoteRoundStaleMs). Returns the updated row. */
   private async expireStaleRound(row: RequestRow): Promise<RequestRow | null> {
     const at = this.nowIso();
-    const results = await this.store.db.batch(this.store.expireQuoteRound(row.request_id, row.requisition_id!, at));
-    if (((results[0] as { meta?: { changes?: number } })?.meta?.changes ?? 0) > 0) {
-      await this.receipt({ receipt_id: this.deps.ids.next("rcpt") as ReceiptId, request_id: row.request_id, event: "outcome_unknown", actor: { actor_id: "svc_authority", role: "system" }, subject: { requisition_id: row.requisition_id! }, reason_codes: ["OUTCOME_UNKNOWN"], checks: [{ check: "quote.round_stale", result: "fail", reason_code: "OUTCOME_UNKNOWN" }], versions: this.versions(), recorded_at: at });
-    }
+    const scope: ReceiptScope = { org_id: row.org_id ?? this.deps.config.org_id, demo_run: await this.store.demoRunOf(row.requisition_id!) };
+    // Queued first, while the round still reads quotes_requested, so only the call that makes the move records it.
+    const receipt = this.receipt(
+      scope,
+      { receipt_id: this.deps.ids.next("rcpt") as ReceiptId, request_id: row.request_id, event: "outcome_unknown", actor: { actor_id: "svc_authority", role: "system" }, subject: { requisition_id: row.requisition_id! }, reason_codes: ["OUTCOME_UNKNOWN"], checks: [{ check: "quote.round_stale", result: "fail", reason_code: "OUTCOME_UNKNOWN" }], versions: this.versions(), recorded_at: at },
+      { select: "SELECT 1 FROM requests WHERE request_id = ? AND state = 'quotes_requested'", values: [row.request_id] }
+    );
+    await this.store.db.batch([receipt, ...this.store.expireQuoteRound(row.request_id, row.requisition_id!, at)]);
+    await this.deps.receipts.flush(scope);
     return this.store.getRequest(row.request_id);
   }
 

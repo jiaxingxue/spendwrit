@@ -317,9 +317,13 @@ async function persist(deps: WebhookDeps, record: WebhookDecision, card: CardWit
     console.error("payments: decision record write failed", (error as Error).message);
   }
   if (!card) return; // A receipt is bound to a request ID; an unknown card has none.
+  if (card.approved_action_digest === null) {
+    console.error("payments: no receipt for this decision: its card was minted before migration 0006 and names no approved action");
+    return;
+  }
   try {
     const toReceipt = (c: Check) => (c === "not_run" ? "skipped" : c);
-    await deps.receipts.append({
+    await deps.receipts.append({ org_id: card.org_id, demo_run: card.demo_run }, {
       receipt_id: deps.ids.next("rcpt") as ReceiptId,
       request_id: card.request_id,
       event: "authorization_decided",
@@ -328,6 +332,7 @@ async function persist(deps: WebhookDeps, record: WebhookDecision, card: CardWit
       amount: record.amount,
       reason_codes: [record.reason_code],
       checks: (Object.keys(record.checks) as (keyof Checks)[]).map((k) => ({ check: `webhook.${k}`, result: toReceipt(record.checks[k]) })),
+      approved_action_digest: card.approved_action_digest,
       card_network: record.card_network ?? network,
       card_network_label: CARD_NETWORK_LABELS[record.card_network ?? network],
       versions: deps.versions,

@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { base64url } from "../src/ids.js";
-import { InMemoryReceiptLog } from "../src/receipts.js";
+import { TestReceiptLog } from "./receipt-log.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AuthorizeRequest } from "@spendwrit/contracts";
@@ -32,7 +32,7 @@ function rig(options: { secret?: string | null; buyerOrigin?: string; deployment
   // kill switch and card minting. The simulated network's secret is made at test time.
   const stripe = new MockStripeIssuingClient();
   const simSecret = `SYNTHETIC_simnet_${base64url(crypto.getRandomValues(new Uint8Array(24)))}`;
-  const receipts = new InMemoryReceiptLog();
+  const receipts = new TestReceiptLog(h.d1);
   const payments = new Payments({
     db: h.d1, core: h.store, network: options.network ?? "stripe", stripe, webhookSecret: undefined, simNetworkSecret: simSecret, cardholder: "ich_SYNTHETIC_juniper", now: () => h.clock.now,
     ids: { next: (prefix) => `${prefix}_ps${String(++ids).padStart(4, "0")}` }, receipts,
@@ -241,6 +241,7 @@ describe("judge mode: each visitor's kill switch and Reset demo stay inside thei
     org_id: "org_juniper_bakery",
     demo_run,
     nonce: base64url(new TextEncoder().encode(`synthetic-judge-nonce-${n}-0000`)),
+    approved_action_digest: "c3ludGhldGljLWFwcHJvdmVkLWFjdGlvbi1kaWdlc3Q",
     amount: { amount_minor: 12999, currency: "USD" as const },
     merchant: { merchant_id: "spendwrit-supplier-a", network_id: "SYNTHA0001" },
     expires_at: "2027-01-13T17:30:00Z"
@@ -351,7 +352,8 @@ describe("judge mode on the Simulated card network: per-run kill switch and Rese
     nonce: base64url(new TextEncoder().encode(`synthetic-simjudge-nonce-${n}-000`)),
     amount: AMOUNT,
     merchant: { merchant_id: "spendwrit-supplier-a", network_id: "SYNTHA0001", category_code: "5021", country: "US" },
-    expires_at: "2027-01-13T17:30:00Z"
+    expires_at: "2027-01-13T17:30:00Z",
+    approved_action_digest: "c3ludGhldGljLWFwcHJvdmVkLWFjdGlvbi1kaWdlc3Q"
   });
   /** A supplier's charge for the card's exact mandate amount, sent over the simulated network. */
   const charge = (simNetwork: SimulatedCardNetwork, card: { card_ref: string; mandate_id: string }) =>

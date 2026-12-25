@@ -3,7 +3,7 @@
  * here, server side), the Jev seam, the receipt seam and the supplier seam. Sandbox only; all data
  * is synthetic. No secret is read from config: SESSION_HMAC_KEY is a Worker secret.
  */
-import { CONTRACT_VERSION } from "@spendwrit/contracts";
+import { CONTRACT_VERSION, type HttpsOrigin } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
 import { cardNetworkModeFrom, deadlineFrom, Payments, simNetworkSecretFor, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
@@ -12,14 +12,17 @@ import type { D1DatabaseLike } from "./d1.js";
 import { NoOpinionDecisionClient } from "./decisions.js";
 import { problem } from "./http.js";
 import { randomIds } from "./ids.js";
-import { InMemoryReceiptLog } from "./receipts.js";
+import { atPreview, previewPr } from "./preview-origin.js";
+import { D1ReceiptLog } from "./receipts.js";
+import { ReceiptRoutes } from "./receipt-routes.js";
 import { AuthorityService } from "./service.js";
 import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
 import { hmacSessionResolver } from "./session.js";
+import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, type SupplierClient } from "./suppliers.js";
 
-export interface Env extends PaymentsEnv {
+export interface Env extends PaymentsEnv, SigningKeyEnv {
   AUTHORITY_DB: D1DatabaseLike;
   /** "production" | "preview" | "local" (wrangler vars). */
   DEPLOYMENT: string;
@@ -39,8 +42,12 @@ interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-// Per isolate. TODO(WS3 #14): the real receipt chain lives in D1, not memory.
-const receipts = new InMemoryReceiptLog();
+/** Imported signing keys, per isolate. `env` is one object for the life of an isolate; a new one means new secrets. */
+let signingKeys: { env: Env; keys: SigningKeys } | undefined;
+function keysFor(env: Env): SigningKeys {
+  if (signingKeys?.env !== env) signingKeys = { env, keys: new SigningKeys(env, env.AUTHORITY_DB) };
+  return signingKeys.keys;
+}
 // TODO(WS9): the WS9 DecisionClient (mock on preview, Jev in production).
 const decisions = new NoOpinionDecisionClient();
 let engine: { version: string; engine: ReturnType<typeof createPolicyEngine> } | undefined;
@@ -70,6 +77,8 @@ export default {
       return problem("misconfigured", { detail: "BUYER_ORIGIN or RUNTIME_VERSION is missing" });
     }
     const store = new Store(env.AUTHORITY_DB);
+    const keys = keysFor(env);
+    const receipts = new D1ReceiptLog(env.AUTHORITY_DB, keys);
     const payments = new Payments({
       db: env.AUTHORITY_DB,
       core: store,
@@ -109,7 +118,9 @@ export default {
     const personaSwitch = new PersonaSwitch({ secret: env.SESSION_HMAC_KEY, buyerOrigin: env.BUYER_ORIGIN, deployment: env.DEPLOYMENT, sessions, nowSeconds,
       endRun: endDemoRun(store, payments.store, () => Date.now())
     });
-    const app = createApp(service, sessions, payments, personaSwitch);
+    const buyerOrigin = env.BUYER_ORIGIN as HttpsOrigin;
+    const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer: (r) => atPreview(buyerOrigin, previewPr(r.url, buyerOrigin, env.DEPLOYMENT)) });
+    const app = createApp(service, sessions, payments, personaSwitch, receiptRoutes);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };

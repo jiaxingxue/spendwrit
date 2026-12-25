@@ -9,11 +9,11 @@ import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-node";
 import { createApp } from "../src/app.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { base64url, type IdPrefix, type IdSource } from "../src/ids.js";
-import { InMemoryReceiptLog } from "../src/receipts.js";
 import { AuthorityService } from "../src/service.js";
 import { hmacSessionResolver, signSession, type Persona } from "../src/session.js";
 import { Store } from "../src/store.js";
 import { FixtureSupplierClient, type SupplierClient } from "../src/suppliers.js";
+import { TestReceiptLog } from "./receipt-log.js";
 import { migratedDb } from "./sqlite-d1.js";
 
 /** Wed 13 Jan 2027, 17:00 UTC (judging-period date; synthetic). */
@@ -62,7 +62,7 @@ export interface HarnessOptions {
 export function harness(options: HarnessOptions = {}) {
   const d1 = migratedDb();
   const clock = { now: T0 };
-  const receipts = new InMemoryReceiptLog();
+  const receipts = new TestReceiptLog(d1);
   const fixtures = new FixtureSupplierClient(() => clock.now, FixtureSupplierClient.parseFaults(options.faults));
   const store = new Store(d1);
   const background: Promise<unknown>[] = [];

@@ -35,6 +35,8 @@ export interface CardRow {
   updated_at: string;
   /** The demo run the card was minted in ('default' when the session carried none). */
   demo_run: string;
+  /** What the approver approved (migration 0006). Null only on rows written before it. */
+  approved_action_digest: string | null;
 }
 
 /** Kill switch scope: null = org-wide; otherwise one demo run. */
@@ -69,7 +71,8 @@ function toCard(r: Raw): CardRow {
     card_network: (r.card_network ?? "stripe_issuing_sandbox") as CardNetwork,
     created_at: r.created_at as string,
     updated_at: r.updated_at as string,
-    demo_run: typeof r.demo_run === "string" ? r.demo_run : "default"
+    demo_run: typeof r.demo_run === "string" ? r.demo_run : "default",
+    approved_action_digest: (r.approved_action_digest as string | null | undefined) ?? null
   };
 }
 
@@ -84,9 +87,9 @@ export class PaymentsStore {
   async insertCardIfNotKilled(card: CardRow): Promise<boolean> {
     const result = await this.db
       .prepare(
-        "INSERT INTO payment_cards (card_ref, mandate_id, card_kind, org_id, request_id, nonce, amount_minor, currency, merchant_id, merchant_network_id, expires_at, expires_at_s, state, stripe_status, card_network, created_at, updated_at, demo_run) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM org_settings o WHERE o.org_id = ? AND o.kill_switch_active = 0) AND " + RUN_NOT_KILLED
+        "INSERT INTO payment_cards (card_ref, mandate_id, card_kind, org_id, request_id, nonce, amount_minor, currency, merchant_id, merchant_network_id, expires_at, expires_at_s, state, stripe_status, card_network, created_at, updated_at, demo_run, approved_action_digest) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM org_settings o WHERE o.org_id = ? AND o.kill_switch_active = 0) AND " + RUN_NOT_KILLED
       )
-      .bind(card.card_ref, card.mandate_id, card.card_kind, card.org_id, card.request_id, card.nonce, card.amount_minor, card.currency, card.merchant_id, card.merchant_network_id, card.expires_at, card.expires_at_s, card.state, card.stripe_status, card.card_network, card.created_at, card.updated_at, card.demo_run, card.org_id, card.org_id, card.demo_run)
+      .bind(card.card_ref, card.mandate_id, card.card_kind, card.org_id, card.request_id, card.nonce, card.amount_minor, card.currency, card.merchant_id, card.merchant_network_id, card.expires_at, card.expires_at_s, card.state, card.stripe_status, card.card_network, card.created_at, card.updated_at, card.demo_run, card.approved_action_digest, card.org_id, card.org_id, card.demo_run)
       .run();
     return result.meta.changes === 1;
   }

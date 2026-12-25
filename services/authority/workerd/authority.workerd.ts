@@ -27,7 +27,8 @@ import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-gua
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
 import { NoOpinionDecisionClient } from "./src/decisions.ts";
 import { randomIds } from "./src/ids.ts";
-import { InMemoryReceiptLog } from "./src/receipts.ts";
+import { D1ReceiptLog } from "./src/receipts.ts";
+import { SigningKeys } from "./src/signing-keys.ts";
 import { AuthorityService } from "./src/service.ts";
 import { Store } from "./src/store.ts";
 export default {
@@ -35,7 +36,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/__test/sod") {
       const { requisition_id, approver, receiver } = await request.json();
-      const service = new AuthorityService({ store: new Store(env.AUTHORITY_DB), engine: createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-test" }), decisions: new NoOpinionDecisionClient(), receipts: new InMemoryReceiptLog(), suppliers: null, ids: randomIds, now: () => Date.now(), config: JUNIPER_BAKERY_POLICY, runtimeVersion: "authority-test", buyerOrigin: env.BUYER_ORIGIN, supplierTimeoutMs: 1000, jevDeadlineMs: 500 });
+      const service = new AuthorityService({ store: new Store(env.AUTHORITY_DB), engine: createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-test" }), decisions: new NoOpinionDecisionClient(), receipts: new D1ReceiptLog(env.AUTHORITY_DB, new SigningKeys(env, env.AUTHORITY_DB)), suppliers: null, ids: randomIds, now: () => Date.now(), config: JUNIPER_BAKERY_POLICY, runtimeVersion: "authority-test", buyerOrigin: env.BUYER_ORIGIN, supplierTimeoutMs: 1000, jevDeadlineMs: 500 });
       return Response.json(await service.evaluateApproval(requisition_id, approver, receiver));
     }
     return worker.fetch(request, env, ctx);
