@@ -1,0 +1,12 @@
+{
+  "name": "@spendwrit/verifier-site",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit Verifier (WS7 skeleton): Cloudflare Pages site with a read-only receipt-explainer network on the Buyer Desk's pinned runtime, and a Pages Function that forwards read-only receipt requests. Sandbox only; all sample data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node ../shared/origin-build.mjs",
+    "check": "node ../shared/origin-build.mjs --check"
+  }
+}
