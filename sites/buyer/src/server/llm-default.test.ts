@@ -120,17 +120,58 @@ describe("/llm/default: forwarding to the default router", () => {
     expect(storage.m.get("spent")).toBe(0);
   });
 
-  it("an upstream that does not answer at all (network error or timeout) is the same visible 502 message", async () => {
+  it("an upstream that does not answer at all (network error or timeout) is the same visible 502 message, charged the worst case (it may have been billed)", async () => {
     const { ns, storage } = namespace();
     const fetch = vi.fn(async () => { throw new TypeError("fetch failed"); }) as unknown as typeof globalThis.fetch;
+    const env = { ...ENV, LLM_BUDGET: ns, LLM_PRICE_INPUT_MICROS_PER_MTOK: "1000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "2000000" };
+    let charged = 0;
     for (const stream of [false, true]) {
-      const res = await handleDefault({ request: chatRequest(hello(stream)), env: { ...ENV, LLM_BUDGET: ns } }, { fetch });
+      const request = chatRequest(hello(stream));
+      charged += Math.max(1000, (await request.clone().arrayBuffer()).byteLength + 1024 * 2);
+      const res = await handleDefault({ request, env }, { fetch });
       expect(res.status).toBe(502);
       expect(res.headers.get("content-type")).toContain("text/plain");
       expect(await res.text()).toBe(UPSTREAM_DOWN);
     }
-    expect(storage.m.get("spent")).toBe(0);
+    expect(storage.m.get("spent")).toBe(charged);
   });
+
+  it("a call that times out after it was sent is never refunded: the counter keeps the worst case, so real spend cannot exceed it", async () => {
+    // The mock router receives the request (it may bill it) and never answers; the handler's own
+    // timeout (LLM_UPSTREAM_TIMEOUT_MS, at least 1 s) aborts the fetch.
+    const sent: string[] = [];
+    const fetch = vi.fn((_: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      sent.push(String(init?.body));
+      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+    })) as unknown as typeof globalThis.fetch;
+    const env = { ...ENV, LLM_UPSTREAM_TIMEOUT_MS: "1000", LLM_PRICE_INPUT_MICROS_PER_MTOK: "3000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "15000000" };
+    for (const stream of [false, true]) {
+      const { ns, storage } = namespace();
+      const request = chatRequest(hello(stream));
+      const bytes = (await request.clone().arrayBuffer()).byteLength;
+      const res = await handleDefault({ request, env: { ...env, LLM_BUDGET: ns } }, { fetch });
+      expect(res.status).toBe(502);
+      expect(await res.text()).toBe(UPSTREAM_DOWN);
+      const worst = Math.ceil((bytes * 3_000_000 + 1024 * 15_000_000) / 1_000_000);
+      expect(worst).toBeGreaterThan(1000); // more than the flat reservation
+      expect(storage.m.get("spent")).toBe(worst);
+    }
+    expect(sent).toHaveLength(2);
+  }, 10_000);
+
+  for (const status of [408, 504, 524]) {
+    it(`an upstream timeout status ${status} is a 502 charged the worst case, not refunded`, async () => {
+      const router = mockRouter({ status });
+      const { ns, storage } = namespace();
+      const env = { ...ENV, LLM_BUDGET: ns, LLM_PRICE_INPUT_MICROS_PER_MTOK: "1000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "2000000" };
+      const request = chatRequest(hello(false));
+      const bytes = (await request.clone().arrayBuffer()).byteLength;
+      const res = await handleDefault({ request, env }, { fetch: router.fetch });
+      expect(res.status).toBe(502);
+      expect(await res.text()).toBe(UPSTREAM_DOWN);
+      expect(storage.m.get("spent")).toBe(Math.max(1000, bytes + 1024 * 2));
+    });
+  }
 
   it("only POST /llm/default/chat/completions with a JSON messages list is served", async () => {
     const env = { ...ENV, LLM_BUDGET: namespace().ns };

@@ -85,17 +85,19 @@ the site's own gets 403, so another site cannot spend the budget from a visitor'
 address); `LLM_GLOBAL_CALLS_PER_MINUTE` (default 30). Each call reserves
 `LLM_CALL_RESERVE_MICROS` (default $0.005) and is settled with the router's reported
 `usage.cost`, or token prices (`LLM_PRICE_INPUT_MICROS_PER_MTOK`, `..._OUTPUT_...`) if set. A
-stream the visitor aborts is settled at the request's worst case (body bytes as input tokens,
-`max_tokens` as output) when prices are set, else at the reservation. Backstop for operators:
+stream the visitor aborts, a call that times out or loses its connection after it may have been
+sent, an upstream timeout status (408, 504, 524) and an answer that breaks while read are all
+settled at the request's worst case (body bytes as input tokens, `max_tokens` as output) when
+prices are set, else at the reservation: a call the upstream may have billed is never refunded. Backstop for operators:
 also set a hard credit limit on the `LLM_DEFAULT_KEY` key at the router (OpenRouter key limit),
 so the budget ledger is never the only cap.
 
 At any limit, with `X-SpendWrit-Simulate: budget-spent` (DECISIONS #12), or when the key, base
 URL, model or the `LLM_BUDGET` binding is missing, it fails closed with HTTP 200 and an ordinary
 assistant message: the guided demo's scripted step (`lib/script.ts`) or the exact quota-out text
-(contracts `llm/default-endpoint.md`), never an `error` member. An upstream 402 or 429 (the key is out of
-credit or rate limited) is the same 200 quota-out reply. Any other upstream failure is a 502
-plain-text message, refunded. It logs nothing.
+(contracts `llm/default-endpoint.md`), never an `error` member. A real upstream failure, an upstream
+402 or 429 (the key is out of credit or rate limited) included, is a 502 plain-text message; it is
+refunded only when the upstream refused the call with a non-timeout status. It logs nothing.
 
 Deployment: the `LlmBudget` Durable Object is exported by the `spendwrit-llm-budget` Worker
 (`services/llm-budget`, whose `[vars]` set the budget limits, including `LLM_RESERVE_OPENS_AT`,
