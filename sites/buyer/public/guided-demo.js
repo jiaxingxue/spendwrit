@@ -2,11 +2,12 @@
 // path, "Reset demo", and step buttons that drive the same controls a judge would use (the
 // persona switch and the chat). Nothing here sends a write: the runtime's write dialog still
 // asks first. Works on a cold browser with no key: the prompts go to whatever router is in use,
-// and once the site's free budget is spent /llm/default answers these fixed prompts from a
-// labelled script ("Guided demo, scripted reply"). Synthetic data only; sandbox only.
+// and once the site's free budget is spent /llm/default answers both fixed prompts (steps 1 and
+// 6) from a labelled script ("Guided demo, scripted reply"; PR #27's functions/llm script).
+// Synthetic data only; sandbox only.
 /* global document, sessionStorage, window */
 
-/** The fixed prompts. Step 1 must match the scripted fallback's GUIDED_PROMPTS (functions/llm). */
+/** The fixed prompts. Steps 1 and 6 must match the scripted fallback's GUIDED_PROMPTS[0] and [1] (functions/llm). */
 export const GUIDED_PROMPTS = {
   1: "20 ergonomic chairs under $6,000 by 30 January",
   6: "8 more ergonomic chairs for $2,400 as a separate request",
@@ -80,17 +81,26 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     }
     if (note) note.textContent = text;
   };
+  // Switch persona for a step. False when the switch failed for a reason other than "authority
+  // not connected" (503): then the cookie may still hold someone else, so the step stops there.
+  const switchTo = async (n, who) => {
+    if (!persona) return true;
+    const view = await persona.set(who);
+    if (view || persona.lastFailure() === 503) return true;
+    say(n, `Could not switch to the ${who}, so nothing was sent. The persona line at the top shows who is really acting.`);
+    return false;
+  };
   const runs = {
     1: async () => {
-      await persona?.set("requester");
+      if (!(await switchTo(1, "requester"))) return;
       say(1, sendPrompt(doc, GUIDED_PROMPTS[1]) ? "Sent. Watch the chat and the activity panel." : "The assistant has not loaded yet; type the request into the chat instead.");
     },
     4: async () => {
-      await persona?.set("manager");
+      if (!(await switchTo(4, "manager"))) return;
       say(4, "Now acting as the manager (see the persona line at the top).");
     },
     6: async () => {
-      await persona?.set("requester");
+      if (!(await switchTo(6, "requester"))) return;
       say(6, sendPrompt(doc, GUIDED_PROMPTS[6]) ? "Sent. Look for the reason it is stopped." : "The assistant has not loaded yet; type the request into the chat instead.");
     },
   };
@@ -103,6 +113,17 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     if (resetBtn) resetBtn.disabled = true;
     if (resetStatus) resetStatus.textContent = "Resetting the sandbox run…";
     const view = persona ? await persona.reset() : null;
+    const failure = persona && !view ? persona.lastFailure() : null;
+    if (failure !== null && failure !== 503) {
+      // A real failure: keep the steps and the chat, and say what happened.
+      if (resetStatus) {
+        resetStatus.textContent = failure === "network"
+          ? "Reset failed: the authority could not be reached. Nothing was reset; try again."
+          : `Reset failed: the authority answered ${failure}. Nothing was reset; try again.`;
+      }
+      if (resetBtn) resetBtn.disabled = false;
+      return;
+    }
     done.clear();
     write(storage, DONE, []);
     write(storage, OPEN, true);

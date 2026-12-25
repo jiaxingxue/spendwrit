@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain browser module without types
-import { GUIDED_PROMPTS, STEPS } from "../public/guided-demo.js";
+import { GUIDED_PROMPTS, mountGuidedDemo, STEPS } from "../public/guided-demo.js";
 // @ts-expect-error plain browser module without types
 import { mountPersonaSwitch, PERSONAS } from "../public/persona.js";
 
@@ -151,5 +151,104 @@ describe("persona switch on the authority's signed session", () => {
     expect(a.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /api/session", "POST /api/session/reset", "POST /api/session"]);
     expect(after).toMatchObject({ persona: "requester", demo_run: "run_b" });
     expect(p.current.textContent).toBe("requester");
+  });
+
+  it("a failed switch (500) keeps showing the persona the cookie really holds, with an error", async () => {
+    const p = fakePage();
+    const a = api((c) => (c.method === "GET" ? res(200, view("requester")) : res(500)));
+    const sw = mountPersonaSwitch({ doc: p.doc, storage: p.storage, api: a.fn });
+    await sw.ready;
+    p.change("manager");
+    expect(p.current.textContent).toBe("requester"); // never the unconfirmed choice while a signed one exists
+    expect(await sw.set("manager")).toBeNull();
+    expect(a.calls.map((c) => `${c.method} ${c.path}`).slice(-2)).toEqual(["POST /api/session", "GET /api/session"]);
+    expect(p.current).toMatchObject({ textContent: "requester", dataset: { session: "signed", error: "switch-failed" } });
+    expect(p.select.value).toBe("requester");
+    expect(p.line.textContent).toMatch(/^Error: could not switch to manager \(the authority answered 500\)\. Still acting as requester/);
+    expect(sw.lastFailure()).toBe(500);
+  });
+
+  it("a network error on switch re-reads the session and shows whoever it holds", async () => {
+    const p = fakePage();
+    let gets = 0;
+    const a = api((c) => {
+      if (c.method === "GET") return res(200, view(gets++ === 0 ? "requester" : "manager"));
+      throw new Error("offline");
+    });
+    const sw = mountPersonaSwitch({ doc: p.doc, storage: p.storage, api: a.fn });
+    await sw.ready;
+    expect(await sw.set("receiver")).toBeNull();
+    expect(p.current).toMatchObject({ textContent: "manager", dataset: { session: "signed" } });
+    expect(p.line.textContent).toMatch(/could not switch to receiver \(the authority could not be reached\)/);
+    expect(sw.lastFailure()).toBe("network");
+  });
+
+  it("a failed switch whose session can't be read either shows unknown, never the choice", async () => {
+    const p = fakePage();
+    let gets = 0;
+    const a = api((c) => (c.method === "GET" ? (gets++ === 0 ? res(200, view("requester")) : res(500)) : res(400)));
+    const sw = mountPersonaSwitch({ doc: p.doc, storage: p.storage, api: a.fn });
+    await sw.ready;
+    await sw.set("owner");
+    expect(p.current).toMatchObject({ textContent: "unknown", dataset: { session: "unknown" } });
+    expect(p.line.textContent).toMatch(/Reload the page before submitting anything/);
+  });
+});
+
+function fakePanel() {
+  const sent: string[] = [];
+  const input = { value: "", dispatchEvent: () => true };
+  const send = { click: () => void sent.push(input.value) };
+  const status = { textContent: "" };
+  const resetBtn = { disabled: false, addEventListener: () => {} };
+  const panelEls: Record<string, unknown> = { '[data-testid="guided-demo-reset"]': resetBtn, '[data-testid="guided-demo-reset-status"]': status };
+  const panel = { hidden: true, querySelector: (q: string) => panelEls[q] ?? null, querySelectorAll: () => [] };
+  const open = { addEventListener: () => {}, setAttribute: () => {} };
+  const els: Record<string, unknown> = { '[data-testid="guided-demo"]': panel, '[data-testid="guided-demo-open"]': open, '[data-testid="chat-input"]': input, '[data-testid="chat-send"]': send };
+  const doc = { querySelector: (q: string) => els[q] ?? null, body: null };
+  const store = new Map<string, string>();
+  const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  return { doc, storage, sent, status, resetBtn };
+}
+
+describe("guided demo steps and reset when the persona switch fails", () => {
+  const persona = (failure: number | string) => ({ set: async () => null, reset: async () => null, lastFailure: () => failure });
+  (globalThis as { window?: unknown }).window ??= { Event: class { constructor(public type: string) {} } };
+
+  it("steps 1 and 6 send nothing when the switch fails for a reason other than 503", async () => {
+    const f = fakePanel();
+    const demo = mountGuidedDemo({ doc: f.doc, storage: f.storage, persona: persona(500), reload: () => {} });
+    await demo.runs[1]();
+    await demo.runs[6]();
+    expect(f.sent).toEqual([]);
+  });
+
+  it("with the authority not connected (503) the steps still send their prompts", async () => {
+    const f = fakePanel();
+    const demo = mountGuidedDemo({ doc: f.doc, storage: f.storage, persona: persona(503), reload: () => {} });
+    await demo.runs[1]();
+    await demo.runs[6]();
+    expect(f.sent).toEqual([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6]]);
+  });
+
+  it("a failed reset (500) shows the real status and does not reload or clear the steps", async () => {
+    const f = fakePanel();
+    let reloads = 0;
+    f.storage.setItem("spendwrit.demo.done", "[1,2]");
+    const demo = mountGuidedDemo({ doc: f.doc, storage: f.storage, persona: persona(500), reload: () => void reloads++ });
+    await demo.reset();
+    expect(reloads).toBe(0);
+    expect(f.status.textContent).toBe("Reset failed: the authority answered 500. Nothing was reset; try again.");
+    expect(f.storage.getItem("spendwrit.demo.done")).toBe("[1,2]");
+    expect(f.resetBtn.disabled).toBe(false);
+  });
+
+  it("with the authority not connected (503) reset clears the steps and reloads", async () => {
+    const f = fakePanel();
+    let reloads = 0;
+    const demo = mountGuidedDemo({ doc: f.doc, storage: f.storage, persona: persona(503), reload: () => void reloads++ });
+    await demo.reset();
+    expect(reloads).toBe(1);
+    expect(f.status.textContent).toMatch(/The authority is not connected here/);
   });
 });
