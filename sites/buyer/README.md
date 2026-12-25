@@ -5,8 +5,10 @@ no real money; all sample data is synthetic. Cloudflare Pages project `spendwrit
 static files in `public/` plus same-origin Pages Functions (DECISIONS S3).
 
 Day 3 skeleton: shell, pinned runtime with the write-confirm patch, network, manifest and
-public files. Not here yet: BYOK settings panel and `/llm/default` (Day 5), activity panel
-(Day 6), Conformance lab, guided demo, approver inbox.
+public files, plus the judge-path surfaces: synthetic-data banner, labelled persona switch on
+the authority's signed session, and the six-step guided demo with "Reset demo". Not here yet:
+BYOK settings panel and `/llm/default` (Day 5), activity panel (Day 6), Conformance lab,
+approver inbox, zero-key replay.
 
 ## Layout
 
@@ -15,6 +17,8 @@ public files. Not here yet: BYOK settings panel and `/llm/default` (Day 5), acti
 | `runtime/vendor/` | Pinned agentic-web runtime (`c664b0f`) with the SpendWrit patch. Protected. See [`runtime/PATCH.md`](runtime/PATCH.md) and [`runtime/write-confirm.patch`](runtime/write-confirm.patch) |
 | `network/spendwrit_buyer.hocon` | Network source (design §2.2): `front_desk` + `requisition_agent`, `quote_collector`, `policy_explainer`, `receipt_explainer` |
 | `src/actions/dispatch.js` | Site-action dispatch for the frozen contract `packages/contracts/site-actions/buyer-actions.json`. Protected |
+| `public/persona.js` | Labelled persona switch. `POST /api/session {persona}` makes the authority sign the HttpOnly session cookie; `GET /api/session` reads it back; without the authority (503) the persona shows as "unsigned" |
+| `public/guided-demo.js` | Guided judge demo (design §1): six steps, step buttons that use the persona switch and the chat, "Reset demo" (`POST /api/session/reset`, a fresh sandbox run, then reload). Step 1's prompt matches the scripted no-key fallback's |
 | `src/server/forward.ts` | Pages Functions helper: forwards to the authority Worker binding; answers 503 until WS4 binds it |
 | `functions/` | `/api/*` and `/mcp` only. No `/llm` route yet, and never a BYOK proxy |
 | `scripts/build.mjs` | HOCON → `public/spendwrit_buyer.network.json` with the runtime's parser and validator; assembles `public/` |

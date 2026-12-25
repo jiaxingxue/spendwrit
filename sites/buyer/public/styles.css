@@ -10,6 +10,22 @@ body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--sw-ink); ba
 .persona label { display: block; font-weight: 600; }
 .persona select { margin-top: 4px; padding: 6px 8px; font: inherit; }
 .persona-line { margin: 6px 0 0; }
+.demo-controls { max-width: 14rem; }
+.demo-open { padding: 8px 14px; font: inherit; font-weight: 600; color: #fff; background: var(--sw-green); border: 0; border-radius: 6px; cursor: pointer; }
+.guided-demo { position: fixed; top: 40px; right: 0; bottom: 0; z-index: 20; width: min(26rem, 100vw); overflow-y: auto; padding: 16px 20px; background: #fff; border-left: 1px solid #d0d7de; box-shadow: -4px 0 16px rgba(0, 0, 0, 0.08); }
+.guided-demo[hidden] { display: none; }
+.guided-demo-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.guided-demo h2 { margin: 0; font-size: 1.25rem; color: var(--sw-green); }
+.guided-steps { padding-left: 1.25rem; }
+.guided-steps li { margin: 12px 0; padding-bottom: 8px; border-bottom: 1px solid #eaeef2; }
+.guided-steps li.is-done h3::after { content: " ✓"; color: var(--sw-green); }
+.guided-steps h3 { margin: 0 0 4px; font-size: 1rem; }
+.guided-steps p { margin: 4px 0; font-size: 0.9rem; }
+.look-for { color: var(--sw-muted); }
+.step-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+.step-actions button, .guided-demo-foot button, .demo-close { padding: 4px 10px; font: inherit; font-size: 0.875rem; cursor: pointer; }
+.guided-demo-foot { margin-top: 8px; }
+@media (min-width: 1000px) { body.guided-demo-open { padding-right: min(26rem, 100vw); } }
 main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 .assistant-note { color: var(--sw-muted); font-size: 0.875rem; }
 .shell-footer { max-width: 1200px; margin: 0 auto; padding: 16px 24px 32px; border-top: 1px solid #d0d7de; font-size: 0.875rem; }

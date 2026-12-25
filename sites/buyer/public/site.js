@@ -1,27 +1,12 @@
-// SpendWrit Buyer Desk page script: persona switch placeholder, runtime boot and the
+// SpendWrit Buyer Desk page script: labelled persona switch (persona.js), guided demo
+// (guided-demo.js), runtime boot and the
 // UI test IDs of tests/e2e/SELECTORS.md for the runtime's chat. The runtime itself
 // (runtime/, built from the protected sites/buyer/runtime/vendor/) is not changed here:
 // its patched confirmation dialog already carries the write-confirm-* test IDs.
 // The page must keep working when the assistant fails to load.
-/* global document, window, sessionStorage, MutationObserver, console, URL */
-
-const PERSONAS = ["requester", "manager", "receiver", "owner", "solo-owner"];
-
-/** Labelled persona switch (design §4 Sessions). Placeholder until the signed session cookie lands. */
-export function mountPersonaSwitch(doc = document, storage = sessionStorage) {
-  const select = doc.querySelector('[data-testid="persona-switch"]');
-  const current = doc.querySelector('[data-testid="persona-current"]');
-  if (!select || !current) return;
-  let saved = null;
-  try { saved = storage.getItem("spendwrit.persona"); } catch { /* storage blocked */ }
-  if (PERSONAS.includes(saved)) select.value = saved;
-  const show = () => {
-    current.textContent = select.value;
-    try { storage.setItem("spendwrit.persona", select.value); } catch { /* storage blocked */ }
-  };
-  select.addEventListener("change", show);
-  show();
-}
+/* global document, window, MutationObserver, console, URL */
+import { mountGuidedDemo } from "./guided-demo.js";
+import { mountPersonaSwitch } from "./persona.js";
 
 /** Give the runtime's chat controls and replies the SELECTORS.md test IDs. */
 export function tagChat(root) {
@@ -66,6 +51,7 @@ export async function startAssistant() {
 }
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
-  mountPersonaSwitch();
+  // The banner, persona switch and guided demo work even if the assistant fails to load.
+  mountGuidedDemo({ persona: mountPersonaSwitch() });
   await startAssistant();
 }

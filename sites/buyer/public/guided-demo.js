@@ -1,0 +1,122 @@
+// Guided judge demo (design §1, v2/v3): a side panel with six numbered steps along the judge
+// path, "Reset demo", and step buttons that drive the same controls a judge would use (the
+// persona switch and the chat). Nothing here sends a write: the runtime's write dialog still
+// asks first. Works on a cold browser with no key: the prompts go to whatever router is in use,
+// and once the site's free budget is spent /llm/default answers these fixed prompts from a
+// labelled script ("Guided demo, scripted reply"). Synthetic data only; sandbox only.
+/* global document, sessionStorage, window */
+
+/** The fixed prompts. Step 1 must match the scripted fallback's GUIDED_PROMPTS (functions/llm). */
+export const GUIDED_PROMPTS = {
+  1: "20 ergonomic chairs under $6,000 by 30 January",
+  6: "8 more ergonomic chairs for $2,400 as a separate request",
+};
+export const STEPS = 6;
+const DONE = "spendwrit.demo.done";
+const OPEN = "spendwrit.demo.open";
+
+const read = (storage, key, fallback) => { try { return JSON.parse(storage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; } };
+const write = (storage, key, value) => { try { storage.setItem(key, JSON.stringify(value)); } catch { /* storage blocked */ } };
+
+/** Put a prompt in the runtime's chat box and send it (the same as typing it and pressing Send). */
+export function sendPrompt(doc, prompt) {
+  const input = doc.querySelector('[data-testid="chat-input"]');
+  const send = doc.querySelector('[data-testid="chat-send"]');
+  if (!input || !send) return false;
+  input.value = prompt;
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  send.click();
+  return true;
+}
+
+/**
+ * Wire the panel. `persona` is the object mountPersonaSwitch returns (null when it is missing).
+ * `reload` restarts the page after a reset (the runtime keeps chat history in memory only).
+ */
+export function mountGuidedDemo({ doc = document, storage = sessionStorage, persona = null, reload = () => window.location.reload() } = {}) {
+  const panel = doc.querySelector('[data-testid="guided-demo"]');
+  const open = doc.querySelector('[data-testid="guided-demo-open"]');
+  if (!panel || !open) return null;
+  const close = panel.querySelector('[data-testid="guided-demo-close"]');
+  const progress = panel.querySelector('[data-testid="guided-demo-progress"]');
+  const resetBtn = panel.querySelector('[data-testid="guided-demo-reset"]');
+  const resetStatus = panel.querySelector('[data-testid="guided-demo-reset-status"]');
+  const boxes = [...panel.querySelectorAll("input[data-done]")];
+
+  const show = (visible) => {
+    panel.hidden = !visible;
+    // On wide screens the page makes room, so the persona switch stays in view beside the panel.
+    doc.body?.classList.toggle("guided-demo-open", visible);
+    open.setAttribute("aria-expanded", String(visible));
+    write(storage, OPEN, visible);
+  };
+  open.addEventListener("click", () => show(panel.hidden));
+  close?.addEventListener("click", () => show(false));
+
+  const done = new Set(read(storage, DONE, []).filter((n) => Number.isInteger(n) && n >= 1 && n <= STEPS));
+  const paint = () => {
+    for (const box of boxes) {
+      const n = Number(box.dataset.done);
+      box.checked = done.has(n);
+      box.closest("li")?.classList.toggle("is-done", done.has(n));
+    }
+    if (progress) progress.textContent = `${done.size} of ${STEPS} steps done.`;
+  };
+  const mark = (n, on) => {
+    if (on) done.add(n); else done.delete(n);
+    write(storage, DONE, [...done].sort());
+    paint();
+  };
+  for (const box of boxes) box.addEventListener("change", () => mark(Number(box.dataset.done), box.checked));
+
+  const say = (n, text) => {
+    const step = panel.querySelector(`[data-testid="guided-demo-step-${n}"]`);
+    let note = step?.querySelector(".step-note");
+    if (step && !note) {
+      note = doc.createElement("p");
+      note.className = "step-note note";
+      note.setAttribute("role", "status");
+      step.append(note);
+    }
+    if (note) note.textContent = text;
+  };
+  const runs = {
+    1: async () => {
+      await persona?.set("requester");
+      say(1, sendPrompt(doc, GUIDED_PROMPTS[1]) ? "Sent. Watch the chat and the activity panel." : "The assistant has not loaded yet; type the request into the chat instead.");
+    },
+    4: async () => {
+      await persona?.set("manager");
+      say(4, "Now acting as the manager (see the persona line at the top).");
+    },
+    6: async () => {
+      await persona?.set("requester");
+      say(6, sendPrompt(doc, GUIDED_PROMPTS[6]) ? "Sent. Look for the reason it is stopped." : "The assistant has not loaded yet; type the request into the chat instead.");
+    },
+  };
+  for (const btn of panel.querySelectorAll("button[data-run]")) {
+    const n = Number(btn.dataset.run);
+    btn.addEventListener("click", () => { void runs[n]?.(); });
+  }
+
+  const reset = async () => {
+    if (resetBtn) resetBtn.disabled = true;
+    if (resetStatus) resetStatus.textContent = "Resetting the sandbox run…";
+    const view = persona ? await persona.reset() : null;
+    done.clear();
+    write(storage, DONE, []);
+    write(storage, OPEN, true);
+    paint();
+    if (resetStatus) {
+      resetStatus.textContent = view
+        ? "Reset done: a fresh sandbox run as the requester. Reloading the page to clear the chat…"
+        : "Steps cleared. The authority is not connected here, so there was no sandbox run to reset. Reloading the page to clear the chat…";
+    }
+    reload();
+  };
+  resetBtn?.addEventListener("click", () => { void reset(); });
+
+  paint();
+  if (read(storage, OPEN, false) === true) show(true);
+  return { show, mark, reset, runs };
+}
