@@ -265,7 +265,7 @@ export class Store {
 
   /**
    * The org's flags. With a demo run, kill_switch_active is also on while that run's own kill switch
-   * is engaged (payments migration 0004); another run's switch never counts.
+   * is engaged (payments migration 0005_run_kill_switch); another run's switch never counts.
    */
   async orgFlags(org_id: string, demo_run: string | null = null): Promise<OrgFlags | null> {
     const r = await this.db

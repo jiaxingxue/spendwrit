@@ -7,7 +7,11 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { base64url } from "../src/ids.js";
 import { InMemoryReceiptLog } from "../src/receipts.js";
-import { Payments } from "../payments/src/index.js";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { AuthorizeRequest } from "@spendwrit/contracts";
+import { SimulatedCardNetwork } from "../../sim-acquirer/src/simulated.js";
+import { Payments, type CardNetworkMode } from "../payments/src/index.js";
 import { MockStripeIssuingClient } from "../payments/src/stripe.js";
 import { buyerOriginAllowed, DEMO_PERSONAS, endDemoRun, PersonaSwitch, SESSION_TTL_SECONDS } from "../src/persona-switch.js";
 import { hmacSessionResolver } from "../src/session.js";
@@ -17,18 +21,21 @@ const BUYER = "https://spendwrit-buyer.pages.dev";
 
 const PREVIEW_BUYER = "https://spendwrit-pv-buyer.pages.dev";
 
-function rig(options: { secret?: string | null; buyerOrigin?: string; deployment?: string } = {}) {
+function rig(options: { secret?: string | null; buyerOrigin?: string; deployment?: string; network?: CardNetworkMode } = {}) {
   const h = harness();
   const secret = options.secret === null ? undefined : (options.secret ?? base64url(crypto.getRandomValues(new Uint8Array(32))));
   const nowSeconds = () => Math.floor(h.clock.now / 1000);
   const sessions = hmacSessionResolver(secret, nowSeconds);
   let runs = 0;
   let ids = 0;
-  // Synthetic sandbox payments over the same D1 (mock Stripe): the kill switch and card minting.
+  // Synthetic sandbox payments over the same D1 (mock Stripe, or the simulated card network): the
+  // kill switch and card minting. The simulated network's secret is made at test time.
   const stripe = new MockStripeIssuingClient();
+  const simSecret = `SYNTHETIC_simnet_${base64url(crypto.getRandomValues(new Uint8Array(24)))}`;
+  const receipts = new InMemoryReceiptLog();
   const payments = new Payments({
-    db: h.d1, core: h.store, stripe, webhookSecret: undefined, cardholder: "ich_SYNTHETIC_juniper", now: () => h.clock.now,
-    ids: { next: (prefix) => `${prefix}_ps${String(++ids).padStart(4, "0")}` }, receipts: new InMemoryReceiptLog(),
+    db: h.d1, core: h.store, network: options.network ?? "stripe", stripe, webhookSecret: undefined, simNetworkSecret: simSecret, cardholder: "ich_SYNTHETIC_juniper", now: () => h.clock.now,
+    ids: { next: (prefix) => `${prefix}_ps${String(++ids).padStart(4, "0")}` }, receipts,
     versions: { policy_version: "juniper-bakery-2026.12", model_version: "none", runtime_version: "authority-0.1.0+test", contract_version: "1.0.0" }
   });
   const personaSwitch = new PersonaSwitch({ secret, buyerOrigin: options.buyerOrigin ?? BUYER, ...(options.deployment !== undefined ? { deployment: options.deployment } : {}), sessions, nowSeconds, newRun: () => `run_test${++runs}`,
@@ -45,7 +52,10 @@ function rig(options: { secret?: string | null; buyerOrigin?: string; deployment
     const setCookie = res.headers.get("set-cookie");
     return { status: res.status, setCookie, cookie: setCookie?.split(";")[0] ?? "", json: text ? (JSON.parse(text) as Record<string, unknown>) : null };
   }
-  return { h, call, payments };
+  /** The sim-acquirer's AUTHORITY binding: the same router that answers the buyer's /api/*. */
+  const binding = { fetch: (input: RequestInfo | URL, init?: RequestInit) => app.fetch(new Request(input, init), () => {}) };
+  const simNetwork = new SimulatedCardNetwork(binding, simSecret, () => h.clock.now);
+  return { h, call, payments, stripe, simNetwork, receipts };
 }
 
 describe("persona switch: POST /api/session issues the signed session", () => {
@@ -325,5 +335,77 @@ describe("judge mode: each visitor's kill switch and Reset demo stay inside thei
     expect((await call("GET", `/api/requisitions/${id}/decision`, { cookie: b.cookie, origin: null })).status).toBe(404);
     const quotes = await call("POST", `/api/requisitions/${id}/quote-requests`, { body: { supplier_ids: ["spendwrit-supplier-a"] }, cookie: b.cookie, key: requestId() });
     expect(quotes.status).toBe(404);
+  });
+});
+
+describe("judge mode on the Simulated card network: per-run kill switch and Reset demo (PR #33 after #36)", () => {
+  const STEP_UP = { method: "webauthn_passkey", credential_id: "SYNTHETICcredential0001", challenge_id: "chl_SYNTHETIC01", assertion: { client_data_json: "e30", authenticator_data: "AAAA", signature: "AAAA" } };
+  const ENGAGE = { action: "engage", step_up: STEP_UP };
+  const FIXTURE = JSON.parse(readFileSync(join(import.meta.dirname, "../../../packages/contracts/fixtures/valid/authorize-request/chairs-supplier-a.json"), "utf8")) as AuthorizeRequest;
+  const AMOUNT = { amount_minor: 12999, currency: "USD" as const };
+  const mandate = (n: number, demo_run: string) => ({
+    mandate_id: `mdc_simjudge_${String(n).padStart(4, "0")}` as const,
+    request_id: crypto.randomUUID(),
+    org_id: "org_juniper_bakery",
+    demo_run,
+    nonce: base64url(new TextEncoder().encode(`synthetic-simjudge-nonce-${n}-000`)),
+    amount: AMOUNT,
+    merchant: { merchant_id: "spendwrit-supplier-a", network_id: "SYNTHA0001", category_code: "5021", country: "US" },
+    expires_at: "2027-01-13T17:30:00Z"
+  });
+  /** A supplier's charge for the card's exact mandate amount, sent over the simulated network. */
+  const charge = (simNetwork: SimulatedCardNetwork, card: { card_ref: string; mandate_id: string }) =>
+    simNetwork.authorize({ ...FIXTURE, card_ref: card.card_ref as `ic_${string}`, mandate_id: card.mandate_id as `mdc_${string}`, amount: AMOUNT, idempotency_key: crypto.randomUUID() });
+  type SimCard = { status: string; frozen_at: string | null };
+  const simCard = (h: ReturnType<typeof rig>["h"], ref: string) => h.d1.prepare("SELECT status, frozen_at FROM payment_simulated_cards WHERE card_ref = ?").bind(ref).first<SimCard>();
+
+  it("visitor A's kill switch freezes only A's simulated cards and never declines B's authorization", async () => {
+    const { h, call, payments, stripe, simNetwork, receipts } = rig({ network: "simulated" });
+    const a = await call("POST", "/api/session", { body: { persona: "owner" } });
+    const b = await call("POST", "/api/session", { body: { persona: "owner" } });
+    const cardA = await payments.mintCard(mandate(1, a.json!.demo_run as string));
+    const cardB = await payments.mintCard(mandate(2, b.json!.demo_run as string));
+    expect(await payments.store.card(cardA.card_ref)).toMatchObject({ card_network: "simulated", demo_run: a.json!.demo_run });
+
+    const engaged = await call("POST", "/api/kill-switch", { body: ENGAGE, cookie: a.cookie, key: requestId() });
+    expect(engaged.status).toBe(201);
+    expect((await call("GET", "/api/kill-switch", { cookie: a.cookie, origin: null })).json).toMatchObject({ active: true, frozen_cards: 1, revoked_mandates: 1 });
+    expect((await call("GET", "/api/kill-switch", { cookie: b.cookie, origin: null })).json).toMatchObject({ active: false });
+    // A's simulated card: frozen as a recorded simulated step. B's: untouched. No Stripe call.
+    expect(await simCard(h, cardA.card_ref)).toMatchObject({ status: "inactive", frozen_at: expect.stringMatching(/Z$/) });
+    expect(await simCard(h, cardB.card_ref)).toMatchObject({ status: "active", frozen_at: null });
+    expect(await payments.store.card(cardA.card_ref)).toMatchObject({ state: "revoked", stripe_status: "inactive" });
+    expect(await payments.store.card(cardB.card_ref)).toMatchObject({ state: "open", stripe_status: "active" });
+    expect(stripe.calls).toEqual([]);
+
+    // The receipt names the network and checks only A's one card.
+    const receipt = receipts.records.find((r) => r.receipt_id === engaged.json!.receipt_id);
+    expect(receipt).toMatchObject({ card_network: "simulated", card_network_label: "Simulated card network" });
+    expect(receipt?.checks.filter((c) => c.check === "kill_switch.card_frozen")).toEqual([{ check: "kill_switch.card_frozen", result: "pass" }]);
+    expect(receipt?.checks).toContainEqual({ check: "kill_switch.cards_frozen", result: "pass" });
+
+    // Authorizations over the simulated network: A's declined by the kill switch, B's approved.
+    expect((await charge(simNetwork, cardA)).body).toMatchObject({ status: "declined" });
+    expect((await charge(simNetwork, cardB)).body).toMatchObject({ status: "approved" });
+  });
+
+  it("Reset demo clears A's kill switch on the simulated network: the fresh run mints and is approved", async () => {
+    const { h, call, payments, simNetwork } = rig({ network: "simulated" });
+    const a = await call("POST", "/api/session", { body: { persona: "owner" } });
+    const oldRun = a.json!.demo_run as string;
+    const frozen = await payments.mintCard(mandate(3, oldRun));
+    expect((await call("POST", "/api/kill-switch", { body: ENGAGE, cookie: a.cookie, key: requestId() })).status).toBe(201);
+    await expect(payments.mintCard(mandate(4, oldRun))).rejects.toThrow(/kill switch is engaged/);
+
+    const reset = await call("POST", "/api/session/reset", { body: {}, cookie: a.cookie });
+    expect(reset.status).toBe(200);
+    expect(reset.json!.demo_run).not.toBe(oldRun);
+    expect((await call("GET", "/api/kill-switch", { cookie: reset.cookie, origin: null })).json).toMatchObject({ active: false });
+    const fresh = await payments.mintCard(mandate(5, reset.json!.demo_run as string));
+    expect(await simCard(h, fresh.card_ref)).toMatchObject({ status: "active" });
+    expect((await charge(simNetwork, fresh)).body).toMatchObject({ status: "approved" });
+    // The old run's card stays frozen and declined.
+    expect(await simCard(h, frozen.card_ref)).toMatchObject({ status: "inactive" });
+    expect((await charge(simNetwork, frozen)).body).toMatchObject({ status: "declined" });
   });
 });

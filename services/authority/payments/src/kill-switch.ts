@@ -17,6 +17,15 @@
  * starts clear. Only a session with no run (never minted by the judge-mode persona switch) works the
  * org-wide switch, which every run obeys.
  *
+ * Simulated card network (CARD_NETWORK_MODE = "simulated"): the same steps run; the freeze is a
+ * recorded simulated step (SimulatedCardIssuer sets the synthetic card record inactive with
+ * frozen_at; no Stripe call), and the receipt carries card_network "simulated" with its label
+ * "Simulated card network". With no mode set, mandates are still revoked and nothing is frozen
+ * (fail closed: kill_switch.cards_frozen is "fail" when there was a card to freeze). A card still
+ * active on the other network (minted before a mode change) can't be frozen from here and counts
+ * as not frozen, so cards_frozen is "fail" until it is frozen there. Both rules apply within the
+ * switch's scope: a run's switch freezes (or counts as stranded) only that run's cards.
+ *
  * Owner only (owner, solo_owner). Passkey step-up is a seam (StepUpVerifier) until Day 11: see
  * PendingStepUpVerifier for what is accepted meanwhile.
  */
@@ -29,6 +38,7 @@ import { sha256b64uOf } from "../../src/quotes.js";
 import type { ReceiptLog } from "../../src/receipts.js";
 import type { Persona } from "../../src/session.js";
 import type { RequestRow, Store } from "../../src/store.js";
+import { cardNetworkOf, networkMarker, type CardNetworkMode } from "./network.js";
 import type { KillScope, PaymentsStore } from "./store.js";
 import type { StripeIssuingClient } from "./stripe.js";
 
@@ -57,8 +67,13 @@ export const PendingStepUpVerifier: StepUpVerifier = {
 export interface KillSwitchDeps {
   payments: PaymentsStore;
   core: Store;
-  /** Null where no Stripe client is configured: mandates are still revoked, nothing is frozen. */
+  /**
+   * The card network's issuer (Stripe Issuing, or the SimulatedCardIssuer in simulated mode). Null
+   * where none is configured: mandates are still revoked, nothing is frozen.
+   */
   stripe: StripeIssuingClient | null;
+  /** CARD_NETWORK_MODE (null: none set). Recorded on the receipt. */
+  network: CardNetworkMode | null;
   now: () => number;
   ids: IdSource;
   receipts: ReceiptLog;
@@ -186,6 +201,7 @@ export class KillSwitch {
           ...freeze.outcomes.map((ok) => ({ check: "kill_switch.card_frozen", result: (ok ? "pass" : "fail") as CheckResult })),
           { check: "kill_switch.cards_frozen", result: parsed.action === "release" ? "skipped" : freezeCheck(freeze) }
         ],
+        ...networkMarker(this.deps.network),
         versions: this.deps.versions,
         recorded_at: at,
         synthetic: true
@@ -202,11 +218,18 @@ export class KillSwitch {
    * receipt says "fail").
    */
   private async freezeAll(org_id: string, scope: KillScope): Promise<FreezeResult> {
-    const cards = await this.deps.payments.activeStripeCards(org_id, scope);
+    const all = await this.deps.payments.activeStripeCards(org_id, scope);
+    const network = this.deps.network === null ? null : cardNetworkOf(this.deps.network);
+    const cards = network === null ? all : await this.deps.payments.activeStripeCards(org_id, scope, network);
+    // Cards in scope still active on the other network (minted before a CARD_NETWORK_MODE change)
+    // can't be frozen from here: each counts as not frozen, so kill_switch.cards_frozen reads "fail".
+    const stranded = all.length - cards.length;
+    if (stranded > 0) console.error("payments: kill switch cannot freeze cards minted on the other card network (the webhook declines them; freeze them there by hand)", stranded);
+    const strandedOutcomes: boolean[] = Array.from({ length: stranded }, () => false);
     const stripe = this.deps.stripe;
     if (!stripe) {
-      if (cards.length > 0) console.error("payments: kill switch has no Stripe client; no card was frozen (the webhook still declines them)", cards.length);
-      return { outcomes: cards.map(() => false), frozen: 0 };
+      if (cards.length > 0) console.error("payments: kill switch has no card network client (CARD_NETWORK_MODE unset?); no card was frozen (the webhook still declines them)", cards.length);
+      return { outcomes: [...cards.map(() => false), ...strandedOutcomes], frozen: 0 };
     }
     const timeout = this.deps.freezeTimeoutMs ?? 3000;
     const results = await Promise.allSettled(
@@ -215,7 +238,7 @@ export class KillSwitch {
         await this.deps.payments.setStripeStatus(card_ref, card.status, iso(this.deps.now()));
       })
     );
-    const outcomes = results.map((r) => r.status === "fulfilled");
+    const outcomes = [...results.map((r) => r.status === "fulfilled"), ...strandedOutcomes];
     const frozen = outcomes.filter(Boolean).length;
     if (frozen < outcomes.length) console.error("payments: kill switch could not freeze some cards at Stripe (the webhook still declines them)", outcomes.length - frozen);
     return { outcomes, frozen };

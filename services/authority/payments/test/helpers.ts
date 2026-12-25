@@ -11,7 +11,7 @@ import type { AuthorityService } from "../../src/service.js";
 import { hmacSessionResolver, signSession, type Persona } from "../../src/session.js";
 import { Store } from "../../src/store.js";
 import { migratedDb } from "../../test/sqlite-d1.js";
-import { Payments, type ClosedMandateForCard, type StepUpVerifier } from "../src/index.js";
+import { Payments, type CardNetworkMode, type ClosedMandateForCard, type StepUpVerifier } from "../src/index.js";
 import { signStripePayload } from "../src/signature.js";
 import { MockStripeIssuingClient } from "../src/stripe.js";
 
@@ -103,7 +103,12 @@ export function authEvent(o: AuthEventOptions = {}): string {
 }
 
 export interface PaymentsHarnessOptions {
+  /** CARD_NETWORK_MODE; default "stripe" (the WS5 tests as written). null = not set. */
+  network?: CardNetworkMode | null;
+  /** STRIPE_WEBHOOK_SECRET (null: not set). */
   secret?: string | null;
+  /** SIM_NETWORK_WEBHOOK_SECRET (null: not set). Generated at test time by default. */
+  simSecret?: string | null;
   deadlineMs?: number;
   freezeTimeoutMs?: number;
   stepUp?: StepUpVerifier;
@@ -117,13 +122,17 @@ export function paymentsHarness(options: PaymentsHarnessOptions = {}) {
   const ids = counterIds();
   // Made at test time, never stored (synthetic): webhook signing secret and session key.
   const secret = options.secret === null ? undefined : (options.secret ?? `whsec_${base64url(crypto.getRandomValues(new Uint8Array(24)))}`);
+  const simSecret = options.simSecret === null ? undefined : (options.simSecret ?? `SYNTHETIC_simnet_${base64url(crypto.getRandomValues(new Uint8Array(24)))}`);
+  const network = options.network === undefined ? "stripe" : options.network;
   const sessionKey = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const core = new Store(d1);
   const payments = new Payments({
     db: d1,
     core,
+    network,
     stripe,
     webhookSecret: secret,
+    simNetworkSecret: simSecret,
     cardholder: "ich_SYNTHETIC_juniper",
     now: () => clock.now,
     ids,
@@ -144,10 +153,14 @@ export function paymentsHarness(options: PaymentsHarnessOptions = {}) {
     while (background.length > 0) await Promise.all(background.splice(0));
   }
 
-  /** POST a signed event to the webhook route (signature made with `signWith`, default the endpoint secret). */
+  /** The fetcher the sim-acquirer's AUTHORITY service binding would be: the same router as Stripe's deliveries. */
+  const authorityBinding = { fetch: (input: RequestInfo | URL, init?: RequestInit) => app.fetch(new Request(input, init), schedule) };
+
+  /** POST a signed event to the webhook route (signature made with `signWith`, default the current mode's secret). */
   async function deliver(body: string, opts: { signWith?: string; signedAt?: number; header?: string | null; tamper?: (b: string) => string } = {}) {
     const ts = opts.signedAt ?? Math.floor(clock.now / 1000);
-    const header = opts.header !== undefined ? opts.header : await signStripePayload(body, opts.signWith ?? secret ?? "whsec_none", ts);
+    const modeSecret = network === "simulated" ? simSecret : secret;
+    const header = opts.header !== undefined ? opts.header : await signStripePayload(body, opts.signWith ?? modeSecret ?? "whsec_none", ts);
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (header !== null) headers["stripe-signature"] = header;
     const sent = opts.tamper ? opts.tamper(body) : body;
@@ -164,10 +177,10 @@ export function paymentsHarness(options: PaymentsHarnessOptions = {}) {
     if (o.body !== undefined) headers["content-type"] = "application/json";
     const response = await app.fetch(new Request(`https://spendwrit-buyer.pages.dev${path}`, { method, headers, ...(o.body !== undefined ? { body: JSON.stringify(o.body) } : {}) }), schedule);
     const text = await response.text();
-    return { status: response.status, json: text ? (JSON.parse(text) as Record<string, unknown>) : null };
+    return { status: response.status, headers: response.headers, json: text ? (JSON.parse(text) as Record<string, unknown>) : null };
   }
 
-  return { d1, clock, stripe, receipts, payments, secret, deliver, call, settle };
+  return { d1, clock, stripe, receipts, payments, secret, simSecret, network, authorityBinding, deliver, call, settle };
 }
 
 export function newRequestId(): RequestId {

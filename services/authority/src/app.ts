@@ -52,6 +52,21 @@ function idempotencyKey(request: Request): string {
 }
 
 export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null): App {
+  const inner = route(service, sessions, payments, personaSwitch);
+  if (!payments) return inner;
+  return {
+    // Every response names the card network (SpendWrit-Card-Network, and the label "Simulated card
+    // network" in simulated mode), so clients can label cards and authorizations without guessing.
+    async fetch(request, schedule) {
+      const response = await inner.fetch(request, schedule);
+      const headers = new Headers(response.headers);
+      for (const [name, value] of Object.entries(payments.networkHeaders())) headers.set(name, value);
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+  };
+}
+
+function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null): App {
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);

@@ -1,6 +1,6 @@
 /**
  * Payments tables in the authority's D1 database (migrations 0003_payments.sql and
- * 0004_run_kill_switch.sql). Every statement the webhook runs on its 2-second path is a single
+ * 0005_run_kill_switch.sql). Every statement the webhook runs on its 2-second path is a single
  * indexed read or one transaction.
  *
  * Kill switch scope: `run` null is the org-wide switch (payment_kill_switch and
@@ -8,7 +8,7 @@
  * (payment_run_kill_switch), which only that run's cards and requests obey. A card is killed when
  * either applies to it.
  */
-import type { CurrencyCode, KillSwitchState, WebhookDecision } from "@spendwrit/contracts";
+import type { CardNetwork, CurrencyCode, KillSwitchState, WebhookDecision } from "@spendwrit/contracts";
 import type { D1DatabaseLike, D1PreparedStatementLike } from "../../src/d1.js";
 
 export type CardState = "open" | "used" | "revoked";
@@ -27,7 +27,10 @@ export interface CardRow {
   expires_at: string;
   expires_at_s: number;
   state: CardState;
+  /** Status at the card's network (Stripe, or the simulated card network's record); inactive = frozen. */
   stripe_status: "active" | "inactive" | "canceled";
+  /** The network the card was minted on (migration 0004_simulated_card_network). */
+  card_network: CardNetwork;
   created_at: string;
   updated_at: string;
   /** The demo run the card was minted in ('default' when the session carried none). */
@@ -63,6 +66,7 @@ function toCard(r: Raw): CardRow {
     expires_at_s: Number(r.expires_at_s),
     state: r.state as CardState,
     stripe_status: r.stripe_status as CardRow["stripe_status"],
+    card_network: (r.card_network ?? "stripe_issuing_sandbox") as CardNetwork,
     created_at: r.created_at as string,
     updated_at: r.updated_at as string,
     demo_run: typeof r.demo_run === "string" ? r.demo_run : "default"
@@ -80,9 +84,9 @@ export class PaymentsStore {
   async insertCardIfNotKilled(card: CardRow): Promise<boolean> {
     const result = await this.db
       .prepare(
-        "INSERT INTO payment_cards (card_ref, mandate_id, card_kind, org_id, request_id, nonce, amount_minor, currency, merchant_id, merchant_network_id, expires_at, expires_at_s, state, stripe_status, created_at, updated_at, demo_run) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM org_settings o WHERE o.org_id = ? AND o.kill_switch_active = 0) AND " + RUN_NOT_KILLED
+        "INSERT INTO payment_cards (card_ref, mandate_id, card_kind, org_id, request_id, nonce, amount_minor, currency, merchant_id, merchant_network_id, expires_at, expires_at_s, state, stripe_status, card_network, created_at, updated_at, demo_run) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM org_settings o WHERE o.org_id = ? AND o.kill_switch_active = 0) AND " + RUN_NOT_KILLED
       )
-      .bind(card.card_ref, card.mandate_id, card.card_kind, card.org_id, card.request_id, card.nonce, card.amount_minor, card.currency, card.merchant_id, card.merchant_network_id, card.expires_at, card.expires_at_s, card.state, card.stripe_status, card.created_at, card.updated_at, card.demo_run, card.org_id, card.org_id, card.demo_run)
+      .bind(card.card_ref, card.mandate_id, card.card_kind, card.org_id, card.request_id, card.nonce, card.amount_minor, card.currency, card.merchant_id, card.merchant_network_id, card.expires_at, card.expires_at_s, card.state, card.stripe_status, card.card_network, card.created_at, card.updated_at, card.demo_run, card.org_id, card.org_id, card.demo_run)
       .run();
     return result.meta.changes === 1;
   }
@@ -246,11 +250,23 @@ export class PaymentsStore {
     await this.db.prepare(`UPDATE ${t.table} SET frozen_cards = frozen_cards + ? WHERE ${t.where}`).bind(frozen_cards, ...t.args(org_id)).run();
   }
 
-  /** Cards still active at Stripe in scope (the org's, or one run's) to freeze. */
-  async activeStripeCards(org_id: string, run: KillScope = null): Promise<string[]> {
-    const { results } = run === null
-      ? await this.db.prepare("SELECT card_ref FROM payment_cards WHERE org_id = ? AND stripe_status = 'active'").bind(org_id).all<{ card_ref: string }>()
-      : await this.db.prepare("SELECT card_ref FROM payment_cards WHERE org_id = ? AND demo_run = ? AND stripe_status = 'active'").bind(org_id, run).all<{ card_ref: string }>();
+  /**
+   * Cards still active at their network in scope (the org's, or one run's) to freeze. With a
+   * network, only that network's cards: a card of the other network is declined by the webhook
+   * anyway (mode mismatch) and can't be frozen from here.
+   */
+  async activeStripeCards(org_id: string, run: KillScope = null, network?: CardNetwork): Promise<string[]> {
+    let sql = "SELECT card_ref FROM payment_cards WHERE org_id = ? AND stripe_status = 'active'";
+    const args: string[] = [org_id];
+    if (run !== null) {
+      sql += " AND demo_run = ?";
+      args.push(run);
+    }
+    if (network) {
+      sql += " AND card_network = ?";
+      args.push(network);
+    }
+    const { results } = await this.db.prepare(sql).bind(...args).all<{ card_ref: string }>();
     return results.map((r) => r.card_ref);
   }
 
