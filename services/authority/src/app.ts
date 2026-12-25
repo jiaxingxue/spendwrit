@@ -25,7 +25,7 @@ import type { McpServer } from "../mcp/src/server.js";
 import type { Payments } from "../payments/src/index.js";
 import { json, problem, ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
-import type { AuthorityService } from "./service.js";
+import { demoRun, type AuthorityService } from "./service.js";
 import type { PersonaSwitch } from "./persona-switch.js";
 import type { ReceiptRoutes } from "./receipt-routes.js";
 import type { PersonaResolver } from "./session.js";
@@ -139,8 +139,8 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
         }
         if ((m = path.match(/^\/api\/requests\/([^/]+)\/status$/)) && request.method === "GET") {
           const status = await service.getStatus(persona, decodeURIComponent(m[1]!));
-          // Approved, but its background work never ran: pick it up. It starts once, whoever asks.
-          if (checkout && status.state === "approved" && status.requisition_id) schedule(checkout.start(status.requisition_id));
+          // Approved, but its background work never ran: pick it up, for a reader in the same demo run. It starts once.
+          if (checkout && status.state === "approved" && status.requisition_id) schedule(checkout.start(status.requisition_id, demoRun(persona)));
           return json(status);
         }
         throw new ProblemError("notFound");

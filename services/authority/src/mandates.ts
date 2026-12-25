@@ -27,13 +27,13 @@ export class MandateStore implements MandateSource {
 
   constructor(private readonly db: D1DatabaseLike) {}
 
-  /** Written only while its purchase is still running and no kill switch is on; changes = 0 means refused. */
+  /** Written only while its purchase is still running, still counts as spend and no kill switch is on; changes = 0 means refused. */
   insert(m: MandateInsert): D1PreparedStatementLike {
     return this.db
       .prepare(
-        "INSERT INTO mandates (mandate_id, requisition_id, award_id, request_id, org_id, demo_run, checkout_session_id, complete_key, nonce, approved_action_digest, summary_json, presentation_digest, state, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'issued', ?, ? WHERE EXISTS (SELECT 1 FROM requests WHERE request_id = ? AND state = 'checkout_pending') AND EXISTS (SELECT 1 FROM org_settings WHERE org_id = ? AND kill_switch_active = 0) AND NOT EXISTS (SELECT 1 FROM payment_run_kill_switch WHERE org_id = ? AND demo_run = ? AND active = 1)"
+        "INSERT INTO mandates (mandate_id, requisition_id, award_id, request_id, org_id, demo_run, checkout_session_id, complete_key, nonce, approved_action_digest, summary_json, presentation_digest, state, created_at, updated_at) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'issued', ?, ? WHERE EXISTS (SELECT 1 FROM requests WHERE request_id = ? AND state = 'checkout_pending') AND EXISTS (SELECT 1 FROM org_settings WHERE org_id = ? AND kill_switch_active = 0) AND NOT EXISTS (SELECT 1 FROM payment_run_kill_switch WHERE org_id = ? AND demo_run = ? AND active = 1) AND EXISTS (SELECT 1 FROM spend_records WHERE requisition_id = ? AND active = 1)"
       )
-      .bind(m.mandate_id, m.requisition_id, m.award_id, m.request_id, m.scope.org_id, m.scope.demo_run, m.checkout_session_id, m.complete_key, m.nonce, m.approved_action_digest, JSON.stringify(m.summary), m.presentation_digest, m.at, m.at, m.request_id, m.scope.org_id, m.scope.org_id, m.scope.demo_run);
+      .bind(m.mandate_id, m.requisition_id, m.award_id, m.request_id, m.scope.org_id, m.scope.demo_run, m.checkout_session_id, m.complete_key, m.nonce, m.approved_action_digest, JSON.stringify(m.summary), m.presentation_digest, m.at, m.at, m.request_id, m.scope.org_id, m.scope.org_id, m.scope.demo_run, m.requisition_id);
   }
 
   /** After a refusal nothing may be charged later: the mandate and its unused card are both ended. */
@@ -44,9 +44,12 @@ export class MandateStore implements MandateSource {
     ];
   }
 
-  /** The same for a mandate that has no card yet; minting one then refuses. */
-  revokeForAward(award_id: string, at: string): D1PreparedStatementLike {
-    return this.db.prepare("UPDATE mandates SET state = 'revoked', updated_at = ? WHERE award_id = ? AND NOT EXISTS (SELECT 1 FROM payment_cards c WHERE c.mandate_id = mandates.mandate_id)").bind(at, award_id);
+  /** The same, for whatever mandate the award has. */
+  revokeForAward(award_id: string, at: string): D1PreparedStatementLike[] {
+    return [
+      this.db.prepare("UPDATE payment_cards SET state = 'revoked', updated_at = ? WHERE state = 'open' AND mandate_id IN (SELECT mandate_id FROM mandates WHERE award_id = ?)").bind(at, award_id),
+      this.db.prepare("UPDATE mandates SET state = 'revoked', updated_at = ? WHERE award_id = ? AND NOT EXISTS (SELECT 1 FROM payment_cards c WHERE c.mandate_id = mandates.mandate_id AND c.state = 'used')").bind(at, award_id)
+    ];
   }
 
   /** The mandate issued for an award, for a checkout picked up after its first run died. */

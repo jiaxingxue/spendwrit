@@ -873,7 +873,8 @@ export class AuthorityService {
    * amount and category for the caller's org and demo run, exactly as createRequisition would run
    * them, but read-only: it creates no requisition, request, decision, spend record or receipt, and
    * asks no Jev question (no model call). Jev can only raise, so a real decision is the same or
-   * stricter. `merchant_id`, when given, must be in the vendor registry; its checks then apply.
+   * stricter, except that an approval which ran out but isn't recorded as expired yet still counts
+   * as spend here. `merchant_id`, when given, must be in the vendor registry; its checks then apply.
    */
   async dryRunPolicy(persona: Persona, proposal: { amount: Money; category: Category; merchant_id?: string; requester_role?: "requester" | "manager" | "owner" | "solo_owner" }): Promise<PolicyOutcome> {
     if (persona.org_id !== this.deps.config.org_id) {

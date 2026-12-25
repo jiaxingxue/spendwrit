@@ -177,6 +177,34 @@ describe("an approved purchase", () => {
     expect(completes(p.sent)).toHaveLength(1);
   });
 
+  it("a status read from another demo run starts nothing, nor does anything after a reset", async () => {
+    const p = await awarded();
+    vi.spyOn(p.h.checkout, "start").mockResolvedValueOnce(undefined);
+    await p.approve();
+    const read = (demo_run: string) => p.h.call("GET", `/api/requests/${p.round}/status`, { persona: { ...MANAGER, demo_run } });
+    await read("run_someone_else");
+    await p.h.settle();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(p.sent.filter(isOpen)).toHaveLength(0);
+    await p.h.store.db.batch([p.h.store.deactivateDemoRun(MANAGER.org_id, "default")]);
+    await p.status();
+    await p.approve();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await p.status()).toMatchObject({ state: "approved" });
+    expect(p.sent.filter(isOpen)).toHaveLength(0);
+  });
+
+  it("a reset while the checkout opens: no mandate, no card, declined", async () => {
+    const p = await awarded({ wire: async (send, s, h) => {
+      const answer = await send();
+      if (isRead(s)) await h.store.db.batch([h.store.deactivateDemoRun(MANAGER.org_id, "default")]);
+      return answer;
+    } });
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "declined" });
+    expect([await p.h.count("mandates"), await p.h.count("payment_cards")]).toEqual([0, 0]);
+  });
+
   it("is declined, not bought, if its background work never ran and the approval has since expired", async () => {
     const p = await awarded();
     vi.spyOn(p.h.checkout, "start").mockResolvedValueOnce(undefined);

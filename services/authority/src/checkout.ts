@@ -135,11 +135,11 @@ export class Checkout {
     this.#mandates = new MandateStore(deps.store.db);
   }
 
-  /** Buy what was approved. Never throws. Safe to call again: only the first call for an award does anything. */
-  async start(requisition_id: string): Promise<void> {
+  /** Buy what was approved. Never throws. Safe to call again: only the first call for an award does anything. With `only_run`, only for a purchase of that demo run. */
+  async start(requisition_id: string, only_run?: string): Promise<void> {
     let p: Purchase | null = null;
     try {
-      p = await this.#claim(requisition_id);
+      p = await this.#claim(requisition_id, only_run);
       if (p) await this.#buy(p);
     } catch (error) {
       console.error("authority: checkout ended", error instanceof Refused || error instanceof Unknown ? `${error.check}: ${error.message}` : (error as Error)?.message);
@@ -175,9 +175,9 @@ export class Checkout {
   }
 
   /** Moves approved → checkout_pending. Null if there is nothing to do here, and then nothing changed. */
-  async #claim(requisition_id: string): Promise<Purchase | null> {
+  async #claim(requisition_id: string, only_run?: string): Promise<Purchase | null> {
     const p = await this.#load(requisition_id);
-    if (!p || (await this.deps.store.getRequest(p.row.card.request_id))?.state !== "approved") return null;
+    if (!p || (only_run !== undefined && p.scope.demo_run !== only_run) || (await this.deps.store.getRequest(p.row.card.request_id))?.state !== "approved") return null;
     const missing = !this.deps.suppliers
       ? "these suppliers have no checkout (SUPPLIER_MODE is not \"http\")"
       : !(await this.deps.keys.signer("mandate"))
@@ -189,10 +189,12 @@ export class Checkout {
       console.warn(`authority: the purchase stays approved and nothing is bought: ${missing}`);
       return null;
     }
+    // "Reset demo" ends a run's spend, and what no longer counts as spend is not bought.
+    const counted = "EXISTS (SELECT 1 FROM spend_records WHERE requisition_id = ? AND active = 1)";
     const at = iso(this.deps.now());
     const [claimed] = await this.deps.store.db.batch([
-      this.deps.store.db.prepare("UPDATE requests SET state = 'checkout_pending', next = 'supplier', updated_at = ? WHERE request_id = ? AND state = 'approved'").bind(at, p.row.card.request_id),
-      this.deps.store.db.prepare("UPDATE requisitions SET state = 'checkout_pending' WHERE requisition_id = ? AND state = 'approved'").bind(requisition_id)
+      this.deps.store.db.prepare(`UPDATE requests SET state = 'checkout_pending', next = 'supplier', updated_at = ? WHERE request_id = ? AND state = 'approved' AND ${counted}`).bind(at, p.row.card.request_id, requisition_id),
+      this.deps.store.db.prepare(`UPDATE requisitions SET state = 'checkout_pending' WHERE requisition_id = ? AND state = 'approved' AND ${counted}`).bind(requisition_id, requisition_id)
     ]);
     return changed(claimed) ? p : null;
   }
@@ -282,7 +284,7 @@ export class Checkout {
     ]);
     if (!changed(inserted)) {
       await this.#allowed(p);
-      throw new Unknown("mandate.issued", "the purchase was closed while it ran");
+      throw new Refused("mandate.issued", "the purchase was closed or its demo run was reset while it ran");
     }
     p.mandate = { id: mandate_id, nonce, expires_at };
     await this.deps.receipts.flush(p.scope);
@@ -373,9 +375,9 @@ export class Checkout {
     const results = await this.deps.store.db.batch([
       receipt,
       // Not bought: it stops counting as spend. Unknown keeps counting if it may have been paid.
-      ...(refused || unpaid ? [this.deps.store.db.prepare("UPDATE spend_records SET active = 0 WHERE requisition_id = ? AND EXISTS (SELECT 1 FROM requests WHERE request_id = ? AND state = 'checkout_pending')").bind(p.row.requisition_id, p.row.card.request_id)] : []),
-      // In case the first run is somehow still going and recorded its mandate just now.
-      ...(p.mandate ? [] : [this.#mandates.revokeForAward(p.row.card.award_id, at)]),
+      // A card made just now by a first run that is somehow still going keeps it counting.
+      ...(refused || unpaid ? [this.deps.store.db.prepare(`UPDATE spend_records SET active = 0 WHERE requisition_id = ? AND EXISTS (SELECT 1 FROM requests WHERE request_id = ? AND state = 'checkout_pending')${refused && p.mandate ? "" : " AND NOT EXISTS (SELECT 1 FROM payment_cards c JOIN mandates m ON m.mandate_id = c.mandate_id WHERE m.requisition_id = spend_records.requisition_id)"}`).bind(p.row.requisition_id, p.row.card.request_id)] : []),
+      ...(p.mandate ? [] : this.#mandates.revokeForAward(p.row.card.award_id, at)),
       ...this.#move(p, refused ? "declined" : "outcome_unknown", reasons, "requester", at)
     ]);
     await this.deps.receipts.flush(p.scope);
