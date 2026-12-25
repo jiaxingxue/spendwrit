@@ -56,6 +56,14 @@ the network JSON, `links.json` and `.well-known/*`; Pages adds it to every stati
 default, so the HTML pages detach it. Strict CSP on HTML (`script-src 'self'`, Trusted
 Types with the runtime's `agentify-website` policy, `connect-src 'self' https:` so a
 visitor's own router is reached straight from the browser). `bridge/` stays framable.
+`frame-src` on `/`, `/index.html`, `/lab` and `/lab.html` is `'self'` plus exactly the three
+supplier bridge folders (Chris's choice on the PR #34 review), with no wildcards:
+`https://spendwrit-supplier-{a,b,c}.pages.dev/bridge/` in production, and on a preview built for
+`https://pr-<N>.spendwrit-pv-buyer.pages.dev` that PR's
+`https://pr-<N>.spendwrit-pv-supplier-{a,b,c}.pages.dev/bridge/` only. `scripts/build.mjs`
+writes them from `SITE_ORIGIN`, `.github/deploy/targets.json` and each supplier manifest's
+`actions.bridge`; the committed `_headers` is the production build and `--check` keeps it so
+(after a local preview build, `git checkout sites/buyer/public/_headers`).
 
 ## Conformance lab (`/lab`)
 
@@ -72,10 +80,9 @@ visitor's own router is reached straight from the browser). `bridge/` stays fram
 
 Each error output shows a short label naming the reason, then the runtime's own message.
 
-Open (PR #34 review, owner's decision): the suppliers' manifests (#21) declare
-`actions.bridge`, and after consent the runtime frames that bridge on the supplier's origin
-(`registerRemoteActions`). `frame-src 'self'` refuses the frame, so checks 4 to 6 wait at the
-runtime's "Continue at …" prompt. `frame-src` is not widened here.
+The suppliers' manifests (#21) declare `actions.bridge` (`./bridge/action-bridge.html`), and
+after consent the runtime frames that bridge on the supplier's origin
+(`registerRemoteActions`), so the pages' `frame-src` allows it (see Headers).
 
 ## BYOK: a visitor's own key
 
