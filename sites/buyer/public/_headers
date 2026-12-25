@@ -2,7 +2,8 @@
 # CORS only on the public agent files: manifest, network JSON, links.json and .well-known
 # (spec MVP Profile 0.3 §3.3, §3.4; design §3 Files row); never on HTML,
 # /api or /mcp (Pages Functions responses do not get these headers).
-# Strict CSP on every HTML page; connect-src allows https: so the chat can reach the
+# Strict CSP on every HTML page (/, /index.html, the Conformance lab /lab and /lab.html);
+# connect-src allows https: so the chat can reach the
 # visitor's own model router directly from the browser (design §4 Browser hardening).
 # Pages adds Access-Control-Allow-Origin: * to every static asset by default, so /* detaches
 # it ("!") from everything (HTML, styles, site.js, runtime/, actions/, bridge/, ...) and the
@@ -19,6 +20,14 @@
   Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
   X-Frame-Options: DENY
 /index.html
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  X-Frame-Options: DENY
+/lab
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  X-Frame-Options: DENY
+/lab.html
   ! Access-Control-Allow-Origin
   Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
   X-Frame-Options: DENY
