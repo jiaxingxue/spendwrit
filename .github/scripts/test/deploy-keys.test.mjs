@@ -8,7 +8,7 @@ import { assertPreviewBranch, buildPages, d1MigrationCommands, deployPages, ensu
 import { generateKeys, main as generateMain } from "../generate-keys.mjs";
 import { parseToml, parseWranglerConfig, previewD1Pinned, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
 import { assertPublicJwk, generateJwkPair, mergeJwks, thumbprint, toPublicJwk } from "../lib/jwk.mjs";
-import { branchAlias, hasPreviewEnv, loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, productionD1Of, projectFor, resolveTargets, validateTargets } from "../lib/targets.mjs";
+import { branchAlias, hasPreviewEnv, loadTargets, PAGES_SECRET_ALLOWLIST, pagesUrl, PREVIEW_SECRET_ALLOWLIST, productionD1Of, projectFor, resolveTargets, validateTargets } from "../lib/targets.mjs";
 import { publish } from "../publish-jwks.mjs";
 
 const REAL_TARGETS = readFileSync(new URL("../../deploy/targets.json", import.meta.url), "utf8");
@@ -726,4 +726,107 @@ test("runner: targets.json secret names never reach a child's env; the secret go
   assert.equal(calls[0].opts.input, "synthetic-hmac");
   assert.equal(calls[0].opts.env, undefined);
   assert.ok(!JSON.stringify(runner.log).includes("synthetic-hmac"));
+});
+
+const WORKFLOW = readFileSync(new URL("../../workflows/deploy-production.yml", import.meta.url), "utf8");
+const LLM_SECRETS = ["LLM_DEFAULT_KEY", "LLM_DEFAULT_BASE_URL"];
+
+test("targets.json: the LLM site key goes to the buyer Pages project only, never the authority or a preview", () => {
+  const t = JSON.parse(REAL_TARGETS);
+  const buyer = t.pages.find((p) => p.id === "buyer");
+  assert.deepEqual(buyer.runtimeSecrets, LLM_SECRETS);
+  assert.deepEqual([...PAGES_SECRET_ALLOWLIST], LLM_SECRETS);
+  for (const p of t.pages) {
+    if (p.id !== "buyer") assert.equal(p.runtimeSecrets, undefined, `${p.id} gets no secrets`);
+    assert.equal(p.previewSecrets, undefined, `${p.id} gets no preview secrets`);
+  }
+  // No Worker reads them: /llm/default runs in the buyer's Pages Function (sites/buyer/functions/llm/).
+  for (const w of t.workers) for (const n of LLM_SECRETS) assert.ok(!(w.runtimeSecrets ?? []).includes(n), `${w.name} does not get ${n}`);
+  for (const n of LLM_SECRETS) assert.ok(!PREVIEW_SECRET_ALLOWLIST.includes(n), `${n} is not allowed in previews`);
+});
+
+test("validateTargets refuses an LLM key in any preview and integration keys in a Pages project", () => {
+  const t = JSON.parse(REAL_TARGETS);
+  const withWorker = (patch) => ({ ...t, workers: t.workers.map((w) => (w.name === "spendwrit-authority" ? { ...w, ...patch } : w)) });
+  const withBuyer = (patch) => ({ ...t, pages: t.pages.map((p) => (p.id === "buyer" ? { ...p, ...patch } : p)) });
+  for (const n of LLM_SECRETS) {
+    assert.throws(() => validateTargets(withWorker({ previewSecrets: ["SESSION_HMAC_KEY", n] })), /may never be pushed into a preview/);
+    assert.throws(() => validateTargets(withBuyer({ previewSecrets: [n] })), /Pages previews get no secrets/);
+  }
+  assert.throws(() => validateTargets(withBuyer({ previewSecrets: [] })), /Pages previews get no secrets/);
+  assert.throws(() => validateTargets(withBuyer({ runtimeSecrets: ["STRIPE_SECRET_KEY"] })), /may not be pushed into a Pages project/);
+  assert.throws(() => validateTargets(withBuyer({ runtimeSecrets: "LLM_DEFAULT_KEY" })), /must be a list/);
+  assert.throws(() => validateTargets(withBuyer({ runtimeSecrets: ["bad-name"] })), /bad secret name/);
+});
+
+test("pushPreviewSecrets refuses an LLM key even if it reached the list", () => {
+  const runner = makeRunner({ dryRun: true });
+  const w = { dir: "services/x", config: "wrangler.toml", preview: { ok: true } };
+  for (const n of LLM_SECRETS) assert.throws(() => pushPreviewSecrets(runner, "/r", { ...w, previewSecrets: [n] }, { [n]: "synthetic" }), /no LLM key or router in any preview/);
+  assert.equal(runner.log.length, 0);
+});
+
+test("secret-plan: worker lines and production-only Pages lines; LLM names are stripped from every child", async () => {
+  const dir = tree({ "sites/buyer/public/index.html": "x", "sites/verifier/public/index.html": "x", "services/authority/wrangler.toml": 'name = "spendwrit-authority"\n' });
+  const write = process.stdout.write;
+  let printed = "";
+  process.stdout.write = (chunk) => ((printed += chunk), true);
+  let lines;
+  try {
+    ({ lines } = await deployMain(["secret-plan"], {}, dir));
+  } finally {
+    process.stdout.write = write;
+    rmSync(dir, { recursive: true, force: true });
+  }
+  assert.equal(printed, `${lines.join("\n")}\n`);
+  assert.deepEqual(lines.filter((l) => l.startsWith("pages ")), ["pages spendwrit-buyer LLM_DEFAULT_KEY", "pages spendwrit-buyer LLM_DEFAULT_BASE_URL"]);
+  assert.ok(lines.includes("worker spendwrit-authority STRIPE_SECRET_KEY"));
+  assert.ok(lines.every((l) => /^(worker|pages) [a-z0-9-]+ [A-Z][A-Z0-9_]*$/.test(l)), "three columns, names only");
+  assert.ok(!lines.some((l) => l.includes("spendwrit-pv-")), "never a preview project");
+  assert.ok(!lines.some((l) => l.startsWith("worker ") && l.includes(" LLM_")), "no worker gets the LLM key");
+  const names = secretNamesOf(JSON.parse(REAL_TARGETS));
+  for (const n of LLM_SECRETS) assert.ok(names.has(n), `${n} is stripped from child environments`);
+});
+
+test("production --phase pages-projects only creates missing projects; previews push no Pages secret", async () => {
+  const dir = tree({ "sites/buyer/public/index.html": "x", "services/authority/wrangler.toml": "[env.preview]\n" });
+  try {
+    await withActionsFiles(dir, async () => {
+      const { runner } = await deployMain(["production", "--phase", "pages-projects", "--dry-run"], {}, dir);
+      assert.deepEqual(runner.log.map((l) => l.args.join(" ")), ["pages project list --json", "pages project create spendwrit-buyer --production-branch main"]);
+
+      const out = path.join(dir, "prebuilt");
+      mkdirSync(path.join(out, "buyer"), { recursive: true });
+      const env = { LLM_DEFAULT_KEY: "synthetic-llm", LLM_DEFAULT_BASE_URL: "https://router.example.test/v1", SESSION_HMAC_KEY: "synthetic-hmac" };
+      const preview = await deployMain(["preview", "--pr", "7", "--prebuilt", out, "--dry-run"], env, dir);
+      const cmds = preview.runner.log.map((l) => l.args.join(" "));
+      assert.ok(!cmds.some((c) => c.startsWith("pages secret")), "no Pages secret in a preview");
+      assert.ok(!cmds.some((c) => c.includes("LLM_")), "no LLM name in any preview command");
+      assert.ok(!JSON.stringify(preview.runner.log).includes("synthetic-llm"));
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  await assert.rejects(() => deployMain(["production", "--phase", "nope", "--dry-run"], {}, tree({})), /workers\|pages-projects\|pages/);
+});
+
+test("deploy-production.yml: Pages secrets go to production only, on stdin, after the project exists and before the site deploys", () => {
+  const putLines = WORKFLOW.split("\n").filter((l) => l.includes("pages secret put") && !l.trim().startsWith("#"));
+  assert.equal(putLines.length, 1);
+  assert.match(putLines[0], /printf '%s' "\$value" \| npx wrangler pages secret put "\$name" --project-name "\$target" --env production > \/dev\/null$/);
+  assert.ok(!/--env preview/.test(WORKFLOW), "never a preview environment");
+  const allowedPages = WORKFLOW.match(/allowed_pages=" ([A-Z0-9_ ]+) "/)[1].split(" ");
+  assert.deepEqual(allowedPages, [...PAGES_SECRET_ALLOWLIST]);
+  const allowedWorker = WORKFLOW.match(/allowed_worker=" ([A-Z0-9_ ]+) "/)[1].split(" ");
+  for (const n of LLM_SECRETS) assert.ok(!allowedWorker.includes(n), `${n} is not a worker secret`);
+  const t = JSON.parse(REAL_TARGETS);
+  assert.deepEqual([...new Set(t.workers.flatMap((w) => w.runtimeSecrets ?? []))].sort(), [...allowedWorker].sort());
+  const at = (s) => WORKFLOW.indexOf(s);
+  assert.ok(at("--phase workers") < at("--phase pages-projects"));
+  assert.ok(at("--phase pages-projects") < at("deploy.mjs secret-plan"));
+  assert.ok(at("deploy.mjs secret-plan") < at("--phase pages --prebuilt"));
+  // The preview workflow never sets a Pages secret or holds the LLM key.
+  const previewWf = readFileSync(new URL("../../workflows/preview.yml", import.meta.url), "utf8");
+  assert.ok(!previewWf.includes("pages secret"));
+  assert.ok(!previewWf.includes("LLM_DEFAULT_KEY"));
 });

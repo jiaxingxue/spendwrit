@@ -44,8 +44,28 @@ you couldn't approve your own gate.
   variable, either works), and from Batch C: `STRIPE_SECRET_KEY`,
   `STRIPE_WEBHOOK_SECRET`, `STRIPE_SIM_ACQUIRER_KEY`, `SLACK_BOT_TOKEN`,
   `SLACK_SIGNING_SECRET`, `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `JEV_API_KEY`.
-  The production deploy pushes each one into its Worker only when it is set, so
-  missing Batch C secrets don't break a deploy.
+  The production deploy pushes each one into its Worker or Pages project only
+  when it is set, so missing Batch C secrets don't break a deploy.
+- **Where the LLM site key goes:** `LLM_DEFAULT_KEY` and `LLM_DEFAULT_BASE_URL`
+  go only into the **`spendwrit-buyer` Pages project, production environment**
+  (`runtimeSecrets` of the buyer page in `.github/deploy/targets.json`), because
+  the buyer site's `/llm/default` Pages Function (`sites/buyer/functions/llm/`)
+  reads them; no Worker reads them, so the authority Worker no longer gets them.
+  The deploy job creates any missing Pages project, then runs
+  `wrangler pages secret put <NAME> --project-name spendwrit-buyer --env production`
+  with the value on stdin (never in argv or the log), then deploys the site, so
+  the new value reaches that same deploy. Pages accepts only the names in
+  `PAGES_SECRET_ALLOWLIST` (`.github/scripts/lib/targets.mjs`); integration keys
+  never go into a Pages project. `LLM_DEFAULT_MODEL` is not a secret: it goes
+  in `sites/buyer/wrangler.toml` `[vars]` (PR 27). Don't also put `LLM_DEFAULT_BASE_URL`
+  in `[vars]`. **Previews get no LLM key:** no preview Pages project or preview
+  Worker ever receives an `LLM_*` secret (`deploy.mjs` and the targets.json
+  check refuse it), so `/llm/default` on a preview fails closed with no
+  upstream call (PR 27). One-time cleanup (optional): copies pushed into the authority Worker by
+  earlier deploys stay there until you delete them, from any directory:
+  `npx wrangler secret delete LLM_DEFAULT_KEY --name spendwrit-authority` and
+  `npx wrangler secret delete LLM_DEFAULT_BASE_URL --name spendwrit-authority`
+  (with the production account logged in).
 - **Stripe sandbox Issuing balance (automatic):** you don't need to top it
   up by hand. On every production deploy, after the Workers and sites are
   deployed (so only once you have approved the `production` environment), the
@@ -113,7 +133,8 @@ you couldn't approve your own gate.
   replaceable.
 - **Preview secrets:** the preview deploy pushes only the names in a worker's
   `previewSecrets` (targets.json) into `<name>-preview`, and `deploy.mjs`
-  refuses any name outside its allowlist (today only `SESSION_HMAC_KEY`). Use
+  refuses any name outside its allowlist (today only `SESSION_HMAC_KEY`) and
+  any `LLM_*` name outright. Pages previews get no secrets at all. Use
   a different value from production's.
 - **What the preview token can reach.** The preview job runs the PR's OWN
   copy of `preview.yml` and of the scripts under `.github/scripts/`, with the
