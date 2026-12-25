@@ -16,6 +16,9 @@
 //                                             create missing Pages projects, deploy sites
 //   node deploy.mjs secret-plan                "worker <name> <SECRET>" and "pages <project> <SECRET>"
 //                                             lines for production runtime secrets
+//   node deploy.mjs check-runtime-secrets      refuse a production deploy whose
+//                                             SIM_NETWORK_WEBHOOK_SECRET is missing (for a
+//                                             Worker in simulated mode) or unusable
 //   node deploy.mjs urls --mode preview --pr N | --mode production
 //                                             outputs SPENDWRIT_*_URL and summary
 //   add --dry-run to print the commands instead of running them.
@@ -348,6 +351,45 @@ export function pushPreviewSecrets(runner, root, worker, env) {
   return notes;
 }
 
+/**
+ * The public, preview-only SIM_NETWORK_WEBHOOK_SECRET in services/authority and
+ * services/sim-acquirer wrangler.toml [env.preview.vars] (PREVIEW_SIM_NETWORK_SECRET in their
+ * source). The production deploy refuses it, as both Workers do at run time.
+ */
+export const PREVIEW_SIM_NETWORK_SECRET = "preview-only-preview-only-preview-only";
+export const MIN_SIM_NETWORK_SECRET_LENGTH = 32;
+const SIM_SECRET = "SIM_NETWORK_WEBHOOK_SECRET";
+
+/**
+ * Before any production Worker is deployed: every Worker whose production [vars] sets
+ * CARD_NETWORK_MODE = "simulated" must list SIM_NETWORK_WEBHOOK_SECRET in its runtimeSecrets,
+ * must not carry a committed value in [vars], and the GitHub production secret must be set.
+ * A set value must be at least 32 characters, differ from the public preview value and differ
+ * from STRIPE_WEBHOOK_SECRET (the two networks never share a secret). Names only in errors and
+ * notes, never a value.
+ * @returns {string[]} summary lines
+ */
+export function checkRuntimeSecrets(root, workers, env) {
+  const notes = [];
+  const value = env[SIM_SECRET];
+  const isSet = typeof value === "string" && value !== "";
+  const wanted = workers.filter((w) => (w.runtimeSecrets ?? []).includes(SIM_SECRET));
+  for (const w of workers) {
+    const vars = readWorkerConfig(root, w).vars ?? {};
+    if (Object.hasOwn(vars, SIM_SECRET)) throw new Error(`${w.dir}/${w.config}: ${SIM_SECRET} must not be in production [vars]; it is a Worker secret (targets.json runtimeSecrets)`);
+    if (vars.CARD_NETWORK_MODE !== "simulated") continue;
+    if (!(w.runtimeSecrets ?? []).includes(SIM_SECRET)) throw new Error(`${w.name}: production runs the simulated card network but ${SIM_SECRET} is not in its runtimeSecrets (targets.json)`);
+    if (!isSet) throw new Error(`${w.name}: production runs the simulated card network but ${SIM_SECRET} is not set in the production environment; set it before deploying (gh secret set ${SIM_SECRET} --env production)`);
+    notes.push(`- ${w.name}: simulated card network, ${SIM_SECRET} present`);
+  }
+  if (isSet && wanted.length > 0) {
+    if (value.length < MIN_SIM_NETWORK_SECRET_LENGTH) throw new Error(`${SIM_SECRET} is shorter than ${MIN_SIM_NETWORK_SECRET_LENGTH} characters; refusing to deploy it`);
+    if (value === PREVIEW_SIM_NETWORK_SECRET) throw new Error(`${SIM_SECRET} is the public preview test value; refusing to deploy it to production`);
+    if (typeof env.STRIPE_WEBHOOK_SECRET === "string" && env.STRIPE_WEBHOOK_SECRET !== "" && value === env.STRIPE_WEBHOOK_SECRET) throw new Error(`${SIM_SECRET} equals STRIPE_WEBHOOK_SECRET; the two card networks must not share a secret`);
+  }
+  return notes;
+}
+
 function anyTargets(resolved) {
   return resolved.pages.length + resolved.workers.length + resolved.unlisted.length > 0;
 }
@@ -394,6 +436,12 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
     for (const p of resolved.pages) for (const s of p.runtimeSecrets) lines.push(`pages ${projectFor(p, "production")} ${s}`);
     process.stdout.write(lines.length ? `${lines.join("\n")}\n` : "");
     return { resolved, runner, lines };
+  }
+
+  if (command === "check-runtime-secrets") {
+    const notes = checkRuntimeSecrets(root, resolved.workers, env);
+    summary(["## Runtime secret checks", "", ...(notes.length ? notes : ["No Worker runs the simulated card network in production."])].join("\n"));
+    return { resolved, runner, notes };
   }
 
   if (command === "urls") {

@@ -69,7 +69,8 @@
         "QBO_CLIENT_ID",
         "QBO_CLIENT_SECRET",
         "JEV_API_KEY",
-        "SESSION_HMAC_KEY"
+        "SESSION_HMAC_KEY",
+        "SIM_NETWORK_WEBHOOK_SECRET"
       ],
       "previewSecrets": ["SESSION_HMAC_KEY"],
       "productionD1": [{ "database_name": "spendwrit-authority", "database_id": "c66e9486-795d-4f17-b90e-5e2a9f900dcc" }],
@@ -98,7 +99,7 @@
     {
       "name": "spendwrit-sim-acquirer",
       "sources": [{ "dir": "services/sim-acquirer", "config": "wrangler.toml" }],
-      "runtimeSecrets": ["STRIPE_SIM_ACQUIRER_KEY"],
+      "runtimeSecrets": ["STRIPE_SIM_ACQUIRER_KEY", "SIM_NETWORK_WEBHOOK_SECRET"],
       "keys": []
     },
     {

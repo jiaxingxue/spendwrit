@@ -32,12 +32,14 @@ SUPPLIER_TIMEOUT_MS = "8000"
 # creates it; until then minting a card is refused.
 WEBHOOK_DEADLINE_MS = "1500"
 # Card network (services/authority/payments/src/network.ts). Required, no default: a missing or
-# unknown value refuses to mint and refuses every authorization. Production stays on Stripe Issuing
-# for now. To flip production to the "Simulated card network" (see PR body / README): set this to
-# "simulated" here and in services/sim-acquirer/wrangler.toml, push SIM_NETWORK_WEBHOOK_SECRET as a
-# Worker secret to both Workers (same random value, >= 32 chars, never STRIPE_WEBHOOK_SECRET),
-# and enable the sim-acquirer's AUTHORITY service binding. Nothing ever switches mode by itself.
-CARD_NETWORK_MODE = "stripe"
+# unknown value refuses to mint and refuses every authorization. Production runs the "Simulated card
+# network" (Chris, 25 Dec: the Stripe Issuing sandbox can't be funded without a live account).
+# SIM_NETWORK_WEBHOOK_SECRET is a Worker secret (targets.json runtimeSecrets; >= 32 chars, never
+# STRIPE_WEBHOOK_SECRET, never the preview value), the same value as the sim-acquirer's; the
+# production deploy refuses to start without it. The Stripe secrets stay pushed but unused. To go
+# back to Stripe Issuing: set "stripe" here and in services/sim-acquirer/wrangler.toml. Nothing
+# ever switches mode by itself.
+CARD_NETWORK_MODE = "simulated"
 
 [[d1_databases]]
 binding = "AUTHORITY_DB"

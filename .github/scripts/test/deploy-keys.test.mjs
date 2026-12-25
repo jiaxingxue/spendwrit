@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { checkMustReject } from "../check-must-reject.mjs";
-import { assertPreviewBranch, buildPages, d1MigrationCommands, originFor, deployPages, ensurePagesProjects, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
+import { assertPreviewBranch, buildPages, checkRuntimeSecrets, MIN_SIM_NETWORK_SECRET_LENGTH, PREVIEW_SIM_NETWORK_SECRET, d1MigrationCommands, originFor, deployPages, ensurePagesProjects, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
 import { generateKeys, main as generateMain } from "../generate-keys.mjs";
 import { parseToml, parseWranglerConfig, previewD1Pinned, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
 import { assertPublicJwk, generateJwkPair, mergeJwks, thumbprint, toPublicJwk } from "../lib/jwk.mjs";
@@ -29,7 +30,7 @@ test("the real targets.json validates and maps every origin", () => {
   assert.deepEqual(t.pages.map((p) => p.project), ["spendwrit-buyer", "spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c", "spendwrit-verifier"]);
   const authority = t.workers.find((w) => w.name === "spendwrit-authority");
   assert.ok(!authority.runtimeSecrets.includes("STRIPE_SIM_ACQUIRER_KEY"));
-  assert.deepEqual(t.workers.find((w) => w.name === "spendwrit-sim-acquirer").runtimeSecrets, ["STRIPE_SIM_ACQUIRER_KEY"]);
+  assert.deepEqual(t.workers.find((w) => w.name === "spendwrit-sim-acquirer").runtimeSecrets, ["STRIPE_SIM_ACQUIRER_KEY", "SIM_NETWORK_WEBHOOK_SECRET"]);
   assert.throws(() => validateTargets({ ...t, pages: [{ ...t.pages[0], sources: [{ dir: "../x", output: "p", publicDir: "p" }] }] }), /bad source/);
 });
 
@@ -877,4 +878,99 @@ test("workflows: the preview build gets the PR number through env (never inlined
   const production = readFileSync(new URL("../../workflows/deploy-production.yml", import.meta.url), "utf8");
   assert.match(production, /run: node \.github\/scripts\/deploy\.mjs build --mode production --out "\$RUNNER_TEMP\/site-builds"\n/);
   assert.ok(!/build --mode production[^\n]*--pr/.test(production));
+});
+
+// Production on the "Simulated card network" (Chris, 25 Dec): explicit config, its own secret.
+const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+const SIM = "SIM_NETWORK_WEBHOOK_SECRET";
+const GOOD_SIM = "synthetic-test-value-not-a-real-secret-0123456789";
+
+test("production config: both Workers run the simulated card network explicitly; previews unchanged", () => {
+  const authority = parseWranglerConfig(readFileSync(path.join(REPO_ROOT, "services/authority/wrangler.toml"), "utf8"), "wrangler.toml");
+  const acquirer = parseWranglerConfig(readFileSync(path.join(REPO_ROOT, "services/sim-acquirer/wrangler.toml"), "utf8"), "wrangler.toml");
+  assert.equal(authority.vars.CARD_NETWORK_MODE, "simulated");
+  assert.equal(acquirer.vars.CARD_NETWORK_MODE, "simulated");
+  assert.equal(authority.env.preview.vars.CARD_NETWORK_MODE, "simulated");
+  assert.equal(acquirer.env.preview.vars.CARD_NETWORK_MODE, "simulated");
+  assert.deepEqual(acquirer.services, [{ binding: "AUTHORITY", service: "spendwrit-authority" }]);
+  assert.deepEqual(acquirer.env.preview.services, [{ binding: "AUTHORITY", service: "spendwrit-authority-preview" }]);
+  for (const cfg of [authority, acquirer]) {
+    assert.ok(!Object.hasOwn(cfg.vars, SIM), "no committed production value");
+    assert.equal(cfg.env.preview.vars[SIM], PREVIEW_SIM_NETWORK_SECRET, "previews keep the public test value");
+  }
+  const t = loadTargets(REPO_ROOT);
+  const preview = resolveTargets(t, REPO_ROOT).workers.find((w) => w.name === "spendwrit-sim-acquirer").preview;
+  assert.equal(preview.ok, true, "the new production binding leaves the preview safe");
+});
+
+test("targets.json: SIM_NETWORK_WEBHOOK_SECRET goes to both Workers in production only; Stripe secrets stay", () => {
+  const t = JSON.parse(REAL_TARGETS);
+  const byName = (n) => t.workers.find((w) => w.name === n);
+  assert.ok(byName("spendwrit-authority").runtimeSecrets.includes(SIM));
+  assert.ok(byName("spendwrit-sim-acquirer").runtimeSecrets.includes(SIM));
+  for (const s of ["STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET"]) assert.ok(byName("spendwrit-authority").runtimeSecrets.includes(s), `${s} stays`);
+  assert.ok(byName("spendwrit-sim-acquirer").runtimeSecrets.includes("STRIPE_SIM_ACQUIRER_KEY"));
+  for (const w of t.workers) if (!["spendwrit-authority", "spendwrit-sim-acquirer"].includes(w.name)) assert.ok(!w.runtimeSecrets.includes(SIM), `${w.name} gets no ${SIM}`);
+  for (const w of t.workers) assert.ok(!(w.previewSecrets ?? []).includes(SIM), "never a preview secret");
+  assert.ok(!PREVIEW_SECRET_ALLOWLIST.includes(SIM));
+});
+
+test("the deploy's preview value matches both Workers' PREVIEW_SIM_NETWORK_SECRET", () => {
+  for (const file of ["services/authority/payments/src/network.ts", "services/sim-acquirer/src/simulated.ts"]) {
+    const src = readFileSync(path.join(REPO_ROOT, file), "utf8");
+    assert.ok(src.includes(`PREVIEW_SIM_NETWORK_SECRET = ${JSON.stringify(PREVIEW_SIM_NETWORK_SECRET)}`), file);
+    assert.ok(src.includes(`MIN_SIM_NETWORK_SECRET_LENGTH = ${MIN_SIM_NETWORK_SECRET_LENGTH}`), file);
+  }
+});
+
+test("checkRuntimeSecrets: the real production config needs a usable SIM_NETWORK_WEBHOOK_SECRET", () => {
+  const workers = resolveTargets(loadTargets(REPO_ROOT), REPO_ROOT).workers;
+  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, {}), /spendwrit-authority: production runs the simulated card network but SIM_NETWORK_WEBHOOK_SECRET is not set/);
+  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: "" }), /is not set/);
+  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: PREVIEW_SIM_NETWORK_SECRET }), /public preview test value/);
+  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: "x".repeat(MIN_SIM_NETWORK_SECRET_LENGTH - 1) }), /shorter than 32/);
+  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: GOOD_SIM, STRIPE_WEBHOOK_SECRET: GOOD_SIM }), /equals STRIPE_WEBHOOK_SECRET/);
+  const notes = checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: GOOD_SIM, STRIPE_WEBHOOK_SECRET: "whsec_synthetic_other" });
+  assert.deepEqual(notes, [`- spendwrit-authority: simulated card network, ${SIM} present`, `- spendwrit-sim-acquirer: simulated card network, ${SIM} present`]);
+  for (const n of notes) assert.ok(!n.includes(GOOD_SIM), "never prints the value");
+  try {
+    checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: PREVIEW_SIM_NETWORK_SECRET });
+  } catch (err) {
+    assert.ok(!err.message.includes(PREVIEW_SIM_NETWORK_SECRET), "errors name the secret, never its value");
+  }
+});
+
+test("checkRuntimeSecrets: a committed value, or a simulated Worker without the runtime secret, is refused", () => {
+  const sim = (extra = "") => `name = "spendwrit-sim-acquirer"\n[vars]\nDEPLOYMENT = "production"\nCARD_NETWORK_MODE = "simulated"\n${extra}`;
+  const run = (toml, runtimeSecrets, env) => {
+    const dir = tree({ "services/sim-acquirer/wrangler.toml": toml });
+    try {
+      return checkRuntimeSecrets(dir, [{ name: "spendwrit-sim-acquirer", dir: "services/sim-acquirer", config: "wrangler.toml", runtimeSecrets }], env);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  assert.throws(() => run(sim(`${SIM} = "${GOOD_SIM}"\n`), [SIM], { [SIM]: GOOD_SIM }), /must not be in production \[vars\]/);
+  assert.throws(() => run(sim(), ["STRIPE_SIM_ACQUIRER_KEY"], { [SIM]: GOOD_SIM }), /not in its runtimeSecrets/);
+  assert.equal(run(sim(), [SIM], { [SIM]: GOOD_SIM }).length, 1);
+  // Stripe mode needs no simulated secret, but a set one is still checked.
+  const stripe = `name = "spendwrit-sim-acquirer"\n[vars]\nCARD_NETWORK_MODE = "stripe"\n`;
+  assert.deepEqual(run(stripe, [SIM], {}), []);
+  assert.throws(() => run(stripe, [SIM], { [SIM]: PREVIEW_SIM_NETWORK_SECRET }), /public preview test value/);
+});
+
+test("deploy-production.yml: every runtimeSecrets name is allowed and passed; secrets are checked before any Worker deploys", () => {
+  const yml = readFileSync(new URL("../../workflows/deploy-production.yml", import.meta.url), "utf8");
+  const push = yml.slice(yml.indexOf("- name: Push runtime secrets into workers"), yml.indexOf("- name: Deploy sites"));
+  const allowed = push.match(/allowed_worker=" ([A-Z0-9_ ]+) "/)[1].split(" ");
+  const names = new Set(JSON.parse(REAL_TARGETS).workers.flatMap((w) => w.runtimeSecrets));
+  for (const n of names) {
+    assert.ok(allowed.includes(n), `${n} in the allowlist`);
+    assert.ok(push.includes(`          ${n}: \${{ secrets.${n}`), `${n} in the env block`);
+  }
+  const check = yml.indexOf("- name: Check runtime secrets");
+  assert.ok(check > 0 && check < yml.indexOf("- name: Deploy workers"), "check runs before the Worker deploy");
+  const step = yml.slice(check, yml.indexOf("- name: Deploy workers"));
+  assert.match(step, /run: node \.github\/scripts\/deploy\.mjs check-runtime-secrets\n/);
+  assert.deepEqual([...step.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]), [SIM, "STRIPE_WEBHOOK_SECRET"], "only the two secrets it compares; no Cloudflare token");
 });

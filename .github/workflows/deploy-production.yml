@@ -98,6 +98,15 @@ jobs:
         with:
           name: site-builds-production
           path: ${{ runner.temp }}/site-builds
+      # Before any Worker changes: a Worker whose production config runs the simulated card
+      # network needs SIM_NETWORK_WEBHOOK_SECRET set, at least 32 characters, not the public
+      # preview test value and not equal to STRIPE_WEBHOOK_SECRET (deploy.mjs
+      # checkRuntimeSecrets). Values are compared in memory only; never printed.
+      - name: Check runtime secrets
+        env:
+          SIM_NETWORK_WEBHOOK_SECRET: ${{ secrets.SIM_NETWORK_WEBHOOK_SECRET }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+        run: node .github/scripts/deploy.mjs check-runtime-secrets
       - name: Deploy workers
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -125,14 +134,16 @@ jobs:
           JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
           SESSION_HMAC_KEY: ${{ secrets.SESSION_HMAC_KEY }}
           STRIPE_SIM_ACQUIRER_KEY: ${{ secrets.STRIPE_SIM_ACQUIRER_KEY }}
+          SIM_NETWORK_WEBHOOK_SECRET: ${{ secrets.SIM_NETWORK_WEBHOOK_SECRET }}
         run: |
           set -euo pipefail
           # Mapping (from .github/deploy/targets.json): the seven integration secrets and
           # SESSION_HMAC_KEY go to the spendwrit-authority Worker; STRIPE_SIM_ACQUIRER_KEY
-          # goes to spendwrit-sim-acquirer only; LLM_DEFAULT_KEY and LLM_DEFAULT_BASE_URL go
-          # to the spendwrit-buyer Pages project's production environment only (its
-          # /llm/default Function reads them; previews never get them).
-          allowed_worker=" STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET JEV_API_KEY SESSION_HMAC_KEY STRIPE_SIM_ACQUIRER_KEY "
+          # goes to spendwrit-sim-acquirer only; SIM_NETWORK_WEBHOOK_SECRET (simulated card
+          # network) goes to both Workers, the same value; LLM_DEFAULT_KEY and
+          # LLM_DEFAULT_BASE_URL go to the spendwrit-buyer Pages project's production
+          # environment only (its /llm/default Function reads them; previews never get them).
+          allowed_worker=" STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET JEV_API_KEY SESSION_HMAC_KEY STRIPE_SIM_ACQUIRER_KEY SIM_NETWORK_WEBHOOK_SECRET "
           allowed_pages=" LLM_DEFAULT_KEY LLM_DEFAULT_BASE_URL "
           echo "## Runtime secrets" >> "$GITHUB_STEP_SUMMARY"
           node .github/scripts/deploy.mjs secret-plan > "$RUNNER_TEMP/secret-plan.txt"
