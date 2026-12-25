@@ -18,6 +18,10 @@
 name = "spendwrit-authority"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
+# A supplier's site and the buyer's site are both on pages.dev, and so are the calls between them.
+# Without this flag Cloudflare sends a Worker's fetch() to its own zone past every Worker and Pages
+# site there, and the call fails with 522.
+compatibility_flags = ["global_fetch_strictly_public"]
 workers_dev = false
 preview_urls = false
 
