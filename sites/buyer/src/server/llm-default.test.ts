@@ -190,7 +190,7 @@ describe("/llm/default: forwarding to the default router", () => {
 describe("/llm/default: size limit and worst case from the exact body sent upstream (review of PR #42)", () => {
   // Production prices and reservation (deploy config): $0.50 and $2.50 per million tokens, 135000 micro-dollars.
   const PROD = { ...ENV, LLM_CALL_RESERVE_MICROS: "135000", LLM_PRICE_INPUT_MICROS_PER_MTOK: "500000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "2500000" };
-  const rawRequest = (body: string | Uint8Array) => new Request("https://buyer.test/llm/default/chat/completions", {
+  const rawRequest = (body: string | Uint8Array<ArrayBuffer>) => new Request("https://buyer.test/llm/default/chat/completions", {
     method: "POST", headers: { "content-type": "application/json" }, body });
   /** A visitor body whose one tool's parameters carry `count` copies of the 4-byte literal 1e20 (sent as 21 bytes each). */
   const expanding = (count: number) => `{"messages":[{"role":"user","content":"Hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object","examples":[${Array(count).fill("1e20").join(",")}]}}}]}`;
