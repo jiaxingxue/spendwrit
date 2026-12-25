@@ -19,16 +19,33 @@ const OPEN = "spendwrit.demo.open";
 const read = (storage, key, fallback) => { try { return JSON.parse(storage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; } };
 const write = (storage, key, value) => { try { storage.setItem(key, JSON.stringify(value)); } catch { /* storage blocked */ } };
 
-/** Put a prompt in the runtime's chat box and send it (the same as typing it and pressing Send). */
+/**
+ * True while the runtime's chat is running a turn: its send button is then "Update" (the
+ * ns-send-steering class, runtime ui.js), so a click would add guidance to that turn instead
+ * of sending a new request.
+ */
+export function chatBusy(doc) {
+  const send = doc.querySelector('[data-testid="chat-send"]');
+  return !!send && (send.classList?.contains("ns-send-steering") === true || send.disabled === true);
+}
+
+/**
+ * Put a prompt in the runtime's chat box and send it (the same as typing it and pressing Send).
+ * Returns "sent", "busy" (a turn is still running, so nothing is sent) or "missing" (no chat yet).
+ */
 export function sendPrompt(doc, prompt) {
   const input = doc.querySelector('[data-testid="chat-input"]');
   const send = doc.querySelector('[data-testid="chat-send"]');
-  if (!input || !send) return false;
+  if (!input || !send) return "missing";
+  if (chatBusy(doc)) return "busy";
   input.value = prompt;
   input.dispatchEvent(new window.Event("input", { bubbles: true }));
   send.click();
-  return true;
+  return "sent";
 }
+
+const BUSY = "The assistant is still working on the last request, so nothing was sent. Wait until the chat button says Send again, then press this step again.";
+const MISSING = "The assistant has not loaded yet; type the request into the chat instead.";
 
 /**
  * Wire the panel. `persona` is the object mountPersonaSwitch returns (null when it is missing).
@@ -92,16 +109,20 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
   };
   const runs = {
     1: async () => {
+      if (chatBusy(doc)) { say(1, BUSY); return; }
       if (!(await switchTo(1, "requester"))) return;
-      say(1, sendPrompt(doc, GUIDED_PROMPTS[1]) ? "Sent. Watch the chat and the activity panel." : "The assistant has not loaded yet; type the request into the chat instead.");
+      const r = sendPrompt(doc, GUIDED_PROMPTS[1]);
+      say(1, r === "sent" ? "Sent. Watch the chat and the activity panel." : r === "busy" ? BUSY : MISSING);
     },
     4: async () => {
       if (!(await switchTo(4, "manager"))) return;
       say(4, "Now acting as the manager (see the persona line at the top).");
     },
     6: async () => {
+      if (chatBusy(doc)) { say(6, BUSY); return; }
       if (!(await switchTo(6, "requester"))) return;
-      say(6, sendPrompt(doc, GUIDED_PROMPTS[6]) ? "Sent. Look for the reason it is stopped." : "The assistant has not loaded yet; type the request into the chat instead.");
+      const r = sendPrompt(doc, GUIDED_PROMPTS[6]);
+      say(6, r === "sent" ? "Sent. Look for the reason it is stopped." : r === "busy" ? BUSY : MISSING);
     },
   };
   for (const btn of panel.querySelectorAll("button[data-run]")) {

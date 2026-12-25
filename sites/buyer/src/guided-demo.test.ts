@@ -252,3 +252,50 @@ describe("guided demo steps and reset when the persona switch fails", () => {
     expect(f.status.textContent).toMatch(/The authority is not connected here/);
   });
 });
+
+describe("guided demo prompts while the chat is busy, and the scripted fallback", () => {
+  (globalThis as { window?: unknown }).window ??= { Event: class { constructor(public type: string) {} } };
+  function busyPanel(busy: boolean) {
+    const sent: string[] = [];
+    const notes: Record<string, { textContent: string }> = {};
+    const input = { value: "", dispatchEvent: () => true };
+    const send = { classList: { contains: (c: string) => busy && c === "ns-send-steering" }, click: () => void sent.push(input.value) };
+    const step = (n: number) => ({ querySelector: () => notes[n] ?? null, append: (el: { textContent: string }) => void (notes[n] = el) });
+    const panel = { hidden: true, querySelector: (q: string) => { const m = q.match(/guided-demo-step-(\d)/); return m ? step(Number(m[1])) : null; }, querySelectorAll: () => [] };
+    const open = { addEventListener: () => {}, setAttribute: () => {} };
+    const els: Record<string, unknown> = { '[data-testid="guided-demo"]': panel, '[data-testid="guided-demo-open"]': open, '[data-testid="chat-input"]': input, '[data-testid="chat-send"]': send };
+    const doc = { querySelector: (q: string) => els[q] ?? null, body: null, createElement: () => ({ className: "", textContent: "", setAttribute: () => {} }) };
+    const store = new Map<string, string>();
+    const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+    return { doc, storage, sent, notes };
+  }
+
+  it("while a turn is running (the send button is Update), steps 1 and 6 send nothing, switch no persona and do not say Sent", async () => {
+    const f = busyPanel(true);
+    const switched: string[] = [];
+    const persona = { set: async (who: string) => { switched.push(who); return view(who); }, reset: async () => null, lastFailure: () => null };
+    const demo = mountGuidedDemo({ doc: f.doc, storage: f.storage, persona, reload: () => {} });
+    await demo.runs[1]();
+    await demo.runs[6]();
+    expect(f.sent).toEqual([]);
+    expect(switched).toEqual([]);
+    for (const n of [1, 6]) {
+      expect(f.notes[n]?.textContent).toMatch(/still working on the last request, so nothing was sent/);
+      expect(f.notes[n]?.textContent).not.toMatch(/^Sent/);
+    }
+  });
+
+  it("when the chat is idle, the step sends its prompt and says Sent", async () => {
+    const f = busyPanel(false);
+    const persona = { set: async (who: string) => view(who), reset: async () => null, lastFailure: () => null };
+    const demo = mountGuidedDemo({ doc: f.doc, storage: f.storage, persona, reload: () => {} });
+    await demo.runs[1]();
+    expect(f.sent).toEqual([GUIDED_PROMPTS[1]]);
+    expect(f.notes[1]?.textContent).toMatch(/^Sent/);
+  });
+
+  it("steps 1 and 6 are exactly the prompts /llm/default's scripted fallback answers (functions/llm GUIDED_PROMPTS)", async () => {
+    const script = await import("../functions/llm/lib/script");
+    expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6]]).toEqual([...script.GUIDED_PROMPTS]);
+  });
+});
