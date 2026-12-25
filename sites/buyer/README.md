@@ -26,7 +26,8 @@ inbox, zero-key replay.
 | `public/lab-fixtures/` | Synthetic, deliberately invalid network for the "invalid network" case. Listed in no manifest |
 | `public/activity.js` | Activity panel: router per model call, origins contacted, consent, limits, errors; never a key |
 | `src/consent/consent-card.js` | Consent card the runtime asks before each peer contact (`engine.onConsent`). Protected |
-| `functions/` | `/api/*`, `/mcp` and `/llm/default/*` (`functions/llm/`, protected). Never a BYOK proxy |
+| `public/inbox.js`, `public/purchase.js` | Approver inbox and purchase status. A decision or status is never guessed: with no clear answer the page reads the request's status and sends nothing again |
+| `functions/` | `/api/*`, `/mcp`, `/llm/default/*` (`functions/llm/`, protected) and the two public key files (`../shared/keys.ts`). Never a BYOK proxy |
 | `public/settings.js` | AI model settings (BYOK) and the activity panel's model-call lines; network guard |
 | `scripts/build.mjs` | HOCON → `public/spendwrit_buyer.network.json` with the runtime's parser and validator; assembles `public/` |
 | `public/` | Pages output: `index.html`, `site.js`, `styles.css`, `agent-manifest.json`, `spendwrit_buyer.network.json` (generated, committed), `links.json`, `bridge/`, `404.html` (no script, strict CSP; Pages serves it for unknown paths instead of `index.html`), `_headers` |

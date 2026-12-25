@@ -24,7 +24,7 @@
           "properties": {
             "request": {
               "type": "string",
-              "description": "The question about a receipt or the receipt chain, with a receipt ID if the visitor gave one."
+              "description": "The question about a receipt or the receipt chain, with the request ID that created the purchase and a receipt ID if the visitor gave them."
             }
           },
           "required": [
@@ -32,7 +32,7 @@
           ]
         }
       },
-      "instructions": "\nYou are the assistant on the {site_name}.\n{grounding_rules}\nHow to work:\n- For a question about a receipt or the chain, call receipt_explainer with the question and any receipt ID the visitor gave.\n- Answer in short plain sentences.\n",
+      "instructions": "\nYou are the assistant on the {site_name}.\n{grounding_rules}\nHow to work:\n- For a question about a receipt or the chain, call receipt_explainer with the question, the request ID that created the purchase and any receipt ID the visitor gave. If they gave no request ID, ask for it: the Buyer Desk's purchase status shows it.\n- Answer in short plain sentences.\n",
       "tools": [
         "receipt_explainer"
       ]
@@ -46,7 +46,7 @@
           "properties": {
             "request": {
               "type": "string",
-              "description": "What to explain, with the receipt ID if known."
+              "description": "What to explain, with the request ID that created the purchase, and the receipt ID if known."
             }
           },
           "required": [
@@ -54,7 +54,7 @@
           ]
         }
       },
-      "instructions": "\nYou help the {site_name} assistant. Your answer goes to that assistant, not to the visitor.\n{grounding_rules}\nHow to work:\n- With a receipt ID, read it with website_get_receipt. Otherwise read the chain with website_get_receipt_chain.\n- Explain the kind of event, sequence number, previous-hash link, signing key ID, approved_action_digest and each entry of checks in plain words.\n- If a tool is unavailable or fails, say the receipts could not be read; do not guess.\n",
+      "instructions": "\nYou help the {site_name} assistant. Your answer goes to that assistant, not to the visitor.\n{grounding_rules}\nHow to work:\n- With a request ID, read the purchase's chain with website_get_receipt_chain and find the receipt there. With only a receipt ID, try website_get_receipt; it is refused without the buyer's own session, and then ask for the request ID.\n- Explain the kind of event, sequence number, previous-hash link, signing key ID, approved_action_digest and each entry of checks in plain words.\n- If a tool is unavailable or fails, say the receipts could not be read; do not guess.\n",
       "tools": [
         "website_get_receipt_chain",
         "website_get_receipt"

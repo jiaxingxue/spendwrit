@@ -1,0 +1,218 @@
+// Approver inbox (design §2.3, §4 separation of duties): the cards the signed-in manager or owner may
+// decide. A card shows only the fields the supplier signed and the policy result; the agent's note
+// is collapsed and labelled. The authority decides who may approve; what is disabled here only saves
+// a refused click.
+//
+// One press sends one decision, under the request ID shown before it is sent, with the decision
+// digest the card was built from. If no clear answer comes back, the page reads what happened to
+// that request ID. It never sends a decision again by itself.
+/* global document, fetch, crypto, setInterval */
+import { el, money, readStatus, requestJson, when } from "./dom.js";
+
+export const NOTE_LABEL = "agent's note, not verified";
+const APPROVERS = ["manager", "owner", "solo_owner"];
+const REFRESH_MS = 15_000;
+const OUTCOME = {
+  APPROVE_WITHIN_LIMIT: "Within the requester's limit",
+  NEEDS_MANAGER: "Needs a manager's approval",
+  NEEDS_OWNER: "Needs the owner's approval",
+  ESCALATE_REVIEW: "Needs a review",
+  BLOCK: "Blocked by policy",
+};
+const STATUS = { pending: "Waiting for a decision", approved: "Approved", denied: "Denied", expired: "Expired" };
+
+const isMoney = (m) => Number.isSafeInteger(m?.amount_minor) && m.amount_minor >= 0 && /^[A-Z]{3}$/.test(m?.currency ?? "");
+
+/** True when a card has every field an approver must see. A card that does not is never offered for approval. */
+export function readable(card) {
+  const s = card?.signed_fields;
+  const g = card?.gate;
+  return [card?.card_id, card?.expires_at, s?.payee?.name, s?.payee?.merchant_id, s?.payee?.origin, s?.quote_hash, s?.signer_kid, g?.outcome, g?.requester_id, g?.decision_digest].every((v) => typeof v === "string" && v !== "")
+    && isMoney(s.amount) && Array.isArray(s.lines) && s.lines.length > 0 && s.lines.every((l) => typeof l?.title === "string" && typeof l.sku === "string" && Number.isSafeInteger(l.quantity) && isMoney(l.unit_amount))
+    && Array.isArray(g.reason_codes) && card.synthetic === true;
+}
+
+/** Why this persona should not press Approve or Deny here, or null. The authority checks again. */
+export function whyNot(card, persona, decision) {
+  if (card.gate.requester_id === persona?.actor_id && persona.role !== "solo_owner") return "You asked for this purchase, so someone else has to decide it.";
+  if (decision === "approve" && card.gate.step_up_required) return "Approving this one needs a passkey, which this sandbox does not offer yet. You can still deny it.";
+  return null;
+}
+
+/**
+ * Send one decision, once.
+ * :return: { kind: "decided", state } | { kind: "refused", reason_code, reason } | { kind: "unknown" }
+ */
+export async function decide(api, card, decision, request_id, timeoutMs) {
+  let answer;
+  try {
+    answer = await requestJson(api, `/api/approvals/${encodeURIComponent(card.card_id)}/decision`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": request_id },
+      body: JSON.stringify({ decision, decision_digest: card.gate.decision_digest }),
+    }, timeoutMs);
+  } catch {
+    return { kind: "unknown" };
+  }
+  const { status, body } = answer;
+  if (status >= 400 && status < 500) return { kind: "refused", reason_code: body?.reason_code ?? null, reason: body?.detail ?? body?.title ?? `The authority answered HTTP ${status}.` };
+  const state = decision === "approve" ? "approved" : "denied";
+  return (status === 200 || status === 201) && body?.request_id === request_id && body.state === state ? { kind: "decided", state } : { kind: "unknown" };
+}
+
+/** What happened to a decision that got no clear answer: decided, not received, or still unknown. */
+export async function settle(api, request_id, timeoutMs) {
+  const status = await readStatus(api, request_id, timeoutMs);
+  if (status?.known === false) return { kind: "not_received" };
+  return status?.known === true && ["approved", "denied"].includes(status.state) ? { kind: "decided", state: status.state } : { kind: "unknown" };
+}
+
+const field = (name, ...value) => el("div", {}, el("dt", {}, name), el("dd", {}, ...value));
+/** Text a supplier wrote, isolated so that its direction marks can't rearrange what is around it. */
+const theirs = (text) => el("bdi", {}, text);
+
+/** The card's facts: signed fields first, then the policy result. */
+function facts(card) {
+  const s = card.signed_fields;
+  const g = card.gate;
+  return [
+    el("p", { class: "card-amount" }, el("strong", { "data-testid": "approval-amount" }, money(s.amount)), " to ", el("span", { "data-testid": "approval-payee" }, theirs(s.payee.name))),
+    el("div", { class: "card-table" }, el("table", { "data-testid": "approval-lines" },
+      el("caption", {}, "Signed by the supplier"),
+      el("thead", {}, el("tr", {}, ...["Item", "Quantity", "Each"].map((h) => el("th", { scope: "col" }, h)))),
+      el("tbody", {}, ...s.lines.map((l) => el("tr", {}, el("td", {}, theirs(l.title), el("span", { class: "card-sku" }, theirs(l.sku))), el("td", {}, String(l.quantity)), el("td", {}, money(l.unit_amount))))))),
+    el("dl", { class: "card-facts" },
+      field("Payee ID", s.payee.merchant_id, el("br"), s.payee.origin),
+      field("Policy result", el("span", { "data-testid": "approval-outcome" }, OUTCOME[g.outcome] ?? g.outcome)),
+      field("Reasons", el("ul", { class: "card-codes", "data-testid": "approval-reasons" }, ...g.reason_codes.map((c) => el("li", {}, String(c))))),
+      field("Requested by", g.requester_id),
+      field("Quote hash", el("code", { "data-testid": "approval-quote-hash" }, s.quote_hash)),
+      field("Signing key", el("code", {}, s.signer_kid)),
+      field("Decide before", when(card.expires_at))),
+    el("details", { class: "card-note", "data-testid": "approval-note" }, el("summary", {}, NOTE_LABEL), el("p", {}, theirs(String(card.agent_note?.text ?? "") || "The agent left no note."))),
+  ];
+}
+
+/**
+ * Wire the inbox. Returns { setPersona(view), refresh(), focus() }, or null when the page has none.
+ *
+ * :param onDecided: Called after a decision is known, so the purchase status can catch up.
+ */
+export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId = () => crypto.randomUUID(), timeoutMs = 30_000, onDecided = () => {} } = {}) {
+  const root = doc.querySelector('[data-testid="approver-inbox"]');
+  if (!root) return null;
+  const list = root.querySelector('[data-testid="inbox-cards"]');
+  const line = root.querySelector('[data-testid="inbox-status"]');
+  const filter = root.querySelector('[data-testid="inbox-filter"]');
+  const reload = root.querySelector('[data-testid="inbox-refresh"]');
+  let persona = null;
+  let latest = 0;
+  const busy = new Set(); // cards being confirmed or sent: the list is not redrawn under them
+
+  function cardItem(card) {
+    if (!readable(card)) return el("li", { class: "approval-card", "data-testid": "approval-card-unreadable" }, "This card is missing details an approver needs, so it can't be decided here.");
+    const heading = `approval-${card.card_id}`;
+    const result = el("div", { role: "status", "data-testid": "approval-result" });
+    const actions = el("div", { class: "card-actions" });
+    const item = el("li", { class: "approval-card", "data-testid": "approval-card", "data-status": card.status, "aria-labelledby": heading },
+      el("h3", { id: heading }, STATUS[card.status] ?? card.status), ...facts(card), actions, result);
+    if (card.status !== "pending") return item;
+
+    const say = (tone, ...text) => { result.dataset.tone = tone; result.replaceChildren(el("p", {}, ...text)); };
+    const finish = (state) => {
+      item.dataset.status = state;
+      item.querySelector("h3").textContent = STATUS[state];
+      actions.replaceChildren();
+      say(state === "approved" ? "good" : "plain", state === "approved" ? "Approved. The authority now does the checkout; follow it under Purchase status." : "Denied. Nothing will be bought.");
+      onDecided(state);
+    };
+
+    // Asking what happened changes nothing, so it may be repeated; the decision itself may not.
+    const check = async (request_id) => {
+      actions.replaceChildren();
+      say("warn", "No clear answer came back. Checking what happened to request ", el("code", {}, request_id), "…");
+      const now = await settle(api, request_id, timeoutMs);
+      if (now.kind !== "unknown") busy.delete(card.card_id);
+      if (now.kind === "decided") { finish(now.state); return; }
+      if (now.kind === "not_received") {
+        choices();
+        say("warn", "The authority did not receive that decision, so this card is still open. You can decide again.");
+        return;
+      }
+      const again = el("button", { type: "button", "data-testid": "approval-check-status" }, "Check status");
+      again.addEventListener("click", () => void check(request_id));
+      actions.replaceChildren(again);
+      say("warn", "Outcome unknown. The decision was not sent again. Request ", el("code", {}, request_id), ".");
+    };
+
+    const confirm = (decision) => {
+      busy.add(card.card_id);
+      const request_id = newId();
+      const go = el("button", { type: "button", class: "primary", "data-testid": "approval-confirm" }, decision === "approve" ? `Approve ${money(card.signed_fields.amount)}` : "Deny this purchase");
+      const back = el("button", { type: "button", "data-testid": "approval-cancel" }, "Go back");
+      result.replaceChildren();
+      actions.replaceChildren(el("div", { class: "card-confirm", role: "group", "aria-label": decision === "approve" ? "Confirm approval" : "Confirm denial" },
+        el("p", {}, decision === "approve" ? "Approving lets the authority pay this supplier exactly this amount, once." : "Denying ends this purchase."),
+        el("dl", { class: "card-facts" },
+          field("Sends", el("code", {}, `POST /api/approvals/${card.card_id}/decision`)),
+          field("Request ID", el("code", { "data-testid": "approval-request-id" }, request_id)),
+          field("Decision digest", el("code", { "data-testid": "approval-digest" }, card.gate.decision_digest))),
+        el("div", { class: "card-buttons" }, go, back)));
+      go.focus();
+      back.addEventListener("click", () => { busy.delete(card.card_id); choices(); actions.querySelector(`[data-decision="${decision}"]`)?.focus(); });
+      go.addEventListener("click", async () => {
+        actions.replaceChildren();
+        say("plain", "Sending your decision…");
+        const answer = await decide(api, card, decision, request_id, timeoutMs);
+        if (answer.kind === "unknown") { await check(request_id); return; }
+        busy.delete(card.card_id);
+        if (answer.kind === "decided") { finish(answer.state); return; }
+        choices();
+        say("bad", `Refused: ${answer.reason}`, answer.reason_code ? el("code", { class: "card-reason" }, answer.reason_code) : null);
+      }, { once: true });
+    };
+
+    function choices() {
+      const buttons = ["approve", "deny"].map((decision) => {
+        const why = whyNot(card, persona, decision);
+        const button = el("button", { type: "button", "data-testid": `approval-${decision}`, "data-decision": decision, ...(decision === "approve" ? { class: "primary" } : {}), ...(why ? { disabled: "", "aria-describedby": `${heading}-why` } : {}) }, decision === "approve" ? "Approve" : "Deny");
+        button.addEventListener("click", () => confirm(decision));
+        return button;
+      });
+      const why = whyNot(card, persona, "approve");
+      actions.replaceChildren(el("div", { class: "card-buttons" }, ...buttons), ...(why ? [el("p", { id: `${heading}-why`, class: "note", "data-testid": "approval-why-not" }, why)] : []));
+    }
+    choices();
+    return item;
+  }
+
+  const show = (text, items = []) => { line.textContent = text; list.replaceChildren(...items); };
+
+  async function refresh({ quiet = false } = {}) {
+    if (quiet && busy.size > 0) return;
+    const mine = ++latest;
+    if (!persona) { show("Approvals need a session signed by the authority. There is none on this page yet."); return; }
+    if (!APPROVERS.includes(persona.role)) { show("Switch to the manager or owner persona to see purchases waiting for approval."); return; }
+    if (!quiet) line.textContent = "Loading…";
+    let answer = null;
+    try { answer = await requestJson(api, `/api/approvals?status=${encodeURIComponent(filter?.value ?? "pending")}`, {}, timeoutMs); } catch { /* reported below */ }
+    if (mine !== latest || (quiet && busy.size > 0)) return;
+    const items = answer?.status === 200 ? answer.body?.items : null;
+    if (!Array.isArray(items)) {
+      if (!quiet) show(answer ? `The inbox could not be loaded (HTTP ${answer.status}). Select Refresh to try again.` : "The authority could not be reached. Select Refresh to try again.");
+      return;
+    }
+    busy.clear();
+    show(items.length === 0 ? "Nothing here." : `${items.length} purchase${items.length === 1 ? "" : "s"}.`, items.map(cardItem));
+  }
+
+  reload?.addEventListener("click", () => void refresh());
+  filter?.addEventListener("change", () => void refresh());
+  setInterval(() => { if (!doc.hidden && APPROVERS.includes(persona?.role) && (filter?.value ?? "pending") === "pending") void refresh({ quiet: true }); }, REFRESH_MS);
+  show("Approvals need a session signed by the authority. There is none on this page yet.");
+  return {
+    refresh,
+    setPersona(view) { persona = view; return refresh(); },
+    focus() { const h = root.querySelector("h2"); h?.scrollIntoView({ block: "start" }); h?.focus(); },
+  };
+}

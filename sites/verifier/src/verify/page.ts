@@ -1,0 +1,145 @@
+// The Verifier page's "Verify a receipt chain" section (index.html #verify). The controls are drawn
+// here because nothing on this section works without this script. Every value from a receipt is set
+// as text, never as HTML. The request ID travels in the URL fragment, which no server is sent:
+// whoever holds it can read that purchase's receipts.
+import type { ChainExport, Receipt } from "@spendwrit/contracts";
+import type { ChainVerification, CheckResult } from "@spendwrit/receipts";
+import { REQUEST_ID, check, pinsFor, tampered, verifyPurchase, type Pins, type PinnedKeys, type Verdict } from "./check";
+
+type Child = Node | string | null;
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attrs)) node.setAttribute(name, value);
+  node.append(...children.filter((c): c is Node | string => c !== null));
+  return node;
+}
+
+const RECEIPT_CHECK: Record<string, string> = {
+  shape: "Well formed",
+  hash: "Hash recomputed from the receipt's contents",
+  signature: "Signature by the buyer's receipt key",
+  prev_link: "Linked to the receipt before it",
+  seq: "In sequence, none missing",
+  chain_id: "Belongs to this chain",
+  approved_action_digest: "Names the exact action approved",
+  approver_signature: "Signature by the approval key",
+};
+const EXPORT_CHECK: Record<string, string> = {
+  shape: "Well formed", format: "Format", format_version: "Format version", contract_version: "Contract version", synthetic: "Marked as synthetic data",
+  issuer: "Issued by the buyer this Verifier trusts", jwks_uri: "Names that buyer's public keys", chain_id: "One chain throughout", from_seq: "Starts at the first receipt",
+  length: "Stated length", head_hash: "Ends at the stated last hash", exported_at: "Export time", checkpoints: "Checkpoints", tsa_checkpoint: "Timestamp authority", external_records: "External records", trusted_point: "Known earlier point",
+};
+const WORD: Record<CheckResult, string> = { pass: "Pass", fail: "Fail", skipped: "Not needed" };
+
+function money(amount: Receipt["amount"]): string {
+  if (!amount) return "";
+  const format = new Intl.NumberFormat("en-US", { style: "currency", currency: amount.currency });
+  return format.format(amount.amount_minor / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
+}
+
+function checkList(checks: { check: string; result: CheckResult; detail?: string }[], names: Record<string, string>): HTMLElement {
+  return el("ul", { class: "verify-checks" }, ...checks.map((c) =>
+    el("li", { "data-check": c.check, "data-result": c.result }, el("span", { class: "verify-result" }, WORD[c.result]), ` ${names[c.check] ?? c.check}`, c.result === "fail" && c.detail ? el("span", { class: "verify-detail" }, c.detail) : null)));
+}
+
+function receiptItem(receipt: Receipt | undefined, index: number, report: ChainVerification): HTMLElement {
+  const checks = report.receipt_checks.filter((c) => c.index === index);
+  const bad = checks.some((c) => c.result === "fail");
+  const item = el("details", { "data-testid": "verify-receipt", "data-result": bad ? "fail" : "pass" },
+    el("summary", {}, el("span", { class: "verify-result" }, bad ? "Fail" : "Pass"), ` ${checks[0]?.seq ?? index} · ${String(receipt?.event ?? "unreadable").replaceAll("_", " ")}`,
+      receipt?.amount && !bad ? ` · ${money(receipt.amount)}` : null),
+    el("p", { class: "note" }, `${receipt?.receipt_id ?? "no ID"} · ${receipt?.recorded_at ?? "no time"} · signed with ${receipt?.signature?.kid ?? "no key"}`, receipt?.card_network_label ? ` · ${receipt.card_network_label}` : null),
+    checkList(checks, RECEIPT_CHECK));
+  item.open = bad;
+  return item;
+}
+
+function brokenAt(report: ChainVerification): string {
+  const at = report.first_break;
+  if (!at) return "";
+  const where = at.scope === "receipt" ? `receipt ${at.seq ?? at.index} (${at.receipt_id ?? "no ID"})` : "the export's own details";
+  return `First break: ${where}. ${at.detail}.`;
+}
+
+function results(verdict: Verdict, chain: ChainExport, pins: Pins, keys: PinnedKeys): HTMLElement {
+  const { report, purchase } = verdict;
+  const count = `${report.length} receipt${report.length === 1 ? "" : "s"}`;
+  const headline = verdict.ok ? `Verified: every check passed on ${count}.`
+    : report.valid ? "Not verified: these receipts are genuine, but none of them records the request you asked about."
+    : `Not verified: this chain fails its checks (${report.diagnosis}).`;
+  return el("div", {},
+    el("p", { class: "verify-verdict", "data-testid": "verify-verdict", "data-result": verdict.ok ? "pass" : "fail" }, el("strong", {}, headline), report.valid ? null : ` ${brokenAt(report)}`),
+    purchase ? el("p", { class: "verify-outcome", "data-testid": "verify-outcome", "data-outcome": purchase.outcome }, el("strong", {}, "What the receipts record: "), purchase.text, ...purchase.networks.map((n) => el("span", { class: "tag" }, n))) : null,
+    el("h3", {}, "The export"),
+    checkList(report.export_checks, EXPORT_CHECK),
+    el("h3", {}, "Each receipt"),
+    ...(Array.isArray(chain.receipts) ? chain.receipts : []).map((r, i) => receiptItem(r, i, report)),
+    el("details", {}, el("summary", {}, "Which keys were trusted"),
+      el("p", {}, `Only keys published at ${pins.issuer}, for these purposes:`),
+      el("ul", {}, el("li", {}, `Receipts: ${keys.receiptKids.join(", ")}`), el("li", {}, `Approvals: ${keys.approverKids.join(", ") || "none published"}`))));
+}
+
+function tamperDemo(original: Verdict, chain: ChainExport, request_id: string, pins: Pins, keys: PinnedKeys): HTMLElement | null {
+  const edited = tampered(chain);
+  if (!original.report.valid || !edited) return null;
+  const output = el("div", { role: "status", "data-testid": "tamper-result" });
+  const button = el("button", { type: "button", "data-testid": "tamper-run" }, "Change one amount and check again");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    const { report } = await check(edited.chain, request_id, pins, keys);
+    output.replaceChildren(
+      el("p", { class: "verify-verdict", "data-result": report.valid ? "pass" : "fail" },
+        el("strong", {}, report.valid ? "The change was not detected." : "The change was detected."),
+        ` The amount on receipt ${edited.receipt.seq} was raised by one cent, to ${money(edited.receipt.amount)}. ${brokenAt(report)}`),
+      checkList(report.receipt_checks.filter((c) => c.receipt_id === edited.receipt.receipt_id), RECEIPT_CHECK));
+    button.disabled = false;
+  });
+  return el("section", { class: "verify-tamper", "aria-labelledby": "tamper-heading" },
+    el("h3", { id: "tamper-heading" }, "Try an edited receipt"),
+    el("p", { class: "note" }, "This edits a copy in your browser only. The result above stays as it is."), button, output);
+}
+
+export function mount(root: HTMLElement, origin = location.origin): void {
+  const pins = pinsFor(origin);
+  const input = el("input", { id: "verify-request-id", "data-testid": "verify-request-id", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60", "aria-describedby": "verify-hint" });
+  const button = el("button", { type: "button", "data-testid": "verify-run" }, "Verify");
+  const status = el("p", { role: "status", "data-testid": "verify-status" });
+  const output = el("div", { "data-testid": "verify-output" });
+  root.replaceChildren(
+    el("label", { for: "verify-request-id" }, "Request ID that created the purchase"),
+    el("div", { class: "verify-row" }, input, button),
+    el("p", { id: "verify-hint", class: "note" }, "The Buyer Desk's purchase status links here with the ID filled in. Anyone who has this ID can read that purchase's receipts."),
+    status, output);
+
+  let latest = 0;
+  const run = async (): Promise<void> => {
+    const mine = ++latest;
+    const request_id = input.value.trim().toLowerCase();
+    output.replaceChildren();
+    if (!pins) { status.textContent = "This address is not a SpendWrit Verifier site, so it trusts no keys and can't verify anything."; return; }
+    if (!REQUEST_ID.test(request_id)) { status.textContent = "Enter a request ID, for example 3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60."; return; }
+    status.textContent = "Checking…";
+    try {
+      const { chain, keys, verdict } = await verifyPurchase(request_id, pins, (url, init) => fetch(url, init));
+      if (mine !== latest) return;
+      const demo = tamperDemo(verdict, chain as ChainExport, request_id, pins, keys);
+      output.replaceChildren(results(verdict, (chain ?? {}) as ChainExport, pins, keys), ...(demo ? [demo] : []));
+      status.textContent = verdict.ok ? "Finished: verified." : "Finished: not verified.";
+    } catch (error) {
+      if (mine === latest) status.textContent = error instanceof Error ? error.message : "The check could not be finished. Nothing was verified.";
+    }
+  };
+  button.addEventListener("click", () => void run());
+  input.addEventListener("keydown", (event) => { if (event.key === "Enter") void run(); });
+  const fromLink = (): void => {
+    const id = new URLSearchParams(location.hash.slice(1)).get("request_id");
+    if (id) { input.value = id; void run(); }
+  };
+  window.addEventListener("hashchange", fromLink);
+  fromLink();
+}
+
+if (typeof document !== "undefined") {
+  const root = document.querySelector<HTMLElement>("#verify");
+  if (root) mount(root);
+}

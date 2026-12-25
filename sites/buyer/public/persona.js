@@ -31,8 +31,10 @@ const unsignedLine = (status) => (status === 503
  * "authority not connected" (503), the page re-reads GET /api/session and shows what the cookie
  * really holds, with the error. Only when there is no signed persona at all (503, or no cookie)
  * is the chosen persona shown, and then always labelled "unsigned".
+ *
+ * `onSigned` gets each persona view the authority confirmed, and null when none is signed any more.
  */
-export function mountPersonaSwitch({ doc = document, storage = sessionStorage, api = fetch } = {}) {
+export function mountPersonaSwitch({ doc = document, storage = sessionStorage, api = fetch, onSigned = () => {} } = {}) {
   const select = doc.querySelector('[data-testid="persona-switch"]');
   const current = doc.querySelector('[data-testid="persona-current"]');
   const line = doc.querySelector('[data-testid="persona-session"]');
@@ -53,6 +55,7 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
     show(view.persona, "signed");
     remember(view.persona);
     say(signedLine(view));
+    onSigned(view);
     return view;
   };
   const readView = async (res) => {
@@ -81,6 +84,7 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
     if (failure === 503) {
       // The authority is not connected: nothing is signed or submitted as anyone here.
       confirmed = null;
+      onSigned(null);
       show(persona, "unsigned");
       remember(persona);
       say(unsignedLine(503));
@@ -100,6 +104,7 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
       return null;
     }
     confirmed = null;
+    onSigned(null);
     if (backRes && backRes.status === 401) {
       show(persona, "unsigned");
       say(`Error: could not switch to ${persona} (${why}). No persona is signed, so nothing can be submitted until the authority signs one.`);

@@ -1,5 +1,5 @@
 // SpendWrit Buyer Desk page script: labelled persona switch (persona.js), guided demo
-// (guided-demo.js), runtime boot and the
+// (guided-demo.js), approver inbox (inbox.js), purchase status (purchase.js), runtime boot and the
 // UI test IDs of tests/e2e/SELECTORS.md for the runtime's chat. The runtime itself
 // (runtime/, built from the protected sites/buyer/runtime/vendor/) is not changed here:
 // its patched confirmation dialog already carries the write-confirm-* test IDs.
@@ -7,7 +7,9 @@
 // AI model settings (BYOK straight from the browser) and the activity panel: ./settings.js.
 /* global document, window, MutationObserver, console, URL */
 import { mountGuidedDemo } from "./guided-demo.js";
+import { mountInbox } from "./inbox.js";
 import { mountPersonaSwitch } from "./persona.js";
+import { mountPurchases } from "./purchase.js";
 import { guardNetwork, mountActivity, mountSettings } from "./settings.js";
 
 /** Give the runtime's chat controls and replies the SELECTORS.md test IDs. */
@@ -66,7 +68,11 @@ export async function startAssistant() {
 }
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
-  // The banner, persona switch and guided demo work even if the assistant fails to load.
-  mountGuidedDemo({ persona: mountPersonaSwitch() });
+  // The banner, persona switch, inbox, purchase status and guided demo work even if the assistant
+  // fails to load. The other origins have none of these elements, so nothing is mounted there.
+  const purchases = mountPurchases();
+  const inbox = mountInbox({ onDecided: () => void purchases?.refresh() });
+  const persona = mountPersonaSwitch({ onSigned: (view) => { void purchases?.setPersona(view); void inbox?.setPersona(view); } });
+  mountGuidedDemo({ persona, inbox, purchases });
   await startAssistant();
 }

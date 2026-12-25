@@ -1,0 +1,192 @@
+// Purchase status (design §3 Observable row): how far each purchase made in this tab has got, read from
+// GET /api/requests/{id}/status. Only the authority's own state "paid" (or later) is shown as a
+// success; every other state says that nothing has been paid, or that it is not known.
+//
+// The IDs come from watching this page's own two writes go out. The request that created the
+// purchase opens its receipts in the Verifier; the quote request carries its progress afterwards.
+/* global document, window, fetch, sessionStorage, setTimeout, clearTimeout, URL */
+import { el, readStatus } from "./dom.js";
+
+const SAVED = "spendwrit.purchases";
+const KEEP = 5;
+const FAST_MS = 3000;
+const SLOW_MS = 15_000;
+const FAST_FOR = 40;
+const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export const STEPS = ["Requested", "Quotes", "Award", "Approval", "Checkout", "Paid"];
+const NOT_PAID = "No payment has been made.";
+/** state: [title, sentence, tone, step reached (null: it stopped), final]. */
+const STATES = {
+  received: ["Request received", NOT_PAID, "waiting", 0],
+  prechecked: ["Request created", `Next, ask suppliers for quotes. ${NOT_PAID}`, "waiting", 0],
+  quotes_requested: ["Waiting for supplier quotes", NOT_PAID, "waiting", 1],
+  quotes_received: ["Quotes received", NOT_PAID, "waiting", 1],
+  awarded: ["Supplier chosen", NOT_PAID, "waiting", 2],
+  pending_approval: ["Waiting for approval", NOT_PAID, "waiting", 3],
+  approved: ["Approved", `The checkout has not started. ${NOT_PAID}`, "waiting", 3],
+  checkout_pending: ["Checkout pending", "The authority is checking out with the supplier. The payment is not confirmed yet.", "waiting", 4],
+  paid: ["Paid", "The card authorization was approved and the supplier confirmed the order.", "good", 5, true],
+  goods_received: ["Paid, goods received", "The order was paid and the goods were checked in.", "good", 5, true],
+  declined: ["Declined", "The purchase was stopped at checkout. No payment was made.", "bad", null, true],
+  denied: ["Denied", "The approver turned this down. No payment was made.", "bad", null, true],
+  blocked: ["Blocked by policy", "No payment was made.", "bad", null, true],
+  frozen: ["Frozen", "The kill switch is on, so nothing can be bought. No payment was made.", "bad", null],
+  outcome_unknown: ["Outcome unknown", "The authority could not confirm what happened. It will not try again. Do not treat this as paid.", "warn", null],
+  not_found: ["Not received", "The authority has no record of this request, so nothing happened.", "warn", null, true],
+};
+
+/** How to show one status answer (null: it could not be read). */
+export function describe(status) {
+  if (!status) return { title: "Status not available", text: "The status could not be read just now. This does not say whether anything was paid.", tone: "warn", step: null, final: false };
+  if (status.state === "denied" && status.reason_codes?.includes("APPROVAL_EXPIRED")) return { title: "Approval expired", text: "Nobody decided in time. No payment was made.", tone: "bad", step: null, final: true };
+  const known = Object.hasOwn(STATES, status.state) ? STATES[status.state] : ["Status not recognised", "Do not treat this as paid.", "warn", null];
+  const [title, text, tone, step, final = false] = known;
+  return { title: status.state === "pending_approval" && ["manager", "owner", "reviewer"].includes(status.next) ? `Waiting for ${status.next} approval` : title, text, tone, step, final };
+}
+
+/** The purchase write a page request is, or null: { kind: "create" | "quotes", request_id, requisition_id }. */
+export function purchaseWrite(input, init, origin) {
+  if (typeof input !== "string" || String(init?.method).toUpperCase() !== "POST") return null;
+  let url;
+  try { url = new URL(input, origin); } catch { return null; }
+  if (url.origin !== origin) return null;
+  const quotes = /^\/api\/requisitions\/([^/]+)\/quote-requests$/.exec(url.pathname);
+  if (!quotes && url.pathname !== "/api/requisitions") return null;
+  const request_id = init.headers?.["idempotency-key"];
+  if (!UUID_V4.test(request_id ?? "")) return null;
+  return { kind: quotes ? "quotes" : "create", request_id, requisition_id: quotes ? decodeURIComponent(quotes[1]) : null };
+}
+
+/**
+ * Tell `onWrite` about each purchase write the page sends: the write, then its HTTP status (0 when no
+ * answer came) and body. The request and the response pass through untouched.
+ */
+export function watchWrites(win, onWrite) {
+  const send = win.fetch;
+  win.fetch = async (input, init) => {
+    const write = purchaseWrite(input, init, win.location.origin);
+    if (!write) return send(input, init);
+    try {
+      const response = await send(input, init);
+      void response.clone().json().catch(() => null).then((body) => onWrite(write, response.status, body));
+      return response;
+    } catch (error) {
+      onWrite(write, 0, null);
+      throw error;
+    }
+  };
+}
+
+/** The purchases after one write: newest first. A refused write (4xx) changed nothing. */
+export function record(purchases, write, status, body) {
+  if (status >= 400 && status < 500) return purchases;
+  const requisition_id = write.requisition_id ?? body?.requisition_id ?? null;
+  const at = purchases.findIndex((p) => (requisition_id !== null && p.requisition_id === requisition_id) || (write.kind === "create" && p.create_id === write.request_id));
+  const old = at >= 0 ? purchases[at] : { create_id: null, quote_id: null };
+  const next = { ...old, requisition_id, [write.kind === "create" ? "create_id" : "quote_id"]: write.request_id };
+  return [next, ...purchases.filter((_, i) => i !== at)].slice(0, KEEP);
+}
+
+/** The Verifier's address with a purchase's receipts filled in. A fragment is never sent to a server. */
+export function verifierLink(base, create_id) {
+  const url = new URL(base);
+  url.hash = `request_id=${create_id}`;
+  return url.href;
+}
+
+/** Wire the panel. Returns { setPersona(view), refresh(), focus() }, or null when the page has none. */
+export function mountPurchases({ doc = document, win = window, api = (...a) => fetch(...a), storage = sessionStorage } = {}) {
+  const root = doc.querySelector('[data-testid="purchase-status"]');
+  if (!root) return null;
+  const list = root.querySelector('[data-testid="purchase-list"]');
+  const empty = root.querySelector('[data-testid="purchase-empty"]');
+  const verifier = doc.querySelector('[data-testid="guided-demo-verifier"]');
+  const verifierHome = verifier?.href;
+  let run = null;
+  let purchases = [];
+  let timer = null;
+  let polls = 0;
+  let reading = 0;
+  const seen = new Map(); // purchase key → { status, item, drawn }
+  const key = (p) => p.requisition_id ?? p.create_id ?? p.quote_id;
+
+  try {
+    const saved = JSON.parse(storage.getItem(SAVED) ?? "null");
+    if (Array.isArray(saved?.purchases)) ({ run, purchases } = saved);
+  } catch { /* nothing saved */ }
+  const save = () => { try { storage.setItem(SAVED, JSON.stringify({ run, purchases })); } catch { /* storage blocked */ } };
+
+  function draw() {
+    empty.hidden = purchases.length > 0;
+    for (const p of purchases) {
+      const s = seen.get(key(p)) ?? { status: undefined, item: el("li", { class: "purchase", "data-testid": "purchase" }), drawn: "" };
+      seen.set(key(p), s);
+      const drawn = JSON.stringify([p, s.status]);
+      if (s.drawn === drawn) continue; // unchanged: say nothing again to a screen reader
+      s.drawn = drawn;
+      const view = s.status === undefined ? { title: "Reading the status…", text: "", tone: "waiting", step: null } : describe(s.status);
+      const now = s.status ?? null;
+      s.item.dataset.tone = view.tone;
+      s.item.dataset.state = now?.state ?? "unread";
+      s.item.replaceChildren(...[
+        el("p", { class: "purchase-title" }, el("strong", { "data-testid": "purchase-state" }, view.title), now?.network ? el("span", { class: "tag", "data-testid": "purchase-network" }, now.network) : null),
+        el("p", { "data-testid": "purchase-text" }, view.text),
+        view.step === null ? null : el("ol", { class: "purchase-steps", "aria-label": "Progress" }, ...STEPS.map((name, i) => el("li", { "data-step": i < view.step || view.tone === "good" ? "done" : i === view.step ? "current" : "later", ...(i === view.step ? { "aria-current": "step" } : {}) }, name))),
+        now?.reason_codes?.length ? el("ul", { class: "card-codes", "aria-label": "Reasons" }, ...now.reason_codes.map((c) => el("li", {}, String(c)))) : null,
+        el("dl", { class: "card-facts" },
+          ...[["Purchase", p.requisition_id], ["Request ID", p.create_id], ["Quote request ID", p.quote_id], ["Latest receipt", now?.receipt_id]].filter(([, v]) => v).map(([n, v]) => el("div", {}, el("dt", {}, n), el("dd", {}, el("code", {}, v))))),
+        p.create_id && verifierHome && now?.known ? el("p", {}, el("a", { "data-testid": "purchase-verifier", href: verifierLink(verifierHome, p.create_id), target: "_blank", rel: "noopener noreferrer" }, "Check its receipts in the Verifier")) : null,
+      ].filter(Boolean));
+    }
+    for (const [k, s] of seen) if (!purchases.some((p) => key(p) === k)) { s.item.remove(); seen.delete(k); }
+    const items = purchases.map((p) => seen.get(key(p)).item);
+    if (items.some((item, i) => list.children[i] !== item)) list.replaceChildren(...items);
+    if (verifier && verifierHome) verifier.href = purchases[0]?.create_id ? verifierLink(verifierHome, purchases[0].create_id) : verifierHome;
+  }
+
+  async function read() {
+    clearTimeout(timer);
+    const mine = ++reading;
+    if (run === null) { draw(); return; }
+    if (!doc.hidden) {
+      polls += 1;
+      await Promise.all(purchases.map(async (p) => {
+        const before = seen.get(key(p));
+        if (before?.status && describe(before.status).final && before.of === (p.quote_id ?? p.create_id)) return;
+        const of = p.quote_id ?? p.create_id;
+        const status = await readStatus(api, of);
+        if (mine !== reading) return;
+        if (status?.requisition_id && !p.requisition_id) { seen.delete(key(p)); p.requisition_id = status.requisition_id; save(); }
+        seen.set(key(p), { item: el("li", { class: "purchase", "data-testid": "purchase" }), drawn: "", ...seen.get(key(p)), status, of });
+      }));
+      if (mine !== reading) return;
+      draw();
+    }
+    if (purchases.some((p) => !describe(seen.get(key(p))?.status ?? null).final)) timer = setTimeout(() => void read(), polls < FAST_FOR ? FAST_MS : SLOW_MS);
+  }
+  const refresh = () => { polls = 0; return read(); };
+
+  watchWrites(win, (write, status, body) => {
+    const next = record(purchases, write, status, body);
+    if (next === purchases) return;
+    purchases = next;
+    save();
+    draw();
+    void refresh();
+  });
+  root.querySelector('[data-testid="purchase-refresh"]')?.addEventListener("click", () => void refresh());
+  draw();
+  return {
+    refresh,
+    setPersona(view) {
+      if (!view) return undefined;
+      // Another sandbox run can't be read with this session, and its purchases are gone after a reset.
+      if (run !== null && run !== view.demo_run) purchases = [];
+      run = view.demo_run;
+      save();
+      return refresh();
+    },
+    focus() { const h = root.querySelector("h2"); h?.scrollIntoView({ block: "start" }); h?.focus(); },
+  };
+}
