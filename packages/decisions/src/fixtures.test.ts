@@ -83,8 +83,7 @@ describe.each([...REQUIRED_DECISION_KINDS])("%s fixtures", (kind) => {
       expect(response.category).toBe(expected.category);
       expect(response.ledger_account).toBe(expected.ledger_account);
       expect(response.linked_request_ids).toEqual(expected.linked_request_ids);
-      // J1 is not a safety decision: low confidence there does not escalate.
-      expect(response.confidence < response.threshold && kind !== "J1").toBe(expected.low_confidence === true);
+      expect(response.confidence < response.threshold).toBe(expected.low_confidence === true);
     }
 
     // Combined with every rules outcome: never lower than either side; strict-owner never weaker.

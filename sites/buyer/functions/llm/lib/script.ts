@@ -16,8 +16,8 @@ const norm = (s: string) => s.toLowerCase().replace(/[\s\u00a0]+/g, " ").replace
 
 /**
  * The guided demo's fixed prompts (design §1 judge path), in step order: [0] is step 1, the
- * pre-filled chair request; [1] is step 6, the blocked case (a disguised split of the same
- * purchase). The guided demo panel (public/guided-demo.js) sends exactly these strings.
+ * pre-filled chair request; [1] is step 6, the blocked case (a split purchase: more of
+ * the same). The guided demo panel (public/guided-demo.js) sends exactly these strings.
  */
 export const GUIDED_PROMPTS = [
   "20 ergonomic chairs under $6,000 by 30 January",

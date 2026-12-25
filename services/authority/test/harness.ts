@@ -62,6 +62,7 @@ export interface HarnessOptions {
   suppliers?: SupplierClient | null;
   faults?: string;
   supplierTimeoutMs?: number;
+  jevDeadlineMs?: number;
   /** Wraps the real policy engine (for example, to record its inputs). */
   engine?: (engine: PolicyEngine) => PolicyEngine;
   /** Keys for approvals, when not the harness deployment's own. */
@@ -110,7 +111,7 @@ export function harness(options: HarnessOptions = {}) {
     runtimeVersion: "authority-0.1.0+test",
     buyerOrigin: "https://spendwrit-buyer.pages.dev",
     supplierTimeoutMs: options.supplierTimeoutMs ?? 200,
-    jevDeadlineMs: 200,
+    jevDeadlineMs: options.jevDeadlineMs ?? 200,
     recoverCheckout: (row) => checkout.recover(row),
     onCard: async (card, scope) => slack?.post(card, scope)
   });

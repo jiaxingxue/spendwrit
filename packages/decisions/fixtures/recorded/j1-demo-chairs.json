@@ -1,0 +1,28 @@
+{
+  "recording_id": "rec_j1_demo_chairs",
+  "source": "Hand-written synthetic recording for the guided demo. Not a real Jev answer.",
+  "model_version": "jev-prompts-0.0.0-unreleased",
+  "latency_ms": 640,
+  "request": {
+    "kind": "J1",
+    "input": {
+      "description": "Ergonomic office chairs",
+      "quantity": 20
+    }
+  },
+  "answer": {
+    "label": "categorized",
+    "confidence": 0.93,
+    "category": "office_furniture",
+    "ledger_account": "Office Furniture and Equipment"
+  },
+  "expected": {
+    "status": "ok",
+    "label": "categorized",
+    "outcome_floor": "APPROVE_WITHIN_LIMIT",
+    "reason_code": "J1_CATEGORY_ASSIGNED",
+    "category": "office_furniture",
+    "ledger_account": "Office Furniture and Equipment"
+  },
+  "synthetic": true
+}

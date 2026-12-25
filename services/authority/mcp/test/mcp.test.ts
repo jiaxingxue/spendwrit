@@ -380,8 +380,8 @@ describe("check_purchase_authority: read-only policy dry run", () => {
     const RUN_A: Persona = { ...REQUESTER, demo_run: "run_a" };
     const RUN_B: Persona = { ...REQUESTER, demo_run: "run_b" };
     const TWO_FOUR = { items: [{ description: "Ergonomic office chairs", quantity: 8, requirements: ["lumbar support"] }], budget_cap: { amount_minor: 240000, currency: "USD" }, need_by: "2027-01-30" };
-    // The harness's Jev has no opinion, so a requisition is filed under "other": dry-run that category.
-    const proposal = { amount: { amount_minor: 240000, currency: "USD" }, category: "other" };
+    // The chairs are filed by keyword under office furniture: dry-run that category.
+    const proposal = { amount: { amount_minor: 240000, currency: "USD" }, category: "office_furniture" };
     const before = { a: (await m.call("check_purchase_authority", proposal, { persona: RUN_A })).json?.result?.structuredContent, b: (await m.call("check_purchase_authority", proposal, { persona: RUN_B })).json?.result?.structuredContent };
     expect(before.a).toEqual({ ...before.b, decision_digest: before.a?.decision_digest });
     const res = await m.app.fetch(new Request(`${BUYER}/api/requisitions`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": requestId(), cookie: await m.cookie(RUN_A) }, body: JSON.stringify(TWO_FOUR) }), () => undefined);
@@ -425,7 +425,7 @@ describe("check_purchase_authority: read-only policy dry run", () => {
     await file(); // some history in the run, so history and budget are not all zero
     inputs.length = 0;
     // The harness's Jev has no opinion, so the requisition is filed under "other".
-    const dry = await m.call("check_purchase_authority", { amount: CHAIRS_2400.budget_cap, category: "other" }, { persona: RUN });
+    const dry = await m.call("check_purchase_authority", { amount: CHAIRS_2400.budget_cap, category: "office_furniture" }, { persona: RUN });
     expect(dry.json?.result?.isError).toBeUndefined();
     await file();
     expect(inputs).toHaveLength(2);

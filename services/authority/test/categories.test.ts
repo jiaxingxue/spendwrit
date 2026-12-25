@@ -1,0 +1,64 @@
+/** The fixed keyword categories. Synthetic descriptions only. */
+import { describe, expect, it } from "vitest";
+import { CATEGORY_KEYWORDS, CONTAINER_WORDS, keywordCategories, purchaseCategories } from "../src/categories.js";
+
+describe("keywordCategories", () => {
+  it.each([
+    ["Ergonomic office chairs", ["office_furniture"]],
+    ["ERGONOMIC CHAIR", ["office_furniture"]],
+    ["Bar-stools for the café counter", ["office_furniture"]],
+    ["Standing desks", ["office_furniture"]],
+    ["Benches", ["office_furniture"]],
+    ["Bookcases", ["office_furniture"]],
+    ["Cleaning supplies", ["general_supplies"]],
+    ["Hard drives", ["it_equipment"]],
+    ["The manager's chair", ["office_furniture"]],
+    ["Bookshelves", ["office_furniture"]],
+    ["Laptops for the office", ["it_equipment"]],
+    ["Wireless mice", ["it_equipment"]],
+    ["Batteries", ["general_supplies"]],
+    ["Kitchen knives", ["general_supplies"]],
+    ["Bags of bread flour", ["baking_ingredients"]],
+    ["Loaf boxes", ["packaging"]],
+    ["Paper bags", ["packaging"]],
+    ["Oven repair", ["services"]],
+    // Side by side, the last keyword is the item.
+    ["Desk stapler", ["general_supplies"]],
+    ["Laptop desk", ["office_furniture"]],
+    ["Printer paper", ["general_supplies"]],
+    ["Chair repair", ["services"]],
+    // Apart, both count.
+    ["Chairs and laptops", ["office_furniture", "it_equipment"]],
+    ["Chairs, laptops", ["office_furniture", "it_equipment"]],
+    // Nothing matches, including words that only contain a keyword.
+    ["A perch for the till", []],
+    ["Chairman's portrait", []],
+    ["", []]
+  ])("%s", (description, expected) => {
+    expect(keywordCategories(description)).toEqual(expected);
+  });
+
+  it("finds every listed keyword in its own category", () => {
+    for (const lists of [CATEGORY_KEYWORDS, CONTAINER_WORDS]) {
+      for (const [category, words] of Object.entries(lists)) {
+        for (const word of words) {
+          expect(keywordCategories(word), word).toEqual([category]);
+        }
+      }
+    }
+  });
+
+  it("lists no keyword in two categories", () => {
+    const all = [...Object.values(CATEGORY_KEYWORDS), ...Object.values(CONTAINER_WORDS)].flat();
+    expect(new Set(all).size).toBe(all.length);
+  });
+});
+
+describe("purchaseCategories", () => {
+  it("adds the outside answer beside a keyword match, and uses it alone where none matches", () => {
+    expect(purchaseCategories(["Office chair"], ["it_equipment"])).toEqual(["office_furniture", "it_equipment"]);
+    expect(purchaseCategories(["Office chair"], ["office_furniture"])).toEqual(["office_furniture"]);
+    expect(purchaseCategories(["A perch"], ["office_furniture"])).toEqual(["office_furniture"]);
+    expect(purchaseCategories(["Office chair", "A perch"], [undefined, undefined])).toEqual(["office_furniture", "other"]);
+  });
+});

@@ -309,3 +309,29 @@ describe("design §4 examples", () => {
     expect(() => combine({ rules: "OK" as OutcomeLevel, decisions: [], strictOwner: false })).toThrow(TypeError);
   });
 });
+
+describe("an earlier stage's Jev result", () => {
+  const arbEarlier = fc.record({ outcome: arbLevel, reason_codes: fc.subarray([...REASON_CODES]), linked_request_ids: fc.subarray(UUIDS) });
+
+  it("only raises: the result is the stricter of the two, and loses nothing", () => {
+    fc.assert(
+      fc.property(arbLevel, arbDecisions, arbEarlier, fc.boolean(), (rules, decisions, earlier, strictOwner) => {
+        const without = combine({ rules, decisions, strictOwner });
+        const result = combine({ rules, decisions, earlier, strictOwner });
+        expect(result.outcome).toBe(strictest([without.outcome, earlier.outcome]));
+        atLeast(result.jev_outcome!, earlier.outcome);
+        expect(result.rules_outcome).toBe(rules);
+        expect(result.reason_codes).toEqual(expect.arrayContaining(without.reason_codes));
+        expect(result.linked_request_ids).toEqual(expect.arrayContaining([...without.linked_request_ids, ...earlier.linked_request_ids]));
+        // The rules' own codes are not Jev's to carry.
+        expect(result.reason_codes.every((c) => JEV_CODES.includes(c))).toBe(true);
+        expect(result.reason_codes).toEqual(expect.arrayContaining(earlier.reason_codes.filter((c) => JEV_CODES.includes(c))));
+      }),
+      RUNS
+    );
+  });
+
+  it("throws on a level that isn't on the lattice", () => {
+    expect(() => combine({ rules: "APPROVE_WITHIN_LIMIT", decisions: [], earlier: { outcome: "FINE" as OutcomeLevel, reason_codes: [] }, strictOwner: false })).toThrow(TypeError);
+  });
+});

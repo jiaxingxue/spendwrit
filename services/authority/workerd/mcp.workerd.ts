@@ -119,8 +119,9 @@ describe("MCP server on workerd (preview deployment, PR alias origin)", () => {
     const meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {} };
     const body = { jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name: "check_purchase_authority", arguments: PROPOSAL, _meta: meta } };
     const ok = await post(body, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "check_purchase_authority" });
+    // BLOCK: this visitor asked for 20 chairs in the test above, so more furniture now reads as a split.
     expect(ok.status).toBe(200);
-    expect(ok.json?.result).toMatchObject({ resultType: "complete", structuredContent: { outcome: "NEEDS_MANAGER", dry_run: true } });
+    expect(ok.json?.result).toMatchObject({ resultType: "complete", structuredContent: { outcome: "BLOCK", dry_run: true } });
     const bad = await post(body, { "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": "verify_receipt" });
     expect(bad.status).toBe(400);
     expect(bad.json?.error?.code).toBe(-32020);
