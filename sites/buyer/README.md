@@ -80,7 +80,7 @@ like) and image, audio or file parts get a 400; every other field is dropped. On
 `Content-Type: application/json` is accepted (415 otherwise), and a browser `Origin` other than
 the site's own gets 403, so another site cannot spend the budget from a visitor's browser. Budget (`functions/llm/lib/budget.ts`, a Durable Object, DECISIONS S7):
 `LLM_BUDGET_TOTAL_MICROS` (default 25,000,000 = $25), of which `LLM_BUDGET_RESERVE_MICROS`
-(default $10) is spendable only from Sun 10 Jan 2027 00:00 PT; `LLM_VISITOR_DAILY_CALLS`
+(default $10) is spendable only from `LLM_RESERVE_OPENS_AT` (default Sun 10 Jan 2027 00:00 PT); `LLM_VISITOR_DAILY_CALLS`
 (default 40 per visitor hash per UTC day; the hash is an HMAC of the address and day, never the
 address); `LLM_GLOBAL_CALLS_PER_MINUTE` (default 30). Each call reserves
 `LLM_CALL_RESERVE_MICROS` (default $0.005) and is settled with the router's reported
@@ -97,7 +97,14 @@ assistant message: the guided demo's scripted step (`lib/script.ts`) or the exac
 credit or rate limited) is the same 200 quota-out reply. Any other upstream failure is a 502
 plain-text message, refunded. It logs nothing.
 
-Not deployed yet: the `LlmBudget` Durable Object needs a Worker that exports it and an
-`LLM_BUDGET` binding on this Pages project (Tier B, `wrangler.toml`); until then `/llm/default`
-answers only the no-cost replies.
+Deployment: the `LlmBudget` Durable Object is exported by the `spendwrit-llm-budget` Worker
+(`services/llm-budget`, whose `[vars]` set the budget limits, including `LLM_RESERVE_OPENS_AT`,
+the fixed UTC time the reserve opens) and bound here as `LLM_BUDGET` (`wrangler.toml`,
+`script_name`; previews bind `spendwrit-llm-budget-preview`, which has a $0 budget). The
+per-call numbers for `anthropic/claude-haiku-5.5` are in `wrangler.toml` `[vars]`:
+`LLM_MAX_TOKENS` 1024 and `LLM_CALL_RESERVE_MICROS` 135,000 ($0.135, the worst case of the
+256 KiB request cap plus 1,024 output tokens at the 100k+ prices), with `LLM_PRICE_*` at that
+higher tier. The model, `LLM_DEFAULT_MODEL = "anthropic/claude-haiku-5.5"`, is set only there,
+in the production `[vars]`. The key and base URL come from the production deploy as Pages secrets
+(`.github/SETUP.md`, #39); previews get no key and no model, so they answer only the no-cost replies.
 

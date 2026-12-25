@@ -3,17 +3,28 @@
 // are summed. One ledger instance (Durable Object "default") serialises every reservation.
 //
 // - Total budget about $25 (LLM_BUDGET_TOTAL_MICROS), of which a judging-week reserve of about
-//   $10 (LLM_BUDGET_RESERVE_MICROS) can only be spent from Sun 10 Jan 2027 00:00 PT; before
-//   then the spendable amount is total minus reserve.
+//   $10 (LLM_BUDGET_RESERVE_MICROS) can only be spent from LLM_RESERVE_OPENS_AT (a fixed UTC
+//   time in the hosting Worker's config, services/llm-budget/wrangler.toml; default Sun 10 Jan
+//   2027 00:00 PT); before then the spendable amount is total minus reserve.
 // - Per-visitor limit: about 40 model calls a UTC day per visitor hash (LLM_VISITOR_DAILY_CALLS).
 // - Global rate limit: model calls per minute (LLM_GLOBAL_CALLS_PER_MINUTE).
 // Each call reserves an estimate first and is settled with the real cost afterwards.
 
-/** Sun 10 Jan 2027 00:00 PST: from here the judging-week reserve may be spent. */
+/** Default for LLM_RESERVE_OPENS_AT: Sun 10 Jan 2027 00:00 PST, when judging week starts (design §4). */
 export const RESERVE_OPENS_AT = Date.parse("2027-01-10T08:00:00Z");
 
-export type Limits = { totalMicros: number; reserveMicros: number; visitorDailyCalls: number; globalPerMinute: number };
-export type LimitEnv = Partial<Record<"LLM_BUDGET_TOTAL_MICROS" | "LLM_BUDGET_RESERVE_MICROS" | "LLM_VISITOR_DAILY_CALLS" | "LLM_GLOBAL_CALLS_PER_MINUTE", string>>;
+export type Limits = { totalMicros: number; reserveMicros: number; reserveOpensAt: number; visitorDailyCalls: number; globalPerMinute: number };
+export type LimitEnv = Partial<Record<"LLM_BUDGET_TOTAL_MICROS" | "LLM_BUDGET_RESERVE_MICROS" | "LLM_RESERVE_OPENS_AT" | "LLM_VISITOR_DAILY_CALLS" | "LLM_GLOBAL_CALLS_PER_MINUTE", string>>;
+
+/** A fixed UTC instant, written exactly as YYYY-MM-DDTHH:MM:SSZ (no local time, no offset). */
+const UTC_INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+/** LLM_RESERVE_OPENS_AT as epoch ms; anything else (missing, local time, not a real date) keeps the default. */
+function instant(v: string | undefined, fallback: number): number {
+  if (v === undefined || !UTC_INSTANT.test(v)) return fallback;
+  const t = Date.parse(v);
+  return Number.isFinite(t) && new Date(t).toISOString() === v.replace("Z", ".000Z") ? t : fallback;
+}
 
 const whole = (v: string | undefined, fallback: number) => {
   const n = Number(v);
@@ -26,14 +37,15 @@ export function limitsFrom(env: LimitEnv): Limits {
   return {
     totalMicros,
     reserveMicros: Math.min(whole(env.LLM_BUDGET_RESERVE_MICROS, 10_000_000), totalMicros),
+    reserveOpensAt: instant(env.LLM_RESERVE_OPENS_AT, RESERVE_OPENS_AT),
     visitorDailyCalls: whole(env.LLM_VISITOR_DAILY_CALLS, 40),
     globalPerMinute: whole(env.LLM_GLOBAL_CALLS_PER_MINUTE, 30),
   };
 }
 
-/** The amount that may have been spent by `now`: the reserve stays locked until RESERVE_OPENS_AT. */
+/** The amount that may have been spent by `now`: the reserve stays locked until limits.reserveOpensAt. */
 export function spendable(limits: Limits, now: number): number {
-  return now < RESERVE_OPENS_AT ? limits.totalMicros - limits.reserveMicros : limits.totalMicros;
+  return now < limits.reserveOpensAt ? limits.totalMicros - limits.reserveMicros : limits.totalMicros;
 }
 
 export type Refusal = "budget" | "visitor" | "rate";
@@ -91,8 +103,9 @@ type DoState = { storage: LedgerStorage };
 
 /**
  * Durable Object wrapper: POST /reserve {visitor, micros} → Decision; POST /settle
- * {reserved, actual} → 204. It must be exported by the Worker that hosts it and bound to the
- * Pages project as LLM_BUDGET (not configured yet: until then /llm/default fails closed).
+ * {reserved, actual} → 204. Exported by the spendwrit-llm-budget Worker (services/llm-budget),
+ * whose [vars] set the limits, and bound to the Pages project as LLM_BUDGET
+ * (sites/buyer/wrangler.toml, script_name). Without the binding /llm/default fails closed.
  */
 export class LlmBudget {
   private readonly ledger: BudgetLedger;

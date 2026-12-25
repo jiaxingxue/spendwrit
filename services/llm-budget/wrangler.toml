@@ -1,0 +1,45 @@
+# SpendWrit LLM budget Worker: hosts the LlmBudget Durable Object, the budget counter of the
+# Buyer Desk's /llm/default (design §4 LLM spend; DECISIONS S7: counters in a Durable Object).
+# Pages Functions can't define a Durable Object class, so this Worker exports it and the buyer
+# Pages project binds it as LLM_BUDGET with script_name (sites/buyer/wrangler.toml).
+#
+# No secrets, no route and no workers.dev URL: only the Pages binding reaches it. The class is
+# defined once, in sites/buyer/functions/llm/lib/budget.ts (re-exported by src/index.ts).
+# Money is integer micro-dollars (USD, 1e-6). The OpenRouter key's own $25 limit is the hard
+# backstop behind this counter.
+
+name = "spendwrit-llm-budget"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+# SQLite-backed (the only kind on the Free plan). `migrations` is inherited by [env.preview].
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LlmBudget"]
+
+# Production limits (Chris, 25 Dec: $25 key limit, $10 kept for 10 to 18 Jan).
+#   Before LLM_RESERVE_OPENS_AT: at most TOTAL - RESERVE = $15 may be spent.
+#   From LLM_RESERVE_OPENS_AT (Sun 10 Jan 2027 00:00 PST): the rest of the $25.
+#   Per visitor: 40 model calls a UTC day (visitor hash); all visitors: 30 calls a minute.
+[vars]
+LLM_BUDGET_TOTAL_MICROS = "25000000"
+LLM_BUDGET_RESERVE_MICROS = "10000000"
+LLM_RESERVE_OPENS_AT = "2027-01-10T08:00:00Z"
+LLM_VISITOR_DAILY_CALLS = "40"
+LLM_GLOBAL_CALLS_PER_MINUTE = "30"
+
+# PR previews: spendwrit-llm-budget-preview in the preview account. Previews get no LLM key, so
+# /llm/default never reaches this counter there; its budget is 0 as well, so it refuses anything.
+[env.preview]
+name = "spendwrit-llm-budget-preview"
+workers_dev = false
+preview_urls = false
+
+[env.preview.vars]
+LLM_BUDGET_TOTAL_MICROS = "0"
+LLM_BUDGET_RESERVE_MICROS = "0"
+LLM_RESERVE_OPENS_AT = "2027-01-10T08:00:00Z"
+LLM_VISITOR_DAILY_CALLS = "0"
+LLM_GLOBAL_CALLS_PER_MINUTE = "0"

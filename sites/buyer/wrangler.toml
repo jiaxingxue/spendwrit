@@ -26,3 +26,52 @@ service = "spendwrit-authority"
 [[env.preview.services]]
 binding = "AUTHORITY"
 service = "spendwrit-authority-preview"
+
+# /llm/default (functions/llm/). Server-side only, never sent to the browser:
+#   LLM_DEFAULT_KEY        Pages secret, production environment only (build plan §4 item 7; #39)
+#   LLM_DEFAULT_BASE_URL   Pages secret, production only: https://openrouter.ai/api/v1 (DECISIONS #14)
+#   LLM_DEFAULT_MODEL      not a secret: set here, in [vars], and nowhere else (no GitHub variable,
+#                          no Pages secret). Production only; previews leave it unset, so with no
+#                          key, no model and a $0 budget /llm/default there fails closed.
+#
+# Per-call limits for anthropic/claude-haiku-5.5 on OpenRouter (prices checked 25 Dec 2026:
+# $0.10/M input and $0.50/M output; from 100k prompt tokens $0.50/M and $2.50/M). If you change
+# LLM_DEFAULT_MODEL, recheck these four against its prices (sites/buyer/README.md).
+#   LLM_MAX_TOKENS          output cap per call
+#   LLM_CALL_RESERVE_MICROS worst case of one call, reserved before it runs (micro-dollars).
+#                           Largest input: the 256 KiB request cap as 262,144 tokens + 1,024 of
+#                           tool-use overhead = 263,168. Base tier: 263,168 x $0.10/M + 1,024 x
+#                           $0.50/M = 26,829. That input is over 100k, so the higher tier applies:
+#                           263,168 x $0.50/M + 1,024 x $2.50/M = 134,144 -> 135,000 ($0.135)
+#   LLM_PRICE_*             the higher (100k+) price tier, so a call whose usage carries no
+#                           cost is never under-counted
+[vars]
+LLM_DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
+LLM_MAX_TOKENS = "1024"
+LLM_CALL_RESERVE_MICROS = "135000"
+LLM_PRICE_INPUT_MICROS_PER_MTOK = "500000"
+LLM_PRICE_OUTPUT_MICROS_PER_MTOK = "2500000"
+
+# Budget counter: the LlmBudget Durable Object, hosted by the spendwrit-llm-budget Worker
+# (services/llm-budget; Pages can't host the class). Its [vars] hold the $25 total, the $10
+# judging-week reserve (from Sun 10 Jan 2027 00:00 PST) and the per-visitor limit. deploy.mjs
+# checks every script_name like a service binding: production names a production Worker from
+# targets.json, never a -preview one; previews name only <production Worker>-preview.
+[[durable_objects.bindings]]
+name = "LLM_BUDGET"
+class_name = "LlmBudget"
+script_name = "spendwrit-llm-budget"
+
+# Previews: vars and durable_objects are not inherited once [env.preview] overrides services,
+# so they are declared again: the same per-call limits, but no LLM_DEFAULT_MODEL. The preview
+# counter has a $0 budget and previews have no key.
+[env.preview.vars]
+LLM_MAX_TOKENS = "1024"
+LLM_CALL_RESERVE_MICROS = "135000"
+LLM_PRICE_INPUT_MICROS_PER_MTOK = "500000"
+LLM_PRICE_OUTPUT_MICROS_PER_MTOK = "2500000"
+
+[[env.preview.durable_objects.bindings]]
+name = "LLM_BUDGET"
+class_name = "LlmBudget"
+script_name = "spendwrit-llm-budget-preview"

@@ -403,7 +403,7 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
 describe("budget ledger (Durable Object)", () => {
   it("holds the judging-week reserve until Sun 10 Jan 2027 00:00 PT", () => {
     const limits = limitsFrom({});
-    expect(limits).toEqual({ totalMicros: 25_000_000, reserveMicros: 10_000_000, visitorDailyCalls: 40, globalPerMinute: 30 });
+    expect(limits).toEqual({ totalMicros: 25_000_000, reserveMicros: 10_000_000, reserveOpensAt: RESERVE_OPENS_AT, visitorDailyCalls: 40, globalPerMinute: 30 });
     expect(spendable(limits, Date.parse("2027-01-10T07:59:59Z"))).toBe(15_000_000);
     expect(spendable(limits, RESERVE_OPENS_AT)).toBe(25_000_000);
     expect(new Date(RESERVE_OPENS_AT).toLocaleString("en-US", { timeZone: "America/Los_Angeles" })).toBe("1/10/2027, 12:00:00 AM");
@@ -421,6 +421,30 @@ describe("budget ledger (Durable Object)", () => {
     await ledger.settle(2000, 500); // the real cost was lower
     expect(await ledger.spent()).toBe(1500);
     expect(await ledger.reserve("v", 1000)).toEqual({ ok: true });
+  });
+
+  it("the reserve opening time comes from config (LLM_RESERVE_OPENS_AT), as a fixed UTC instant", () => {
+    const at = (v: string) => limitsFrom({ LLM_RESERVE_OPENS_AT: v }).reserveOpensAt;
+    expect(at("2027-01-10T08:00:00Z")).toBe(RESERVE_OPENS_AT);
+    expect(at("2027-01-12T17:30:00Z")).toBe(Date.parse("2027-01-12T17:30:00Z"));
+    const limits = limitsFrom({ LLM_RESERVE_OPENS_AT: "2027-01-12T17:30:00Z" });
+    expect(spendable(limits, RESERVE_OPENS_AT)).toBe(15_000_000); // the design date no longer opens it
+    expect(spendable(limits, Date.parse("2027-01-12T17:29:59Z"))).toBe(15_000_000);
+    expect(spendable(limits, Date.parse("2027-01-12T17:30:00Z"))).toBe(25_000_000);
+    // Anything but an exact UTC instant keeps the design default: no local time, offset, date only or impossible date.
+    for (const bad of ["", "2027-01-12", "2027-01-12T17:30:00", "2027-01-12T17:30:00+01:00", "2027-01-12T17:30:00.000Z", "2027-02-30T00:00:00Z", "soon", " 2027-01-12T17:30:00Z"]) {
+      expect(at(bad), bad).toBe(RESERVE_OPENS_AT);
+    }
+  });
+
+  it("the ledger follows the configured reserve date, not a hardcoded one", async () => {
+    let now = Date.parse("2027-01-10T12:00:00Z"); // after the default date, before the configured one
+    const ledger = new BudgetLedger(new MemStorage(), limitsFrom({ LLM_BUDGET_TOTAL_MICROS: "3000", LLM_BUDGET_RESERVE_MICROS: "2000", LLM_RESERVE_OPENS_AT: "2027-01-11T08:00:00Z" }), () => now);
+    expect(await ledger.reserve("v", 1000)).toEqual({ ok: true });
+    expect(await ledger.reserve("w", 1)).toEqual({ ok: false, reason: "budget" });
+    now = Date.parse("2027-01-11T08:00:00Z");
+    expect(await ledger.reserve("w", 2000)).toEqual({ ok: true });
+    expect(await ledger.reserve("w", 1)).toEqual({ ok: false, reason: "budget" });
   });
 
   it("global rate limit per minute, and per-visitor counts reset on a new UTC day", async () => {
