@@ -6,7 +6,7 @@
  *   GET  /.well-known/jwks.json                   supplier ES256 public key (quotes, checkouts)
  *   GET  /api/catalogue                           public synthetic catalogue (storefront Q&A)
  *   GET  /api/supplier                            public supplier facts (merchant, payout ref)
- *   POST /api/quotes                              signed quote (admission first)
+ *   POST /api/quotes                              signed quote (RFC 9421 admission first)
  *   POST /ucp/v1/checkout-sessions                create
  *   GET  /ucp/v1/checkout-sessions/{id}           get
  *   PUT  /ucp/v1/checkout-sessions/{id}           update
@@ -16,6 +16,7 @@
  * TODO(build plan Day 10, WS6): ACP 2026-04-17 checkout binding on Supplier B only.
  */
 import type { ApiError } from "@spendwrit/contracts";
+import { admissionStatus } from "./admission.js";
 import { publicCatalogue } from "./catalogue.js";
 import type { KitDeps } from "./deps.js";
 import { publicJwks } from "./keys.js";
@@ -27,8 +28,10 @@ import { businessProfile, UCP_BASE_PATH } from "./ucp/profile.js";
 const PUBLIC_FILE_HEADERS = { "content-type": "application/json", "access-control-allow-origin": "*", "cache-control": "public, max-age=300" };
 const NO_STORE = { "content-type": "application/json", "cache-control": "no-store" };
 
-function problem(status: number, title: string, reason_code: ApiError["reason_code"], detail: string): Response {
-  const body: ApiError = { type: `https://spendwrit.dev/problems/${title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`, title, status, detail, reason_code };
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+function problem(status: number, title: string, reason_code: ApiError["reason_code"], detail: string, typeSlug: string = slug(title)): Response {
+  const body: ApiError = { type: `https://spendwrit.dev/problems/${typeSlug}`, title, status, detail, reason_code };
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/problem+json", "cache-control": "no-store" } });
 }
 
@@ -42,7 +45,8 @@ function methodNotAllowed(allow: string): Response {
 
 async function quotes(deps: KitDeps, request: Request): Promise<Response> {
   const admission = await deps.admission(request);
-  if (!admission.allowed) return problem(401, "Quote request denied", "QUOTE_REQUEST_DENIED", admission.detail);
+  // RFC 9421 admission refusal: the specific check is in `type` (…/problems/admission-<code>) and leads `detail`.
+  if (!admission.allowed) return problem(admissionStatus(admission.code), "Quote request denied", "QUOTE_REQUEST_DENIED", `${admission.code}: ${admission.detail}`, `admission-${slug(admission.code)}`);
   let raw: unknown;
   try {
     raw = JSON.parse(await request.text());
@@ -51,6 +55,8 @@ async function quotes(deps: KitDeps, request: Request): Promise<Response> {
   }
   try {
     const body = parseQuoteRequest(raw, deps.config);
+    // The signed identity and the body must name the same buyer.
+    if (admission.agentOrigin !== undefined && body.buyer.origin !== admission.agentOrigin) return problem(401, "Quote request denied", "QUOTE_REQUEST_DENIED", "signature_agent_untrusted: body.buyer.origin differs from the Signature-Agent", "admission-signature-agent-untrusted");
     // Misbehaviour (Supplier C): answer after the buyer's reply window has passed.
     if (deps.misbehaviour.has("timeout")) await deps.sleep(deps.timeoutMs || DEFAULT_TIMEOUT_MS);
     const quote = await buildSignedQuote(body, { config: deps.config, signer: deps.signer, misbehaviour: deps.misbehaviour, now: deps.now(), newId: deps.newId });

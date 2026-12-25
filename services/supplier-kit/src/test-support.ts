@@ -9,6 +9,9 @@ import type { AuthorizeRequest, PublicJwk, UcpCheckout } from "@spendwrit/contra
 import { exportPublicJwk, generateEs256KeyPair, InMemoryNonceStore, issueClosedMandate, presentClosedMandate, type Jwks } from "@spendwrit/mandates";
 import type { AuthorizeResult, SimAcquirerPort } from "./acquirer.js";
 import { admissionFor, MOCK_ALLOW_UNSIGNED } from "./admission.js";
+import { directoryDocument, DIRECTORY_MEDIA_TYPE, KeyDirectoryCache, type FetchLike } from "./web-bot-auth/directory.js";
+import { ed25519Thumbprint } from "./web-bot-auth/message.js";
+import { signRequest, type SignOptions, type WebBotAuthKey } from "./web-bot-auth/signer.js";
 import { BUYER, configFor, type ConfigLetter } from "./configs.js";
 import type { KitDeps } from "./deps.js";
 import type { SupplierSigner } from "./keys.js";
@@ -58,6 +61,36 @@ export async function makeSigner(letter: ConfigLetter): Promise<SupplierSigner> 
   return { kid: key.kid, privateKey: key.privateKey, publicJwk: key.publicJwk };
 }
 
+/** A synthetic buyer Web Bot Auth key (Ed25519), generated in memory. */
+export interface TestWbaKey extends WebBotAuthKey {
+  publicJwk: { kty: "OKP"; crv: "Ed25519"; x: string };
+}
+
+export async function makeWbaKey(): Promise<TestWbaKey> {
+  const pair = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const jwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as { x: string };
+  const publicJwk = { kty: "OKP" as const, crv: "Ed25519" as const, x: jwk.x };
+  return { keyid: await ed25519Thumbprint(publicJwk), privateKey: pair.privateKey, publicJwk };
+}
+
+/** A stand-in for the buyer origin serving its key directory; counts requests. */
+export class MockDirectoryHost {
+  requests: string[] = [];
+  keys: TestWbaKey["publicJwk"][];
+  status = 200;
+  /** When set, a fetch never settles and ignores its abort signal (a stuck shared fetch). */
+  stall = false;
+  constructor(keys: TestWbaKey["publicJwk"][]) {
+    this.keys = keys;
+  }
+  readonly fetch: FetchLike = async (input) => {
+    this.requests.push(input);
+    if (this.stall) return new Promise<Response>(() => undefined);
+    if (input !== `${BUYER.origin}/.well-known/http-message-signatures-directory` || this.status !== 200) return new Response("no", { status: this.status === 200 ? 404 : this.status });
+    return new Response(JSON.stringify(await directoryDocument(this.keys)), { headers: { "content-type": DIRECTORY_MEDIA_TYPE, "cache-control": "max-age=300" } });
+  };
+}
+
 /** Records every authorize; answers from a script (default: approve). */
 export class MockSimAcquirer implements SimAcquirerPort {
   readonly calls: AuthorizeRequest[] = [];
@@ -88,7 +121,12 @@ export interface Harness {
   holder: TestKey;
   clock: { now: number };
   sleeps: number[];
-  fetch: (path: string, init?: RequestInit & { idempotencyKey?: string | null; ucpAgent?: string | null }) => Promise<Response>;
+  /** The buyer's Web Bot Auth key, its directory host and the supplier's directory cache. */
+  wba: { key: TestWbaKey; host: MockDirectoryHost; directory: KeyDirectoryCache };
+  /** Sends a request; `sign` signs it with the buyer key (overrides change the signing options). */
+  fetch: (path: string, init?: RequestInit & { idempotencyKey?: string | null; ucpAgent?: string | null; sign?: boolean | Partial<SignOptions> }) => Promise<Response>;
+  /** Builds the request `fetch` would send (signed or not) without routing it. */
+  build: (path: string, init?: RequestInit & { idempotencyKey?: string | null; ucpAgent?: string | null; sign?: boolean | Partial<SignOptions> }) => Promise<Request>;
 }
 
 export async function harness(letter: ConfigLetter, options: { misbehaviour?: MisbehaviourMode[]; acquirer?: MockSimAcquirer; ids?: Record<string, string[]>; now?: number; withLedger?: boolean; admission?: string } = {}): Promise<Harness> {
@@ -99,16 +137,20 @@ export async function harness(letter: ConfigLetter, options: { misbehaviour?: Mi
   const clock = { now: options.now ?? T.checkoutCreated };
   const ledger = new InMemoryNonceStore(() => clock.now);
   const sleeps: number[] = [];
+  const wbaKey = await makeWbaKey();
+  const host = new MockDirectoryHost([wbaKey.publicJwk]);
+  const directory = new KeyDirectoryCache(host.fetch, () => clock.now);
+  const store = new KvSessionStore(new MemoryKv());
   const deps: KitDeps = {
     config,
     misbehaviour: new Set(options.misbehaviour ?? []),
     signer: await makeSigner(letter),
-    store: new KvSessionStore(new MemoryKv()),
+    store,
     acquirer,
     ...(options.withLedger === false ? {} : { nonceLedger: ledger }),
     issuerJwks: { keys: [issuer.publicJwk] },
     expectedIssuer: BUYER.origin,
-    admission: admissionFor(options.admission ?? MOCK_ALLOW_UNSIGNED),
+    admission: admissionFor(options.admission ?? MOCK_ALLOW_UNSIGNED, { trustedAgents: [BUYER.origin], directory, nonces: store, now: () => clock.now }),
     now: () => clock.now,
     newId: idQueue(options.ids),
     sleep: async (ms) => {
@@ -116,16 +158,22 @@ export async function harness(letter: ConfigLetter, options: { misbehaviour?: Mi
     },
     timeoutMs: 30_000
   };
-  const fetch: Harness["fetch"] = (path, init = {}) => {
-    const { idempotencyKey, ucpAgent, ...rest } = init;
+  const build: Harness["build"] = async (path, init = {}) => {
+    const { idempotencyKey, ucpAgent, sign, ...rest } = init;
     const headers = new Headers(rest.headers);
     if (ucpAgent !== null) headers.set("ucp-agent", ucpAgent ?? `profile="${BUYER.origin}/.well-known/ucp"`);
     if (!headers.has("request-id")) headers.set("request-id", crypto.randomUUID());
     if (idempotencyKey !== null && (rest.method ?? "GET") !== "GET") headers.set("idempotency-key", idempotencyKey ?? crypto.randomUUID());
     if (rest.body !== undefined) headers.set("content-type", "application/json");
-    return route(deps, new Request(`${config.supplier.origin}${path}`, { ...rest, headers }));
+    const request = new Request(`${config.supplier.origin}${path}`, { ...rest, headers });
+    if (!sign) return request;
+    const overrides = sign === true ? {} : sign;
+    const signed = await signRequest(request, { key: wbaKey, signatureAgent: BUYER.origin, created: clock.now, ...(path.startsWith("/ucp/") ? { extraComponents: ["idempotency-key"] } : {}), ...overrides });
+    for (const [name, value] of Object.entries(signed)) headers.set(name, value);
+    return new Request(request.url, { ...rest, headers });
   };
-  return { deps, acquirer, ledger, issuer, holder, clock, sleeps, fetch };
+  const fetch: Harness["fetch"] = async (path, init = {}) => route(deps, await build(path, init));
+  return { deps, acquirer, ledger, issuer, holder, clock, sleeps, wba: { key: wbaKey, host, directory }, fetch, build };
 }
 
 export const CHAIRS_SKU: Record<ConfigLetter, string> = { a: "A-CHAIR-ERGO-220", b: "B-SEAT-PRO-9", c: "C-CHAIR-ERGO-STD" };
