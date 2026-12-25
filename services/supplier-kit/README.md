@@ -28,6 +28,7 @@ Amounts are integer minor units (USD cents). Suppliers A and B reproduce the con
 | `GET /.well-known/jwks.json` | The supplier's public ES256 key. |
 | `GET /api/catalogue`, `GET /api/supplier` | Read-only public facts that the storefront uses to answer questions. |
 | `POST /api/quotes` | RFC 9421 admission, then a quote as a compact JWS (ES256, JCS payload) plus `quote_hash` (`schemas/signed-quote.json`). |
+| `POST /api/quotes/counter` | The buyer's one counter-offer. Same admission. The buyer sends back the signed quote and one of its published volume rules; the reply is a revised signed quote at the price checkout will charge, or 422. |
 | `POST /ucp/v1/checkout-sessions` | Create a checkout session. |
 | `GET` / `PUT /ucp/v1/checkout-sessions/{id}` | Read or update a checkout session. |
 | `POST /ucp/v1/checkout-sessions/{id}/complete` | Complete a checkout: the AP2 mandate check, then the authorize request. |
@@ -54,7 +55,7 @@ How checkout works:
 
 Pinned version: RFC 9421 HTTP Message Signatures with the Web Bot Auth profile in **draft-ietf-webbotauth-httpsig-protocol-01** (webbotauth working group draft, 29 Oct 2026, expires 2 May 2027; checked on datatracker.ietf.org on 24 Dec 2026). That draft replaces the two individual drafts the hand-off pack names: the architecture draft (whose `-01` the pack pins) and the key directory draft (pinned at `-00`). The wire format here follows the WG draft -01. RFC 9421 proves which agent sent a request. It is identity only: the mandate check and the authority's gates still decide.
 
-`POST /api/quotes` and every UCP checkout write (create, update, complete, cancel) run admission first (`src/admission.ts`, `src/web-bot-auth/`). A request is admitted only if:
+`POST /api/quotes`, `POST /api/quotes/counter` and every UCP checkout write (create, update, complete, cancel) run admission first (`src/admission.ts`, `src/web-bot-auth/`). A request is admitted only if:
 
 - **Signature.** `Signature-Input` and `Signature` hold exactly one signature with `tag="web-bot-auth"`. It is Ed25519, and `alg` must be `ed25519` if present.
 - **Signature-Agent.** `Signature-Agent` is a Dictionary (`sig1="https://spendwrit-buyer.pages.dev"`, the form the draft requires; the legacy bare string, and a member with parameters, are refused). It names the trusted buyer, which is `AUTHORITY_ISSUER`. The value may be the origin or its `/.well-known/http-message-signatures-directory` URL.
@@ -70,6 +71,16 @@ Refusals are 401 (503 for `directory_unavailable`). Quotes answer with problem d
 `signature_missing`, `signature_malformed`, `signature_agent_missing`, `signature_agent_malformed`, `signature_agent_untrusted`, `signature_params_invalid`, `alg_not_allowed`, `nonce_missing`, `components_missing`, `validity_too_long`, `signature_not_yet_valid`, `signature_expired`, `content_digest_mismatch` (no header), `key_unknown`, `directory_unavailable`, `signature_invalid`, `body_too_large`, `content_digest_mismatch` (body does not match), `nonce_replayed`.
 
 **Buyer-side signer.** `signRequest` in `src/web-bot-auth/signer.ts` is the helper the authority (WS4) calls before each supplier request. It uses the buyer's `WEB_BOT_AUTH_SIGNING_JWK` secret, and its default lifetime is 60 s. `directoryDocument` in `directory.ts` builds the JWK Set that the Generate keys workflow publishes at the buyer's `/.well-known/http-message-signatures-directory`. Tests generate their keys in memory. The only fixed key material is the draft's public Appendix E.2.1 test vector, and `web-bot-auth.test.ts` checks that our signature base reproduces it.
+
+## Previews
+
+`[env.preview]` in each config deploys `spendwrit-supplier-kit-<x>-preview`, one Worker shared by all PRs, with `DEPLOYMENT = "preview"` (`src/preview.ts`):
+
+- **Trusted buyer.** A request that arrived at `https://pr-<N>.spendwrit-pv-supplier-<x>.pages.dev` trusts `https://pr-<N>.spendwrit-pv-buyer.pages.dev` and nothing else. No PR alias, nobody is trusted.
+- **Quote key.** Previews hold no secret, so the Worker makes a throwaway ES256 key on first use and keeps it in its own `SupplierState`. Its kid starts `preview-supplier-<x>-quote-`.
+- **Production is unchanged.** It never makes a key, and without `QUOTE_SIGNING_JWK` every request gets 503.
+
+The buyer back end imports its signer from `@spendwrit/supplier-kit/web-bot-auth`, which holds only the signer and the key directory helpers.
 
 ## Supplier C misbehaving mode
 

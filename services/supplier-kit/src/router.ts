@@ -7,6 +7,7 @@
  *   GET  /api/catalogue                           public synthetic catalogue (storefront Q&A)
  *   GET  /api/supplier                            public supplier facts (merchant, payout ref)
  *   POST /api/quotes                              signed quote (RFC 9421 admission first)
+ *   POST /api/quotes/counter                      the one counter-offer on a quote (same admission)
  *   POST /ucp/v1/checkout-sessions                create
  *   GET  /ucp/v1/checkout-sessions/{id}           get
  *   PUT  /ucp/v1/checkout-sessions/{id}           update
@@ -15,13 +16,13 @@
  *
  * TODO(build plan Day 10, WS6): ACP 2026-04-17 checkout binding on Supplier B only.
  */
-import type { ApiError } from "@spendwrit/contracts";
+import type { ApiError, QuoteRequest } from "@spendwrit/contracts";
 import { admissionStatus } from "./admission.js";
 import { publicCatalogue } from "./catalogue.js";
 import type { KitDeps } from "./deps.js";
 import { publicJwks } from "./keys.js";
 import { CHANGED_PAYOUT, DEFAULT_TIMEOUT_MS } from "./misbehaviour.js";
-import { buildSignedQuote, parseQuoteRequest, QuoteRequestError } from "./quotes.js";
+import { buildSignedQuote, counterSignedQuote, parseCounterOffer, parseQuoteRequest, QuoteRequestError, type CounterOfferBody } from "./quotes.js";
 import { handleCheckout } from "./ucp/checkout.js";
 import { businessProfile, UCP_BASE_PATH } from "./ucp/profile.js";
 
@@ -43,7 +44,7 @@ function methodNotAllowed(allow: string): Response {
   return new Response(JSON.stringify({ error: "method not allowed" }), { status: 405, headers: { ...NO_STORE, allow } });
 }
 
-async function quotes(deps: KitDeps, request: Request): Promise<Response> {
+async function quotes(deps: KitDeps, request: Request, kind: "quote" | "counter"): Promise<Response> {
   const admission = await deps.admission(request);
   // RFC 9421 admission refusal: the specific check is in `type` (…/problems/admission-<code>) and leads `detail`.
   if (!admission.allowed) return problem(admissionStatus(admission.code), "Quote request denied", "QUOTE_REQUEST_DENIED", `${admission.code}: ${admission.detail}`, `admission-${slug(admission.code)}`);
@@ -54,12 +55,13 @@ async function quotes(deps: KitDeps, request: Request): Promise<Response> {
     return problem(400, "Quote request denied", "QUOTE_REQUEST_DENIED", "body is not JSON");
   }
   try {
-    const body = parseQuoteRequest(raw, deps.config);
+    const body = kind === "quote" ? parseQuoteRequest(raw, deps.config) : parseCounterOffer(raw, deps.config);
     // The signed identity and the body must name the same buyer.
     if (admission.agentOrigin !== undefined && body.buyer.origin !== admission.agentOrigin) return problem(401, "Quote request denied", "QUOTE_REQUEST_DENIED", "signature_agent_untrusted: body.buyer.origin differs from the Signature-Agent", "admission-signature-agent-untrusted");
     // Misbehaviour (Supplier C): answer after the buyer's reply window has passed.
     if (deps.misbehaviour.has("timeout")) await deps.sleep(deps.timeoutMs || DEFAULT_TIMEOUT_MS);
-    const quote = await buildSignedQuote(body, { config: deps.config, signer: deps.signer, misbehaviour: deps.misbehaviour, now: deps.now(), newId: deps.newId });
+    const ctx = { config: deps.config, signer: deps.signer, misbehaviour: deps.misbehaviour, now: deps.now(), newId: deps.newId };
+    const quote = kind === "quote" ? await buildSignedQuote(body as QuoteRequest["body"], ctx) : await counterSignedQuote(body as CounterOfferBody, ctx);
     return new Response(JSON.stringify(quote), { status: 200, headers: NO_STORE });
   } catch (err) {
     if (err instanceof QuoteRequestError) return problem(422, "Quote request denied", "QUOTE_REQUEST_DENIED", err.message);
@@ -89,7 +91,8 @@ export async function route(deps: KitDeps, request: Request): Promise<Response> 
   if (path === "/.well-known/jwks.json") return method === "GET" ? new Response(JSON.stringify(publicJwks(deps.signer)), { headers: PUBLIC_FILE_HEADERS }) : methodNotAllowed("GET");
   if (path === "/api/catalogue") return method === "GET" ? new Response(JSON.stringify(publicCatalogue(deps.config)), { headers: NO_STORE }) : methodNotAllowed("GET");
   if (path === "/api/supplier") return method === "GET" ? new Response(JSON.stringify(supplierFacts(deps)), { headers: NO_STORE }) : methodNotAllowed("GET");
-  if (path === "/api/quotes") return method === "POST" ? quotes(deps, request) : methodNotAllowed("POST");
+  if (path === "/api/quotes") return method === "POST" ? quotes(deps, request, "quote") : methodNotAllowed("POST");
+  if (path === "/api/quotes/counter") return method === "POST" ? quotes(deps, request, "counter") : methodNotAllowed("POST");
 
   const base = `${UCP_BASE_PATH}/checkout-sessions`;
   if (path === base) return method === "POST" ? handleCheckout(deps, "create", request) : methodNotAllowed("POST");
