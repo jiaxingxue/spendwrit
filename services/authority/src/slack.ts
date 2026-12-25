@@ -232,6 +232,7 @@ export class SlackApprovals {
     const { config, db, cards, approvals, checkout, now } = this.deps;
     if (click.user !== config.approver) return this.#tell(click.user, "Only the named approver can decide purchases here. Nothing was changed.");
     let refused: string | null = null;
+    let unclear = false;
     try {
       const row = await cards.byId(click.card_id, now());
       if (!row || row.org_id !== DEMO_ORG) return await this.#tell(click.user, "That approval card doesn't exist. Nothing was changed.");
@@ -244,12 +245,13 @@ export class SlackApprovals {
     } catch (error) {
       if (error instanceof ProblemError) refused = `Refused: ${error.options.detail ?? "this card can't be decided that way now."}`;
       else {
-        refused = "No clear result. You can click again: a purchase can only be decided once.";
+        unclear = true;
         console.error("slack: decision failed", (error as Error)?.message);
       }
     }
     // The stored card says what happened, even after an error: redraw it, and start an approved purchase (it starts once).
     const after = await cards.byId(click.card_id, now()).catch(() => null);
+    if (unclear && (!after || after.status === "pending")) refused = "No clear result. You can click again: a purchase can only be decided once.";
     await Promise.all([this.sync(click.card_id), after?.status === "approved" ? checkout?.start(after.requisition_id) : null, refused ? this.#tell(click.user, refused) : null]);
   }
 

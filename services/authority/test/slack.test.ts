@@ -213,12 +213,13 @@ describe("a click in Slack", () => {
 
   it("starts the purchase even if something failed after the approval was stored", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
-    const { h, click, status } = await rig();
+    const { h, click, status, methods } = await rig();
     const start = vi.spyOn(h.checkout, "start").mockResolvedValue();
     vi.spyOn(h.receipts, "flush").mockRejectedValueOnce(new Error("D1 is busy"));
     await click("approve");
     expect(await status()).toBe("approved");
     expect(start).toHaveBeenCalledTimes(1);
+    expect(methods()).toEqual(["chat.postMessage", "chat.update"]);
   });
 
   it("acts in the card's own demo run, whichever run that is", async () => {
