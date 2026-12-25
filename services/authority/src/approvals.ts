@@ -146,14 +146,23 @@ export class ApprovalStore {
   }
 
   async forRequisition(requisition_id: string, now_ms: number): Promise<CardRow | null> {
-    const r = await this.core.db.prepare(`${ApprovalStore.#SELECT} WHERE c.requisition_id = ?`).bind(requisition_id).first();
+    const r = await this.core.db.prepare(`${ApprovalStore.#SELECT} WHERE c.requisition_id = ? ORDER BY c.created_at DESC, c.card_id LIMIT 1`).bind(requisition_id).first();
     return r ? this.#row(r, now_ms) : null;
   }
 
-  /** Newest first. */
-  async list(scope: ReceiptScope, now_ms: number): Promise<CardRow[]> {
-    const { results } = await this.core.db.prepare(`${ApprovalStore.#SELECT} WHERE c.org_id = ? AND c.demo_run = ? ORDER BY c.created_at DESC, c.card_id LIMIT 200`).bind(scope.org_id, scope.demo_run).all();
+  /** Cards with this status, not asked for by `not_requester`, newest first. Record expiries first. */
+  async list(scope: ReceiptScope, status: CardStatus, roles: readonly RequiredRole[], not_requester: string, now_ms: number): Promise<CardRow[]> {
+    const { results } = await this.core.db
+      .prepare(`${ApprovalStore.#SELECT} WHERE c.org_id = ? AND c.demo_run = ? AND COALESCE(d.decision, 'pending') = ? AND c.required_role IN (${roles.map(() => "?").join(", ")}) AND c.requester_id != ? ORDER BY c.created_at DESC, c.card_id LIMIT ?`)
+      .bind(scope.org_id, scope.demo_run, status, ...roles, not_requester, LIST_LIMIT)
+      .all();
     return results.map((r) => this.#row(r, now_ms));
+  }
+
+  /** Record every expiry that is due in a run. */
+  async recordExpired(scope: ReceiptScope, now_ms: number): Promise<void> {
+    const { results } = await this.core.db.prepare(`${ApprovalStore.#SELECT} WHERE c.org_id = ? AND c.demo_run = ? AND d.card_id IS NULL AND c.expires_at <= ? LIMIT 20`).bind(scope.org_id, scope.demo_run, iso(now_ms)).all();
+    for (const r of results) await this.recordExpiry(this.#row(r, now_ms), now_ms);
   }
 
   /**
@@ -210,13 +219,16 @@ export class Approvals {
     return { org_id: persona.org_id, demo_run: persona.demo_run ?? DEFAULT_DEMO_RUN };
   }
 
-  /** The cards this persona may act on (or acted on, for the other statuses), in their own run. */
+  /** The cards this persona may decide, or could have, by status, in their own run. */
   async list(persona: Persona, status: string | null): Promise<{ items: ApprovalCard[] }> {
-    const wanted = status ?? "pending";
+    const wanted = (status ?? "pending") as CardStatus;
     if (!["pending", "approved", "denied", "expired"].includes(wanted)) throw new ProblemError("invalidRequest", { detail: "status must be pending, approved, denied or expired" });
-    const rows = await this.cards.list(this.scope(persona), this.deps.now());
-    const mine = rows.filter((r) => r.status === wanted && MAY_DECIDE[r.card.gate.required_approver_role].includes(persona.role) && !this.isRequester(persona, r));
-    return { items: mine.slice(0, LIST_LIMIT).map((r) => ({ ...r.card, status: r.status })) };
+    const roles = (Object.keys(MAY_DECIDE) as RequiredRole[]).filter((r) => MAY_DECIDE[r].includes(persona.role));
+    if (roles.length === 0) return { items: [] };
+    const now = this.deps.now();
+    await this.cards.recordExpired(this.scope(persona), now);
+    const rows = await this.cards.list(this.scope(persona), wanted, roles, (await this.mayDecideOwn(persona)) ? "" : persona.actor_id, now);
+    return { items: rows.map((r) => ({ ...r.card, status: r.status })) };
   }
 
   /** One card, for any persona of its run: the requester may follow it, but not decide it. */
@@ -234,8 +246,8 @@ export class Approvals {
   }
 
   /** Solo mode is the one case where a requester may decide; Cedar checks its conditions. */
-  private isRequester(persona: Persona, row: CardRow): boolean {
-    return persona.actor_id === row.card.gate.requester_id && persona.role !== "solo_owner";
+  private async mayDecideOwn(persona: Persona): Promise<boolean> {
+    return persona.role === "solo_owner" && ((await this.deps.store.orgFlags(persona.org_id))?.solo_mode ?? false);
   }
 
   async decide(persona: Persona, request_id: string, card_id: string, raw: unknown, method: "inbox" | "slack" = "inbox"): Promise<{ status: 200 | 201; ack: WriteAck }> {
@@ -243,7 +255,7 @@ export class Approvals {
     if (!parsed.ok) throw new ProblemError("invalidRequest", { detail: parsed.detail, request_id });
     const body = parsed.value;
     const row = await this.find(persona, card_id, request_id);
-    if (this.isRequester(persona, row)) throw refuse("SOD_SELF_APPROVAL", "The person who asked for a purchase can't approve or deny it.", request_id);
+    if (persona.actor_id === row.card.gate.requester_id && !(await this.mayDecideOwn(persona))) throw refuse("SOD_SELF_APPROVAL", "The person who asked for a purchase can't approve or deny it.", request_id);
     if (!MAY_DECIDE[row.card.gate.required_approver_role].includes(persona.role)) throw refuse("SOD_RECEIVER_CONFLICT", `This card needs the ${row.card.gate.required_approver_role}.`, request_id);
 
     const hash = await sha256b64uOf(jcs({ action: "approval_decision", card_id, value: body }));
@@ -255,7 +267,10 @@ export class Approvals {
 
     const signer = await this.deps.keys.signer("approval");
     if (!signer) throw new ProblemError("misconfigured", { request_id, detail: "This deployment has no approval signing key. Nothing was decided." });
-    const at = iso(this.deps.now());
+    // Again, now that the rules have run: nothing is approved at or after the expiry time.
+    const decided_ms = this.deps.now();
+    if (decided_ms >= Date.parse(row.card.expires_at)) throw new ProblemError("approvalRefused", { request_id, reason_code: "APPROVAL_EXPIRED", detail: "This card is already expired." });
+    const at = iso(decided_ms);
     const approved = body.decision === "approve";
     // What is signed is recomputed from the card, never read from the request.
     const digest = approved ? await cardDigest(row.card) : await denialDigest(row.card);

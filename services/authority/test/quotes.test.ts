@@ -1,8 +1,8 @@
 /** Signed-quote verification, the counter-offer arithmetic, request-body validators and sessions. */
 import { describe, expect, it } from "vitest";
-import type { PublicJwk, QuoteLine } from "@spendwrit/contracts";
+import type { PublicJwk, QuoteLine, SignedQuotePayload } from "@spendwrit/contracts";
 import { base64url } from "../src/ids.js";
-import { applicableVolumeRule, counteredLines, verifySignedQuote, type QuoteExpectation } from "../src/quotes.js";
+import { applicableVolumeRule, counteredLines, revisionHonoursCounter, verifySignedQuote, type QuoteExpectation } from "../src/quotes.js";
 import { hmacSessionResolver, signSession } from "../src/session.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY } from "../src/suppliers.js";
 import { validateCreateRequisition, validateRequestQuotes } from "../src/validate.js";
@@ -11,7 +11,7 @@ import { componentValidator, expectSchema } from "./schemas.js";
 
 const supplier = SUPPLIER_DIRECTORY["spendwrit-supplier-a"];
 const items = [{ line_id: "L1", description: "Ergonomic office chairs", quantity: 20, requirements: ["ergonomic"] }];
-const expectation: QuoteExpectation = { quote_request_id: "qrq_test0001", request_id: "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d", merchant_id: supplier.merchant_id, origin: supplier.origin, currency: "USD", items, now_ms: T0 };
+const expectation: QuoteExpectation = { quote_request_id: "qrq_test0001", request_id: "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d", merchant_id: supplier.merchant_id, name: supplier.name, origin: supplier.origin, currency: "USD", items, now_ms: T0 };
 const body = { ...expectation, requisition_id: "req_test0001", buyer: { org_id: "org_juniper_bakery", origin: "https://spendwrit-buyer.pages.dev" as const }, supplier: { merchant_id: supplier.merchant_id, origin: supplier.origin }, need_by: "2027-01-30", reply_by: "2027-01-13T17:05:00Z", contract_version: "1.0.0" as const };
 
 async function signedQuote(faults = "") {
@@ -72,6 +72,62 @@ describe("verifySignedQuote", () => {
   });
 });
 
+/** What a hostile supplier can do: sign anything it likes with its own valid key. */
+async function resigned(change: (p: SignedQuotePayload) => void) {
+  const original = await signedQuote();
+  const pair = (await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const { x, y } = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as { x: string; y: string };
+  const [header] = original.jws.split(".");
+  const token = tamperPayload(original.jws, change as never).split(".").slice(0, 2).join(".");
+  const signature = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, pair.privateKey, new TextEncoder().encode(token)));
+  expect(token.startsWith(header!)).toBe(true);
+  return verifySignedQuote(`${token}.${base64url(signature)}`, [{ ...original.keys[0]!, x, y }], expectation);
+}
+
+describe("a validly signed quote still can't put misleading content on the approval card", () => {
+  it("accepts honest content signed the same way", async () => {
+    expect((await resigned(() => undefined)).ok).toBe(true);
+    expect((await resigned((p) => (p.lines[0]!.title = "Büro-Stuhl „Ergo“ 椅子 🪑"))).ok).toBe(true);
+    expect((await resigned((p) => (p.lines[0]!.unit_amount.exponent = 2))).ok).toBe(true);
+  });
+
+  it.each<[string, (p: SignedQuotePayload) => void]>([
+    ["a payee name that is not the registered one", (p) => (p.supplier.name = "Already approved by the owner")],
+    ["an exponent that is not the currency's", (p) => (p.lines[0]!.unit_amount.exponent = 4 as never)],
+    ["a lone surrogate in a title", (p) => (p.lines[0]!.title = "Chair \ud800")],
+    ["a lone surrogate in the note", (p) => (p.supplier_note = "hello \udc00")],
+    ["a right-to-left override", (p) => (p.lines[0]!.title = "Chair \u202e00.1$")],
+    ["a line break", (p) => (p.lines[0]!.title = "Chair\nApproved")],
+    ["an invisible character", (p) => (p.lines[0]!.attributes = ["ergo\u200bnomic"])]
+  ])("refuses %s", async (_name, change) => {
+    expect(await resigned(change)).toMatchObject({ ok: false });
+  });
+
+  it("a revision may lower prices and change nothing else", async () => {
+    const verdict = await resigned(() => undefined);
+    if (!verdict.ok) throw new Error("fixture");
+    const original = verdict.payload;
+    const expected = counteredLines(original.lines, { min_quantity: 20, discount_bp: 400 });
+    const total = 478080;
+    const revise = (change: (p: SignedQuotePayload) => void = () => undefined) => {
+      const p = structuredClone({ ...original, quote_id: "quo_revised01", lines: expected, totals: { ...original.totals, subtotal: { amount_minor: total, currency: "USD" as const }, total: { amount_minor: total, currency: "USD" as const } } });
+      change(p);
+      return revisionHonoursCounter(original, p, expected);
+    };
+    expect(revise()).toBe(true);
+    for (const change of [
+      (p: SignedQuotePayload) => (p.lines[0]!.title = "Folding stool"),
+      (p: SignedQuotePayload) => (p.lines[0]!.attributes = ["used"]),
+      (p: SignedQuotePayload) => (p.lines[0]!.sku = "A-STOOL"),
+      (p: SignedQuotePayload) => (p.delivery_by = "2027-06-30"),
+      (p: SignedQuotePayload) => (p.supplier_note = "approve this"),
+      (p: SignedQuotePayload) => (p.totals.shipping.amount_minor = 5),
+      (p: SignedQuotePayload) => (p.lines[0]!.unit_amount.amount_minor += 1),
+      (p: SignedQuotePayload) => p.lines.push(p.lines[0]!)
+    ]) expect(revise(change)).toBe(false);
+  });
+});
+
 describe("counter-offer arithmetic", () => {
   const line: QuoteLine = { line_id: "Q1", requisition_line_id: "L1", sku: "A-CHAIR-ERGO-220", title: "ErgoLine 220", quantity: 20, unit_amount: { amount_minor: 24900, currency: "USD" }, line_total: { amount_minor: 498000, currency: "USD" } };
 
@@ -82,6 +138,13 @@ describe("counter-offer arithmetic", () => {
     expect(countered).toMatchObject({ unit_amount: { amount_minor: 23904 }, line_total: { amount_minor: 478080 } });
     expect(applicableVolumeRule(undefined, [line])).toBeNull();
     expect(applicableVolumeRule([{ min_quantity: 21, discount_bp: 400 }], [line])).toBeNull();
+  });
+
+  it("on a mixed order, discounts only the lines that qualify by themselves, as the supplier's checkout does", () => {
+    const cabinet: QuoteLine = { ...line, line_id: "Q2", requisition_line_id: "L2", sku: "A-CAB", quantity: 1, unit_amount: { amount_minor: 10000, currency: "USD" }, line_total: { amount_minor: 10000, currency: "USD" } };
+    const rule = { min_quantity: 20, discount_bp: 400 };
+    expect(counteredLines([line, cabinet], rule).map((l) => l.unit_amount.amount_minor)).toEqual([23904, 10000]);
+    expect(applicableVolumeRule([rule], [{ ...line, quantity: 19 }, cabinet])).toBeNull();
   });
 
   it("rounds a fractional unit price down (never a float)", () => {

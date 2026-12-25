@@ -221,6 +221,8 @@ export class AuthorityService {
     if (!flags) {
       throw new PolicyInputError(`no settings for ${org_id}`);
     }
+    // A purchase whose approval ran out is not spend, whether or not anyone has looked at its card.
+    await new ApprovalStore(this.store).recordExpired({ org_id, demo_run }, this.deps.now());
     const since = timestamp(Date.parse(evaluated_at) - SPLIT_WINDOW_MS - 86_400_000);
     const spend = (await this.store.recentSpend(org_id, demo_run, since)).filter((s) => s.requisition_id !== excludeRequisition);
     const records: SpendRecord[] = spend.map((s) => {
@@ -491,7 +493,7 @@ export class AuthorityService {
       return a;
     }
     a.jws = reply.jws;
-    const expectation: QuoteExpectation = { quote_request_id: qr.quote_request_id, request_id, merchant_id: qr.supplier.merchant_id, origin: qr.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() };
+    const expectation: QuoteExpectation = { quote_request_id: qr.quote_request_id, request_id, merchant_id: qr.supplier.merchant_id, name: qr.supplier.name, origin: qr.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() };
     const keys = await this.deps.suppliers!.keys(qr.supplier.merchant_id).catch(() => []);
     const verdict = await verifySignedQuote(reply.jws, keys, expectation);
     a.checks.push(...verdict.checks);
@@ -568,7 +570,7 @@ export class AuthorityService {
       return;
     }
     const keys = await this.deps.suppliers!.keys(a.supplier.merchant_id).catch(() => []);
-    const revised = await verifySignedQuote(reply.jws, keys, { quote_request_id: a.quote_request_id, request_id, merchant_id: a.supplier.merchant_id, origin: a.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() });
+    const revised = await verifySignedQuote(reply.jws, keys, { quote_request_id: a.quote_request_id, request_id, merchant_id: a.supplier.merchant_id, name: a.supplier.name, origin: a.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() });
     if (!revised.ok || !revisionHonoursCounter(payload, revised.payload, expected)) {
       a.checks.push({ check: "negotiation.counter", result: "fail" });
       return;
@@ -608,9 +610,8 @@ export class AuthorityService {
     for (const [index, qr] of sent.entries()) {
       assessed.push(await this.assess(request_id, requisition, qr, replies[index]!, strictOwner));
     }
-    for (const a of assessed.filter((x) => x.compliant)) {
-      await this.counter(request_id, requisition, a);
-    }
+    // At the same time: one after another, slow suppliers could outlast the Worker's background time.
+    await Promise.all(assessed.filter((x) => x.compliant).map((a) => this.counter(request_id, requisition, a)));
 
     // The round may have been declared dead (stale recovery) while it ran: then its outcome stays
     // unknown and nothing here is recorded.
