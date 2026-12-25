@@ -120,16 +120,6 @@ name = "NONCE_LEDGER"
 class_name = "NonceLedger"
 script_name = "spendwrit-nonce-ledger-preview"
 
-# The shared preview Worker hosted the ledger for an hour on 25 Dec 2026, before services/nonce-ledger
-# existed. The second step removed the class again, so branches without it can deploy.
-[[env.preview.migrations]]
-tag = "nonce-ledger-v1"
-new_sqlite_classes = ["NonceLedger"]
-
-[[env.preview.migrations]]
-tag = "nonce-ledger-v2"
-deleted_classes = ["NonceLedger"]
-
 [[env.preview.ratelimits]]
 name = "MCP_RUN_LIMITER"
 namespace_id = "7201"

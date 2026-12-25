@@ -1002,3 +1002,24 @@ test("deploy-production.yml: every runtimeSecrets name is allowed and passed; se
   assert.match(step, /run: node \.github\/scripts\/deploy\.mjs check-runtime-secrets\n/);
   assert.deepEqual([...step.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]), [SIM, "STRIPE_WEBHOOK_SECRET"], "only the two secrets it compares; no Cloudflare token");
 });
+
+test("nonce ledger: its own Worker, deployed before every Worker that binds it, preview and production apart", () => {
+  const { workers } = resolveTargets(loadTargets(REPO_ROOT), REPO_ROOT);
+  const read = (w) => parseToml(readFileSync(path.join(REPO_ROOT, w.dir, w.config), "utf8"));
+  const at = workers.findIndex((w) => w.name === "spendwrit-nonce-ledger");
+  const ledger = read(workers[at]);
+  assert.equal(ledger.name, "spendwrit-nonce-ledger");
+  assert.equal(ledger.env.preview.name, "spendwrit-nonce-ledger-preview");
+  let bound = 0;
+  workers.forEach((w, i) => {
+    const cfg = read(w);
+    for (const [scope, host] of [[cfg, ledger.name], [cfg.env?.preview, ledger.env.preview.name]]) {
+      for (const b of (scope?.durable_objects?.bindings ?? []).filter((x) => x.class_name === "NonceLedger")) {
+        assert.equal(b.script_name, host, `${w.name} binds the ledger of its own environment`);
+        assert.ok(at < i, `${w.name} is deployed after the ledger`);
+        bound += 1;
+      }
+    }
+  });
+  assert.equal(bound, 5, "the authority twice, and the three preview Supplier Kits");
+});
