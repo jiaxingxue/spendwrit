@@ -4,7 +4,7 @@ import type { ApprovalCard } from "@spendwrit/contracts";
 import { SLACK_PATH, type SlackConfig } from "../src/slack.js";
 import type { harness } from "./harness.js";
 
-export const SLACK_CONFIG: SlackConfig = { token: "xoxb-SYNTHETIC-not-a-token", signingSecret: "synthetic-slack-signing-secret", channel: "C0SYNTHETIC", approver: "U0CHRISTEST" };
+export const SLACK_CONFIG: SlackConfig = { token: "xoxb-fake", signingSecret: "synthetic-slack-signing-secret", channel: "C0SYNTHETIC", approver: "U0CHRISTEST" };
 
 export interface SlackCall { method: string; authorization: string; body: Record<string, unknown> & { text?: string; blocks?: Record<string, unknown>[] } }
 
