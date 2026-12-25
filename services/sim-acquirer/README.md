@@ -26,7 +26,7 @@ It trusts the caller's `merchant` and `mandate_id`: any bound supplier Worker ho
 
 The supplier kit reads `error` as unknown, never as approved. There is no response schema in contracts 1.0.0 yet (docs/CONTRACT_CHANGES.md P-WS5-3).
 
-`wrangler.toml` holds no secrets and has no route or workers.dev URL. Production runs `CARD_NETWORK_MODE = "stripe"`. `[env.preview]` runs the simulated card network (`CARD_NETWORK_MODE = "simulated"`, a fixed public preview-only `SIM_NETWORK_WEBHOOK_SECRET`, `AUTHORITY` bound to `spendwrit-authority-preview`). To flip production, see `services/authority/README.md`.
+`wrangler.toml` holds no secrets and has no route or workers.dev URL. Production runs the Simulated card network explicitly (`CARD_NETWORK_MODE = "simulated"`, `AUTHORITY` bound to `spendwrit-authority`, `SIM_NETWORK_WEBHOOK_SECRET` a Worker secret from `targets.json` runtimeSecrets; `STRIPE_SIM_ACQUIRER_KEY` is still pushed and unused). `[env.preview]` runs it too (`CARD_NETWORK_MODE = "simulated"`, a fixed public preview-only `SIM_NETWORK_WEBHOOK_SECRET`, `AUTHORITY` bound to `spendwrit-authority-preview`). See `services/authority/README.md`.
 
 ```sh
 npm run test -w @spendwrit/sim-acquirer   # unit tests, Stripe mocked
