@@ -420,14 +420,65 @@ function serviceList(v, where) {
 }
 
 /**
- * Whether a Pages site's service bindings are safe for one deploy mode. Fail closed.
- * Pages has only two environments: [env.production] / [env.preview] override the top level, and
- * without an override the top level applies to both (Cloudflare, "Pages Functions: Configuration").
- *   - production: the bindings production uses ([env.production] services, else the top level)
- *     must each name a production Worker (targets.json); no service name in the top level or
- *     [env.production] may end in -preview;
- *   - preview: the bindings previews use ([env.preview] services, else the top level, which is
- *     then refused) must each name <production Worker>-preview, never a production Worker.
+ * A Pages config's Durable Object bindings at one level, as { binding, service } pairs (service =
+ * script_name) so they go through the same rules as service bindings. Fail closed: Pages can't
+ * host a Durable Object class (Cloudflare, "Pages Functions: Configuration"), so every binding
+ * must name the Worker that exports it in script_name; "environment" is refused as for services.
+ */
+function durableObjectList(v, where) {
+  if (v === undefined) return { list: undefined, reason: null };
+  if (!v || typeof v !== "object" || Array.isArray(v)) return { list: null, reason: `${where} durable_objects is not a table` };
+  if (v.bindings === undefined) return { list: undefined, reason: null };
+  if (!Array.isArray(v.bindings)) return { list: null, reason: `${where} durable_objects.bindings is not a list` };
+  const list = [];
+  for (const b of v.bindings) {
+    if (!b || typeof b !== "object" || !nonEmpty(b.name) || !nonEmpty(b.class_name)) return { list: null, reason: `${where} has a Durable Object binding without a name and class_name` };
+    if (!nonEmpty(b.script_name)) return { list: null, reason: `${where} Durable Object binding ${b.name} has no script_name; a Pages project can't host the class, so name the Worker that exports it` };
+    if (b.environment !== undefined) return { list: null, reason: `${where} Durable Object binding ${b.name} sets "environment"; name the Worker itself instead` };
+    list.push({ binding: b.name, service: b.script_name });
+  }
+  return { list, reason: null };
+}
+
+/**
+ * The bindings-to-Workers rules for one binding kind (service bindings or Durable Object
+ * script_names), given its top-level, [env.production] and [env.preview] lists.
+ */
+function workerBindingSafety(kind, top, prodEnv, prevEnv, mode, productionWorkers, previewWorkers) {
+  const label = kind === "services" ? "service binding" : "Durable Object binding";
+  const envKey = kind === "services" ? "[[env.preview.services]]" : "[[env.preview.durable_objects.bindings]]";
+  const what = kind === "services" ? "service bindings" : "Durable Object bindings";
+  for (const s of [top, prodEnv, prevEnv]) if (s.reason) return { ok: false, reason: s.reason };
+  if (mode === "production") {
+    const named = [...(top.list ?? []), ...(prodEnv.list ?? [])].filter((b) => b.service.endsWith("-preview"));
+    if (named.length > 0) return { ok: false, reason: `production ${label} ${named.map((b) => `${b.binding} -> ${b.service}`).join(", ")} names a -preview Worker` };
+    const used = prodEnv.list ?? top.list ?? [];
+    const unknown = used.filter((b) => !productionWorkers.has(b.service));
+    if (unknown.length > 0) return { ok: false, reason: `production ${label} ${unknown.map((b) => `${b.binding} -> ${b.service}`).join(", ")} is not a production Worker in targets.json` };
+    return { ok: true, reason: null };
+  }
+  if (prevEnv.list === undefined && top.list !== undefined && top.list.length > 0)
+    return { ok: false, reason: `the top-level ${what} would apply to previews too; declare ${envKey} bound to <name>-preview` };
+  const allowed = new Set([...productionWorkers].map((w) => `${w}-preview`));
+  const bad = (prevEnv.list ?? []).filter((b) => productionWorkers.has(b.service) || !allowed.has(b.service));
+  if (bad.length > 0) return { ok: false, reason: `[env.preview] ${label} ${bad.map((b) => `${b.binding} -> ${b.service}`).join(", ")} must name <production Worker>-preview` };
+  const notDeployed = previewWorkers ? (prevEnv.list ?? []).filter((b) => !previewWorkers.has(b.service)) : [];
+  if (notDeployed.length > 0) return { ok: false, reason: `[env.preview] ${label} ${notDeployed.map((b) => `${b.binding} -> ${b.service}`).join(", ")} names a Worker this preview does not deploy` };
+  return { ok: true, reason: null };
+}
+
+/**
+ * Whether a Pages site's bindings to Workers are safe for one deploy mode: service bindings
+ * (`services`) and Durable Object bindings (`durable_objects.bindings`, by script_name). Fail
+ * closed. Pages has only two environments: [env.production] / [env.preview] override the top
+ * level, and without an override the top level applies to both (Cloudflare, "Pages Functions:
+ * Configuration"). For each kind on its own:
+ *   - production: the bindings production uses ([env.production], else the top level) must each
+ *     name a production Worker (targets.json); no name in the top level or [env.production] may
+ *     end in -preview;
+ *   - preview: the bindings previews use ([env.preview], else the top level, which is then
+ *     refused) must each name <production Worker>-preview, never a production Worker.
+ * A Durable Object binding without script_name is refused (Pages can't host the class).
  * @param {Record<string, any>} cfg  parsed Pages config
  * @param {"preview" | "production"} mode
  * @param {Set<string>} productionWorkers  production Worker names (targets.json)
@@ -436,27 +487,22 @@ function serviceList(v, where) {
  * @returns {{ ok: boolean, reason: string | null }}
  */
 export function pagesServiceSafety(cfg, mode, productionWorkers = new Set(), previewWorkers) {
-  const top = serviceList(cfg?.services, "the top level");
-  const prodEnv = serviceList(cfg?.env?.production?.services, "[env.production]");
-  const prevEnv = serviceList(cfg?.env?.preview?.services, "[env.preview]");
-  for (const s of [top, prodEnv, prevEnv]) if (s.reason) return { ok: false, reason: s.reason };
-  if (mode === "production") {
-    const named = [...(top.list ?? []), ...(prodEnv.list ?? [])].filter((b) => b.service.endsWith("-preview"));
-    if (named.length > 0) return { ok: false, reason: `production service binding ${named.map((b) => `${b.binding} -> ${b.service}`).join(", ")} names a -preview Worker` };
-    const used = prodEnv.list ?? top.list ?? [];
-    const unknown = used.filter((b) => !productionWorkers.has(b.service));
-    if (unknown.length > 0) return { ok: false, reason: `production service binding ${unknown.map((b) => `${b.binding} -> ${b.service}`).join(", ")} is not a production Worker in targets.json` };
-    return { ok: true, reason: null };
-  }
-  if (mode !== "preview") return { ok: false, reason: `unknown deploy mode ${mode}` };
-  if (prevEnv.list === undefined && top.list !== undefined && top.list.length > 0)
-    return { ok: false, reason: "the top-level service bindings would apply to previews too; declare [[env.preview.services]] bound to <name>-preview" };
-  const allowed = new Set([...productionWorkers].map((w) => `${w}-preview`));
-  const bad = (prevEnv.list ?? []).filter((b) => productionWorkers.has(b.service) || !allowed.has(b.service));
-  if (bad.length > 0) return { ok: false, reason: `[env.preview] service binding ${bad.map((b) => `${b.binding} -> ${b.service}`).join(", ")} must name <production Worker>-preview` };
-  const notDeployed = previewWorkers ? (prevEnv.list ?? []).filter((b) => !previewWorkers.has(b.service)) : [];
-  if (notDeployed.length > 0) return { ok: false, reason: `[env.preview] service binding ${notDeployed.map((b) => `${b.binding} -> ${b.service}`).join(", ")} names a Worker this preview does not deploy` };
-  return { ok: true, reason: null };
+  if (mode !== "production" && mode !== "preview") return { ok: false, reason: `unknown deploy mode ${mode}` };
+  const services = workerBindingSafety(
+    "services",
+    serviceList(cfg?.services, "the top level"),
+    serviceList(cfg?.env?.production?.services, "[env.production]"),
+    serviceList(cfg?.env?.preview?.services, "[env.preview]"),
+    mode, productionWorkers, previewWorkers,
+  );
+  if (!services.ok) return services;
+  return workerBindingSafety(
+    "durable_objects",
+    durableObjectList(cfg?.durable_objects, "the top level"),
+    durableObjectList(cfg?.env?.production?.durable_objects, "[env.production]"),
+    durableObjectList(cfg?.env?.preview?.durable_objects, "[env.preview]"),
+    mode, productionWorkers, previewWorkers,
+  );
 }
 
 /**
