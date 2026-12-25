@@ -233,8 +233,8 @@ export function checkBuyerRouterAndPeers(s: Site, env = process.env): string[] {
   // P-WS7-1 (approved by Chris, 24 Dec): the buyer's own origin, for its same-origin MCP 2026-07-28
   // server, may be listed once, as an exact string match; anything else (or a second own entry)
   // stays unexpected. A deployed site (preview or production) must list exactly the origin it is
-  // served from: each deploy builds with SITE_ORIGIN = that origin (.github/scripts/deploy.mjs),
-  // so a preview listing production is refused. Local dev only: a loopback site serves the
+  // served from, once; a missing own entry fails too. Each deploy builds with SITE_ORIGIN = that
+  // origin (.github/scripts/deploy.mjs), so a preview listing production is refused. Local dev only: a loopback site serves the
   // committed default build, which names the production origin (or the configured buyer URL)
   // because a 127.0.0.1 port is not a deploy origin, so those are accepted there as well.
   const own = isLoopback(new URL(s.base)) ? [origin, ...spendwritOrigins("buyer", env)] : [origin];
@@ -244,6 +244,8 @@ export function checkBuyerRouterAndPeers(s: Site, env = process.env): string[] {
     if (own.includes(x) && !ownSeen) ownSeen = true;
     else p.push(`allowed_peers has unexpected ${x}`);
   }
+  // Exactly once, not at most once: the site's MCP server needs its own origin listed.
+  if (!ownSeen) p.push(`allowed_peers lacks the site's own origin ${isLoopback(new URL(s.base)) ? `(one of ${own.join(", ")})` : origin}`);
   return p;
 }
 /** Design §3 BYOK row: Supplier B's manifest names a router that is not ours. */

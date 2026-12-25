@@ -64,7 +64,8 @@ describe("conformance checks catch failures (self-test against fixtures)", () =>
     const unexpected = (p: string[]) => p.filter((x) => x.startsWith("allowed_peers has unexpected"));
     // Loopback (local dev, sites.good.base is 127.0.0.1): own origin accepted as production, the
     // site under test, or the configured preview origin.
-    expect(peers([])).toEqual([]);
+    const lacks = (p: string[]) => p.filter((x) => x.startsWith("allowed_peers lacks the site's own origin"));
+    expect(lacks(peers([]))).toHaveLength(1);
     expect(peers([PROD])).toEqual([]);
     expect(peers([new URL(sites.good.base).origin])).toEqual([]);
     expect(peers([PREVIEW], { SPENDWRIT_BUYER_URL: `${PREVIEW}/` }, `${PREVIEW}/`)).toEqual([]);
@@ -86,7 +87,12 @@ describe("conformance checks catch failures (self-test against fixtures)", () =>
     expect(unexpected(peers([PROD], {}, PV))).toEqual([`allowed_peers has unexpected ${PROD}`]);
     expect(peers([PROD], {}, PRODURL)).toEqual([]);
     expect(peers([PROD], { SPENDWRIT_BUYER_URL: PRODURL }, PRODURL)).toEqual([]);
-    expect(peers([], {}, PRODURL)).toEqual([]);
+    // A deployed site with no own-origin entry fails (exactly once, not at most once).
+    expect(peers([], {}, PRODURL)).toEqual([`allowed_peers lacks the site's own origin ${PROD}`]);
+    expect(peers([], pvEnv, PV)).toEqual([`allowed_peers lacks the site's own origin ${PREVIEW}`]);
+    expect(peers([], {}, PV)).toEqual([`allowed_peers lacks the site's own origin ${PREVIEW}`]);
+    // Production listed on a preview is unexpected and does not count as the preview's own entry.
+    expect(peers([PROD], {}, PV)).toEqual([`allowed_peers has unexpected ${PROD}`, `allowed_peers lacks the site's own origin ${PREVIEW}`]);
     // Everything else stays refused on a deployed site: another preview, a configured preview on
     // production, other origins, two extras, and look-alikes.
     expect(unexpected(peers(["https://pr-17.spendwrit-pv-buyer.pages.dev"], pvEnv, PV))).toEqual(["allowed_peers has unexpected https://pr-17.spendwrit-pv-buyer.pages.dev"]);
