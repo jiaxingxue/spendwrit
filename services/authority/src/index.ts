@@ -13,6 +13,7 @@ import type { D1DatabaseLike } from "./d1.js";
 import { NoOpinionDecisionClient } from "./decisions.js";
 import { problem } from "./http.js";
 import { randomIds } from "./ids.js";
+import type { RateLimitEnv } from "./rate-limit.js";
 import { InMemoryReceiptLog } from "./receipts.js";
 import { AuthorityService } from "./service.js";
 import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
@@ -20,7 +21,7 @@ import { hmacSessionResolver } from "./session.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, type SupplierClient } from "./suppliers.js";
 
-export interface Env extends PaymentsEnv {
+export interface Env extends PaymentsEnv, RateLimitEnv {
   AUTHORITY_DB: D1DatabaseLike;
   /** "production" | "preview" | "local" (wrangler vars). */
   DEPLOYMENT: string;
@@ -108,10 +109,11 @@ export default {
     const nowSeconds = () => Math.floor(Date.now() / 1000);
     const sessions = hmacSessionResolver(env.SESSION_HMAC_KEY, nowSeconds);
     const personaSwitch = new PersonaSwitch({ secret: env.SESSION_HMAC_KEY, buyerOrigin: env.BUYER_ORIGIN, deployment: env.DEPLOYMENT, sessions, nowSeconds,
-      endRun: endDemoRun(store, payments.store, () => Date.now())
+      endRun: endDemoRun(store, payments.store, () => Date.now()),
+      limiter: env.SESSION_LIMITER
     });
     // TODO(WS2 mandate store, WS3 signed D1 chain): swap the Unavailable sources for the real ones.
-    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: UNAVAILABLE_RECEIPTS, issuer: env.BUYER_ORIGIN, now: () => Date.now() });
+    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: UNAVAILABLE_RECEIPTS, issuer: env.BUYER_ORIGIN, now: () => Date.now(), limits: { run: env.MCP_RUN_LIMITER, address: env.MCP_ADDRESS_LIMITER } });
     const app = createApp(service, sessions, payments, personaSwitch, mcp);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
