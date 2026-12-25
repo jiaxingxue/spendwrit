@@ -77,7 +77,6 @@ describe.each(Object.keys(ORIGINS) as (keyof typeof ORIGINS)[])("%s", (site) => 
     expect(toml).toMatch(new RegExp(`^name = "spendwrit-${site}"$`, "m"));
     const [binding, worker] = site === "verifier" ? ["RECEIPTS", "spendwrit-authority"] : ["SUPPLIER_KIT", `spendwrit-supplier-kit-${site.at(-1)}`];
     const live = toml.split("\n").filter((l) => !l.startsWith("#") && l.trim() !== "").slice(3);
-    if (site !== "verifier") return expect(live).toEqual([]);
     expect(live).toEqual(["[[services]]", `binding = "${binding}"`, `service = "${worker}"`, "[[env.preview.services]]", `binding = "${binding}"`, `service = "${worker}-preview"`]);
   });
 
