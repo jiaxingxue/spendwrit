@@ -13,6 +13,21 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 | `getDecision` | `GET /api/requisitions/{id}/decision` | Latest `PolicyOutcome` (pre-check, then award). Scoped to the caller's org: another org's requisition is 404, like an unknown one. |
 | `getRequestStatus` | `GET /api/requests/{request_id}/status` | `known: false` for an ID never received, and for another org's request. A round still at `quotes_requested` after 120 s (its background work died) is moved to `outcome_unknown` here. |
 
+### Receipts (WS3 chain, `src/receipts.ts`, `src/receipt-routes.ts`)
+
+| Operation | Route | Notes |
+|---|---|---|
+| `getReceipt` | `GET /api/receipts/{receipt_id}` | Persona session; the caller's own org and demo run only. Anything else is 404. |
+| `exportChain` | `GET /api/receipts/chain` | `?request_id=` with the ID of the request that **created** the purchase needs no session: that run's chain, from seq 0 to the purchase's last receipt. No supplier is ever sent that ID (mandates must carry the quote round's, never this one). Whoever is given an export holds it and can export that purchase again. The quote round's ID goes to suppliers, so without a session it opens nothing. A session can also name any request of its own run, or none for the whole run. `?from_seq=` starts later. |
+| `getJwks` | `GET /.well-known/jwks.json` | The public ES256 keys this deployment signs with now. In production the buyer site's committed file is the published copy. |
+
+- **Written with the change.** Each step queues its receipt in the same D1 transaction as the change it records (`receipt_outbox`), then seals it (chain position, hash, ES256 signature) into the append-only `receipts` table. Triggers refuse any update or delete there. Two writers cannot take the same position. A crash before sealing leaves it queued, and the next read or write of that run seals it. Two exceptions: `kill_switch_changed` lists each card's freeze result, so it is queued after the freezes, and a crash in between loses it (the switch itself and its request record stay); and a crash before the webhook's background write loses both the decision record and its receipt.
+- **Never unsigned.** Without `RECEIPT_SIGNING_JWK`, production keeps receipts queued and exports none; they are sealed in order once the key exists.
+- **One chain per org and demo run**, so a visitor's chain is short and holds nobody else's purchases.
+- **Keys** (`src/signing-keys.ts`): one per purpose. Production uses Worker secrets only. Previews hold no secrets, so a preview makes throwaway keys on first use and keeps them in its own D1 (`preview_signing_keys`, kids start `preview-`). Production never reads that table.
+- **Rotation.** The Worker knows its current keys only. Before a key is ever rotated, it needs the old public keys too, or receipts signed before would stop verifying in `verify_receipt`.
+- Tables: migration `0006_signed_receipts.sql`. Once applied anywhere, a migration is never edited.
+
 ### Payments (WS5, `payments/`)
 
 | Operation | Route | Notes |
@@ -78,10 +93,10 @@ Counts are per Cloudflare location and approximate (Workers rate limiting bindin
 | Origin | Present and not the buyer site: 403. Production: exactly `BUYER_ORIGIN`; preview also `https://pr-<N>.<buyer host>` (string comparison of prefix, PR number and host; no pattern is built from the configured host); local also loopback. No CORS headers. |
 | HTTP | POST only (405, `Allow: POST`); `Content-Type: application/json` (415); `Accept` must allow JSON (406); body at most 16 KiB (413); one message per POST (no batches); notifications 202. |
 | `_meta` | Must be an object, and its protocol version a string; otherwise 400 `-32602` (invalid params). |
-| Rate limit | `tools/call` only: see "Rate limits" above. When the signed chain is wired, also bound the work one `verify_receipt` call does (receipt count and signature checks per call; see `packages/receipts/BENCH.md`). |
+| Rate limit | `tools/call` only: see "Rate limits" above. One `verify_receipt` call also checks at most 40 receipts, ending at the one asked for (`src/receipt-chains.ts`, `packages/receipts/BENCH.md`), and says when it skipped earlier ones. |
 | Persona | `server/discover` and `tools/list` need none. `tools/call` reads the session cookie; without one it answers a tool error and reads nothing. ID reads (`requisition_id`, `mandate_id`) are scoped to the persona's org and demo run: another org's or run's IDs look unknown (the REST `GET` decision route is run-scoped the same way). |
 | `check_purchase_authority` | `requisition_id`: the recorded decision. Otherwise `AuthorityService.dryRunPolicy`: the pre-check rules for the proposal in the caller's org and demo run, read-only, no Jev call (Jev can only raise). Unknown `merchant_id`: tool error. |
-| `get_mandate`, `verify_receipt` | Behind read seams (`mcp/src/sources.ts`). Production has no mandate store and no signed receipt chain yet, so both answer a plain tool error saying so. With a chain wired, `verify_receipt` runs `@spendwrit/receipts` `verifyChain` against the pinned JWKS and kids. |
+| `get_mandate`, `verify_receipt` | Behind read seams (`mcp/src/sources.ts`). There is no mandate store yet, so `get_mandate` answers a plain tool error saying so. `verify_receipt` reads the caller's own demo run from the signed chain in D1 and runs `@spendwrit/receipts` `verifyChain` against the pinned JWKS and kids. |
 
 `tools/list` serves the contract schemas with every `$ref` inlined; the root `oneOf` of `check_purchase_authority` and `verify_receipt` is moved into the description and enforced by the server (several model providers refuse a root composition keyword). Argument validators are hand-written (no `new Function` on Workers) and a unit test checks them against ajv and the contract.
 
@@ -104,7 +119,6 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 | Seam | Today | Real one |
 |---|---|---|
 | `DecisionClient` (contracts) | `NoOpinionDecisionClient`: lowest floor, recorded as `skipped`, changes nothing; category falls back to `other` | WS9 client and `Strictest` combiner (Day 4–5) |
-| `ReceiptLog` (`src/receipts.ts`) | `InMemoryReceiptLog`: unsigned hash chain per isolate | `@spendwrit/receipts` (WS3, PR #14): chain in D1, signed, exported |
 | `SupplierClient` (`src/suppliers.ts`) | `FixtureSupplierClient` (preview and local only, refused in production): three synthetic suppliers signing real ES256 quotes with throwaway in-memory keys | HTTP client with RFC 9421 signatures (Web Bot Auth -01) and supplier JWKS (WS6, Day 5–6) |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 
