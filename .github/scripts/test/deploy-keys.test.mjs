@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -766,6 +766,7 @@ test("runner: targets.json secret names never reach a child's env; the secret go
 });
 
 const BUYER_TOML = readFileSync(new URL("../../../sites/buyer/wrangler.toml", import.meta.url), "utf8");
+const LLM_BUDGET_TOML = readFileSync(new URL("../../../services/llm-budget/wrangler.toml", import.meta.url), "utf8");
 
 test("buyer wrangler.toml: AUTHORITY binds spendwrit-authority in production and spendwrit-authority-preview in previews", () => {
   const cfg = parseToml(BUYER_TOML);
@@ -773,11 +774,131 @@ test("buyer wrangler.toml: AUTHORITY binds spendwrit-authority in production and
   assert.deepEqual(cfg.env.preview.services, [{ binding: "AUTHORITY", service: "spendwrit-authority-preview" }]);
   assert.equal(cfg.env.production, undefined, "production uses the top level");
   assert.deepEqual(pagesServiceSafety(cfg, "production", PROD_WORKERS), { ok: true, reason: null });
-  assert.deepEqual(pagesServiceSafety(cfg, "preview", PROD_WORKERS, new Set(["spendwrit-authority-preview"])), { ok: true, reason: null });
-  // services is non-inheritable in Pages: [env.preview] overriding it must also redeclare any other
-  // non-inheritable key the top level has, so the buyer config keeps none at the top level.
-  for (const k of ["vars", "d1_databases", "durable_objects", "hyperdrive", "kv_namespaces", "queues", "r2_buckets", "vectorize", "analytics_engine_datasets", "ai"])
-    assert.equal(cfg[k], undefined, `top-level ${k} would need an [env.preview] copy`);
+  assert.deepEqual(pagesServiceSafety(cfg, "preview", PROD_WORKERS, new Set(["spendwrit-authority-preview", "spendwrit-llm-budget-preview"])), { ok: true, reason: null });
+  assert.match(pagesServiceSafety(cfg, "preview", PROD_WORKERS, new Set(["spendwrit-authority-preview"])).reason, /LLM_BUDGET -> spendwrit-llm-budget-preview names a Worker this preview does not deploy/);
+  // services is non-inheritable in Pages: [env.preview] overriding it must also redeclare every
+  // other non-inheritable key the top level has, or wrangler refuses the deploy. The buyer config
+  // has only vars and durable_objects besides services, each declared again under [env.preview].
+  const NON_INHERITABLE = ["services", "vars", "d1_databases", "durable_objects", "hyperdrive", "kv_namespaces", "queues", "r2_buckets", "vectorize", "analytics_engine_datasets", "ai"];
+  assert.deepEqual(NON_INHERITABLE.filter((k) => cfg[k] !== undefined), ["services", "vars", "durable_objects"]);
+  for (const k of NON_INHERITABLE) if (cfg[k] !== undefined) assert.notEqual(cfg.env.preview[k], undefined, `top-level ${k} needs an [env.preview] copy`);
+  for (const k of NON_INHERITABLE) if (cfg.env.preview[k] !== undefined) assert.notEqual(cfg[k], undefined, `[env.preview] ${k} without a top-level one`);
+});
+
+test("buyer wrangler.toml: LLM_BUDGET binds the spendwrit-llm-budget Durable Object in production and its -preview in previews", () => {
+  const cfg = parseToml(BUYER_TOML);
+  assert.deepEqual(cfg.durable_objects, { bindings: [{ name: "LLM_BUDGET", class_name: "LlmBudget", script_name: "spendwrit-llm-budget" }] });
+  assert.deepEqual(cfg.env.preview.durable_objects, { bindings: [{ name: "LLM_BUDGET", class_name: "LlmBudget", script_name: "spendwrit-llm-budget-preview" }] });
+  // Same per-call limits in both environments; the model only in production (previews have no
+  // key, no model and a $0 budget, so they never spend).
+  const LIMITS = { LLM_MAX_TOKENS: "1024", LLM_CALL_RESERVE_MICROS: "135000", LLM_PRICE_INPUT_MICROS_PER_MTOK: "500000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "2500000" };
+  assert.deepEqual(cfg.vars, { LLM_DEFAULT_MODEL: "anthropic/claude-haiku-5.5", ...LIMITS });
+  assert.deepEqual(cfg.env.preview.vars, LIMITS);
+  for (const vars of [cfg.vars, cfg.env.preview.vars]) for (const n of ["LLM_DEFAULT_KEY", "LLM_DEFAULT_BASE_URL"]) assert.equal(vars[n], undefined, `${n} is a Pages secret, never a plain var`);
+  assert.ok(PROD_WORKERS.has("spendwrit-llm-budget"), "the host Worker is a production Worker in targets.json");
+});
+
+test("LLM_DEFAULT_MODEL lives only in sites/buyer/wrangler.toml [vars]: nothing in .github reads or pushes it", () => {
+  const root = new URL("../../", import.meta.url);
+  const files = [];
+  const walk = (dir) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(ya?ml|mjs|js|json|sh)$/.test(e.name) && !p.includes(`${path.sep}test${path.sep}`)) files.push(p);
+    }
+  };
+  walk(fileURLToPath(root));
+  assert.ok(files.some((f) => f.endsWith("deploy-production.yml")), "the walk saw the workflows");
+  for (const f of files) {
+    const text = readFileSync(f, "utf8");
+    assert.ok(!/vars\.LLM_DEFAULT_MODEL/.test(text), `${f} reads the GitHub variable LLM_DEFAULT_MODEL`);
+    assert.ok(!/LLM_DEFAULT_MODEL/.test(text), `${f} names LLM_DEFAULT_MODEL`);
+  }
+  const t = JSON.parse(REAL_TARGETS);
+  for (const x of [...t.pages, ...t.workers]) for (const k of ["runtimeSecrets", "previewSecrets"]) assert.ok(!(x[k] ?? []).includes("LLM_DEFAULT_MODEL"), `${x.id ?? x.name} ${k}`);
+});
+
+test("spendwrit-llm-budget wrangler.toml: hosts LlmBudget, no URL, its own -preview with a $0 budget", () => {
+  const cfg = parseToml(LLM_BUDGET_TOML);
+  assert.equal(cfg.name, "spendwrit-llm-budget");
+  assert.equal(cfg.main, "src/index.ts");
+  assert.equal(cfg.workers_dev, false);
+  assert.equal(cfg.preview_urls, false);
+  assert.equal(cfg.routes, undefined);
+  assert.equal(cfg.route, undefined);
+  assert.deepEqual(cfg.migrations, [{ tag: "v1", new_sqlite_classes: ["LlmBudget"] }]);
+  assert.deepEqual(cfg.vars, { LLM_BUDGET_TOTAL_MICROS: "25000000", LLM_BUDGET_RESERVE_MICROS: "10000000", LLM_RESERVE_OPENS_AT: "2027-01-10T08:00:00Z", LLM_VISITOR_DAILY_CALLS: "200", LLM_VISITOR_DAILY_MICROS: "1000000", LLM_GLOBAL_CALLS_PER_MINUTE: "60" });
+  assert.equal(cfg.env.preview.name, "spendwrit-llm-budget-preview");
+  assert.equal(cfg.env.preview.workers_dev, false);
+  assert.equal(cfg.env.preview.preview_urls, false);
+  assert.equal(cfg.env.preview.vars.LLM_BUDGET_TOTAL_MICROS, "0");
+  assert.equal(cfg.env.preview.vars.LLM_VISITOR_DAILY_CALLS, "0");
+  assert.equal(cfg.env.preview.vars.LLM_VISITOR_DAILY_MICROS, "0");
+  assert.deepEqual(previewSafety(cfg, PROD_WORKERS), { ok: true, reason: null });
+  const w = JSON.parse(REAL_TARGETS).workers.find((x) => x.name === "spendwrit-llm-budget");
+  assert.deepEqual(w, { name: "spendwrit-llm-budget", sources: [{ dir: "services/llm-budget", config: "wrangler.toml" }], runtimeSecrets: [], keys: [] }, "no secrets, no keys, no preview secrets");
+});
+
+test("Pages Durable Object bindings: script_name follows the service-binding rules, fail closed", () => {
+  const dobj = (script_name, extra = {}) => ({ bindings: [{ name: "LLM_BUDGET", class_name: "LlmBudget", script_name, ...extra }] });
+  const check = (cfg, mode, pw) => pagesServiceSafety(cfg, mode, PROD_WORKERS, pw);
+  const PW = new Set(["spendwrit-llm-budget-preview"]);
+  // the real shape
+  assert.equal(check({ durable_objects: dobj("spendwrit-llm-budget"), env: { preview: { durable_objects: dobj("spendwrit-llm-budget-preview") } } }, "production").ok, true);
+  assert.equal(check({ durable_objects: dobj("spendwrit-llm-budget"), env: { preview: { durable_objects: dobj("spendwrit-llm-budget-preview") } } }, "preview", PW).ok, true);
+  // production: never a -preview Worker, only production Workers from targets.json
+  assert.match(check({ durable_objects: dobj("spendwrit-llm-budget-preview") }, "production").reason, /production Durable Object binding LLM_BUDGET -> spendwrit-llm-budget-preview names a -preview Worker/);
+  assert.match(check({ durable_objects: dobj("spendwrit-llm-budget"), env: { production: { durable_objects: dobj("spendwrit-llm-budget-preview") } } }, "production").reason, /-preview Worker/);
+  assert.match(check({ durable_objects: dobj("spendwrit-llm-budget-preview"), env: { production: { durable_objects: dobj("spendwrit-llm-budget") } } }, "production").reason, /-preview Worker/);
+  assert.match(check({ durable_objects: dobj("someone-else") }, "production").reason, /not a production Worker in targets\.json/);
+  // preview: an inherited top-level binding, a production Worker, a stranger, or one not deployed
+  assert.match(check({ durable_objects: dobj("spendwrit-llm-budget") }, "preview").reason, /top-level Durable Object bindings would apply to previews too/);
+  assert.match(check({ durable_objects: dobj("spendwrit-llm-budget"), env: { preview: { durable_objects: dobj("spendwrit-llm-budget") } } }, "preview").reason, /must name <production Worker>-preview/);
+  assert.match(check({ env: { preview: { durable_objects: dobj("other-preview") } } }, "preview").reason, /must name <production Worker>-preview/);
+  assert.match(check({ env: { preview: { durable_objects: dobj("spendwrit-llm-budget-preview") } } }, "preview", new Set()).reason, /does not deploy/);
+  assert.equal(check({ durable_objects: dobj("spendwrit-llm-budget"), env: { preview: { durable_objects: { bindings: [] } } } }, "preview").ok, true, "an empty override binds nothing");
+  // services and Durable Objects are checked independently: a safe one never excuses the other
+  assert.match(check({ services: [{ binding: "AUTHORITY", service: "spendwrit-authority" }], durable_objects: dobj("spendwrit-llm-budget-preview") }, "production").reason, /Durable Object binding/);
+  assert.match(check({ env: { preview: { services: [{ binding: "AUTHORITY", service: "spendwrit-authority-preview" }] } }, durable_objects: dobj("spendwrit-llm-budget") }, "preview", new Set(["spendwrit-authority-preview"])).reason, /would apply to previews too/);
+  // malformed: fail closed
+  assert.match(check({ durable_objects: [] }, "production").reason, /durable_objects is not a table/);
+  assert.match(check({ durable_objects: { bindings: { name: "LLM_BUDGET" } } }, "production").reason, /bindings is not a list/);
+  assert.match(check({ durable_objects: { bindings: [{ name: "LLM_BUDGET", script_name: "spendwrit-llm-budget" }] } }, "production").reason, /without a name and class_name/);
+  for (const mode of ["production", "preview"]) {
+    assert.match(check({ durable_objects: { bindings: [{ name: "LLM_BUDGET", class_name: "LlmBudget" }] } }, mode).reason, /no script_name; a Pages project can't host the class/);
+    assert.match(check({ env: { preview: { durable_objects: { bindings: [{ name: "LLM_BUDGET", class_name: "LlmBudget", script_name: "" }] } } } }, mode).reason, /no script_name/);
+  }
+  assert.match(check({ env: { preview: { durable_objects: dobj("spendwrit-llm-budget-preview", { environment: "x" }) } } }, "preview", PW).reason, /environment/);
+  assert.match(check({ durable_objects: dobj("spendwrit-llm-budget") }, "staging").reason, /unknown deploy mode/);
+});
+
+test("deploy: production and preview refuse a buyer whose LLM_BUDGET points the wrong way, before anything deploys", async () => {
+  const dir = tree({ "sites/buyer/wrangler.toml": BUYER_TOML, "services/authority/wrangler.toml": "[env.preview]\n", "services/llm-budget/wrangler.toml": LLM_BUDGET_TOML });
+  try {
+    const out = path.join(dir, "prebuilt");
+    mkdirSync(path.join(out, "buyer"), { recursive: true });
+    await withActionsFiles(dir, async () => {
+      const { runner } = await deployMain(["preview", "--pr", "7", "--prebuilt", out, "--dry-run"], {}, dir);
+      const cmds = runner.log.map((l) => `${l.cwd ?? ""} ${l.args.join(" ")}`);
+      const budget = cmds.findIndex((c) => c.includes("services/llm-budget") && c.includes("deploy --config wrangler.toml --env preview"));
+      const pages = cmds.findIndex((c) => c.includes("pages deploy"));
+      assert.ok(budget >= 0 && pages > budget, "the -preview budget Worker deploys before the Pages site");
+    });
+    writeFileSync(path.join(dir, "sites/buyer/wrangler.toml"), BUYER_TOML.replace('script_name = "spendwrit-llm-budget-preview"', 'script_name = "spendwrit-llm-budget"'));
+    await withActionsFiles(dir, async () => {
+      const r = await deployMain(["preview", "--pr", "7", "--prebuilt", out, "--dry-run"], {}, dir).then(() => null, (e) => e);
+      assert.match(String(r?.message), /refusing to deploy buyer \(preview\).*Durable Object binding LLM_BUDGET -> spendwrit-llm-budget must name <production Worker>-preview/);
+    });
+    writeFileSync(path.join(dir, "sites/buyer/wrangler.toml"), BUYER_TOML.replace('script_name = "spendwrit-llm-budget"\n', 'script_name = "spendwrit-llm-budget-preview"\n'));
+    await withActionsFiles(dir, async () => {
+      for (const phase of [["--phase", "workers"], ["--phase", "pages", "--prebuilt", out]]) {
+        await assert.rejects(() => deployMain(["production", ...phase, "--dry-run"], {}, dir), /refusing to deploy buyer \(production\).*Durable Object binding LLM_BUDGET -> spendwrit-llm-budget-preview names a -preview Worker/);
+      }
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("Pages service bindings: production never binds a -preview Worker, previews bind only <production Worker>-preview", () => {
@@ -868,7 +989,7 @@ test("deploy refuses a redirected config before anything deploys, in both modes 
 });
 
 test("deploy refuses a redirected config anywhere in the prebuilt output", async () => {
-  const dir = tree({ "sites/buyer/wrangler.toml": BUYER_TOML, "services/authority/wrangler.toml": 'name = "spendwrit-authority"\n[env.preview]\n' });
+  const dir = tree({ "sites/buyer/wrangler.toml": BUYER_TOML, "services/authority/wrangler.toml": 'name = "spendwrit-authority"\n[env.preview]\n', "services/llm-budget/wrangler.toml": LLM_BUDGET_TOML });
   try {
     const out = path.join(dir, "prebuilt");
     mkdirSync(path.join(out, "buyer/assets/.wrangler/deploy"), { recursive: true });
@@ -930,7 +1051,7 @@ test("every Worker wrangler command passes an explicit --config, so wrangler nev
 });
 
 test("buyer with AUTHORITY: preview deploys the authority Worker before the Pages site; refused if the authority preview is not deployed", async () => {
-  const dir = tree({ "sites/buyer/wrangler.toml": BUYER_TOML, "services/authority/wrangler.toml": "[env.preview]\n" });
+  const dir = tree({ "sites/buyer/wrangler.toml": BUYER_TOML, "services/authority/wrangler.toml": "[env.preview]\n", "services/llm-budget/wrangler.toml": LLM_BUDGET_TOML });
   try {
     await withActionsFiles(dir, async () => {
       const out = path.join(dir, "prebuilt");

@@ -16,6 +16,13 @@
 //   quota-out reply"). The vendored runtime shows a publisher-funded router's text/plain
 //   refusal as it is, as a visible error bubble in the chat (runtime llm.js, ui.js).
 // - It logs nothing: no headers, bodies, keys or visitor addresses.
+// - Each call reserves the worst case of the exact body sent upstream (never less than
+//   LLM_CALL_RESERVE_MICROS); a sent body over MAX_BODY_BYTES is a 413 before anything is reserved.
+// - It never refunds a call the upstream may have billed. The reservation is refunded only when
+//   the upstream answered a non-timeout refusal (a body that cannot be built is refused before
+//   anything is reserved). A fetch that throws (a timeout, an abort or a connection lost after the
+//   request may have been sent) or an upstream timeout status is charged the worst case for the
+//   request; an answer is settled at the usage it reports.
 import { SIMULATE_BUDGET_SPENT, SIMULATE_HEADER } from "../../../../../packages/contracts/src/llm";
 import { budgetClient, type BudgetClient, type BudgetNamespace } from "./budget";
 import { assistantReply, plainError, quotaOutReply } from "./replies";
@@ -30,6 +37,12 @@ export type LlmContext = { request: Request; env: LlmEnv; waitUntil?: (p: Promis
 export const MAX_BODY_BYTES = 256 * 1024;
 /** Most tool definitions one request may carry (the network's site actions fit well within it). */
 export const MAX_TOOLS = 128;
+
+/**
+ * Upstream statuses that mean the request timed out while it may have been running (408, a
+ * gateway timeout 504, Cloudflare's 524): charged the worst case, like a fetch that times out.
+ */
+export const UPSTREAM_TIMEOUT_STATUSES: ReadonlySet<number> = new Set([408, 504, 524]);
 
 /** A request /llm/default will not pay for as sent; the reason goes back as a 400 plain-text message. */
 export class RefusedShape extends Error {}
@@ -73,14 +86,14 @@ export async function visitorHash(request: Request, secret: string, now = Date.n
 
 type Usage = { prompt_tokens?: unknown; completion_tokens?: unknown; cost?: unknown };
 
-/** Real cost of a call in micro-dollars: the router's reported cost, else token prices, else the reservation. */
-export function costMicros(usage: Usage | null | undefined, config: Config): number {
+/** Real cost of a call in micro-dollars: the router's reported cost, else token prices, else the reservation (`fallback`). */
+export function costMicros(usage: Usage | null | undefined, config: Config, fallback = config.reserve): number {
   if (usage && typeof usage.cost === "number" && Number.isFinite(usage.cost) && usage.cost >= 0) return Math.ceil(usage.cost * 1_000_000);
   const pin = Number(usage?.prompt_tokens), pout = Number(usage?.completion_tokens);
   if (usage && Number.isFinite(pin) && Number.isFinite(pout) && Number.isFinite(config.priceIn) && Number.isFinite(config.priceOut)) {
     return Math.ceil((pin * config.priceIn + pout * config.priceOut) / 1_000_000);
   }
-  return config.reserve;
+  return fallback;
 }
 
 type Obj = Record<string, unknown>;
@@ -195,7 +208,7 @@ export function upstreamBody(body: Record<string, unknown>, config: Config, stre
 }
 
 /**
- * The most a call can cost when its usage is unknown: every request byte as one input token,
+ * The most a call can cost when its usage is unknown: every byte of the body sent upstream as one input token,
  * plus max_tokens of output, at the configured prices; never less than the reservation.
  */
 export function worstCaseMicros(requestBytes: number, config: Config): number {
@@ -299,15 +312,33 @@ export async function handleDefault(context: LlmContext, deps: { fetch?: typeof 
   const budget = deps.budget !== undefined ? deps.budget : env.LLM_BUDGET ? budgetClient(env.LLM_BUDGET) : null;
   if (!config || !budget) return noCostReply(body, stream);
 
-  const reserved = config.reserve;
+  // The exact body sent upstream is built, and its size checked, before anything is reserved:
+  // re-serialisation can make it larger than the bytes received (a number literal such as 1e20
+  // is sent as 100000000000000000000, invalid UTF-8 as U+FFFD), so both the size limit and the
+  // worst case are taken from the bytes actually sent.
+  let sent: string;
   try {
-    const decision = await budget.reserve(await visitorHash(request, config.key), reserved);
+    sent = JSON.stringify(upstreamBody(body, config, stream));
+  } catch {
+    return plainError(502, UPSTREAM_DOWN); // provably never sent, and nothing reserved
+  }
+  const sentBytes = new TextEncoder().encode(sent).byteLength;
+  if (sentBytes > MAX_BODY_BYTES) return plainError(413, "This request is too large for the site's default model.");
+  // The most this request can cost: its whole sent body as input and max_tokens as output. The
+  // reservation is that worst case (never less than LLM_CALL_RESERVE_MICROS), so a call settled
+  // at its worst case never moves the counters past what was reserved for it.
+  const worst = worstCaseMicros(sentBytes, config);
+  const reserved = worst;
+  let visitor: string;
+  try {
+    visitor = await visitorHash(request, config.key);
+    const decision = await budget.reserve(visitor, reserved);
     if (!decision.ok) return noCostReply(body, stream);
   } catch {
     return noCostReply(body, stream); // the counter is unreachable: never spend without it
   }
   const settle = (actual: number) => {
-    const p = budget.settle(reserved, actual).catch(() => undefined);
+    const p = budget.settle(visitor, reserved, actual).catch(() => undefined);
     if (context.waitUntil) context.waitUntil(p);
     return p;
   };
@@ -317,37 +348,40 @@ export async function handleDefault(context: LlmContext, deps: { fetch?: typeof 
     upstream = await (deps.fetch ?? fetch)(`${config.base}/chat/completions`, {
       method: "POST",
       headers: { authorization: `Bearer ${config.key}`, "content-type": "application/json", accept: stream ? "text/event-stream" : "application/json" },
-      body: JSON.stringify(upstreamBody(body, config, stream)),
+      body: sent,
       signal: AbortSignal.timeout(config.timeoutMs),
     });
   } catch {
-    await settle(0);
+    // A timeout, an abort or a lost connection: the request may have reached the upstream and run
+    // (a timed-out call can still be billed), so it is charged the worst case, never refunded.
+    await settle(worst);
     return plainError(502, UPSTREAM_DOWN);
   }
   if (!upstream.ok || !upstream.body) {
     await upstream.body?.cancel().catch(() => undefined);
-    await settle(0);
-    // Every upstream refusal is a real upstream failure, 402 (the site key is out of credit) and
-    // 429 (rate limited) included: quota-out is only our own budget counter (Chris, 25 Dec).
+    // An upstream timeout status may follow a call that ran: worst case. Any other refusal is the
+    // upstream saying it did not serve the call: refunded. Every one is a real upstream failure,
+    // 402 (the site key is out of credit) and 429 (rate limited) included: quota-out is only our
+    // own budget counter (Chris, 25 Dec).
+    await settle(upstream.ok || UPSTREAM_TIMEOUT_STATUSES.has(upstream.status) ? worst : 0);
     return plainError(502, UPSTREAM_DOWN);
   }
   const headers = { "content-type": upstream.headers.get("content-type") ?? (stream ? "text/event-stream" : "application/json"), "cache-control": "no-store" };
   if (stream) {
     // A stream the visitor aborts never reaches flush, so it is charged the worst case for this
-    // request (its whole body as input, max_tokens as output) rather than only the reservation.
-    const worst = worstCaseMicros(raw.byteLength, config);
-    const out = usageTap(upstream.body, (usage) => { void settle(costMicros(usage, config)); }, () => { void settle(worst); });
+    // request rather than only the reservation.
+    const out = usageTap(upstream.body, (usage) => { void settle(costMicros(usage, config, reserved)); }, () => { void settle(worst); });
     return new Response(out, { status: 200, headers });
   }
   let text: string;
   try {
     text = await upstream.text();
   } catch {
-    await settle(worstCaseMicros(raw.byteLength, config)); // the call may have run: charge the worst case
+    await settle(worst); // the call may have run: charge the worst case
     return plainError(502, UPSTREAM_DOWN);
   }
   let usage: Usage | null = null;
   try { usage = (JSON.parse(text) as { usage?: Usage }).usage ?? null; } catch { /* keep the reservation */ }
-  await settle(costMicros(usage, config));
+  await settle(costMicros(usage, config, reserved));
   return new Response(text, { status: 200, headers });
 }

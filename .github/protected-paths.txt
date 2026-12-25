@@ -60,6 +60,9 @@ services/*/migrations/
 # Sim-acquirer Worker (holds the restricted Stripe key).
 services/sim-acquirer/
 
+# LLM budget Worker (hosts the /llm/default budget counter: $25 total, judging-week reserve, per-visitor limit).
+services/llm-budget/
+
 # Policy: Cedar policies and policy-guard rules.
 packages/policy-guard/
 

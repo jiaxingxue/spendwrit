@@ -29,6 +29,8 @@
 # Sim-acquirer
 /services/*/migrations/             @jiaxingxue
 /services/sim-acquirer/             @jiaxingxue
+# LLM budget Worker (default-model budget counter)
+/services/llm-budget/               @jiaxingxue
 # Policy
 /packages/policy-guard/             @jiaxingxue
 # Decision combiner

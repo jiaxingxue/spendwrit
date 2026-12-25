@@ -7,7 +7,7 @@ import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { QUOTA_OUT_TEXT, SIMULATE_BUDGET_SPENT, SIMULATE_HEADER } from "../../../../packages/contracts/src/llm";
 import { BudgetLedger, LlmBudget, RESERVE_OPENS_AT, budgetClient, limitsFrom, spendable, type BudgetNamespace, type LedgerStorage } from "../../functions/llm/lib/budget";
-import { UPSTREAM_DOWN, costMicros, configFrom, handleDefault, upstreamBody, visitorHash, type LlmEnv } from "../../functions/llm/lib/handler";
+import { MAX_BODY_BYTES, UPSTREAM_DOWN, costMicros, configFrom, handleDefault, upstreamBody, visitorHash, type LlmEnv } from "../../functions/llm/lib/handler";
 import { GUIDED_PROMPTS } from "../../functions/llm/lib/script";
 
 const SITE_KEY = "sk-or-test-SITE-KEY-SERVER-ONLY";
@@ -38,13 +38,15 @@ function namespace(env: Record<string, string> = {}, now = () => BEFORE_RESERVE)
   return { ns, storage };
 }
 
-type Sent = { url: string; headers: Headers; body: Record<string, unknown> };
+type Sent = { url: string; headers: Headers; body: Record<string, unknown>; raw: string };
+/** UTF-8 size of a body as the upstream received it: the worst case is taken from it, not from the bytes the visitor sent. */
+const utf8 = (s: string) => new TextEncoder().encode(s).byteLength;
 /** A mock OpenAI-compatible router: answers streamed or not, with a usage block carrying a cost. */
 function mockRouter(opts: { status?: number; cost?: number } = {}) {
   const sent: Sent[] = [];
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
-    sent.push({ url: String(input), headers: new Headers(init?.headers), body });
+    sent.push({ url: String(input), headers: new Headers(init?.headers), body, raw: String(init?.body) });
     if (opts.status && opts.status !== 200) return new Response("upstream says no", { status: opts.status });
     const usage = { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120, ...(opts.cost !== undefined ? { cost: opts.cost } : {}) };
     if (body.stream) {
@@ -122,17 +124,58 @@ describe("/llm/default: forwarding to the default router", () => {
     expect(storage.m.get("spent")).toBe(0);
   });
 
-  it("an upstream that does not answer at all (network error or timeout) is the same visible 502 message", async () => {
+  it("an upstream that does not answer at all (network error or timeout) is the same visible 502 message, charged the worst case (it may have been billed)", async () => {
     const { ns, storage } = namespace();
-    const fetch = vi.fn(async () => { throw new TypeError("fetch failed"); }) as unknown as typeof globalThis.fetch;
+    const bodies: string[] = [];
+    const fetch = vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => { bodies.push(String(init?.body)); throw new TypeError("fetch failed"); }) as unknown as typeof globalThis.fetch;
+    const env = { ...ENV, LLM_BUDGET: ns, LLM_PRICE_INPUT_MICROS_PER_MTOK: "1000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "2000000" };
+    let charged = 0;
     for (const stream of [false, true]) {
-      const res = await handleDefault({ request: chatRequest(hello(stream)), env: { ...ENV, LLM_BUDGET: ns } }, { fetch });
+      const request = chatRequest(hello(stream));
+      const res = await handleDefault({ request, env }, { fetch });
+      charged += Math.max(1000, utf8(bodies.at(-1)!) + 1024 * 2);
       expect(res.status).toBe(502);
       expect(res.headers.get("content-type")).toContain("text/plain");
       expect(await res.text()).toBe(UPSTREAM_DOWN);
     }
-    expect(storage.m.get("spent")).toBe(0);
+    expect(storage.m.get("spent")).toBe(charged);
   });
+
+  it("a call that times out after it was sent is never refunded: the counter keeps the worst case, so real spend cannot exceed it", async () => {
+    // The mock router receives the request (it may bill it) and never answers; the handler's own
+    // timeout (LLM_UPSTREAM_TIMEOUT_MS, at least 1 s) aborts the fetch.
+    const sent: string[] = [];
+    const fetch = vi.fn((_: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      sent.push(String(init?.body));
+      init?.signal?.addEventListener("abort", () => reject(init.signal!.reason));
+    })) as unknown as typeof globalThis.fetch;
+    const env = { ...ENV, LLM_UPSTREAM_TIMEOUT_MS: "1000", LLM_PRICE_INPUT_MICROS_PER_MTOK: "3000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "15000000" };
+    for (const stream of [false, true]) {
+      const { ns, storage } = namespace();
+      const request = chatRequest(hello(stream));
+      const res = await handleDefault({ request, env: { ...env, LLM_BUDGET: ns } }, { fetch });
+      expect(res.status).toBe(502);
+      expect(await res.text()).toBe(UPSTREAM_DOWN);
+      const bytes = utf8(sent.at(-1)!);
+      const worst = Math.ceil((bytes * 3_000_000 + 1024 * 15_000_000) / 1_000_000);
+      expect(worst).toBeGreaterThan(1000); // more than the flat reservation
+      expect(storage.m.get("spent")).toBe(worst);
+    }
+    expect(sent).toHaveLength(2);
+  }, 10_000);
+
+  for (const status of [408, 504, 524]) {
+    it(`an upstream timeout status ${status} is a 502 charged the worst case, not refunded`, async () => {
+      const router = mockRouter({ status });
+      const { ns, storage } = namespace();
+      const env = { ...ENV, LLM_BUDGET: ns, LLM_PRICE_INPUT_MICROS_PER_MTOK: "1000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "2000000" };
+      const request = chatRequest(hello(false));
+      const res = await handleDefault({ request, env }, { fetch: router.fetch });
+      expect(res.status).toBe(502);
+      expect(await res.text()).toBe(UPSTREAM_DOWN);
+      expect(storage.m.get("spent")).toBe(Math.max(1000, utf8(router.sent[0]!.raw) + 1024 * 2));
+    });
+  }
 
   it("only POST /llm/default/chat/completions with a JSON messages list is served", async () => {
     const env = { ...ENV, LLM_BUDGET: namespace().ns };
@@ -143,6 +186,105 @@ describe("/llm/default: forwarding to the default router", () => {
     expect((await handleDefault({ request: chatRequest({ messages: [] }), env }, { fetch: router.fetch })).status).toBe(400);
     expect((await handleDefault({ request: chatRequest({ messages: [{ role: "user", content: "x".repeat(300 * 1024) }] }), env }, { fetch: router.fetch })).status).toBe(413);
     expect(router.sent).toHaveLength(0);
+  });
+});
+
+describe("/llm/default: size limit and worst case from the exact body sent upstream (review of PR #42)", () => {
+  // Production prices and reservation (deploy config): $0.50 and $2.50 per million tokens, 135000 micro-dollars.
+  const PROD = { ...ENV, LLM_CALL_RESERVE_MICROS: "135000", LLM_PRICE_INPUT_MICROS_PER_MTOK: "500000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "2500000" };
+  const rawRequest = (body: string | Uint8Array<ArrayBuffer>) => new Request("https://buyer.test/llm/default/chat/completions", {
+    method: "POST", headers: { "content-type": "application/json" }, body });
+  /** A visitor body whose one tool's parameters carry `count` copies of the 4-byte literal 1e20 (sent as 21 bytes each). */
+  const expanding = (count: number) => `{"messages":[{"role":"user","content":"Hi"}],"tools":[{"type":"function","function":{"name":"f","parameters":{"type":"object","examples":[${Array(count).fill("1e20").join(",")}]}}}]}`;
+  const recordingBudget = () => {
+    const reserves: number[] = [];
+    const settles: [number, number][] = [];
+    const budget = {
+      reserve: vi.fn(async (_v: string, micros: number) => { reserves.push(micros); return { ok: true } as const; }),
+      settle: vi.fn(async (_v: string, reserved: number, actual: number) => { settles.push([reserved, actual]); }),
+    };
+    return { budget, reserves, settles };
+  };
+  /** A mock upstream that receives the body and then fails as a timeout would: charged the worst case. */
+  const timingOut = () => {
+    const bodies: string[] = [];
+    const fetch = vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => { bodies.push(String(init?.body)); throw new DOMException("timed out", "TimeoutError"); }) as unknown as typeof globalThis.fetch;
+    return { fetch, bodies };
+  };
+  /** Bytes the upstream receives for a one-message request with empty content (measured, not computed). */
+  const overhead = async () => {
+    const probe = mockRouter({ cost: 0.0001 });
+    await handleDefault({ request: chatRequest({ messages: [{ role: "user", content: "" }] }), env: PROD }, { fetch: probe.fetch, budget: recordingBudget().budget });
+    return utf8(probe.sent[0]!.raw);
+  };
+
+  it("an expanding number literal (1e20) that fits as received but not as sent is a 413 before anything is reserved or sent", async () => {
+    const text = expanding(52_000);
+    expect(utf8(text)).toBeLessThanOrEqual(MAX_BODY_BYTES); // passes the received-bytes check
+    expect(utf8(JSON.stringify(JSON.parse(text)))).toBeGreaterThan(4 * MAX_BODY_BYTES);
+    const { budget, reserves, settles } = recordingBudget();
+    const upstream = timingOut();
+    const res = await handleDefault({ request: rawRequest(text), env: PROD }, { fetch: upstream.fetch, budget });
+    expect(res.status).toBe(413);
+    expect(res.headers.get("content-type")).toContain("text/plain");
+    expect(upstream.bodies).toHaveLength(0);
+    expect(reserves).toEqual([]);
+    expect(settles).toEqual([]);
+  });
+
+  it("an expanding literal within the limit is reserved and charged the worst case of the bytes sent, not the bytes received", async () => {
+    const text = expanding(5_000);
+    const env = { ...ENV, LLM_PRICE_INPUT_MICROS_PER_MTOK: "1000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "2000000" };
+    const { budget, reserves, settles } = recordingBudget();
+    const upstream = timingOut();
+    const res = await handleDefault({ request: rawRequest(text), env }, { fetch: upstream.fetch, budget });
+    expect(res.status).toBe(502);
+    expect(upstream.bodies).toHaveLength(1);
+    const sentBytes = utf8(upstream.bodies[0]!);
+    expect(sentBytes).toBeGreaterThan(4 * utf8(text));
+    const worst = sentBytes + 1024 * 2;
+    expect(reserves).toEqual([worst]); // the reservation covers the worst case of what is sent
+    expect(settles).toEqual([[worst, worst]]); // the timeout is charged exactly that, never more than reserved
+  });
+
+  it("a sent body of exactly MAX_BODY_BYTES is forwarded; its worst case at production prices fits the 135000 reservation", async () => {
+    const pad = MAX_BODY_BYTES - (await overhead());
+    const { budget, reserves, settles } = recordingBudget();
+    const router = mockRouter({ cost: 0.0001 });
+    const res = await handleDefault({ request: chatRequest({ messages: [{ role: "user", content: "x".repeat(pad) }] }), env: PROD }, { fetch: router.fetch, budget });
+    expect(res.status).toBe(200);
+    expect(utf8(router.sent[0]!.raw)).toBe(MAX_BODY_BYTES);
+    expect(Math.ceil((MAX_BODY_BYTES * 500_000 + 1024 * 2_500_000) / 1_000_000)).toBeLessThanOrEqual(135_000);
+    expect(reserves).toEqual([135_000]);
+    expect(settles).toEqual([[135_000, 100]]);
+  });
+
+  it("a sent body one byte over MAX_BODY_BYTES is a 413, with nothing reserved or sent", async () => {
+    const pad = MAX_BODY_BYTES - (await overhead()) + 1;
+    const { budget, reserves, settles } = recordingBudget();
+    const router = mockRouter();
+    const request = chatRequest({ messages: [{ role: "user", content: "x".repeat(pad) }] });
+    expect((await request.clone().arrayBuffer()).byteLength).toBeLessThanOrEqual(MAX_BODY_BYTES); // fits as received
+    const res = await handleDefault({ request, env: PROD }, { fetch: router.fetch, budget });
+    expect(res.status).toBe(413);
+    expect(router.sent).toHaveLength(0);
+    expect(reserves).toEqual([]);
+    expect(settles).toEqual([]);
+  });
+
+  it("invalid UTF-8 that grows when re-encoded (U+FFFD, 3 bytes each) is measured as sent: a 413, nothing reserved", async () => {
+    const head = new TextEncoder().encode('{"messages":[{"role":"user","content":"');
+    const tail = new TextEncoder().encode('"}]}');
+    const raw = new Uint8Array(head.length + 100_000 + tail.length).fill(0xff);
+    raw.set(head);
+    raw.set(tail, raw.length - tail.length);
+    expect(raw.byteLength).toBeLessThanOrEqual(MAX_BODY_BYTES);
+    const { budget, reserves } = recordingBudget();
+    const router = mockRouter();
+    const res = await handleDefault({ request: rawRequest(raw), env: PROD }, { fetch: router.fetch, budget });
+    expect(res.status).toBe(413);
+    expect(router.sent).toHaveLength(0);
+    expect(reserves).toEqual([]);
   });
 });
 
@@ -266,13 +408,13 @@ describe("/llm/default: abuse limits (review of PR #27)", () => {
   it("a failure while reading a non-streamed answer is a 502, not an unhandled error, and charges the worst case", async () => {
     const { ns, storage } = namespace();
     const body = new ReadableStream({ pull(c) { c.error(new Error("timed out")); } });
-    const fetch = vi.fn(async () => new Response(body, { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof globalThis.fetch;
+    const bodies: string[] = [];
+    const fetch = vi.fn(async (_: RequestInfo | URL, init?: RequestInit) => { bodies.push(String(init?.body)); return new Response(body, { status: 200, headers: { "content-type": "application/json" } }); }) as unknown as typeof globalThis.fetch;
     const env = { ...ENV, LLM_BUDGET: ns, LLM_PRICE_INPUT_MICROS_PER_MTOK: "1000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "2000000" };
     const request = chatRequest(hello(false));
-    const bytes = (await request.clone().arrayBuffer()).byteLength;
     const res = await handleDefault({ request, env }, { fetch });
     expect(res.status).toBe(502);
-    expect(storage.m.get("spent")).toBe(Math.max(1000, bytes + 1024 * 2));
+    expect(storage.m.get("spent")).toBe(Math.max(1000, utf8(bodies[0]!) + 1024 * 2));
   });
 
   it("an aborted stream is still settled, at the worst case for the request rather than the flat reservation", async () => {
@@ -281,13 +423,12 @@ describe("/llm/default: abuse limits (review of PR #27)", () => {
     const waits: Promise<unknown>[] = [];
     const env = { ...ENV, LLM_BUDGET: ns, LLM_PRICE_INPUT_MICROS_PER_MTOK: "3000000", LLM_PRICE_OUTPUT_MICROS_PER_MTOK: "15000000" };
     const request = chatRequest(hello(true));
-    const bytes = (await request.clone().arrayBuffer()).byteLength;
     const res = await handleDefault({ request, env, waitUntil: (p) => waits.push(p) }, { fetch: router.fetch });
     const reader = res.body!.getReader();
     await reader.read();
     await reader.cancel("visitor aborted");
     await Promise.all(waits);
-    expect(storage.m.get("spent")).toBe(Math.ceil((bytes * 3_000_000 + 1024 * 15_000_000) / 1_000_000));
+    expect(storage.m.get("spent")).toBe(Math.ceil((utf8(router.sent[0]!.raw) * 3_000_000 + 1024 * 15_000_000) / 1_000_000));
   });
 });
 
@@ -405,7 +546,7 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
 describe("budget ledger (Durable Object)", () => {
   it("holds the judging-week reserve until Sun 10 Jan 2027 00:00 PT", () => {
     const limits = limitsFrom({});
-    expect(limits).toEqual({ totalMicros: 25_000_000, reserveMicros: 10_000_000, visitorDailyCalls: 40, globalPerMinute: 30 });
+    expect(limits).toEqual({ totalMicros: 25_000_000, reserveMicros: 10_000_000, reserveOpensAt: RESERVE_OPENS_AT, visitorDailyCalls: 40, visitorDailyMicros: 1_000_000, globalPerMinute: 60 });
     expect(spendable(limits, Date.parse("2027-01-10T07:59:59Z"))).toBe(15_000_000);
     expect(spendable(limits, RESERVE_OPENS_AT)).toBe(25_000_000);
     expect(new Date(RESERVE_OPENS_AT).toLocaleString("en-US", { timeZone: "America/Los_Angeles" })).toBe("1/10/2027, 12:00:00 AM");
@@ -420,9 +561,33 @@ describe("budget ledger (Durable Object)", () => {
     now = RESERVE_OPENS_AT;
     expect(await ledger.reserve("v", 2000)).toEqual({ ok: true });
     expect(await ledger.reserve("v", 1)).toEqual({ ok: false, reason: "budget" });
-    await ledger.settle(2000, 500); // the real cost was lower
+    await ledger.settle("v", 2000, 500); // the real cost was lower
     expect(await ledger.spent()).toBe(1500);
     expect(await ledger.reserve("v", 1000)).toEqual({ ok: true });
+  });
+
+  it("the reserve opening time comes from config (LLM_RESERVE_OPENS_AT), as a fixed UTC instant", () => {
+    const at = (v: string) => limitsFrom({ LLM_RESERVE_OPENS_AT: v }).reserveOpensAt;
+    expect(at("2027-01-10T08:00:00Z")).toBe(RESERVE_OPENS_AT);
+    expect(at("2027-01-12T17:30:00Z")).toBe(Date.parse("2027-01-12T17:30:00Z"));
+    const limits = limitsFrom({ LLM_RESERVE_OPENS_AT: "2027-01-12T17:30:00Z" });
+    expect(spendable(limits, RESERVE_OPENS_AT)).toBe(15_000_000); // the design date no longer opens it
+    expect(spendable(limits, Date.parse("2027-01-12T17:29:59Z"))).toBe(15_000_000);
+    expect(spendable(limits, Date.parse("2027-01-12T17:30:00Z"))).toBe(25_000_000);
+    // Anything but an exact UTC instant keeps the design default: no local time, offset, date only or impossible date.
+    for (const bad of ["", "2027-01-12", "2027-01-12T17:30:00", "2027-01-12T17:30:00+01:00", "2027-01-12T17:30:00.000Z", "2027-02-30T00:00:00Z", "soon", " 2027-01-12T17:30:00Z"]) {
+      expect(at(bad), bad).toBe(RESERVE_OPENS_AT);
+    }
+  });
+
+  it("the ledger follows the configured reserve date, not a hardcoded one", async () => {
+    let now = Date.parse("2027-01-10T12:00:00Z"); // after the default date, before the configured one
+    const ledger = new BudgetLedger(new MemStorage(), limitsFrom({ LLM_BUDGET_TOTAL_MICROS: "3000", LLM_BUDGET_RESERVE_MICROS: "2000", LLM_RESERVE_OPENS_AT: "2027-01-11T08:00:00Z" }), () => now);
+    expect(await ledger.reserve("v", 1000)).toEqual({ ok: true });
+    expect(await ledger.reserve("w", 1)).toEqual({ ok: false, reason: "budget" });
+    now = Date.parse("2027-01-11T08:00:00Z");
+    expect(await ledger.reserve("w", 2000)).toEqual({ ok: true });
+    expect(await ledger.reserve("w", 1)).toEqual({ ok: false, reason: "budget" });
   });
 
   it("global rate limit per minute, and per-visitor counts reset on a new UTC day", async () => {
@@ -442,13 +607,132 @@ describe("budget ledger (Durable Object)", () => {
 
   it("the Durable Object client speaks /reserve and /settle and rejects malformed calls", async () => {
     const { ns, storage } = namespace();
+    const obj0 = () => new LlmBudget({ storage }, {});
     const client = budgetClient(ns);
     expect(await client.reserve("v", 10)).toEqual({ ok: true });
-    await client.settle(10, 3);
+    await client.settle("v", 10, 3);
     expect(storage.m.get("spent")).toBe(3);
-    const obj = new LlmBudget({ storage }, {});
+    expect(storage.m.get("v:v:paid")).toBe(3);
+    expect(storage.m.get("v:v:held")).toBe(0);
+    // /settle needs the visitor, so a settled cost always lands on that visitor's cap.
+    expect((await obj0().fetch(new Request("https://x/settle", { method: "POST", body: JSON.stringify({ reserved: 10, actual: 3 }) }))).status).toBe(404);
+    const obj = obj0();
     expect((await obj.fetch(new Request("https://x/reserve", { method: "POST", body: JSON.stringify({ visitor: 1, micros: -1 }) }))).status).toBe(404);
   });
+});
+
+describe("per-visitor spending cap: $1 a UTC day at settled cost (Chris, 25 Dec)", () => {
+  const T = Date.parse("2026-12-24T10:00:00Z");
+  const capped = (micros: string, now: () => number = () => T) => {
+    const storage = new MemStorage();
+    return { storage, ledger: new BudgetLedger(storage, limitsFrom({ LLM_VISITOR_DAILY_MICROS: micros, LLM_VISITOR_DAILY_CALLS: "1000", LLM_GLOBAL_CALLS_PER_MINUTE: "1000" }), now) };
+  };
+
+  it("defaults to $1 and refuses with reason visitor exactly past the cap", async () => {
+    expect(limitsFrom({}).visitorDailyMicros).toBe(1_000_000);
+    const { ledger } = capped("1000000");
+    expect(await ledger.reserve("a", 400_000)).toEqual({ ok: true });
+    expect(await ledger.reserve("a", 600_000)).toEqual({ ok: true }); // exactly $1: allowed
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    await ledger.settle("a", 400_000, 400_000);
+    await ledger.settle("a", 600_000, 600_000);
+    expect(await ledger.visitorSpend("a")).toEqual({ paid: 1_000_000, held: 0 });
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    expect(await ledger.spent()).toBe(1_000_000); // the refusals moved nothing
+  });
+
+  it("concurrent reserves for one visitor near the cap can't overshoot it", async () => {
+    const { ledger } = capped("1000000");
+    expect(await ledger.reserve("a", 135_000)).toEqual({ ok: true });
+    await ledger.settle("a", 135_000, 100_000); // $0.10 settled
+    const decisions = await Promise.all(Array.from({ length: 20 }, () => ledger.reserve("a", 135_000)));
+    const granted = decisions.filter((d) => d.ok).length;
+    expect(granted).toBe(Math.floor(900_000 / 135_000)); // 6 more fit under $1
+    expect(decisions.filter((d) => !d.ok)).toEqual(Array(20 - granted).fill({ ok: false, reason: "visitor" }));
+    const { paid, held } = await ledger.visitorSpend("a");
+    expect(paid + held).toBeLessThanOrEqual(1_000_000);
+    // Even if every one of them is settled at the worst case it reserved, the visitor stays under $1.
+    await Promise.all(Array.from({ length: granted }, () => ledger.settle("a", 135_000, 135_000)));
+    expect((await ledger.visitorSpend("a")).paid).toBe(100_000 + granted * 135_000);
+    expect((await ledger.visitorSpend("a")).paid).toBeLessThanOrEqual(1_000_000);
+  });
+
+  it("a new UTC day resets the cap", async () => {
+    let now = Date.parse("2026-12-24T23:59:59Z");
+    const { ledger } = capped("1000", () => now);
+    expect(await ledger.reserve("a", 1000)).toEqual({ ok: true });
+    await ledger.settle("a", 1000, 1000);
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    now = Date.parse("2026-12-25T00:00:00Z");
+    expect(await ledger.reserve("a", 1000)).toEqual({ ok: true });
+    expect(await ledger.visitorSpend("a")).toEqual({ paid: 0, held: 1000 });
+  });
+
+  it("a settled cost lower than the reservation frees room; a worst-case charge is counted in full", async () => {
+    const { ledger } = capped("1000");
+    expect(await ledger.reserve("a", 1000)).toEqual({ ok: true });
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" }); // held in flight
+    await ledger.settle("a", 1000, 200);
+    expect(await ledger.visitorSpend("a")).toEqual({ paid: 200, held: 0 });
+    expect(await ledger.reserve("a", 800)).toEqual({ ok: true });
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    // A timeout settled at the request's worst case (above the reservation) counts at that cost.
+    await ledger.settle("a", 800, 900);
+    expect(await ledger.visitorSpend("a")).toEqual({ paid: 1100, held: 0 });
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    // A call refunded because it never ran (settled at 0) gives its whole reservation back.
+    const fresh = capped("1000").ledger;
+    expect(await fresh.reserve("b", 1000)).toEqual({ ok: true });
+    await fresh.settle("b", 1000, 0);
+    expect(await fresh.reserve("b", 1000)).toEqual({ ok: true });
+  });
+
+  it("another visitor is unaffected", async () => {
+    const { ledger } = capped("1000");
+    expect(await ledger.reserve("a", 1000)).toEqual({ ok: true });
+    await ledger.settle("a", 1000, 1000);
+    expect(await ledger.reserve("a", 1)).toEqual({ ok: false, reason: "visitor" });
+    expect(await ledger.reserve("b", 1000)).toEqual({ ok: true });
+    expect(await ledger.visitorSpend("b")).toEqual({ paid: 0, held: 1000 });
+  });
+
+  it("the global ledger is unchanged: spent still moves by reservation and settled cost only", async () => {
+    const { ledger } = capped("1000000");
+    expect(await ledger.reserve("a", 135_000)).toEqual({ ok: true });
+    expect(await ledger.spent()).toBe(135_000);
+    await ledger.settle("a", 135_000, 1_400);
+    expect(await ledger.spent()).toBe(1_400);
+  });
+
+  for (const stream of [false, true]) {
+    it(`through /llm/default (stream ${stream}): the cap's refusal is the same visible reply as the call-count limit`, async () => {
+      const ask = async (limits: Record<string, string>, calls: number) => {
+        const router = mockRouter({ cost: 0.001 }); // settled at 1,000 micro-dollars, the reservation
+        const { ns, storage } = namespace({ LLM_GLOBAL_CALLS_PER_MINUTE: "1000", ...limits });
+        const env = { ...ENV, LLM_BUDGET: ns };
+        const pending: Promise<unknown>[] = [];
+        const call = () => handleDefault({ request: chatRequest(hello(stream), { "cf-connecting-ip": "198.51.100.7" }), env, waitUntil: (p) => pending.push(p) }, { fetch: router.fetch });
+        for (let i = 0; i < calls; i++) {
+          const res = await call();
+          expect(res.status).toBe(200);
+          await res.text(); // a stream is settled when it ends
+          await Promise.all(pending);
+        }
+        const res = await call();
+        expect(router.sent).toHaveLength(calls); // the refused call never reached the router
+        return { res, storage };
+      };
+      const byCap = await ask({ LLM_VISITOR_DAILY_MICROS: "2500" }, 2); // 2 x 1,000 settled; a 3rd reservation would pass 2,500
+      const byCount = await ask({ LLM_VISITOR_DAILY_CALLS: "2" }, 2);
+      const paid = [...byCap.storage.m].find(([k]) => k.endsWith(":paid"));
+      expect(paid?.[1]).toBe(2_000); // the handler settles onto the visitor's own spend
+      const shape = async (r: Response) => ({ status: r.status, type: r.headers.get("content-type"), body: (await r.text()).replace(/"created":\d+/g, "") });
+      const a = await shape(byCap.res), b = await shape(byCount.res);
+      expect(a).toEqual(b);
+      expect(a.status).toBe(200);
+      expect(a.body).toContain(JSON.stringify(QUOTA_OUT_TEXT).slice(1, -1));
+    });
+  }
 });
 
 describe("helpers", () => {
