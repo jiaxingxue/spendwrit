@@ -5,8 +5,10 @@
 import { readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { DROPPED_HEADERS } from "../../buyer/src/server/forward";
-import { supplierForward, verifierForward } from "../forward";
+import { route } from "../../../services/supplier-kit/src/router";
+import { CHAIRS_SKU, golden, harness, T, type Harness } from "../../../services/supplier-kit/src/test-support";
+import { DROPPED_HEADERS, scrubbed } from "../../buyer/src/server/forward";
+import { SUPPLIER, SUPPLIER_FORWARDED_HEADERS, supplierForward, verifierForward } from "../forward";
 
 const SITES = resolve(import.meta.dirname, "../..");
 const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
@@ -75,6 +77,88 @@ describe("supplier forwarding", () => {
     expect(await res.text()).toBe('{"x":1}');
     const sent = fetch.mock.calls[0]![0];
     for (const h of DROPPED_HEADERS) expect(sent.headers.get(h)).toBeNull();
+  });
+});
+
+describe("forwarded request (scrub is awaited)", () => {
+  it.each([
+    ["supplier", supplierForward, "SUPPLIER_KIT", "/api/quotes"],
+    ["verifier", verifierForward, "RECEIPTS", "/api/receipts/chain"],
+  ] as const)("%s: the Worker gets a Request, not a Promise, with credential headers already dropped", async (_name, handler, key, path) => {
+    const seen: unknown[] = [];
+    const fetch = async (r: Request) => {
+      seen.push(r);
+      return new Response("ok");
+    };
+    const method = path === "/api/quotes" ? "POST" : "GET";
+    const headers = { "content-type": "application/json", authorization: "Bearer sk-test-VISITOR", cookie: "s=1" };
+    const res = await handler({ request: req(path, { method, headers, ...(method === "POST" ? { body: "{}" } : {}) }), env: { [key]: { fetch } } });
+    expect(res.status).toBe(200);
+    const sent = seen[0];
+    expect(sent).toBeInstanceOf(Request);
+    expect(typeof (sent as { then?: unknown }).then).toBe("undefined");
+    expect((sent as Request).headers.get("authorization")).toBeNull();
+    expect((sent as Request).headers.get("content-type")).toBe("application/json");
+  });
+});
+
+/** The golden quote request body for Supplier A (synthetic). */
+const quoteBody = () => JSON.stringify(golden<{ body: unknown }>("quote-request/chairs-supplier-a.json").body);
+const checkoutBody = JSON.stringify({ line_items: [{ item: { id: CHAIRS_SKU.a }, quantity: 1 }] });
+/** The Supplier Kit's real router (real RFC 9421 Web Bot Auth admission, synthetic Ed25519 key and directory) as the binding. */
+const kitBinding = (h: Harness) => ({ fetch: vi.fn((r: Request) => route(h.deps, r)) });
+
+describe("supplier forwarding into the real admission check (RFC 9421, Web Bot Auth)", () => {
+  it("has its own allowlist: the Supplier Kit's signature and UCP headers, no credential, cookie or MCP header", () => {
+    for (const h of ["signature", "signature-input", "signature-agent", "content-digest", "ucp-agent", "request-id", "idempotency-key", "content-type"]) expect(SUPPLIER_FORWARDED_HEADERS).toContain(h);
+    for (const h of [...DROPPED_HEADERS, "cookie", "mcp-method", "mcp-session-id"]) expect(SUPPLIER_FORWARDED_HEADERS).not.toContain(h);
+  });
+
+  it("admits a signed quote request after forwarding, with credential headers and cookies dropped", async () => {
+    const h = await harness("a", { admission: "", now: T.quoteIssued });
+    const signed = await h.build("/api/quotes", { method: "POST", body: quoteBody(), sign: true, headers: { authorization: "Bearer sk-test-VISITOR", cookie: "s=1" } });
+    const kit = kitBinding(h);
+    const res = await supplierForward({ request: signed, env: { SUPPLIER_KIT: kit } });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(((await res.json()) as { payload?: unknown }).payload).toBeDefined();
+    const sent = kit.fetch.mock.calls[0]![0];
+    expect(sent.headers.get("authorization")).toBeNull();
+    expect(sent.headers.get("cookie")).toBeNull();
+  });
+
+  it("admits a signed UCP 2026-08-25 checkout create after forwarding (signature covers idempotency-key)", async () => {
+    const h = await harness("a", { admission: "" });
+    const signed = await h.build("/ucp/v1/checkout-sessions", { method: "POST", body: checkoutBody, sign: true });
+    const res = await supplierForward({ request: signed, env: { SUPPLIER_KIT: kitBinding(h) } });
+    expect(res.status, await res.clone().text()).toBe(201);
+  });
+
+  it("refuses a quote whose covered header was tampered with before forwarding", async () => {
+    const h = await harness("a", { admission: "", now: T.quoteIssued });
+    const signed = await h.build("/api/quotes", { method: "POST", body: quoteBody(), sign: true });
+    const headers = new Headers(signed.headers);
+    headers.set("signature-agent", `sig1="https://spendwrit-buyer-evil.pages.dev"`);
+    const res = await supplierForward({ request: new Request(signed.url, { method: "POST", headers, body: quoteBody() }), env: { SUPPLIER_KIT: kitBinding(h) } });
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { reason_code: string }).reason_code).toBe("QUOTE_REQUEST_DENIED");
+  });
+
+  it("refuses a checkout whose signed idempotency-key was changed before forwarding", async () => {
+    const h = await harness("a", { admission: "" });
+    const signed = await h.build("/ucp/v1/checkout-sessions", { method: "POST", body: checkoutBody, sign: true });
+    const headers = new Headers(signed.headers);
+    headers.set("idempotency-key", crypto.randomUUID());
+    const res = await supplierForward({ request: new Request(signed.url, { method: "POST", headers, body: checkoutBody }), env: { SUPPLIER_KIT: kitBinding(h) } });
+    expect(res.status).toBe(401);
+    expect(((await res.json()) as { messages: { code: string }[] }).messages[0]!.code).toBe("unauthorized");
+  });
+
+  it("would be refused with the Buyer Desk's /api allowlist (why the supplier routes have their own)", async () => {
+    const h = await harness("a", { admission: "", now: T.quoteIssued });
+    const signed = await h.build("/api/quotes", { method: "POST", body: quoteBody(), sign: true });
+    const res = await supplierForward({ request: signed, env: { SUPPLIER_KIT: { fetch: async (r: Request) => route(h.deps, await scrubbed(r)) } } });
+    expect(res.status).toBe(401);
+    expect(SUPPLIER.scrub).not.toBe(scrubbed);
   });
 });
 

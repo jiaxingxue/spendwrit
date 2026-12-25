@@ -11,12 +11,42 @@
 // traffic goes from the browser straight to the visitor's router (design §2.1). As on the
 // Buyer Desk, credential headers a careless client might send are dropped before
 // forwarding (sites/buyer/src/server/forward.ts), and nothing is logged or reflected.
-import { scrubbed, type ServiceBinding } from "../buyer/src/server/forward";
+//
+// Each origin forwards only its own explicit allowlist of request headers. The supplier routes
+// need what the Supplier Kit reads (SUPPLIER_FORWARDED_HEADERS); the verifier uses the Buyer
+// Desk's /api allowlist unchanged.
+import { scrubbed, scrubbedWith, type ServiceBinding } from "../buyer/src/server/forward";
 
 export type OriginEnv = { SUPPLIER_KIT?: ServiceBinding; RECEIPTS?: ServiceBinding };
 export type OriginContext = { request: Request; env: OriginEnv };
 type Route = { path: RegExp; methods: readonly string[] };
-export type Forwarding = { binding: keyof OriginEnv; service: string; routes: readonly Route[] };
+export type Forwarding = {
+  binding: keyof OriginEnv;
+  service: string;
+  routes: readonly Route[];
+  /** The request as the Worker sees it (allowlisted headers only, the body's exact bytes). */
+  scrub: (request: Request) => Promise<Request>;
+};
+
+/**
+ * Request headers forwarded to the Supplier Kit; anything else (credentials, cookies, MCP
+ * headers) is dropped. Every header services/supplier-kit reads:
+ * - RFC 9421 admission with the Web Bot Auth profile (draft-ietf-webbotauth-httpsig-protocol-01;
+ *   src/web-bot-auth/verify.ts, message.ts): `signature`, `signature-input`, `signature-agent`,
+ *   `content-digest`, and each signed header component. The buyer signs `@method`,
+ *   `@authority`, `@path`, `content-digest`, `signature-agent` and, on UCP checkout writes,
+ *   `idempotency-key` (src/web-bot-auth/signer.ts); the derived components come from the URL,
+ *   which passes unchanged. A signature covering a header not listed here fails closed
+ *   (the verifier finds the component missing).
+ * - UCP 2026-08-25 REST binding (src/ucp/checkout.ts): `ucp-agent`, `request-id` and, on
+ *   writes, `idempotency-key`.
+ * - Bodies: `content-type`; content negotiation: `accept`, `accept-language`; `user-agent`.
+ */
+export const SUPPLIER_FORWARDED_HEADERS = [
+  "accept", "accept-language", "content-type", "user-agent",
+  "signature", "signature-input", "signature-agent", "content-digest",
+  "ucp-agent", "request-id", "idempotency-key",
+] as const;
 
 /**
  * Supplier storefront origins: the Supplier Kit's public facts, signed quotes and UCP
@@ -35,6 +65,7 @@ export const SUPPLIER: Forwarding = {
     { path: /^\/ucp\/v1\/checkout-sessions\/[^/]+$/, methods: ["GET", "PUT"] },
     { path: /^\/ucp\/v1\/checkout-sessions\/[^/]+\/(complete|cancel)$/, methods: ["POST"] },
   ],
+  scrub: (request) => scrubbedWith(request, SUPPLIER_FORWARDED_HEADERS),
 };
 
 /** Verifier origin: read-only receipt export from the authority (OpenAPI getReceipt, exportChain). */
@@ -42,6 +73,7 @@ export const VERIFIER: Forwarding = {
   binding: "RECEIPTS",
   service: "Receipts service",
   routes: [{ path: /^\/api\/receipts\/[^/]+$/, methods: ["GET"] }], // /api/receipts/chain and /api/receipts/{receipt_id}
+  scrub: scrubbed,
 };
 
 /** RFC 9457 problem details; never echoes the request. */
@@ -66,7 +98,7 @@ export function forwarder(f: Forwarding): (context: OriginContext) => Promise<Re
     if (!binding) {
       return problem(503, `${f.service} not connected yet`, `This SpendWrit sandbox endpoint is a skeleton; the ${f.service} is not bound yet. Nothing was recorded.`);
     }
-    return binding.fetch(scrubbed(request));
+    return binding.fetch(await f.scrub(request));
   };
 }
 

@@ -1,19 +1,61 @@
 // Same-origin forwarding to the authority Worker (DECISIONS S3: Pages Functions call it
-// through the AUTHORITY service binding). Day 3 skeleton: until the binding is configured
-// (WS4 ships services/authority), every call answers 503 problem+json and nothing else.
+// through the AUTHORITY service binding). Until the binding is configured, every call answers
+// 503 problem+json and nothing else.
 //
-// No route here takes a model key: there is no /llm/byok, BYOK traffic goes from the
-// browser straight to the visitor's router (design §2.1). As defence in depth the
-// forwarder drops credential headers a careless client might send, never logs headers or
-// bodies, and never reflects the request back.
+// No route here takes a model key: there is no /llm/byok, BYOK traffic goes from the browser
+// straight to the visitor's router (design §2.1). The forwarder passes only an explicit
+// allowlist of request headers (so credential headers a careless client might send never
+// reach the authority), passes the body as the exact bytes received, never logs headers or
+// bodies, never reflects the request back, and returns the authority's response unchanged
+// (including Stripe-Version on the Stripe webhook's answer).
 
 /** The parts of the Pages Functions context these handlers use. */
 export type ServiceBinding = { fetch: (request: Request) => Promise<Response> };
 export type Env = { AUTHORITY?: ServiceBinding };
 export type Context = { request: Request; env: Env };
 
-/** Request headers never forwarded: model or provider credentials of any kind. */
+/** Request headers never forwarded: model or provider credentials of any kind (none is on the allowlist). */
 export const DROPPED_HEADERS = ["authorization", "proxy-authorization", "x-api-key", "api-key", "anthropic-api-key", "openai-api-key", "x-goog-api-key"];
+
+/** Request headers forwarded on every /api/* and /mcp call (Stripe's webhook drops `cookie`). Anything else is dropped. */
+export const FORWARDED_HEADERS = [
+  "accept", "accept-language", "content-type", "cookie", "idempotency-key", "user-agent",
+  // MCP 2026-07-28 Streamable HTTP (docs/specification/2026-07-28/basic/transports/
+  // streamable-http.mdx): the server MUST validate Origin; every POST carries
+  // MCP-Protocol-Version and Mcp-Method, and tools/call, resources/read and prompts/get
+  // carry Mcp-Name (servers reject a request whose headers are missing or differ from the body).
+  "origin", "mcp-protocol-version", "mcp-method", "mcp-name",
+  // Earlier MCP versions only: 2026-07-28 removed sessions and resumable streams, and its
+  // servers ignore these. Kept so an older client still reaches the authority unchanged.
+  "mcp-session-id", "last-event-id",
+];
+
+/**
+ * MCP 2026-07-28 `Mcp-Param-{Name}` headers, mirrored by clients from tool arguments marked
+ * `x-mcp-header`. The names depend on each tool's schema, so they pass by prefix. They carry
+ * argument values only; the browser guard (public/settings.js) refuses any header value with
+ * the visitor's model key in it.
+ */
+export const FORWARDED_PREFIXES = ["mcp-param-"];
+
+/**
+ * Stripe's real-time Issuing authorization webhook (WS5, PR #24): the authority checks the
+ * HMAC in Stripe-Signature over the raw body, so both pass byte for byte. Stripe sends no
+ * session cookie; only these extra headers are added for this one route.
+ */
+export const STRIPE_WEBHOOK = { method: "POST", path: "/api/stripe/issuing-authorization", headers: ["stripe-signature", "stripe-version"] } as const;
+
+/**
+ * The headers forwarded for `request`: the allowlist and any `Mcp-Param-*` it carries; on
+ * the Stripe webhook route, plus Stripe's and without `cookie` (Stripe sends no session).
+ */
+export function forwardedHeaderNames(request: Request): string[] {
+  const { pathname } = new URL(request.url);
+  const stripe = request.method === STRIPE_WEBHOOK.method && pathname === STRIPE_WEBHOOK.path;
+  const prefixed = [...request.headers.keys()].filter((h) => FORWARDED_PREFIXES.some((p) => h.startsWith(p) && h.length > p.length));
+  const base = stripe ? [...FORWARDED_HEADERS.filter((h) => h !== "cookie"), ...STRIPE_WEBHOOK.headers] : [...FORWARDED_HEADERS];
+  return [...base, ...prefixed];
+}
 
 /**
  * RFC 9457 problem details. The frozen api-error schema needs a reason_code and the
@@ -27,11 +69,25 @@ export function problem(status: number, title: string, detail: string): Response
   });
 }
 
-/** The request as the authority sees it: same method, URL and body, minus credential headers. */
-export function scrubbed(request: Request): Request {
-  const headers = new Headers(request.headers);
-  for (const name of DROPPED_HEADERS) headers.delete(name);
-  return new Request(request, { headers });
+/** The request as the authority sees it: same method and URL, allowlisted headers, the body's exact bytes. */
+export async function scrubbed(request: Request): Promise<Request> {
+  return scrubbedWith(request, forwardedHeaderNames(request));
+}
+
+/**
+ * `request` with only the headers in `names` (lowercase), same method and URL, and the body's
+ * exact bytes. Shared with the other origins' forwarders (sites/shared/forward.ts), which pass
+ * their own allowlists.
+ */
+export async function scrubbedWith(request: Request, names: readonly string[]): Promise<Request> {
+  const headers = new Headers();
+  for (const name of names) {
+    const value = request.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  const hasBody = request.method !== "GET" && request.method !== "HEAD";
+  const body = hasBody ? await request.arrayBuffer() : null;
+  return new Request(request.url, { method: request.method, headers, body, redirect: "manual" });
 }
 
 export async function forward(context: Context): Promise<Response> {
@@ -39,5 +95,5 @@ export async function forward(context: Context): Promise<Response> {
   if (!authority) {
     return problem(503, "Authority service not connected yet", "This SpendWrit sandbox endpoint is a skeleton; the authority service is not bound yet. Nothing was recorded.");
   }
-  return authority.fetch(scrubbed(context.request));
+  return authority.fetch(await scrubbed(context.request));
 }

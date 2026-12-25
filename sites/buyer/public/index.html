@@ -36,14 +36,39 @@
         <p>Describe what you need, for example "20 ergonomic chairs by 30 January". The assistant drafts a requisition, asks suppliers and explains policy decisions and receipts. All people, suppliers, prices and orders here are synthetic.</p>
         <p class="assistant-note">Your messages go to the model router in use: the site's default model, or your own router if you add one in the AI model settings, called straight from this browser. A key you add is never sent to SpendWrit. Every action that changes something shows its destination, arguments and request ID before it is sent.</p>
         <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load.</p>
+        <section class="byok" aria-labelledby="byok-heading">
+          <button type="button" class="settings-open" data-testid="settings-open" aria-expanded="false" aria-controls="byok-panel">⚙ AI model settings</button>
+          <div id="byok-panel" class="byok-panel" hidden>
+            <h3 id="byok-heading">AI model settings: use your own key</h3>
+            <p>Any OpenAI-compatible router, or Anthropic. Your browser sends your key <strong>straight to the router you enter</strong>; it is never sent to SpendWrit. It is kept only in this tab (until you close it or select Delete saved settings), never in cookies or permanent storage.</p>
+            <div id="byok-presets" class="byok-presets" role="group" aria-label="Presets"></div>
+            <label for="byok-router-url">Router base URL</label>
+            <input id="byok-router-url" data-testid="byok-router-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://openrouter.ai/api/v1">
+            <label for="byok-model">Model</label>
+            <input id="byok-model" data-testid="byok-model" type="text" autocomplete="off" spellcheck="false" placeholder="A model your router supports">
+            <label for="byok-key">API key</label>
+            <input id="byok-key" data-testid="byok-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+            <div class="byok-buttons">
+              <button type="button" data-testid="byok-save">Save and use my key</button>
+              <button type="button" class="ghost" data-testid="byok-delete">Delete saved settings</button>
+            </div>
+            <p id="byok-status" class="note" role="status" aria-live="polite"></p>
+          </div>
+        </section>
         <div id="agent-app">
           <div data-ns-slot="header"></div>
           <div class="assistant-panels">
             <div data-ns-slot="chat"></div>
             <div data-ns-slot="agents"></div>
           </div>
-          <div data-ns-slot="settings"></div>
+          <!-- The runtime's own settings panel stays unused: the panel above keeps the key in this tab only. -->
+          <div hidden><div data-ns-slot="settings"></div></div>
         </div>
+      </section>
+      <section class="activity" data-testid="activity-panel" aria-labelledby="activity-heading">
+        <h2 id="activity-heading">Activity</h2>
+        <p class="note">Each model call and the router it went to. Keys are never shown.</p>
+        <ol id="activity-list"></ol>
       </section>
     </main>
 

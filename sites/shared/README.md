@@ -28,7 +28,9 @@ What every one of them is:
 `origin-build.mjs` reuses `sites/buyer/scripts/build.mjs` (HOCON parser, validator and
 network checks), the one pinned and patched runtime in `sites/buyer/runtime/vendor/`, the
 action dispatch in `sites/buyer/src/actions/dispatch.js`, the page script and the styles.
-`forward.ts` reuses the Buyer Desk's credential-header scrubbing.
+`forward.ts` reuses the Buyer Desk's header scrubbing. The supplier routes forward their own explicit
+allowlist (`SUPPLIER_FORWARDED_HEADERS`: the RFC 9421 Web Bot Auth and UCP 2026-08-25 headers the
+Supplier Kit reads); the Verifier uses the Buyer Desk's `/api` allowlist.
 
 ## Files per site
 
