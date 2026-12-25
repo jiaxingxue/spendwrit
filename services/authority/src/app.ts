@@ -7,6 +7,9 @@
  * check (Stripe has no session; its Stripe-Signature authenticates it), GET/POST /api/kill-switch
  * after it.
  *
+ * Persona switch (persona-switch.ts): GET/POST /api/session and POST /api/session/reset are routed
+ * before the session check too, since they are what issues the session.
+ *
  * Not routed yet (404 until then): approvals, step-up challenge (Day 6 / Day 11), receipts and
  * chain export, /.well-known/jwks.json (WS3 #14).
  */
@@ -15,6 +18,7 @@ import type { Payments } from "../payments/src/index.js";
 import { json, problem, ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
 import type { AuthorityService } from "./service.js";
+import type { PersonaSwitch } from "./persona-switch.js";
 import type { PersonaResolver } from "./session.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -47,7 +51,7 @@ function idempotencyKey(request: Request): string {
   return key;
 }
 
-export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null): App {
+export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null): App {
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);
@@ -58,6 +62,9 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver, 
         }
         if (payments?.isWebhook(request)) {
           return await payments.webhook(request, schedule);
+        }
+        if (personaSwitch?.handles(request)) {
+          return await personaSwitch.fetch(request);
         }
         const persona = await sessions.resolve(request);
         if (!persona) {

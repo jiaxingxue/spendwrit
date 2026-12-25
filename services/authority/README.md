@@ -29,6 +29,16 @@ The buyer site's `/api/*` forwarder must pass the raw body and the `Stripe-Signa
 
 Known limits: used single-use cards stay `active` at Stripe (the webhook declines them; cancelling after use is a follow-up, and the kill switch freezes every active card, one call each). The decision record is written after the response, best effort.
 
+### Persona switch (judge mode, `src/persona-switch.ts`)
+
+| Operation | Route | Notes |
+|---|---|---|
+| Current persona | `GET /api/session` | The persona in the cookie, or 401 `session-required`. |
+| Switch persona | `POST /api/session` | Body `{"persona": "requester" \| "manager" \| "receiver" \| "owner" \| "solo-owner"}`. The authority maps it to a synthetic Juniper Bakery Co. actor and role and sets `__Host-spendwrit_session` (HttpOnly, Secure, SameSite=Strict, 8 h). The run claim is server-assigned and kept across switches. `Origin` must be `BUYER_ORIGIN`; JSON only. No `SESSION_HMAC_KEY`: 503, no cookie. |
+| Reset demo | `POST /api/session/reset` | Retires the old run's spend history (as `resetDemo`) and issues the same persona on a fresh run. Same Origin rule. |
+
+These are not in the frozen OpenAPI (it names only the `personaSession` security scheme); see the proposal in the PR.
+
 Every other route needs the persona session cookie `__Host-spendwrit_session` (HMAC, key in the Worker secret `SESSION_HMAC_KEY`; no key = every request is 401). Everything else in the OpenAPI is 404 until its day (below). No route sends CORS headers.
 
 ## Rules it keeps
