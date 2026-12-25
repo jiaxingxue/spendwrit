@@ -147,24 +147,26 @@ The open mandate has the same header. The issuer-signed payload holds `iss`, `su
 
 `MANDATE_REVOKED` is not returned here. Revocation (the kill switch) is WS4/WS5 state, checked by the caller.
 
-## Bindings (the authority Worker declares these; this package adds no `wrangler.toml`)
+## Bindings (`services/nonce-ledger` hosts the class; this package adds no `wrangler.toml`)
 
 The Worker that hosts the ledger re-exports the class and declares a SQLite-backed Durable Object:
 
 ```ts
-// services/authority/src/index.ts
+// services/nonce-ledger/src/index.ts
 export { NonceLedger } from "@spendwrit/mandates";
 ```
 
 ```toml
-# services/authority/wrangler.toml
-[[durable_objects.bindings]]
-name = "NONCE_LEDGER"
-class_name = "NonceLedger"
-
+# services/nonce-ledger/wrangler.toml
 [[migrations]]
 tag = "nonce-ledger-v1"
 new_sqlite_classes = ["NonceLedger"]
+
+# services/authority/wrangler.toml, and each Supplier Kit's
+[[durable_objects.bindings]]
+name = "NONCE_LEDGER"
+class_name = "NonceLedger"
+script_name = "spendwrit-nonce-ledger"
 ```
 
 Use one named instance for all closed-mandate nonces (low volume):

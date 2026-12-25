@@ -29,6 +29,8 @@
 # Sim-acquirer
 /services/*/migrations/             @jiaxingxue
 /services/sim-acquirer/             @jiaxingxue
+# Nonce ledger
+/services/nonce-ledger/             @jiaxingxue
 # Policy
 /packages/policy-guard/             @jiaxingxue
 # Decision combiner

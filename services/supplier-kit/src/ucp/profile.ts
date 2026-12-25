@@ -18,14 +18,15 @@ export const UCP_BASE_PATH = "/ucp/v1";
 
 const UCP_DOCS = `https://ucp.dev/${UCP_VERSION}`;
 
-export function handlerDeclaration(config: SupplierConfig): UcpPaymentHandlerDeclaration {
+/** `issuer`: the buyer whose mandates this deployment accepts. On a preview, the same PR's buyer. */
+export function handlerDeclaration(config: SupplierConfig, issuer: string): UcpPaymentHandlerDeclaration {
   return {
     id: config.handler_id,
     version: UCP_VERSION,
     spec: BUYER.handler_spec,
     schema: "https://spendwrit.dev/contracts/v1/ucp-payment-handler.json",
     available_instruments: [{ type: "card" }],
-    config: { acquirer: "spendwrit-sim-acquirer", authority_jwks_uri: BUYER.jwks_uri, requires_ap2_mandate: true }
+    config: { acquirer: "spendwrit-sim-acquirer", authority_jwks_uri: `${issuer}/.well-known/jwks.json`, requires_ap2_mandate: true }
   };
 }
 
@@ -45,16 +46,16 @@ function capabilities() {
 }
 
 /** The `ucp` member of every checkout response (response_checkout_schema needs payment_handlers). */
-export function responseEnvelope(config: SupplierConfig) {
+export function responseEnvelope(config: SupplierConfig, issuer: string) {
   return {
     version: UCP_VERSION,
     capabilities: { [CHECKOUT_CAPABILITY]: [{ version: UCP_VERSION }], [AP2_CAPABILITY]: [{ version: UCP_VERSION }] },
-    payment_handlers: { [HANDLER_NAME]: [handlerDeclaration(config)] }
+    payment_handlers: { [HANDLER_NAME]: [handlerDeclaration(config, issuer)] }
   };
 }
 
 /** /.well-known/ucp: services, capabilities (AP2 mandates always on), handlers and signing keys. */
-export function businessProfile(config: SupplierConfig, keys: readonly PublicJwk[]) {
+export function businessProfile(config: SupplierConfig, keys: readonly PublicJwk[], issuer: string) {
   return {
     ucp: {
       version: UCP_VERSION,
@@ -64,7 +65,7 @@ export function businessProfile(config: SupplierConfig, keys: readonly PublicJwk
         ]
       },
       capabilities: capabilities(),
-      payment_handlers: { [HANDLER_NAME]: [handlerDeclaration(config)] }
+      payment_handlers: { [HANDLER_NAME]: [handlerDeclaration(config, issuer)] }
     },
     keys: [...keys]
   };

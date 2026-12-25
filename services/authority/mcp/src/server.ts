@@ -283,6 +283,15 @@ function mandateStatus(record: MandateRecord, nowSeconds: number): "active" | "c
   return record.summary.exp <= nowSeconds ? "expired" : "active";
 }
 
+/** How a receipt and the mandate it names disagree, or null when they agree. */
+function bindingProblem(receipt: Receipt, record: MandateRecord | null, persona: Persona): string | null {
+  if (!record || record.org_id !== persona.org_id || record.demo_run !== demoRun(persona)) return "The receipt names a mandate that is not on record here.";
+  if (record.summary.request_id !== undefined && record.summary.request_id !== receipt.request_id) return "The mandate was issued for another request.";
+  if (receipt.approved_action_digest !== undefined && receipt.approved_action_digest !== record.approved_action_digest) return "The receipt and the mandate name different approved actions.";
+  if (receipt.event !== "authorization_decided" && receipt.amount && record.summary.amount && (receipt.amount.amount_minor !== record.summary.amount.amount_minor || receipt.amount.currency !== record.summary.amount.currency)) return "The receipt and the mandate name different amounts.";
+  return null;
+}
+
 export function createMcpServer(deps: McpDeps): McpServer {
   async function checkPurchaseAuthority(persona: Persona, args: CheckArgs): Promise<ToolResult> {
     if ("requisition_id" in args) {
@@ -312,12 +321,18 @@ export function createMcpServer(deps: McpDeps): McpServer {
     if (!loaded) return toolError("No receipt chain for this organisation yet.");
     const report = await verifyChain(loaded.chain, { jwks: loaded.jwks, receiptKids: loaded.receiptKids, approverKids: loaded.approverKids, expectedIssuer: deps.issuer, ...(loaded.anchor ? { expectGenesis: false, trustedPoints: [loaded.anchor] } : {}) });
     const out = toVerifyReceiptOutput(report, loaded.chain, query);
-    // mandate_binding is the caller's (WS3 toVerifyReceiptOutput): it needs the mandate store.
+    // mandate_binding is ours to add (WS3 toVerifyReceiptOutput): it needs the mandate store.
     const byId = new Map<string, Receipt>((loaded.chain.receipts ?? []).map((r) => [r.receipt_id, r]));
     for (const receipt_id of out.receipt_ids) {
-      if (byId.get(receipt_id)?.subject?.mandate_id !== undefined) {
+      const receipt = byId.get(receipt_id);
+      if (receipt?.subject?.mandate_id === undefined) continue;
+      if (!deps.mandates.available) {
         out.checks.push({ receipt_id, check: "mandate_binding", result: "skipped", detail: "Mandate binding is checked once mandates are served on this deployment." });
+        continue;
       }
+      const problem = bindingProblem(receipt, await deps.mandates.get(receipt.subject.mandate_id), persona);
+      out.checks.push({ receipt_id, check: "mandate_binding", result: problem ? "fail" : "pass", ...(problem ? { detail: problem } : {}) });
+      if (problem) out.valid = false;
     }
     const structured: Record<string, unknown> = { ...out };
     const note = out.receipt_ids.length === 0 ? "No receipt matched." : out.valid ? "Every check that ran passed." : `Verification failed${out.first_break ? `; first break at ${out.first_break}` : ""}.`;

@@ -67,7 +67,7 @@ export function buyerOriginAllowed(origin: string | null, buyerOrigin: string, d
 export function endDemoRun(store: Store, payments: PaymentsStore, nowMs: () => number): (org_id: string, demo_run: string) => Promise<void> {
   return async (org_id, demo_run) => {
     const at = new Date(nowMs()).toISOString().replace(/\.\d{3}Z$/, "Z");
-    await store.db.batch([store.deactivateDemoRun(org_id, demo_run), payments.revokeRunCards(org_id, demo_run, at)]);
+    await store.db.batch([store.deactivateDemoRun(org_id, demo_run), payments.revokeRunCards(org_id, demo_run, at), payments.revokeMandates(org_id, demo_run, at)]);
   };
 }
 
