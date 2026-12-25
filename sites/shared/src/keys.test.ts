@@ -20,7 +20,7 @@ const FILES = [
 type Handler = (c: unknown) => Promise<Response>;
 const run = (handler: unknown, url: string, x: { binding?: string; file?: Response; init?: RequestInit } = {}) => {
   const worker = vi.fn<(r: Request) => Promise<Response>>(async () => new Response('{"keys":[{"kid":"preview-buyer-receipt-x"}]}', { headers: { "content-type": "application/x-from-worker", "access-control-allow-origin": "*" } }));
-  const next = vi.fn(async () => x.file ?? new Response(DOC));
+  const next = vi.fn<(input?: Request) => Promise<Response>>(async () => x.file ?? new Response(DOC));
   return { worker, next, answer: (handler as Handler)({ request: new Request(url, x.init), env: x.binding ? { [x.binding]: { fetch: worker } } : {}, next }) };
 };
 
@@ -51,6 +51,15 @@ describe.each(FILES)("%s %s %s", (site, binding, path, handler, type) => {
     expect(res.headers.get("content-type")).toBe(type);
     expect(res.headers.get("access-control-allow-origin")).toBe("*");
     expect(r.worker).not.toHaveBeenCalled();
+  });
+
+  it("in production: a HEAD or conditional request still checks the whole file, so neither looks like a missing one", async () => {
+    for (const init of [{ method: "HEAD" }, { headers: { "if-none-match": '"abc"' } }]) {
+      const r = run(handler, production, { binding, init });
+      expect((await r.answer).status).toBe(200);
+      const asked = r.next.mock.calls[0]![0]!;
+      expect([asked.method, asked.url, [...asked.headers]]).toEqual(["GET", production, []]);
+    }
   });
 
   it("in production with no usable file: a 503 that says so, and no key", async () => {

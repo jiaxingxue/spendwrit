@@ -17,7 +17,7 @@ export const JWKS_TYPE = "application/jwk-set+json";
 export const DIRECTORY_TYPE = "application/http-message-signatures-directory+json";
 
 export type KeySite = "buyer" | "supplier-a" | "supplier-b" | "supplier-c";
-export type KeyContext<B extends string> = { request: Request; env: Partial<Record<B, ServiceBinding>>; next: () => Promise<Response> };
+export type KeyContext<B extends string> = { request: Request; env: Partial<Record<B, ServiceBinding>>; next: (input?: Request) => Promise<Response> };
 
 /** True only for `https://pr-<N>.spendwrit-pv-<site>.pages.dev`, the alias of one PR's own preview. */
 export function isPreviewOf(url: string, site: KeySite): boolean {
@@ -50,7 +50,8 @@ export function keyFile<B extends string>(site: KeySite, binding: B, type: strin
       if (!worker) return problem(503, "Keys not available", "This preview is not connected to the service that holds its public keys.");
       return worker.fetch(await scrubbedWith(request, ["accept"]));
     }
-    const file = await next();
+    // A HEAD request would get the file without its text, which has to be checked too.
+    const file = await next(new Request(request.url));
     const text = file.status === 200 ? await file.text() : "";
     const why = file.status === 200 ? keyFileProblem(text) : "it is not deployed";
     if (why) return problem(503, "Keys not available", `This deployment's public key file cannot be served: ${why}.`);
