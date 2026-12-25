@@ -15,6 +15,16 @@
       "type": "boolean",
       "const": true
     },
+    "card_network": {
+      "description": "Which card network produced (or would carry) the authorization. stripe_issuing_sandbox: a Stripe Issuing sandbox card and Stripe's real-time authorization webhook. simulated: the SpendWrit simulated card network (no Stripe call); the sim-acquirer signs a Stripe-shaped issuing_authorization.request event and the same authority webhook checks it. Every mandate and webhook check runs unchanged in both. Set by explicit configuration only, never as a fallback.",
+      "type": "string",
+      "enum": ["stripe_issuing_sandbox", "simulated"]
+    },
+    "card_network_label": {
+      "description": "Fixed display text for card_network, shown verbatim wherever the card or authorization appears: \"Stripe Issuing sandbox\" for stripe_issuing_sandbox, \"Simulated card network\" for simulated.",
+      "type": "string",
+      "enum": ["Stripe Issuing sandbox", "Simulated card network"]
+    },
     "request_id": {
       "description": "Browser-generated request ID (crypto.randomUUID(), UUID v4). Also the Idempotency-Key of the write that created it.",
       "type": "string",

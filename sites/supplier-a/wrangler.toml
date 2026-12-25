@@ -1,0 +1,18 @@
+# Cloudflare Pages project for the SpendWrit Supplier A Office Furniture (synthetic) storefront (deployed by
+# .github/scripts/deploy.mjs from the prebuilt public/ output; never by hand). Holds no secrets.
+name = "spendwrit-supplier-a"
+pages_build_output_dir = "./public"
+compatibility_date = "2026-12-01"
+
+# /api, /ucp and /.well-known/ucp reach the Supplier Kit Worker through a service binding
+# (DECISIONS S3, sites/shared/forward.ts). Left commented out on Day 4: the Worker
+# spendwrit-supplier-kit-a (WS6) is not deployed yet, so the Functions answer 503
+# "not connected". Enable both blocks when it is (a binding to a missing Worker fails the deploy):
+#
+# [[services]]
+# binding = "SUPPLIER_KIT"
+# service = "spendwrit-supplier-kit-a"
+#
+# [[env.preview.services]]
+# binding = "SUPPLIER_KIT"
+# service = "spendwrit-supplier-kit-a-preview"

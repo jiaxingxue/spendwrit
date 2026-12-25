@@ -17,6 +17,13 @@
 //    SITE_ORIGIN comes from the build environment (each preview or production deploy sets
 //    its own); without it the production origin below is used. --check always compares
 //    against the default, so the committed network JSON stays deterministic.
+// 4. Lists the site's own origin in agent-manifest.json allowed_peers (P-WS7-1, approved by
+//    Chris 24 Dec): the pinned runtime runs every MCP server reference through the per-hop
+//    peer gate, and the upstream skill says to list an MCP server's origin there. The
+//    committed manifest names the production origin; a build with another SITE_ORIGIN
+//    writes that origin in its place, so each deploy lists only its own. (Deploys build a
+//    fresh checkout; after a local build with another SITE_ORIGIN, restore the manifest
+//    with `git checkout sites/buyer/public/agent-manifest.json`.)
 // Plain Node 22, no dependencies, no network, no secrets.
 /* global process, console, URL */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -63,14 +70,29 @@ export async function compileNetwork(text, origin = DEFAULT_SITE_ORIGIN) {
   return `${JSON.stringify(config, null, 2)}\n`;
 }
 
-/** Every problem with the compiled network, the manifest and the contract ([] = good). */
-export async function networkProblems(config, manifest, contract, origin = DEFAULT_SITE_ORIGIN) {
+/**
+ * The manifest as served from `origin`: the committed production own-origin entry in
+ * allowed_peers becomes `origin`. Nothing else changes; a manifest without that entry is
+ * returned as is (networkProblems then reports the missing own origin).
+ */
+export function manifestForOrigin(manifest, origin = DEFAULT_SITE_ORIGIN) {
+  const own = siteOrigin(origin);
+  if (!Array.isArray(manifest.allowed_peers)) return manifest;
+  return { ...manifest, allowed_peers: manifest.allowed_peers.map((x) => (x === DEFAULT_SITE_ORIGIN ? own : x)) };
+}
+
+/**
+ * Every problem with the compiled network, the manifest and the contract ([] = good).
+ * `name` lets the other origins (sites/shared/origin-build.mjs) run the same checks on
+ * their own network, with their own actions block as the contract.
+ */
+export async function networkProblems(config, manifest, contract, origin = DEFAULT_SITE_ORIGIN, name = NETWORK) {
   const { AgentNetwork, validateNetwork } = await runtimeModule("kernel.js");
   const problems = [];
-  const entry = (manifest.networks || []).find((n) => n.name === NETWORK);
-  if (!entry) return [`agent-manifest.json lists no network ${NETWORK}`];
-  if (entry.hocon !== `./${NETWORK}.network.json`) problems.push(`manifest hocon is ${entry.hocon}, not ./${NETWORK}.network.json`);
-  const network = new AgentNetwork(config, NETWORK);
+  const entry = (manifest.networks || []).find((n) => n.name === name);
+  if (!entry) return [`agent-manifest.json lists no network ${name}`];
+  if (entry.hocon !== `./${name}.network.json`) problems.push(`manifest hocon is ${entry.hocon}, not ./${name}.network.json`);
+  const network = new AgentNetwork(config, name);
   problems.push(...validateNetwork(network).errors);
   const tools = Array.isArray(config.tools) ? config.tools : [];
   if (tools[0]?.name !== entry.front_man) problems.push(`the first agent is ${tools[0]?.name}, not front_man ${entry.front_man}`);
@@ -98,7 +120,13 @@ export async function networkProblems(config, manifest, contract, origin = DEFAU
       if (!config.link_labels?.[ref]) problems.push(`${ref} has no link_labels entry for the consent card`);
     }
   }
-  const mcp = `${siteOrigin(origin)}${SAME_ORIGIN_MCP}`;
+  const own = siteOrigin(origin);
+  const mcp = `${own}${SAME_ORIGIN_MCP}`;
+  const ownEntries = (manifest.allowed_peers || []).filter((x) => x === own).length;
+  if (mcpRefs(config).length && ownEntries !== 1) problems.push(`allowed_peers lists the site's own origin ${own} ${ownEntries} times, not once (its MCP server, P-WS7-1)`);
+  for (const x of manifest.allowed_peers || []) {
+    if (x !== own && x === DEFAULT_SITE_ORIGIN) problems.push(`allowed_peers lists the production origin ${x} on a build for ${own}`);
+  }
   for (const { agent, ref } of mcpRefs(config)) {
     if (ref.url !== mcp) problems.push(`${agent} calls MCP at ${ref.url}, not the absolute ${mcp}`);
   }
@@ -124,7 +152,9 @@ export function siteActionsModule(contract) {
 async function main(argv, env) {
   const check = argv.includes("--check");
   const origin = check ? DEFAULT_SITE_ORIGIN : siteOrigin(env.SITE_ORIGIN || DEFAULT_SITE_ORIGIN);
-  const manifest = readJson(join(PUBLIC, "agent-manifest.json"));
+  const manifestFile = join(PUBLIC, "agent-manifest.json");
+  const committed = readJson(manifestFile);
+  const manifest = manifestForOrigin(committed, origin);
   const contract = readJson(CONTRACT);
   const json = await compileNetwork(readFileSync(join(SITE, "network", `${NETWORK}.hocon`), "utf8"), origin);
   const problems = await networkProblems(JSON.parse(json), manifest, contract, origin);
@@ -139,12 +169,13 @@ async function main(argv, env) {
     return;
   }
   writeFileSync(out, json);
+  if (JSON.stringify(manifest) !== JSON.stringify(committed)) writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
   rmSync(join(PUBLIC, "runtime"), { recursive: true, force: true });
   cpSync(join(SITE, "runtime/vendor"), join(PUBLIC, "runtime"), { recursive: true });
   mkdirSync(join(PUBLIC, "actions"), { recursive: true });
   cpSync(join(SITE, "src/actions/dispatch.js"), join(PUBLIC, "actions/dispatch.js"));
   writeFileSync(join(PUBLIC, "site-actions.js"), siteActionsModule(contract));
-  console.log(`built (MCP at ${origin}/mcp): public/${NETWORK}.network.json, public/runtime/, public/actions/dispatch.js, public/site-actions.js`);
+  console.log(`built (MCP at ${origin}/mcp, own origin in allowed_peers): public/${NETWORK}.network.json, public/agent-manifest.json, public/runtime/, public/actions/dispatch.js, public/site-actions.js`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

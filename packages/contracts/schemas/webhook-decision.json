@@ -46,6 +46,10 @@
         "category_code": { "type": "string", "pattern": "^[0-9]{4}$" }
       }
     },
+    "card_network": {
+      "description": "Optional (additive, CONTRACT_CHANGES P-WS5-5). Which card network sent the authorization: stripe_issuing_sandbox (Stripe's real-time authorization webhook) or simulated (the SpendWrit simulated card network, signed with its own secret). The receipt for this decision carries the same value and its label.",
+      "$ref": "common.json#/$defs/card_network"
+    },
     "received_at": { "$ref": "common.json#/$defs/timestamp" },
     "decided_at": { "$ref": "common.json#/$defs/timestamp" },
     "latency_ms": { "type": "integer", "minimum": 0, "maximum": 60000 },

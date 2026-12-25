@@ -230,7 +230,16 @@ export function checkBuyerRouterAndPeers(s: Site, env = process.env): string[] {
     if (!peers.some((x) => spendwritOrigins(sup, env).includes(x))) p.push(`allowed_peers lacks ${sup}`);
   }
   const known = (["supplier-a", "supplier-b", "supplier-c", "verifier"] as const).flatMap((o) => spendwritOrigins(o, env));
-  for (const x of peers) if (!known.includes(x)) p.push(`allowed_peers has unexpected ${x}`);
+  // P-WS7-1 (approved by Chris, 24 Dec): the buyer's own origin, for its same-origin MCP 2026-07-28
+  // server, may be listed once. "Own" is an exact string match on the site under test or a
+  // configured buyer origin; anything else (or a second own entry) stays unexpected.
+  const own = [origin, ...spendwritOrigins("buyer", env)];
+  let ownSeen = false;
+  for (const x of peers) {
+    if (known.includes(x)) continue;
+    if (own.includes(x) && !ownSeen) ownSeen = true;
+    else p.push(`allowed_peers has unexpected ${x}`);
+  }
   return p;
 }
 /** Design §3 BYOK row: Supplier B's manifest names a router that is not ours. */
@@ -256,6 +265,6 @@ export const CHECKS: [string, Check, OriginName?][] = [
   ["design §2.2 network spendwrit_buyer: front_desk + requisition_agent, quote_collector, policy_explainer, receipt_explainer", checkBuyerNetwork, "buyer"],
   ["design §2.2 agent instructions and descriptions hold no dollar amounts, limits or approver identities", checkInstructions, "buyer"],
   ["design §3 Site actions row: manifest actions equal packages/contracts/site-actions/buyer-actions.json", checkBuyerActions, "buyer"],
-  ["design §3 Default inference/BYOK/Peers rows: same-origin /llm/default, publisher_funded, third-party byok_router, allowed_peers = suppliers (+ verifier)", (s) => checkBuyerRouterAndPeers(s), "buyer"],
+  ["design §3 Default inference/BYOK/Peers rows: same-origin /llm/default, publisher_funded, third-party byok_router, allowed_peers = suppliers (+ verifier, + its own origin once, P-WS7-1)", (s) => checkBuyerRouterAndPeers(s), "buyer"],
   ["design §3 BYOK row, §4 router-only disclosure: Supplier B's manifest names a foreign router", (s) => checkForeignRouter(s), "supplier-b"],
 ];
