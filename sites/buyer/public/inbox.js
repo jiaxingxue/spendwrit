@@ -108,6 +108,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
   const filter = root.querySelector('[data-testid="inbox-filter"]');
   const reload = root.querySelector('[data-testid="inbox-refresh"]');
   let persona = null;
+  let run = null;
   let latest = 0;
   const busy = new Set(); // cards being confirmed or sent: a quiet refresh waits for them
   const sent = new Map(); // card → its item, while a sent decision has no known result: kept through every redraw
@@ -196,15 +197,18 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
 
   const show = (text, items = []) => { drawn = ""; line.textContent = text; list.replaceChildren(...items); };
 
+  /** Someone is confirming a card or a decision is being sent. One with no known result is kept through a redraw. */
+  const inUse = () => [...busy].some((id) => !sent.has(id));
+
   async function refresh({ quiet = false } = {}) {
-    if (quiet && busy.size > 0) return;
+    if (quiet && inUse()) return;
     const mine = ++latest;
     if (!persona) { show("Approvals need a session signed by the authority. There is none on this page yet."); return; }
     if (!APPROVERS.includes(persona.role)) { show("Switch to the manager or owner persona to see purchases waiting for approval."); return; }
     if (!quiet) line.textContent = "Loading…";
     let answer = null;
     try { answer = await requestJson(api, `/api/approvals?status=${encodeURIComponent(filter?.value ?? "pending")}`, {}, timeoutMs); } catch { /* reported below */ }
-    if (mine !== latest || (quiet && busy.size > 0)) return;
+    if (mine !== latest || (quiet && inUse())) return;
     const items = answer?.status === 200 ? answer.body?.items : null;
     if (!Array.isArray(items)) {
       if (!quiet) show(answer ? `The inbox could not be loaded (HTTP ${answer.status}). Select Refresh to try again.` : "The authority could not be reached. Select Refresh to try again.");
@@ -212,6 +216,8 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     }
     const now = JSON.stringify([persona, items]);
     if (quiet && now === drawn) return; // unchanged: keep the focus, an open note and any message
+    // The authority's own word on a card settles a decision that got no answer here.
+    for (const card of items) if (card?.status !== "pending") sent.delete(card?.card_id);
     busy.clear();
     for (const id of sent.keys()) busy.add(id);
     const others = items.filter((card) => !sent.has(card?.card_id));
@@ -227,7 +233,9 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
   return {
     refresh,
     setPersona(view) {
-      if (persona && view?.demo_run !== persona.demo_run) sent.clear(); // another run, or this one was reset
+      // Another run, or this one was reset. No session at all (null) says nothing about the run.
+      if (view && run !== null && view.demo_run !== run) sent.clear();
+      if (view) run = view.demo_run;
       persona = view;
       return refresh();
     },

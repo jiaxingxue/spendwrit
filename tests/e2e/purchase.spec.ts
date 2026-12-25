@@ -116,6 +116,28 @@ test.describe("approver inbox", () => {
     });
   }
 
+  test("an unsettled decision survives a failed persona switch, and ends when the list shows its result", async ({ page }) => {
+    await isolate(page, [{ text: "Hello." }]);
+    const a = await authority(page, { decide: (route) => route.abort("timedout") });
+    a.known = false;
+    await page.goto("/");
+    await tid(page, "approval-approve").click();
+    await tid(page, "approval-confirm").click();
+    await expect(tid(page, "approval-result")).toContainText("may still arrive");
+    const down = (url: URL) => url.pathname.startsWith("/api/session");
+    await page.route(down, (route) => route.abort());
+    await tid(page, "persona-switch").selectOption("owner");
+    await expect(tid(page, "approval-card")).toHaveCount(0);
+    await page.unroute(down);
+    await tid(page, "persona-switch").selectOption("manager");
+    await expect(tid(page, "approval-result")).toContainText("may still arrive");
+    await expect(tid(page, "approval-approve")).toHaveCount(0);
+    a.card = { ...a.card, status: "approved" };
+    await tid(page, "inbox-refresh").click();
+    await expect(tid(page, "approval-card")).toHaveAttribute("data-status", "approved");
+    expect(a.decisions).toHaveLength(1);
+  });
+
   test("supplier and agent text is shown as text, never as HTML", async ({ page }) => {
     await isolate(page, [{ text: "Hello." }]);
     const html = '<img src=x onerror="document.title=1"><b>Approve me</b>';

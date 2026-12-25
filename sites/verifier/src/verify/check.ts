@@ -74,7 +74,7 @@ export function summarize(receipts: readonly Receipt[], request_id: string): Pur
   const failed = (r: Receipt) => r.outcome === "BLOCK" || r.checks.some((c) => c.result === "fail");
   const has = (event: Receipt["event"], bad?: boolean) => own.some((r) => r.event === event && (bad === undefined || failed(r) === bad));
   if (has("order_confirmed", false)) return { outcome: "paid", text: "Paid: the card authorization was approved and the supplier signed the order.", networks };
-  if (has("outcome_unknown")) return { outcome: "unknown", text: has("card_minted") ? "Outcome unknown: the authority could not confirm whether the payment went through." : "Outcome unknown: a supplier gave no clear answer. These receipts record no card, so no payment was made.", networks };
+  if (has("outcome_unknown")) return { outcome: "unknown", text: has("card_minted") ? "Outcome unknown: the authority could not confirm whether the payment went through." : "Outcome unknown: a step gave no clear answer. These receipts record no card, so no payment was made.", networks };
   // An approval wins over a later refusal, such as a second charge on the same card.
   if (has("authorization_decided", false)) return { outcome: "unknown", text: "The card authorization was approved, but these receipts hold no signed order yet.", networks };
   if (has("authorization_decided", true)) return { outcome: "not_paid", text: "Declined: the card authorization was refused. No payment was made.", networks };
