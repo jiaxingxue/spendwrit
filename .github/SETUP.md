@@ -45,7 +45,11 @@ you couldn't approve your own gate.
   `STRIPE_WEBHOOK_SECRET`, `STRIPE_SIM_ACQUIRER_KEY`, `SLACK_BOT_TOKEN`,
   `SLACK_SIGNING_SECRET`, `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `JEV_API_KEY`.
   The production deploy pushes each one into its Worker only when it is set, so
-  missing Batch C secrets don't break a deploy.
+  missing Batch C secrets don't break a deploy. One exception:
+  `SIM_NETWORK_WEBHOOK_SECRET` (a random value of at least 32 characters; goes to
+  `spendwrit-authority` and `spendwrit-sim-acquirer`) is required while production
+  runs the Simulated card network. The deploy refuses to start without it, or if it
+  is the public preview value or equals `STRIPE_WEBHOOK_SECRET`.
 - **Stripe sandbox Issuing balance (automatic):** you don't need to top it
   up by hand. On every production deploy, after the Workers and sites are
   deployed (so only once you have approved the `production` environment), the
@@ -288,6 +292,7 @@ gh secret set LLM_DEFAULT_BASE_URL --env production --repo jiaxingxue/spendwrit
 gh secret set STRIPE_SECRET_KEY --env production --repo jiaxingxue/spendwrit
 gh secret set STRIPE_WEBHOOK_SECRET --env production --repo jiaxingxue/spendwrit
 gh secret set STRIPE_SIM_ACQUIRER_KEY --env production --repo jiaxingxue/spendwrit
+gh secret set SIM_NETWORK_WEBHOOK_SECRET --env production --repo jiaxingxue/spendwrit
 gh secret set SLACK_BOT_TOKEN --env production --repo jiaxingxue/spendwrit
 gh secret set SLACK_SIGNING_SECRET --env production --repo jiaxingxue/spendwrit
 gh secret set QBO_CLIENT_ID --env production --repo jiaxingxue/spendwrit
