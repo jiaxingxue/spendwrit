@@ -6,7 +6,7 @@
 import { CONTRACT_VERSION } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
-import { deadlineFrom, Payments, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
+import { cardNetworkModeFrom, deadlineFrom, Payments, simNetworkSecretFor, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
 import { createApp } from "./app.js";
 import type { D1DatabaseLike } from "./d1.js";
 import { NoOpinionDecisionClient } from "./decisions.js";
@@ -14,6 +14,7 @@ import { problem } from "./http.js";
 import { randomIds } from "./ids.js";
 import { InMemoryReceiptLog } from "./receipts.js";
 import { AuthorityService } from "./service.js";
+import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
 import { hmacSessionResolver } from "./session.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, type SupplierClient } from "./suppliers.js";
@@ -72,8 +73,11 @@ export default {
     const payments = new Payments({
       db: env.AUTHORITY_DB,
       core: store,
+      // Explicit only: no default, and nothing below can change it (a Stripe error stays an error).
+      network: cardNetworkModeFrom(env.CARD_NETWORK_MODE),
       stripe: stripeClientFor(env),
       webhookSecret: env.STRIPE_WEBHOOK_SECRET,
+      simNetworkSecret: simNetworkSecretFor(env),
       cardholder: env.STRIPE_ISSUING_CARDHOLDER,
       now: () => Date.now(),
       ids: randomIds,
@@ -100,7 +104,12 @@ export default {
       supplierTimeoutMs: Number.isSafeInteger(timeout) && timeout >= 100 && timeout <= 20000 ? timeout : 8000,
       jevDeadlineMs: 1500
     });
-    const app = createApp(service, hmacSessionResolver(env.SESSION_HMAC_KEY, () => Math.floor(Date.now() / 1000)), payments);
+    const nowSeconds = () => Math.floor(Date.now() / 1000);
+    const sessions = hmacSessionResolver(env.SESSION_HMAC_KEY, nowSeconds);
+    const personaSwitch = new PersonaSwitch({ secret: env.SESSION_HMAC_KEY, buyerOrigin: env.BUYER_ORIGIN, deployment: env.DEPLOYMENT, sessions, nowSeconds,
+      endRun: endDemoRun(store, payments.store, () => Date.now())
+    });
+    const app = createApp(service, sessions, payments, personaSwitch);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };

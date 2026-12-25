@@ -1,8 +1,9 @@
 # SpendWrit sim-acquirer Worker (WS5). SIMULATED acquiring; sandbox only; all data is synthetic.
 #
-# No secrets in this file. Production gets STRIPE_SIM_ACQUIRER_KEY (a restricted Stripe test key,
-# Issuing test helpers only) as a Worker secret from .github/deploy/targets.json runtimeSecrets; the
-# Worker refuses every request unless that key starts with rk_test_ or sk_test_.
+# No secrets in this file. Production gets SIM_NETWORK_WEBHOOK_SECRET (simulated card network) and
+# STRIPE_SIM_ACQUIRER_KEY (a restricted Stripe test key, Issuing test helpers only; used only in
+# stripe mode, where it is refused unless it starts with rk_test_ or sk_test_) as Worker secrets
+# from .github/deploy/targets.json runtimeSecrets.
 # Reached only through service bindings from the supplier Workers, so it has no route and no
 # workers.dev URL.
 
@@ -14,10 +15,23 @@ preview_urls = false
 
 [vars]
 DEPLOYMENT = "production"
+# Card network: required, no default (missing or unknown refuses every request). Production runs
+# the "Simulated card network" (the Stripe Issuing sandbox can't be funded without a live account):
+# events are signed with SIM_NETWORK_WEBHOOK_SECRET (a Worker secret from targets.json
+# runtimeSecrets, the same value as the authority's) and delivered over the AUTHORITY binding below.
+# STRIPE_SIM_ACQUIRER_KEY stays pushed but unused. To go back to Stripe: set "stripe" here and in
+# services/authority/wrangler.toml.
+CARD_NETWORK_MODE = "simulated"
+# Used only when CARD_NETWORK_MODE = "stripe".
 SIM_ACQUIRER_MODE = "stripe"
 
-# PR previews: spendwrit-sim-acquirer-preview. No secrets (targets.json has no previewSecrets for it);
-# an in-memory mock answers instead of Stripe.
+# The authority Worker, whose unchanged webhook decides every simulated authorization.
+[[services]]
+binding = "AUTHORITY"
+service = "spendwrit-authority"
+
+# PR previews: spendwrit-sim-acquirer-preview. No secrets (targets.json has no previewSecrets for
+# it). Previews run the "Simulated card network": no Stripe call; events go to the preview authority.
 [env.preview]
 name = "spendwrit-sim-acquirer-preview"
 workers_dev = false
@@ -25,4 +39,11 @@ preview_urls = false
 
 [env.preview.vars]
 DEPLOYMENT = "preview"
-SIM_ACQUIRER_MODE = "mock"
+CARD_NETWORK_MODE = "simulated"
+# NOT A SECRET, PREVIEW ONLY: a fixed, public test value, the same in the authority's
+# [env.preview.vars]; production refuses it. See services/authority/wrangler.toml.
+SIM_NETWORK_WEBHOOK_SECRET = "preview-only-preview-only-preview-only"
+
+[[env.preview.services]]
+binding = "AUTHORITY"
+service = "spendwrit-authority-preview"

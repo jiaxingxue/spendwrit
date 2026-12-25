@@ -44,20 +44,47 @@ you couldn't approve your own gate.
   variable, either works), and from Batch C: `STRIPE_SECRET_KEY`,
   `STRIPE_WEBHOOK_SECRET`, `STRIPE_SIM_ACQUIRER_KEY`, `SLACK_BOT_TOKEN`,
   `SLACK_SIGNING_SECRET`, `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `JEV_API_KEY`.
-  The production deploy pushes each one into its Worker only when it is set, so
-  missing Batch C secrets don't break a deploy.
+  The production deploy pushes each one into its Worker or Pages project only
+  when it is set, so missing Batch C secrets don't break a deploy. One exception:
+  `SIM_NETWORK_WEBHOOK_SECRET` (a random value of at least 32 characters; goes to
+  `spendwrit-authority` and `spendwrit-sim-acquirer`) is required while production
+  runs the Simulated card network. The deploy refuses to start without it, or if it
+  is the public preview value or equals `STRIPE_WEBHOOK_SECRET`. Set it without
+  printing it, by piping a random value straight in (bash):
+  `openssl rand -hex 32 | gh secret set SIM_NETWORK_WEBHOOK_SECRET --env production --repo jiaxingxue/spendwrit`.
+  The deploy pushes it into both Workers; don't run `wrangler secret put` for it.
+- **Where the LLM site key goes:** `LLM_DEFAULT_KEY` and `LLM_DEFAULT_BASE_URL`
+  go only into the **`spendwrit-buyer` Pages project, production environment**
+  (`runtimeSecrets` of the buyer page in `.github/deploy/targets.json`), because
+  the buyer site's `/llm/default` Pages Function (`sites/buyer/functions/llm/`)
+  reads them; no Worker reads them, so the authority Worker no longer gets them.
+  The deploy job creates any missing Pages project, then runs
+  `wrangler pages secret put <NAME> --project-name spendwrit-buyer --env production`
+  with the value on stdin (never in argv or the log), then deploys the site, so
+  the new value reaches that same deploy. Pages accepts only the names in
+  `PAGES_SECRET_ALLOWLIST` (`.github/scripts/lib/targets.mjs`); integration keys
+  never go into a Pages project. `LLM_DEFAULT_MODEL` is not a secret: it goes
+  in `sites/buyer/wrangler.toml` `[vars]` (PR 27). Don't also put `LLM_DEFAULT_BASE_URL`
+  in `[vars]`. **Previews get no LLM key:** no preview Pages project or preview
+  Worker ever receives an `LLM_*` secret (`deploy.mjs` and the targets.json
+  check refuse it), so `/llm/default` on a preview fails closed with no
+  upstream call (PR 27). One-time cleanup (optional): copies pushed into the authority Worker by
+  earlier deploys stay there until you delete them, from any directory:
+  `npx wrangler secret delete LLM_DEFAULT_KEY --name spendwrit-authority` and
+  `npx wrangler secret delete LLM_DEFAULT_BASE_URL --name spendwrit-authority`
+  (with the production account logged in).
 - **`/llm/default` model and budget counter:** `LLM_DEFAULT_MODEL` is not a secret; it is
   set in one place, `sites/buyer/wrangler.toml` `[vars]` (today `anthropic/claude-haiku-5.5`,
   production only; `[env.preview.vars]` leaves it empty). No workflow reads a GitHub variable
   for it. The site key itself (`LLM_DEFAULT_KEY`, `LLM_DEFAULT_BASE_URL`) reaches the buyer
-  Pages project through #39. **When you change the model,** recheck the per-call numbers in the
+  Pages project as the item above describes (#39). **When you change the model,** recheck the per-call numbers in the
   same `[vars]` (`LLM_MAX_TOKENS`, `LLM_CALL_RESERVE_MICROS`, `LLM_PRICE_*`) against its prices.
   **Budget counter:** the `LlmBudget` Durable Object runs in its own Worker,
   `spendwrit-llm-budget` (`services/llm-budget`, no secrets, no URL), which the buyer
   binds as `LLM_BUDGET` (`script_name`); its `[vars]` hold the $25 total, the $10
   judging-week reserve, the date the reserve opens (`LLM_RESERVE_OPENS_AT`, Sun 10 Jan
   2027 00:00 PST) and the per-visitor limits (200 calls and $1 of settled spend per
-  visitor per UTC day). The OpenRouter key's own $25 limit is the
+  visitor per UTC day), and 60 calls a minute for all visitors together. The OpenRouter key's own $25 limit is the
   hard backstop behind it. Previews bind `spendwrit-llm-budget-preview`, whose budget is $0.
 - **Stripe sandbox Issuing balance (automatic):** you don't need to top it
   up by hand. On every production deploy, after the Workers and sites are
@@ -126,7 +153,8 @@ you couldn't approve your own gate.
   replaceable.
 - **Preview secrets:** the preview deploy pushes only the names in a worker's
   `previewSecrets` (targets.json) into `<name>-preview`, and `deploy.mjs`
-  refuses any name outside its allowlist (today only `SESSION_HMAC_KEY`). Use
+  refuses any name outside its allowlist (today only `SESSION_HMAC_KEY`) and
+  any `LLM_*` name outright. Pages previews get no secrets at all. Use
   a different value from production's.
 - **What the preview token can reach.** The preview job runs the PR's OWN
   copy of `preview.yml` and of the scripts under `.github/scripts/`, with the
@@ -284,7 +312,9 @@ first key.
 
 ## Terminal alternative (one command per line)
 
-Each `gh secret set` prompts for the value. Run from any directory.
+Each `gh secret set` prompts for the value, except `SIM_NETWORK_WEBHOOK_SECRET`,
+which is generated and piped straight in so it is never printed or pasted. Run
+from any directory.
 
 ```
 gh label create tier-b --repo jiaxingxue/spendwrit --color B60205 --description "Force Chris's review (tier-b-approval) and allow >400 lines"
@@ -301,6 +331,7 @@ gh secret set LLM_DEFAULT_BASE_URL --env production --repo jiaxingxue/spendwrit
 gh secret set STRIPE_SECRET_KEY --env production --repo jiaxingxue/spendwrit
 gh secret set STRIPE_WEBHOOK_SECRET --env production --repo jiaxingxue/spendwrit
 gh secret set STRIPE_SIM_ACQUIRER_KEY --env production --repo jiaxingxue/spendwrit
+openssl rand -hex 32 | gh secret set SIM_NETWORK_WEBHOOK_SECRET --env production --repo jiaxingxue/spendwrit
 gh secret set SLACK_BOT_TOKEN --env production --repo jiaxingxue/spendwrit
 gh secret set SLACK_SIGNING_SECRET --env production --repo jiaxingxue/spendwrit
 gh secret set QBO_CLIENT_ID --env production --repo jiaxingxue/spendwrit
