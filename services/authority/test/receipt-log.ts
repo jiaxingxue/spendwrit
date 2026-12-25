@@ -18,9 +18,9 @@ export class TestReceiptLog extends D1ReceiptLog {
     this.signingKeys = keys;
   }
 
-  /** Every sealed receipt, in the order sealed. */
+  /** Every sealed receipt, chain by chain, in the order sealed. */
   get records(): Receipt[] {
-    return (this.sqlite.db.prepare("SELECT receipt_json FROM receipts ORDER BY rowid").all() as { receipt_json: string }[]).map((r) => JSON.parse(r.receipt_json) as Receipt);
+    return (this.sqlite.db.prepare("SELECT receipt_json FROM receipts ORDER BY chain_id, seq").all() as { receipt_json: string }[]).map((r) => JSON.parse(r.receipt_json) as Receipt);
   }
 
   forRequest(request_id: string): Receipt[] {
