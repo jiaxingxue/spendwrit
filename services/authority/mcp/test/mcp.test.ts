@@ -9,7 +9,7 @@ import toolsFile from "@spendwrit/contracts/mcp/tools.json" with { type: "json" 
 import { exportChain } from "@spendwrit/receipts";
 import { createAjv } from "../../../../packages/contracts/test/helpers.js";
 import { honestChain, makeKeys, pins } from "../../../../packages/receipts/src/test-support.js";
-import { CHAIRS, MANAGER, requestId, T0 } from "../../test/harness.js";
+import { CHAIRS, MANAGER, REQUESTER, requestId, T0 } from "../../test/harness.js";
 import type { Persona } from "../../src/session.js";
 import { MAX_BODY_BYTES, TOOL_DEFINITIONS, validateCheckArgs, validateMandateArgs, validateReceiptArgs, type MandateRecord, type ReceiptChainSource } from "../src/index.js";
 import { BUYER, mcpHarness } from "./helpers.js";
@@ -180,6 +180,27 @@ describe("MCP transport: 2026-07-28 (modern era)", () => {
     expect(res3.json?.error?.code).toBe(-32020);
   });
 
+  it("a malformed _meta is 400 invalid params (-32602), never a 500", async () => {
+    const m = mcpHarness();
+    const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list" };
+    const metas: unknown[] = [
+      { "io.modelcontextprotocol/protocolVersion": { toString: 1 }, "io.modelcontextprotocol/clientCapabilities": {} },
+      { "io.modelcontextprotocol/protocolVersion": 20260728, "io.modelcontextprotocol/clientCapabilities": {} },
+      { "io.modelcontextprotocol/protocolVersion": null, "io.modelcontextprotocol/clientCapabilities": {} },
+      "2026-07-28",
+      ["2026-07-28"],
+      null
+    ];
+    for (const [i, _meta] of metas.entries()) {
+      const res = await m.post(JSON.stringify({ jsonrpc: "2.0", id: 20 + i, method: "tools/list", params: { _meta } }), headers);
+      expect(res.status, JSON.stringify(_meta)).toBe(400);
+      expect(res.json, JSON.stringify(_meta)).toMatchObject({ jsonrpc: "2.0", id: 20 + i, error: { code: -32602 } });
+    }
+    const legacy = await m.legacy("tools/list", { _meta: { "io.modelcontextprotocol/protocolVersion": { toString: 1 } } });
+    expect(legacy.status).toBe(400);
+    expect(legacy.json?.error?.code).toBe(-32602);
+  });
+
   it("unknown methods are 404 -32601; removed 2026-07-28 methods too", async () => {
     const m = mcpHarness();
     for (const method of ["resources/list", "ping", "tools/delete"]) {
@@ -298,6 +319,44 @@ describe("check_purchase_authority: read-only policy dry run", () => {
     expect(unknown.json?.result?.isError).toBe(true);
   });
 
+  it("dry-runs against the caller's own demo run: another run's history does not count", async () => {
+    const m = mcpHarness();
+    const RUN_A: Persona = { ...REQUESTER, demo_run: "run_a" };
+    const RUN_B: Persona = { ...REQUESTER, demo_run: "run_b" };
+    const TWO_FOUR = { items: [{ description: "Ergonomic office chairs", quantity: 8, requirements: ["lumbar support"] }], budget_cap: { amount_minor: 240000, currency: "USD" }, need_by: "2027-01-30" };
+    // The harness's Jev has no opinion, so a requisition is filed under "other": dry-run that category.
+    const proposal = { amount: { amount_minor: 240000, currency: "USD" }, category: "other" };
+    const before = { a: (await m.call("check_purchase_authority", proposal, { persona: RUN_A })).json?.result?.structuredContent, b: (await m.call("check_purchase_authority", proposal, { persona: RUN_B })).json?.result?.structuredContent };
+    expect(before.a).toEqual({ ...before.b, decision_digest: before.a?.decision_digest });
+    const res = await m.app.fetch(new Request(`${BUYER}/api/requisitions`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": requestId(), cookie: await m.cookie(RUN_A) }, body: JSON.stringify(TWO_FOUR) }), () => undefined);
+    expect(res.status).toBe(201);
+    const a = (await m.call("check_purchase_authority", proposal, { persona: RUN_A })).json?.result?.structuredContent;
+    const b = (await m.call("check_purchase_authority", proposal, { persona: RUN_B })).json?.result?.structuredContent;
+    expectOutput("check_purchase_authority", a);
+    expectOutput("check_purchase_authority", b);
+    expect(a?.reason_codes).toContain("SPLIT_AGGREGATED");
+    expect(b?.reason_codes).not.toContain("SPLIT_AGGREGATED");
+    expect(b).toEqual({ ...before.b, decision_digest: b?.decision_digest });
+    expect(a?.outcome).not.toBe(b?.outcome);
+  });
+
+  it("reads a recorded decision only from the caller's demo run (another run gets not found)", async () => {
+    const m = mcpHarness();
+    const RUN_A: Persona = { ...MANAGER, demo_run: "run_a" };
+    const res = await m.app.fetch(new Request(`${BUYER}/api/requisitions`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": requestId(), cookie: await m.cookie(RUN_A) }, body: JSON.stringify(CHAIRS) }), () => undefined);
+    expect(res.status).toBe(201);
+    const { requisition_id } = (await res.json()) as { requisition_id: string };
+    const same = await m.call("check_purchase_authority", { requisition_id }, { persona: { ...REQUESTER, demo_run: "run_a" } });
+    expect(same.json?.result?.isError).toBeUndefined();
+    expect(same.json?.result?.structuredContent).toMatchObject({ outcome: "NEEDS_OWNER" });
+    for (const persona of [{ ...REQUESTER, demo_run: "run_b" }, REQUESTER]) {
+      const other = await m.call("check_purchase_authority", { requisition_id }, { persona });
+      expect(other.json?.result?.isError, persona.demo_run ?? "default").toBe(true);
+      expect(other.json?.result?.structuredContent).toBeUndefined();
+      expect(other.json?.result?.content?.[0]?.text).toBe("No decision for that requisition.");
+    }
+  });
+
   it("answers tool errors (isError) for bad arguments, unknown merchants, other currencies and no persona", async () => {
     const m = mcpHarness();
     const bad: Json[] = [
@@ -343,6 +402,7 @@ describe("get_mandate", () => {
     mandate_id: "mdc_chairs_0001",
     kind: "closed",
     org_id: "org_juniper_bakery",
+    demo_run: "default",
     revoked: false,
     consumed: false,
     summary: {
@@ -377,6 +437,17 @@ describe("get_mandate", () => {
     expect(other.json?.result?.isError).toBe(true);
     const missing = await m.call("get_mandate", { mandate_id: "mdo_flour_0001" });
     expect(missing.json?.result?.isError).toBe(true);
+  });
+
+  it("reads a mandate only from the caller's demo run", async () => {
+    const m = mcpHarness({ mandates: { available: true, get: async () => record({ demo_run: "run_a" }) } });
+    const same = await m.call("get_mandate", { mandate_id: "mdc_chairs_0001" }, { persona: { ...REQUESTER, demo_run: "run_a" } });
+    expectOutput("get_mandate", same.json?.result?.structuredContent);
+    for (const persona of [{ ...REQUESTER, demo_run: "run_b" }, REQUESTER]) {
+      const other = await m.call("get_mandate", { mandate_id: "mdc_chairs_0001" }, { persona });
+      expect(other.json?.result?.isError, persona.demo_run ?? "default").toBe(true);
+      expect(other.json?.result?.content?.[0]?.text).toBe("No mandate mdc_chairs_0001 for this organisation.");
+    }
   });
 
   it("reports revoked, consumed and expired", async () => {

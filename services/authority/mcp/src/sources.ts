@@ -33,6 +33,8 @@ export interface MandateRecord {
   kind: "closed" | "open";
   /** Owning org: a persona of another org sees "not found", exactly like an unknown ID. */
   org_id: string;
+  /** Owning sandbox demo run (DEFAULT_DEMO_RUN when the issuing session had none): another run sees "not found" too. */
+  demo_run: string;
   revoked: boolean;
   consumed: boolean;
   summary: MandateSummary;
@@ -55,7 +57,7 @@ export interface ReceiptChain {
 
 export interface ReceiptChainSource {
   readonly available: boolean;
-  /** The chain export the caller may read (scoped to the persona's org). */
+  /** The chain export the caller may read (scoped to the persona's org and demo run). */
   load(persona: Persona): Promise<ReceiptChain | null>;
 }
 

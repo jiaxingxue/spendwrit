@@ -23,7 +23,7 @@
 import { verifyChain, toVerifyReceiptOutput } from "@spendwrit/receipts";
 import type { PolicyOutcome, Receipt } from "@spendwrit/contracts";
 import { ProblemError, PROBLEMS } from "../../src/http.js";
-import type { AuthorityService } from "../../src/service.js";
+import { demoRun, type AuthorityService } from "../../src/service.js";
 import type { Persona, PersonaResolver } from "../../src/session.js";
 import type { OriginPolicy } from "./origin.js";
 import type { MandateRecord, MandateSource, MandateSummary, ReceiptChainSource } from "./sources.js";
@@ -172,13 +172,19 @@ async function readCapped(request: Request, max: number): Promise<string | null>
 /** Which era the request speaks, after checking the version header against the body. */
 function eraOf(request: Request, method: string, params: Params): Era {
   const header = headerValue(request, "mcp-protocol-version");
-  const meta = isRecord(params._meta) ? params._meta : undefined;
+  if (params._meta !== undefined && !isRecord(params._meta)) {
+    throw new RpcFailure(ERRORS.INVALID_PARAMS, "Invalid params: _meta must be an object", 400);
+  }
+  const meta = params._meta as Params | undefined;
   const bodyVersion = meta?.[META_VERSION];
+  if (bodyVersion !== undefined && typeof bodyVersion !== "string") {
+    throw new RpcFailure(ERRORS.INVALID_PARAMS, `Invalid params: _meta ${META_VERSION} must be a string`, 400);
+  }
   let era: Era;
   if (bodyVersion !== undefined) {
     if (header === null) throw new RpcFailure(ERRORS.HEADER_MISMATCH, "Header mismatch: MCP-Protocol-Version header is required", 400);
-    if (header !== bodyVersion) throw new RpcFailure(ERRORS.HEADER_MISMATCH, `Header mismatch: MCP-Protocol-Version header '${header}' does not match body value '${String(bodyVersion).slice(0, 40)}'`, 400);
-    if (bodyVersion !== MODERN_VERSION) throw new RpcFailure(ERRORS.UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", 400, { supported: SUPPORTED_VERSIONS, requested: String(bodyVersion).slice(0, 40) });
+    if (header !== bodyVersion) throw new RpcFailure(ERRORS.HEADER_MISMATCH, `Header mismatch: MCP-Protocol-Version header '${header}' does not match body value '${bodyVersion.slice(0, 40)}'`, 400);
+    if (bodyVersion !== MODERN_VERSION) throw new RpcFailure(ERRORS.UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", 400, { supported: SUPPORTED_VERSIONS, requested: bodyVersion.slice(0, 40) });
     if (!isRecord(meta?.[META_CAPABILITIES])) throw new RpcFailure(ERRORS.INVALID_PARAMS, `Invalid params: _meta ${META_CAPABILITIES} is required`, 400);
     era = "modern";
   } else if (header === null) {
@@ -274,7 +280,8 @@ function mandateStatus(record: MandateRecord, nowSeconds: number): "active" | "c
 export function createMcpServer(deps: McpDeps): McpServer {
   async function checkPurchaseAuthority(persona: Persona, args: CheckArgs): Promise<ToolResult> {
     if ("requisition_id" in args) {
-      const decision = await deps.service.getDecision(persona, args.requisition_id);
+      // Scoped to the caller's demo run as well as its org: another visitor's run is "not found".
+      const decision = await deps.service.getDecision(persona, args.requisition_id, { sameDemoRun: true });
       return toolOk(checkOutput(decision), `Recorded ${decision.stage} decision for ${args.requisition_id}, read only: nothing was created or authorized.`);
     }
     const decision = await deps.service.dryRunPolicy(persona, args);
@@ -288,7 +295,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
     if (!deps.mandates.available) return toolError("Mandates are not served on this deployment yet, so this mandate cannot be read. Nothing was changed.");
     const record = await deps.mandates.get(mandate_id);
     const kind = mandate_id.startsWith("mdc_") ? "closed" : "open";
-    if (!record || record.mandate_id !== mandate_id || record.org_id !== persona.org_id || record.kind !== kind) return toolError(`No mandate ${mandate_id} for this organisation.`);
+    // Scoped to the caller's org and demo run: another org's or run's mandate reads as "not found".
+    if (!record || record.mandate_id !== mandate_id || record.org_id !== persona.org_id || record.demo_run !== demoRun(persona) || record.kind !== kind) return toolError(`No mandate ${mandate_id} for this organisation.`);
     return toolOk({ mandate_id, kind, status: mandateStatus(record, Math.floor(deps.now() / 1000)), summary: summaryOf(record.summary, kind), presentation_digest: record.presentation_digest });
   }
 

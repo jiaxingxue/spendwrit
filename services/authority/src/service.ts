@@ -99,7 +99,8 @@ const DRY_RUN_REQUISITION_ID = "req_dry_run";
 /** J3 codes that exclude a quote; listed on the award decision to explain the exclusion (S15). */
 const J3_EXCLUSION_CODES: ReadonlySet<ReasonCode> = new Set<ReasonCode>(["J3_SUBSTITUTE", "J3_MISMATCH"]);
 
-function demoRun(persona: Persona): string {
+/** The persona's sandbox demo run (DEFAULT_DEMO_RUN when the session names none). */
+export function demoRun(persona: Persona): string {
   return persona.demo_run ?? DEFAULT_DEMO_RUN;
 }
 
@@ -774,9 +775,14 @@ export class AuthorityService {
    * GET /api/requisitions/{id}/decision. Any persona of the requisition's org may read it (the
    * design names no narrower role); another org's requisition is 404, like an unknown one.
    */
-  async getDecision(persona: Persona, requisition_id: string): Promise<PolicyOutcome> {
+  /**
+   * The latest recorded decision for a requisition of the caller's org. With `sameDemoRun`
+   * (MCP reads), a requisition of another sandbox demo run is "not found" as well.
+   */
+  async getDecision(persona: Persona, requisition_id: string, options: { sameDemoRun?: boolean } = {}): Promise<PolicyOutcome> {
     const found = ID_PATTERN.test(requisition_id) ? await this.store.getRequisition(requisition_id) : null;
-    const decision = found && found.requisition.org_id === persona.org_id ? await this.store.latestDecision(requisition_id) : null;
+    const inScope = !!found && found.requisition.org_id === persona.org_id && (!options.sameDemoRun || (await this.store.demoRunOf(requisition_id)) === demoRun(persona));
+    const decision = inScope ? await this.store.latestDecision(requisition_id) : null;
     if (!decision) {
       throw new ProblemError("notFound", { detail: "No decision for that requisition." });
     }
