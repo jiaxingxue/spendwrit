@@ -9,8 +9,9 @@
 //    validates it with the runtime's validator (which carries the duplicate-name patch)
 //    plus SpendWrit checks against agent-manifest.json and the frozen site-action contract.
 // 2. Copies the pinned, patched runtime (runtime/vendor/) to public/runtime/ and the action
-//    dispatch (src/actions/dispatch.js) to public/actions/, and writes public/site-actions.js
-//    from packages/contracts/site-actions/buyer-actions.json. These three are build output
+//    dispatch (src/actions/dispatch.js) to public/actions/, the consent card (src/consent/)
+//    to public/consent/, and writes public/site-actions.js from
+//    packages/contracts/site-actions/buyer-actions.json. These four are build output
 //    (git-ignored): the protected sources stay the only copy in git.
 // 3. Writes every same-origin MCP reference ("/mcp" in the HOCON) as the absolute
 //    `${SITE_ORIGIN}/mcp`: the runtime's peer gate and MCP client need an absolute URL.
@@ -174,8 +175,10 @@ async function main(argv, env) {
   cpSync(join(SITE, "runtime/vendor"), join(PUBLIC, "runtime"), { recursive: true });
   mkdirSync(join(PUBLIC, "actions"), { recursive: true });
   cpSync(join(SITE, "src/actions/dispatch.js"), join(PUBLIC, "actions/dispatch.js"));
+  rmSync(join(PUBLIC, "consent"), { recursive: true, force: true });
+  cpSync(join(SITE, "src/consent"), join(PUBLIC, "consent"), { recursive: true });
   writeFileSync(join(PUBLIC, "site-actions.js"), siteActionsModule(contract));
-  console.log(`built (MCP at ${origin}/mcp, own origin in allowed_peers): public/${NETWORK}.network.json, public/agent-manifest.json, public/runtime/, public/actions/dispatch.js, public/site-actions.js`);
+  console.log(`built (MCP at ${origin}/mcp, own origin in allowed_peers): public/${NETWORK}.network.json, public/agent-manifest.json, public/runtime/, public/actions/dispatch.js, public/consent/, public/site-actions.js`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

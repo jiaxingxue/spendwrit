@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Conformance lab · SpendWrit Buyer Desk (sandbox, synthetic data)</title>
+    <meta name="description" content="SpendWrit Conformance lab: the seven Open Agentic Web MVP Profile 0.3 §6 interoperability checks, run live in this browser. Sandbox only, synthetic data.">
+    <link rel="agent-manifest" href="./agent-manifest.json">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./lab.js"></script>
+  </head>
+  <body>
+    <div class="synthetic-banner" data-testid="synthetic-data-banner" role="note">SANDBOX, no real money · Synthetic data</div>
+    <header class="shell-header">
+      <div class="brand">
+        <h1>Conformance lab</h1>
+        <p class="tagline">SpendWrit Buyer Desk · Open Agentic Web MVP Profile 0.3 §6 checks, run live in this browser by the pinned runtime. <a href="./">Back to the Buyer Desk</a></p>
+      </div>
+    </header>
+
+    <main class="lab">
+      <p id="lab-status" role="status">Loading the lab… If this message stays, the lab could not load.</p>
+      <p class="assistant-note">Each button runs the runtime's own code: its validator, peer gate, call-chain and limit checks, consent and model routing. Peer checks ask for your consent first. Model calls go to the router in use: this site's default model, or your own router from the AI model settings below (the same settings as the Buyer Desk, kept in this tab only), called straight from this browser. Your key is never sent to SpendWrit or to a supplier.</p>
+      <section class="byok" aria-labelledby="byok-heading">
+        <button type="button" class="settings-open" data-testid="settings-open" aria-expanded="false" aria-controls="byok-panel">⚙ AI model settings</button>
+        <div id="byok-panel" class="byok-panel" hidden>
+          <h3 id="byok-heading">AI model settings: use your own key</h3>
+          <p>Any OpenAI-compatible router, or Anthropic. Your browser sends your key <strong>straight to the router you enter</strong>; it is never sent to SpendWrit. It is kept only in this tab (until you close it or select Delete saved settings), never in cookies or permanent storage.</p>
+          <div id="byok-presets" class="byok-presets" role="group" aria-label="Presets"></div>
+          <label for="byok-router-url">Router base URL</label>
+          <input id="byok-router-url" data-testid="byok-router-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://openrouter.ai/api/v1">
+          <label for="byok-model">Model</label>
+          <input id="byok-model" data-testid="byok-model" type="text" autocomplete="off" spellcheck="false" placeholder="A model your router supports">
+          <label for="byok-key">API key</label>
+          <input id="byok-key" data-testid="byok-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+          <div class="byok-buttons">
+            <button type="button" data-testid="byok-save">Save and use my key</button>
+            <button type="button" class="ghost" data-testid="byok-delete">Delete saved settings</button>
+          </div>
+          <p id="byok-status" class="note" role="status" aria-live="polite"></p>
+        </div>
+      </section>
+
+      <div class="lab-layout">
+        <ol class="lab-checks">
+          <li class="lab-check">
+            <h2>1 · Agent files over HTTPS</h2>
+            <p>The manifest and the <code>spendwrit_buyer</code> network (front desk + 4 internal agents) load from this origin.</p>
+            <button type="button" data-testid="lab-check-1" data-check="1">Run check 1</button>
+            <output data-testid="lab-result-1" data-status="idle" aria-live="polite"></output>
+          </li>
+          <li class="lab-check">
+            <h2>2 · Default model, then your own</h2>
+            <p>One model call on the active router: <code>/llm/default</code> with no key, or your own router once you save one.</p>
+            <button type="button" data-testid="lab-check-2" data-check="2">Run check 2</button>
+            <output data-testid="lab-result-2" data-status="idle" aria-live="polite"></output>
+          </li>
+          <li class="lab-check">
+            <h2>3 · Grounded capability (MCP)</h2>
+            <p>The same-origin MCP 2026-07-28 server answers and offers <code>check_purchase_authority</code>. The internal-agent write dialog runs in the Buyer Desk chat.</p>
+            <button type="button" data-testid="lab-check-3" data-check="3">Run check 3</button>
+            <output data-testid="lab-result-3" data-status="idle" aria-live="polite"></output>
+          </li>
+          <li class="lab-check">
+            <h2>4 · Supplier A's exact network, after consent</h2>
+            <p>Asks first, then loads <code>spendwrit_supplier_a</code> by its exact name and runs it here on your router.</p>
+            <button type="button" data-testid="lab-check-4" data-check="4">Run check 4</button>
+            <output data-testid="lab-result-4" data-status="idle" aria-live="polite"></output>
+          </li>
+          <li class="lab-check">
+            <h2>5 · Peers never get your key or choose the router</h2>
+            <p>Supplier B's manifest names its own router; the runtime ignores it. Export the network log to see every request by origin.</p>
+            <button type="button" data-testid="lab-check-5" data-check="5">Run check 5</button>
+            <output data-testid="lab-result-5" data-status="idle" aria-live="polite"></output>
+          </li>
+          <li class="lab-check">
+            <h2>6 · Private context stays here</h2>
+            <p>This page holds the private context below. Supplier C reports what it received; no allow rule names these fields, so it gets none.</p>
+            <pre class="lab-private" data-testid="lab-private-context-6"></pre>
+            <button type="button" data-testid="lab-check-6" data-check="6">Run check 6</button>
+            <output data-testid="lab-result-6" data-status="idle" aria-live="polite"></output>
+          </li>
+          <li class="lab-check">
+            <h2>7 · Visible errors</h2>
+            <p>Each case must stop with a clear error. The invalid network is refused before any model call. Cycle and Over budget start from set-up state (synthetic): a call chain that already holds the network, and this message's third-party call budget already spent. The errors shown are the runtime's own.</p>
+            <div class="lab-errors">
+              <div>
+                <button type="button" data-testid="lab-error-invalid-network" data-error="invalid-network">Invalid network</button>
+                <output data-testid="lab-error-output-invalid-network" data-status="idle" aria-live="polite"></output>
+              </div>
+              <div>
+                <button type="button" data-testid="lab-error-cycle" data-error="cycle">Cycle</button>
+                <output data-testid="lab-error-output-cycle" data-status="idle" aria-live="polite"></output>
+              </div>
+              <div>
+                <button type="button" data-testid="lab-error-over-budget" data-error="over-budget">Over budget</button>
+                <output data-testid="lab-error-output-over-budget" data-status="idle" aria-live="polite"></output>
+              </div>
+              <div>
+                <button type="button" data-testid="lab-error-denied-origin" data-error="denied-origin">Denied origin</button>
+                <output data-testid="lab-error-output-denied-origin" data-status="idle" aria-live="polite"></output>
+              </div>
+            </div>
+            <button type="button" data-testid="lab-check-7" data-check="7">Run all four</button>
+            <output data-testid="lab-result-7" data-status="idle" aria-live="polite"></output>
+          </li>
+        </ol>
+
+        <aside class="lab-side">
+          <div id="lab-consent" class="lab-consent" aria-live="polite"></div>
+          <section class="activity-panel" data-testid="activity-panel" aria-labelledby="activity-heading">
+            <h2 id="activity-heading">Activity</h2>
+            <p class="note">Router per model call, origins contacted, consent, limits and errors. Keys are never shown.</p>
+            <ol></ol>
+          </section>
+          <button type="button" data-testid="lab-network-log-export">Export network log (JSON)</button>
+        </aside>
+      </div>
+    </main>
+
+    <footer class="shell-footer">
+      <p class="synthetic-label">Synthetic data only: Juniper Bakery Co., its staff, suppliers, prices and orders are fictional. Sandbox: no real money, messages or orders.</p>
+      <nav aria-label="Agent files">
+        <span>Agent files:</span>
+        <a href="./agent-manifest.json">agent-manifest.json</a>
+        <a href="./spendwrit_buyer.network.json">spendwrit_buyer.network.json</a>
+        <a href="./links.json">links.json</a>
+      </nav>
+    </footer>
+  </body>
+</html>
