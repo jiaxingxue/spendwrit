@@ -14,7 +14,7 @@ import { problem } from "./http.js";
 import { randomIds } from "./ids.js";
 import { InMemoryReceiptLog } from "./receipts.js";
 import { AuthorityService } from "./service.js";
-import { PersonaSwitch } from "./persona-switch.js";
+import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
 import { hmacSessionResolver } from "./session.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, type SupplierClient } from "./suppliers.js";
@@ -103,8 +103,8 @@ export default {
     });
     const nowSeconds = () => Math.floor(Date.now() / 1000);
     const sessions = hmacSessionResolver(env.SESSION_HMAC_KEY, nowSeconds);
-    const personaSwitch = new PersonaSwitch({ secret: env.SESSION_HMAC_KEY, buyerOrigin: env.BUYER_ORIGIN, sessions, nowSeconds,
-      endRun: async (org, run) => void (await store.db.batch([store.deactivateDemoRun(org, run)]))
+    const personaSwitch = new PersonaSwitch({ secret: env.SESSION_HMAC_KEY, buyerOrigin: env.BUYER_ORIGIN, deployment: env.DEPLOYMENT, sessions, nowSeconds,
+      endRun: endDemoRun(store, payments.store, () => Date.now())
     });
     const app = createApp(service, sessions, payments, personaSwitch);
     return app.fetch(request, (work) => ctx.waitUntil(work));

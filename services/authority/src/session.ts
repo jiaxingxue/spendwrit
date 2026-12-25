@@ -82,6 +82,11 @@ function readCookie(header: string | null, name: string): string | null {
   return null;
 }
 
+/** True when the secret is a usable HMAC key (base64url of at least 32 bytes). */
+export async function sessionKeyUsable(secret: string | undefined): Promise<boolean> {
+  return secret !== undefined && secret !== "" && (await importKey(secret)) !== null;
+}
+
 /** Builds a cookie value. Used by tests now and by the Day 6 persona switch. */
 export async function signSession(payload: SessionPayload, secret: string): Promise<string> {
   const key = await importKey(secret);

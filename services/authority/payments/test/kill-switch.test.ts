@@ -139,3 +139,60 @@ describe("kill switch", () => {
     expect(h.stripe.calls.filter((c) => c.op === "setCardStatus")).toHaveLength(2);
   });
 });
+
+describe("kill switch scoped to a judge-mode demo run (PR #33 review)", () => {
+  const OWNER_A = { ...OWNER, demo_run: "run_visitorA" };
+  const OWNER_B = { ...OWNER, demo_run: "run_visitorB" };
+  const NONCE_B = "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtcnVuQi0wMDAx";
+
+  async function twoRuns() {
+    const h = paymentsHarness();
+    const a = await h.payments.mintCard(chairsMandate({ demo_run: OWNER_A.demo_run }));
+    const b = await h.payments.mintCard(chairsMandate({ mandate_id: "mdc_runb_0001", nonce: NONCE_B, demo_run: OWNER_B.demo_run }));
+    return { ...h, a, b };
+  }
+
+  it("A's engage revokes and freezes only A's run; the webhook declines A's card and approves B's", async () => {
+    const h = await twoRuns();
+    const res = await h.call("POST", "/api/kill-switch", { persona: OWNER_A, key: newRequestId(), body: ENGAGE });
+    expect(res.status).toBe(201);
+    expect(h.stripe.calls.filter((c) => c.op === "setCardStatus").map((c) => c.args)).toEqual([[h.a.card_ref, "inactive"]]);
+    expect(await h.payments.store.card(h.b.card_ref)).toMatchObject({ state: "open", stripe_status: "active" });
+    const stateA = await h.call("GET", "/api/kill-switch", { persona: OWNER_A });
+    expectSchema("kill-switch", stateA.json);
+    expect(stateA.json).toMatchObject({ active: true, frozen_cards: 1, revoked_mandates: 1, receipt_id: res.json?.receipt_id });
+    const stateB = await h.call("GET", "/api/kill-switch", { persona: OWNER_B });
+    expectSchema("kill-switch", stateB.json);
+    expect(stateB.json?.active).toBe(false);
+    // The org-wide switch (sessions with no run) is untouched.
+    expect((await h.call("GET", "/api/kill-switch")).json?.active).toBe(false);
+
+    expect((await h.deliver(authEvent({ card: h.a.card_ref, authorization: "iauth_SYNTHETIC_runA" }))).json).toEqual({ approved: false });
+    expect((await h.deliver(authEvent({ card: h.b.card_ref, authorization: "iauth_SYNTHETIC_runB" }))).json).toEqual({ approved: true });
+    await h.settle();
+    expect((await h.payments.store.decisions("iauth_SYNTHETIC_runA"))[0]).toMatchObject({ reason_code: "WEBHOOK_DECLINE_KILL_SWITCH" });
+    expect((await h.payments.store.decisions("iauth_SYNTHETIC_runB"))[0]).toMatchObject({ reason_code: "WEBHOOK_APPROVED" });
+  });
+
+  it("a run's release is its own: it never releases the org-wide switch, which every run obeys", async () => {
+    const h = await twoRuns();
+    expect((await h.call("POST", "/api/kill-switch", { key: newRequestId(), body: ENGAGE })).status).toBe(201);
+    // The org-wide switch revoked both runs' cards and applies to every run.
+    expect((await h.call("GET", "/api/kill-switch", { persona: OWNER_B })).json?.active).toBe(true);
+    expect((await h.payments.store.cardForAuthorization(h.b.card_ref))?.kill_switch_active).toBe(true);
+    // B's release answers for B's run only; the org-wide switch stays on.
+    expect((await h.call("POST", "/api/kill-switch", { persona: OWNER_B, key: newRequestId(), body: { ...ENGAGE, action: "release" } })).status).toBe(201);
+    expect((await h.call("GET", "/api/kill-switch", { persona: OWNER_B })).json?.active).toBe(true);
+    expect((await h.call("GET", "/api/kill-switch")).json?.active).toBe(true);
+    await expect(h.payments.mintCard(chairsMandate({ mandate_id: "mdc_runb_0002", nonce: "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtcnVuQi0wMDAy", demo_run: OWNER_B.demo_run }))).rejects.toThrow(/kill switch is engaged/);
+    // The org-wide release still needs a verified passkey.
+    const release = await h.call("POST", "/api/kill-switch", { key: newRequestId(), body: { ...ENGAGE, action: "release" } });
+    expect(release.status).toBe(403);
+    expect(release.json?.reason_code).toBe("STEP_UP_PASSKEY_REQUIRED");
+  });
+
+  it("refuses a malformed demo_run on a mandate", async () => {
+    const h = paymentsHarness();
+    await expect(h.payments.mintCard(chairsMandate({ demo_run: "run with spaces" }))).rejects.toThrow(/demo_run/);
+  });
+});

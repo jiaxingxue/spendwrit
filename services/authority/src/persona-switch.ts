@@ -11,14 +11,21 @@
  * The browser never chooses the actor ID, role or org: it names one of the five labelled demo
  * personas and the authority maps it. The run claim is server-assigned (random) and kept across
  * switches, so the requester and the manager act on the same sandbox run; only "Reset demo" starts
- * a new one. POSTs must come from the buyer's own origin (Origin header) with a JSON body, which
- * also forces a CORS preflight that the authority never answers. Without SESSION_HMAC_KEY the
- * switch answers 503 and issues nothing (fail closed).
+ * a new one. POSTs must come from the buyer's own origin (Origin header; see buyerOriginAllowed)
+ * with a JSON body, which also forces a CORS preflight that the authority never answers. Without a
+ * usable SESSION_HMAC_KEY (unset, or not base64url of at least 32 bytes) the switch answers 503 and
+ * issues nothing (fail closed).
+ *
+ * Every session this switch issues carries a run, so the kill switch a judge-mode owner works is
+ * that run's own (payments/src/kill-switch.ts): it cannot reach another visitor's run, and "Reset
+ * demo" leaves it behind with the old run. Reset also revokes the old run's open mandates (cards).
  */
 import type { Role } from "@spendwrit/contracts";
 import { json, ProblemError } from "./http.js";
 import { base64url } from "./ids.js";
-import { SESSION_COOKIE, signSession, type Persona, type PersonaResolver } from "./session.js";
+import type { PaymentsStore } from "../payments/src/store.js";
+import type { Store } from "./store.js";
+import { SESSION_COOKIE, sessionKeyUsable, signSession, type Persona, type PersonaResolver } from "./session.js";
 
 /** The labelled demo personas the buyer's switch offers (sites/buyer/public/index.html). Synthetic people. */
 export const DEMO_PERSONAS = {
@@ -35,14 +42,44 @@ export const DEMO_ORG = "org_juniper_bakery";
 export const SESSION_TTL_SECONDS = 8 * 60 * 60;
 const MAX_BODY_BYTES = 1024;
 
+/**
+ * The buyer origins this deployment answers. Always BUYER_ORIGIN exactly. On a preview deployment
+ * only, also that Pages project's per-PR branch alias, `https://pr-<N>.<project>.pages.dev`
+ * (.github/scripts/lib/targets.mjs pagesUrl), matched whole: no other subdomain, suffix, port,
+ * path, userinfo or scheme. Production accepts BUYER_ORIGIN only.
+ */
+export function buyerOriginAllowed(origin: string | null, buyerOrigin: string, deployment: string | undefined): boolean {
+  if (origin === null) return false;
+  if (origin === buyerOrigin) return true;
+  if (deployment !== "preview") return false;
+  const project = /^https:\/\/([a-z0-9](?:[a-z0-9-]{0,56}[a-z0-9])?)\.pages\.dev$/.exec(buyerOrigin)?.[1];
+  if (!project) return false;
+  const m = /^https:\/\/pr-([1-9][0-9]{0,5})\.([a-z0-9-]+)\.pages\.dev$/.exec(origin);
+  return m !== null && m[2] === project;
+}
+
+/**
+ * The "Reset demo" retirement of one run, in one D1 transaction: its spend stops counting as
+ * history or budget use, and its open mandates (cards) are revoked (never reopened). Other runs are
+ * untouched.
+ */
+export function endDemoRun(store: Store, payments: PaymentsStore, nowMs: () => number): (org_id: string, demo_run: string) => Promise<void> {
+  return async (org_id, demo_run) => {
+    const at = new Date(nowMs()).toISOString().replace(/\.\d{3}Z$/, "Z");
+    await store.db.batch([store.deactivateDemoRun(org_id, demo_run), payments.revokeRunCards(org_id, demo_run, at)]);
+  };
+}
+
 export interface PersonaSwitchOptions {
   secret: string | undefined;
   buyerOrigin: string;
+  /** The DEPLOYMENT var ("production" | "preview" | "local"); only "preview" accepts PR branch aliases. */
+  deployment?: string;
   sessions: PersonaResolver;
   nowSeconds: () => number;
   /** A new demo run ID (pattern ^[A-Za-z0-9_-]{1,64}$). */
   newRun?: () => string;
-  /** "Reset demo": retire the old run's spend history (the service's resetDemo statement). */
+  /** "Reset demo": retire the old run's spend history and revoke its open mandates (cards). */
   endRun?: (org_id: string, demo_run: string) => Promise<void>;
 }
 
@@ -97,12 +134,14 @@ export class PersonaSwitch {
     if (request.method !== "POST") {
       throw new ProblemError("notFound");
     }
-    if (request.headers.get("origin") !== this.options.buyerOrigin) {
+    if (!buyerOriginAllowed(request.headers.get("origin"), this.options.buyerOrigin, this.options.deployment)) {
       throw new ProblemError("invalidRequest", { detail: "The persona switch only answers the Buyer Desk's own origin" });
     }
-    if (!this.options.secret) {
-      throw new ProblemError("misconfigured", { detail: "SESSION_HMAC_KEY is not set; no persona session can be issued" });
+    const secret = this.options.secret;
+    if (secret === undefined || !(await sessionKeyUsable(secret))) {
+      throw new ProblemError("misconfigured", { detail: "SESSION_HMAC_KEY is not set or not usable; no persona session can be issued" });
     }
+    const body = await readBody(request);
     const current = await this.options.sessions.resolve(request);
     let persona: DemoPersona;
     let run: string;
@@ -113,7 +152,6 @@ export class PersonaSwitch {
       }
       run = this.newRun();
     } else {
-      const body = await readBody(request);
       if (!isDemoPersona(body.persona)) {
         throw new ProblemError("invalidRequest", { detail: `persona must be one of ${Object.keys(DEMO_PERSONAS).join(", ")}` });
       }
@@ -122,7 +160,7 @@ export class PersonaSwitch {
     }
     const exp = this.options.nowSeconds() + SESSION_TTL_SECONDS;
     const { sub, role } = DEMO_PERSONAS[persona];
-    const value = await signSession({ sub, role, org: DEMO_ORG, exp, run }, this.options.secret);
+    const value = await signSession({ sub, role, org: DEMO_ORG, exp, run }, secret);
     const cookie = `${SESSION_COOKIE}=${value}; Path=/; Max-Age=${SESSION_TTL_SECONDS}; HttpOnly; Secure; SameSite=Strict`;
     return json(this.view(persona, run, exp), 200, { "set-cookie": cookie });
   }

@@ -263,9 +263,16 @@ export class Store {
     return this.db.prepare("UPDATE spend_records SET active = 0 WHERE org_id = ? AND demo_run = ? AND active = 1").bind(org_id, demo_run);
   }
 
-  async orgFlags(org_id: string): Promise<OrgFlags | null> {
-    const r = await this.db.prepare("SELECT solo_mode, strict_owner, kill_switch_active FROM org_settings WHERE org_id = ?").bind(org_id).first<Raw>();
-    return r ? { solo_mode: r.solo_mode === 1, strict_owner: r.strict_owner === 1, kill_switch_active: r.kill_switch_active === 1 } : null;
+  /**
+   * The org's flags. With a demo run, kill_switch_active is also on while that run's own kill switch
+   * is engaged (payments migration 0004); another run's switch never counts.
+   */
+  async orgFlags(org_id: string, demo_run: string | null = null): Promise<OrgFlags | null> {
+    const r = await this.db
+      .prepare("SELECT o.solo_mode, o.strict_owner, o.kill_switch_active, EXISTS (SELECT 1 FROM payment_run_kill_switch k WHERE k.org_id = o.org_id AND k.demo_run = ? AND k.active = 1) AS run_killed FROM org_settings o WHERE o.org_id = ?")
+      .bind(demo_run ?? "", org_id)
+      .first<Raw>();
+    return r ? { solo_mode: r.solo_mode === 1, strict_owner: r.strict_owner === 1, kill_switch_active: r.kill_switch_active === 1 || (demo_run !== null && Number(r.run_killed) === 1) } : null;
   }
 
   /**

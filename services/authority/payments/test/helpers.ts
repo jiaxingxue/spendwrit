@@ -158,7 +158,7 @@ export function paymentsHarness(options: PaymentsHarnessOptions = {}) {
 
   async function call(method: "GET" | "POST", path: string, o: { persona?: Persona; key?: string; body?: unknown } = {}) {
     const persona = o.persona ?? OWNER;
-    const claims = { sub: persona.actor_id, role: persona.role, org: persona.org_id, exp: Math.floor(clock.now / 1000) + 3600 };
+    const claims = { sub: persona.actor_id, role: persona.role, org: persona.org_id, exp: Math.floor(clock.now / 1000) + 3600, ...(persona.demo_run !== undefined ? { run: persona.demo_run } : {}) };
     const headers: Record<string, string> = { cookie: `__Host-spendwrit_session=${await signSession(claims, sessionKey)}` };
     if (o.key) headers["Idempotency-Key"] = o.key;
     if (o.body !== undefined) headers["content-type"] = "application/json";
