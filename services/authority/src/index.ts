@@ -31,9 +31,6 @@ import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "./suppliers.js";
 
-/** Only until the shared preview Worker has let go of this class; services/nonce-ledger hosts the ledger. */
-export { NonceLedger } from "@spendwrit/mandates";
-
 /** The one ledger instance; the Supplier Kit reads the same name (services/supplier-kit/src/index.ts). */
 const NONCE_LEDGER_NAME = "closed-mandate-nonces-v1";
 
