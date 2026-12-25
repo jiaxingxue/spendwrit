@@ -17,6 +17,15 @@
       "kid": "buyer-receipt-20261225-x10JvyU0",
       "alg": "ES256",
       "use": "sig"
+    },
+    {
+      "kty": "EC",
+      "x": "IKe8o2CKQAspH5CNkCeHo0TIS-OJRhQAxC6DXJ5qV4s",
+      "y": "Iowu4Pqr8UAikVJXR-05qoO9MDrHqEXArdMW7XGmqec",
+      "crv": "P-256",
+      "kid": "buyer-approval-20261225-hvqVS0XM",
+      "alg": "ES256",
+      "use": "sig"
     }
   ]
 }

@@ -132,19 +132,20 @@ jobs:
           SLACK_SIGNING_SECRET: ${{ secrets.SLACK_SIGNING_SECRET }}
           QBO_CLIENT_ID: ${{ secrets.QBO_CLIENT_ID }}
           QBO_CLIENT_SECRET: ${{ secrets.QBO_CLIENT_SECRET }}
+          QBO_TOKEN_KEY: ${{ secrets.QBO_TOKEN_KEY }}
           JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
           SESSION_HMAC_KEY: ${{ secrets.SESSION_HMAC_KEY }}
           STRIPE_SIM_ACQUIRER_KEY: ${{ secrets.STRIPE_SIM_ACQUIRER_KEY }}
           SIM_NETWORK_WEBHOOK_SECRET: ${{ secrets.SIM_NETWORK_WEBHOOK_SECRET }}
         run: |
           set -euo pipefail
-          # Mapping (from .github/deploy/targets.json): the seven integration secrets and
+          # Mapping (from .github/deploy/targets.json): the integration secrets, QBO_TOKEN_KEY and
           # SESSION_HMAC_KEY go to the spendwrit-authority Worker; STRIPE_SIM_ACQUIRER_KEY
           # goes to spendwrit-sim-acquirer only; SIM_NETWORK_WEBHOOK_SECRET (simulated card
           # network) goes to both Workers, the same value; LLM_DEFAULT_KEY and
           # LLM_DEFAULT_BASE_URL go to the spendwrit-buyer Pages project's production
           # environment only (its /llm/default Function reads them; previews never get them).
-          allowed_worker=" STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET JEV_API_KEY SESSION_HMAC_KEY STRIPE_SIM_ACQUIRER_KEY SIM_NETWORK_WEBHOOK_SECRET "
+          allowed_worker=" STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET QBO_TOKEN_KEY JEV_API_KEY SESSION_HMAC_KEY STRIPE_SIM_ACQUIRER_KEY SIM_NETWORK_WEBHOOK_SECRET "
           allowed_pages=" LLM_DEFAULT_KEY LLM_DEFAULT_BASE_URL "
           echo "## Runtime secrets" >> "$GITHUB_STEP_SUMMARY"
           node .github/scripts/deploy.mjs secret-plan > "$RUNNER_TEMP/secret-plan.txt"

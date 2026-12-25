@@ -63,6 +63,9 @@ services/sim-acquirer/
 # LLM budget Worker (hosts the /llm/default budget counter: $25 total, judging-week reserve, per-visitor limit).
 services/llm-budget/
 
+# Nonce ledger Worker (which mandates are used up).
+services/nonce-ledger/
+
 # Policy: Cedar policies and policy-guard rules.
 packages/policy-guard/
 

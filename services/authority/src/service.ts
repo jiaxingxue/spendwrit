@@ -56,7 +56,8 @@ import { askJev, combineWithJev, type JevVerdict } from "./decisions.js";
 import { ProblemError } from "./http.js";
 import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
-import type { ReceiptDraft, ReceiptLog } from "./receipts.js";
+import type { ReceiptDraft, ReceiptLog, ReceiptScope, StageCondition } from "./receipts.js";
+import { ApprovalStore, buildCard, cardDigest, type StoredCard } from "./approvals.js";
 import type { Persona } from "./session.js";
 import { DEFAULT_DEMO_RUN, quarterOf, type Next, type RequestRow, type SpendRow, type Store, type VendorRow } from "./store.js";
 import { SUPPLIER_DIRECTORY, type QuoteRequestBody, type SupplierClient, type SupplierReply } from "./suppliers.js";
@@ -83,6 +84,8 @@ export interface AuthorityDeps {
    * so the default (120 s) is well past any live round. Default 120000.
    */
   quoteRoundStaleMs?: number;
+  /** The same recovery for a stopped checkout (Checkout.recover). True if it recorded an outcome. */
+  recoverCheckout?: (row: RequestRow) => Promise<boolean>;
 }
 
 export interface WriteResult {
@@ -117,7 +120,8 @@ function stateFor(outcome: OutcomeLevel): { state: RequestState; next: Next } {
     case "BLOCK":
       return { state: "blocked", next: "none" };
     case "APPROVE_WITHIN_LIMIT":
-      // TODO(Day 5–6, WS2/WS5): checkout, closed mandate and card run from here.
+      // Checkout does not start from here: a mandate must name an approver's signature (contracts
+      // closed-mandate-claims.json approver_signature_ref), and this award needs no approver.
       return { state: "awarded", next: "system" };
     case "NEEDS_MANAGER":
       return { state: "pending_approval", next: "manager" };
@@ -157,6 +161,14 @@ interface QuoteAssessment {
   revised_jws: string | null;
   rule: VolumeRule | null;
   counter_applied: boolean;
+  /** Until when the supplier honours the final lines. */
+  valid_until: string | null;
+}
+
+/** The kid that signed a quote whose signature was already verified. */
+function signerKid(jws: string): string {
+  const header = JSON.parse(atob(jws.slice(0, jws.indexOf(".")).replace(/-/g, "+").replace(/_/g, "/"))) as { kid: string };
+  return header.kid;
 }
 
 export class AuthorityService {
@@ -187,13 +199,13 @@ export class AuthorityService {
     return { status: 200, ack: { ...existing.ack, replayed: true } };
   }
 
-  private async receipt(draft: Omit<ReceiptDraft, "synthetic" | "recorded_at"> & { recorded_at?: string }): Promise<void> {
-    // TODO(WS3 #14): append inside the step's D1 batch. A failure here must not undo a committed step.
-    try {
-      await this.deps.receipts.append({ recorded_at: this.nowIso(), ...draft, synthetic: true });
-    } catch (error) {
-      console.error("authority: receipt append failed", draft.event, (error as Error).message);
-    }
+  /** The step's receipt as a statement for its D1 batch: the step and its receipt commit together. */
+  private receipt(scope: ReceiptScope, draft: Omit<ReceiptDraft, "synthetic">, onlyIf?: StageCondition): D1PreparedStatementLike {
+    return this.deps.receipts.stage(scope, { ...draft, synthetic: true }, onlyIf);
+  }
+
+  private async scopeOf(requisition: Pick<Requisition, "org_id" | "requisition_id">): Promise<ReceiptScope> {
+    return { org_id: requisition.org_id, demo_run: await this.store.demoRunOf(requisition.requisition_id) };
   }
 
   private versions(outcome?: PolicyOutcome): PolicyOutcome["versions"] {
@@ -204,11 +216,13 @@ export class AuthorityService {
     return { decision_id: this.deps.ids.next("dec"), request_id, kind, input, deadline_ms: this.deps.jevDeadlineMs, requested_at: this.nowIso(), synthetic: true } as DecisionRequest;
   }
 
-  private async policyContext(org_id: string, demo_run: string, category: Category, evaluated_at: string, excludeRequisition: string | null, merchant_id?: string) {
+  private async policyContext(org_id: string, demo_run: string, category: Category, evaluated_at: string, excludeRequisition: string | null, merchant_id?: string, readOnly = false) {
     const flags = await this.store.orgFlags(org_id, demo_run);
     if (!flags) {
       throw new PolicyInputError(`no settings for ${org_id}`);
     }
+    // A purchase whose approval ran out is not spend, whether or not anyone has looked at its card.
+    if (!readOnly) await new ApprovalStore(this.store).recordExpired({ org_id, demo_run }, this.deps.now());
     const since = timestamp(Date.parse(evaluated_at) - SPLIT_WINDOW_MS - 86_400_000);
     const spend = (await this.store.recentSpend(org_id, demo_run, since)).filter((s) => s.requisition_id !== excludeRequisition);
     const records: SpendRecord[] = spend.map((s) => {
@@ -306,12 +320,28 @@ export class AuthorityService {
     if (body.delivery_postcode !== undefined) requisition.delivery_postcode = body.delivery_postcode;
     const ack: WriteAck = { request_id, receipt_id, action: "create_requisition", state, requisition_id, accepted_at: created_at, replayed: false };
 
+    const actor = { actor_id: persona.actor_id, role: persona.role };
+    const scope: ReceiptScope = { org_id, demo_run: run };
     try {
       await this.store.db.batch([
         this.store.insertRequest({ request_id, action: "create_requisition", org_id, body_hash: hash, actor_id: persona.actor_id, requisition_id, receipt_id, state, outcome: decision.outcome, reason_codes: decision.reason_codes, next, ack, created_at }),
         this.store.insertRequisition(requisition, state),
         this.store.insertDecision(decision, 0),
-        this.store.insertSpend({ requisition_id, request_id, org_id, category, merchant_id: null, amount_minor: body.budget_cap.amount_minor, currency: body.budget_cap.currency, requester_id: persona.actor_id, description: items[0]!.description, created_at, demo_run: run }, state !== "blocked")
+        this.store.insertSpend({ requisition_id, request_id, org_id, category, merchant_id: null, amount_minor: body.budget_cap.amount_minor, currency: body.budget_cap.currency, requester_id: persona.actor_id, description: items[0]!.description, created_at, demo_run: run }, state !== "blocked"),
+        this.receipt(scope, { receipt_id, request_id, event: "requisition_created", actor, subject: { requisition_id }, amount: body.budget_cap, checks: [], versions: decision.versions, recorded_at: created_at }),
+        this.receipt(scope, {
+          receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
+          request_id,
+          event: "precheck_decided",
+          actor: { actor_id: "svc_authority", role: "system" },
+          subject: { requisition_id, decision_id: decision.decision_id },
+          amount: body.budget_cap,
+          outcome: decision.outcome,
+          reason_codes: decision.reason_codes,
+          checks: [{ check: "policy.precheck", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, j1.check, j2.check],
+          versions: decision.versions,
+          recorded_at: created_at
+        })
       ]);
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -322,21 +352,7 @@ export class AuthorityService {
       throw error;
     }
 
-    const actor = { actor_id: persona.actor_id, role: persona.role };
-    await this.receipt({ receipt_id, request_id, event: "requisition_created", actor, subject: { requisition_id }, amount: body.budget_cap, checks: [], versions: decision.versions, recorded_at: created_at });
-    await this.receipt({
-      receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
-      request_id,
-      event: "precheck_decided",
-      actor: { actor_id: "svc_authority", role: "system" },
-      subject: { requisition_id, decision_id: decision.decision_id },
-      amount: body.budget_cap,
-      outcome: decision.outcome,
-      reason_codes: decision.reason_codes,
-      checks: [{ check: "policy.precheck", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, j1.check, j2.check],
-      versions: decision.versions,
-      recorded_at: created_at
-    });
+    await this.deps.receipts.flush(scope);
     return { status: 201, ack };
   }
 
@@ -402,6 +418,16 @@ export class AuthorityService {
           .bind(s.quote_request_id, request_id, requisition_id, s.supplier.merchant_id, at, at, request_id)
       );
     }
+    const scope: ReceiptScope = { org_id: requisition.org_id, demo_run: demoRun(persona) };
+    const actor = { actor_id: persona.actor_id, role: persona.role };
+    // Queued only if the request row above was written: a refused round leaves no receipt either.
+    statements.push(
+      this.receipt(
+        scope,
+        { receipt_id, request_id, event: "quotes_requested", actor, subject: { requisition_id }, checks: sent.map(() => ({ check: "quote.request_sent", result: "pass" as const })), versions: this.versions(precheck), recorded_at: at },
+        { select: "SELECT 1 FROM requests WHERE request_id = ? AND receipt_id = ?", values: [request_id, receipt_id] }
+      )
+    );
     let results: unknown[];
     try {
       results = await this.store.db.batch(statements);
@@ -416,8 +442,7 @@ export class AuthorityService {
       throw new ProblemError("quoteRoundRefused", { request_id, detail: `Quotes were already requested for this requisition (state ${found.state}).` });
     }
 
-    const actor = { actor_id: persona.actor_id, role: persona.role };
-    await this.receipt({ receipt_id, request_id, event: "quotes_requested", actor, subject: { requisition_id }, checks: sent.map(() => ({ check: "quote.request_sent", result: "pass" as const })), versions: this.versions(precheck), recorded_at: at });
+    await this.deps.receipts.flush(scope);
     schedule(this.collectAndAward(request_id, requisition, precheck, sent));
     return { status: 202, ack };
   }
@@ -429,11 +454,13 @@ export class AuthorityService {
     } catch (error) {
       console.error("authority: quote round failed", (error as Error).message);
       const at = this.nowIso();
-      try {
-        await this.store.db.batch([this.store.updateRequestState(request_id, "outcome_unknown", null, ["OUTCOME_UNKNOWN"], "requester", at), this.store.updateRequisitionState(requisition.requisition_id, "outcome_unknown")]);
-      } finally {
-        await this.receipt({ receipt_id: this.deps.ids.next("rcpt") as ReceiptId, request_id, event: "outcome_unknown", actor: { actor_id: "svc_authority", role: "system" }, subject: { requisition_id: requisition.requisition_id }, reason_codes: ["OUTCOME_UNKNOWN"], checks: [{ check: "quote.round", result: "fail", reason_code: "OUTCOME_UNKNOWN" }], versions: this.versions(precheck), recorded_at: at });
-      }
+      const scope = await this.scopeOf(requisition);
+      await this.store.db.batch([
+        this.store.updateRequestState(request_id, "outcome_unknown", null, ["OUTCOME_UNKNOWN"], "requester", at),
+        this.store.updateRequisitionState(requisition.requisition_id, "outcome_unknown"),
+        this.receipt(scope, { receipt_id: this.deps.ids.next("rcpt") as ReceiptId, request_id, event: "outcome_unknown", actor: { actor_id: "svc_authority", role: "system" }, subject: { requisition_id: requisition.requisition_id }, reason_codes: ["OUTCOME_UNKNOWN"], checks: [{ check: "quote.round", result: "fail", reason_code: "OUTCOME_UNKNOWN" }], versions: this.versions(precheck), recorded_at: at })
+      ]);
+      await this.deps.receipts.flush(scope);
     }
   }
 
@@ -454,7 +481,7 @@ export class AuthorityService {
   }
 
   private async assess(request_id: string, requisition: Requisition, qr: { quote_request_id: string; supplier: Supplier }, reply: SupplierReply, strictOwner: boolean): Promise<QuoteAssessment> {
-    const a: QuoteAssessment = { quote_request_id: qr.quote_request_id, supplier: qr.supplier, reply: reply.kind, jws: null, quote_hash: null, payload: null, compliant: false, codes: [], checks: [], verdicts: [], vendor: null, final_lines: [], final_total: 0, final_hash: null, revised_jws: null, rule: null, counter_applied: false };
+    const a: QuoteAssessment = { quote_request_id: qr.quote_request_id, supplier: qr.supplier, reply: reply.kind, jws: null, quote_hash: null, payload: null, compliant: false, codes: [], checks: [], verdicts: [], vendor: null, final_lines: [], final_total: 0, final_hash: null, revised_jws: null, rule: null, counter_applied: false, valid_until: null };
     if (reply.kind === "unknown") {
       a.codes.push("OUTCOME_UNKNOWN");
       a.checks.push({ check: "quote.reply", result: "fail", reason_code: "OUTCOME_UNKNOWN" });
@@ -466,7 +493,7 @@ export class AuthorityService {
       return a;
     }
     a.jws = reply.jws;
-    const expectation: QuoteExpectation = { quote_request_id: qr.quote_request_id, request_id, merchant_id: qr.supplier.merchant_id, origin: qr.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() };
+    const expectation: QuoteExpectation = { quote_request_id: qr.quote_request_id, request_id, merchant_id: qr.supplier.merchant_id, name: qr.supplier.name, origin: qr.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() };
     const keys = await this.deps.suppliers!.keys(qr.supplier.merchant_id).catch(() => []);
     const verdict = await verifySignedQuote(reply.jws, keys, expectation);
     a.checks.push(...verdict.checks);
@@ -478,6 +505,7 @@ export class AuthorityService {
     const payload = verdict.payload;
     a.payload = payload;
     a.final_lines = payload.lines;
+    a.valid_until = payload.valid_until;
     a.final_total = payload.totals.total.amount_minor;
     a.final_hash = verdict.quote_hash;
 
@@ -536,13 +564,13 @@ export class AuthorityService {
     if (!rule) return;
     a.rule = rule;
     const expected = counteredLines(payload.lines, rule);
-    const reply = await this.call((signal) => this.deps.suppliers!.counterOffer(a.supplier, { quote_request_id: a.quote_request_id, request_id, quote_id: payload.quote_id, quote_hash: a.quote_hash!, rule, lines: expected }, signal));
+    const reply = await this.call((signal) => this.deps.suppliers!.counterOffer(a.supplier, { quote_request_id: a.quote_request_id, request_id, quote_id: payload.quote_id, quote_hash: a.quote_hash!, quote_jws: a.jws!, rule, lines: expected }, signal));
     if (reply.kind !== "quote") {
       a.checks.push({ check: "negotiation.counter", result: "skipped" });
       return;
     }
     const keys = await this.deps.suppliers!.keys(a.supplier.merchant_id).catch(() => []);
-    const revised = await verifySignedQuote(reply.jws, keys, { quote_request_id: a.quote_request_id, request_id, merchant_id: a.supplier.merchant_id, origin: a.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() });
+    const revised = await verifySignedQuote(reply.jws, keys, { quote_request_id: a.quote_request_id, request_id, merchant_id: a.supplier.merchant_id, name: a.supplier.name, origin: a.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() });
     if (!revised.ok || !revisionHonoursCounter(payload, revised.payload, expected)) {
       a.checks.push({ check: "negotiation.counter", result: "fail" });
       return;
@@ -551,6 +579,7 @@ export class AuthorityService {
     a.revised_jws = reply.jws;
     a.final_hash = revised.quote_hash;
     a.final_lines = revised.payload.lines;
+    a.valid_until = revised.payload.valid_until;
     a.final_total = revised.payload.totals.total.amount_minor;
     a.checks.push({ check: "negotiation.counter", result: "pass", reason_code: "NEGOTIATION_COUNTER_APPLIED" });
   }
@@ -581,9 +610,8 @@ export class AuthorityService {
     for (const [index, qr] of sent.entries()) {
       assessed.push(await this.assess(request_id, requisition, qr, replies[index]!, strictOwner));
     }
-    for (const a of assessed.filter((x) => x.compliant)) {
-      await this.counter(request_id, requisition, a);
-    }
+    // At the same time: one after another, slow suppliers could outlast the Worker's background time.
+    await Promise.all(assessed.filter((x) => x.compliant).map((a) => this.counter(request_id, requisition, a)));
 
     // The round may have been declared dead (stale recovery) while it ran: then its outcome stays
     // unknown and nothing here is recorded.
@@ -616,6 +644,7 @@ export class AuthorityService {
     let next: Next;
     let decision: PolicyOutcome | null = null;
     let award: Record<string, unknown> | null = null;
+    let card: StoredCard | null = null;
 
     if (!best || (unknown.length > 0 && compliant.length < quotesNeeded)) {
       if (unknown.length > 0) {
@@ -701,16 +730,26 @@ export class AuthorityService {
         this.store.updateRequisitionState(requisition.requisition_id, finalState),
         this.store.updateRequestState(request_id, finalState, decision.outcome, decision.reason_codes, next, at)
       );
-      // TODO(Day 6, WS4 approvals): for pending_approval, build the approval card from signed fields
-      // and gate data, start the durable wait (Durable Object alarm, spike S2) and post to Slack.
+      const signed_jws = best.counter_applied ? best.revised_jws! : best.jws!;
+      card = buildCard({
+        card_id: this.deps.ids.next("apc"),
+        request_id,
+        award_id,
+        signed: { supplier: payload.supplier, total: money(best.final_total, currency), lines: best.final_lines, quote_hash: best.final_hash!, signer_kid: signerKid(signed_jws), valid_until: best.valid_until! },
+        decision,
+        requester_id: requisition.requester.actor_id,
+        note: `Asked for: ${requisition.items.map((i) => `${i.quantity} x ${i.description}`).join("; ")}`,
+        created_ms: Date.parse(at)
+      });
+      if (card) statements.push(new ApprovalStore(this.store).insert(card, { requisition_id: requisition.requisition_id, scope: await this.scopeOf(requisition), approved_action_digest: await cardDigest(card) }));
+      // TODO(Slack): post the card. The Slack button calls Approvals.decide with method "slack".
     }
-    await this.store.db.batch(statements);
-
+    const scope = await this.scopeOf(requisition);
     const system = { actor_id: "svc_authority", role: "system" } as const;
     for (const a of assessed) {
       const subject: ReceiptDraft["subject"] = { requisition_id: requisition.requisition_id };
       if (a.payload) subject.quote_id = a.payload.quote_id;
-      await this.receipt({
+      statements.push(this.receipt(scope, {
         receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
         request_id,
         event: a.reply === "unknown" ? "outcome_unknown" : "quote_received",
@@ -721,10 +760,10 @@ export class AuthorityService {
         checks: a.checks,
         versions: this.versions(precheck),
         recorded_at: at
-      });
+      }));
     }
     if (award && decision) {
-      await this.receipt({
+      statements.push(this.receipt(scope, {
         receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
         request_id,
         event: "award_made",
@@ -736,8 +775,25 @@ export class AuthorityService {
         checks: [{ check: "award.best_compliant", result: "pass", reason_code: "AWARD_BEST_COMPLIANT" }, { check: "policy.award", result: decision.outcome === "BLOCK" ? "fail" : "pass" }],
         versions: decision.versions,
         recorded_at: at
-      });
+      }));
     }
+    if (card && decision) {
+      statements.push(this.receipt(scope, {
+        receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
+        request_id,
+        event: "approval_requested",
+        actor: system,
+        subject: { requisition_id: requisition.requisition_id, award_id: card.award_id, card_id: card.card_id, decision_id: decision.decision_id },
+        amount: card.signed_fields.amount,
+        outcome: decision.outcome,
+        reason_codes: decision.reason_codes,
+        checks: [{ check: "approval.card_from_signed_fields", result: "pass" }],
+        versions: decision.versions,
+        recorded_at: at
+      }));
+    }
+    await this.store.db.batch(statements);
+    await this.deps.receipts.flush(scope);
   }
 
   // ================================================================ reads
@@ -765,6 +821,15 @@ export class AuthorityService {
     if (row.state === "quotes_requested" && row.requisition_id && this.deps.now() - Date.parse(row.updated_at) > (this.deps.quoteRoundStaleMs ?? DEFAULT_QUOTE_ROUND_STALE_MS)) {
       row = (await this.expireStaleRound(row)) ?? row;
     }
+    if (await this.deps.recoverCheckout?.(row)) row = (await this.store.getRequest(request_id)) ?? row;
+    if (row.state === "pending_approval" && row.requisition_id) {
+      const cards = new ApprovalStore(this.store);
+      const card = await cards.forRequisition(row.requisition_id, this.deps.now());
+      if (card?.status === "expired") {
+        await cards.recordExpiry(card, this.deps.now());
+        row = (await this.store.getRequest(request_id)) ?? row;
+      }
+    }
     const status: RequestStatus = { request_id, known: true, receipt_id: row.receipt_id as ReceiptId, action: row.action, state: row.state, updated_at: row.updated_at };
     if (row.requisition_id) status.requisition_id = row.requisition_id;
     if (row.outcome) status.outcome = row.outcome;
@@ -776,10 +841,15 @@ export class AuthorityService {
   /** Stale-round recovery (see quoteRoundStaleMs). Returns the updated row. */
   private async expireStaleRound(row: RequestRow): Promise<RequestRow | null> {
     const at = this.nowIso();
-    const results = await this.store.db.batch(this.store.expireQuoteRound(row.request_id, row.requisition_id!, at));
-    if (((results[0] as { meta?: { changes?: number } })?.meta?.changes ?? 0) > 0) {
-      await this.receipt({ receipt_id: this.deps.ids.next("rcpt") as ReceiptId, request_id: row.request_id, event: "outcome_unknown", actor: { actor_id: "svc_authority", role: "system" }, subject: { requisition_id: row.requisition_id! }, reason_codes: ["OUTCOME_UNKNOWN"], checks: [{ check: "quote.round_stale", result: "fail", reason_code: "OUTCOME_UNKNOWN" }], versions: this.versions(), recorded_at: at });
-    }
+    const scope: ReceiptScope = { org_id: row.org_id ?? this.deps.config.org_id, demo_run: await this.store.demoRunOf(row.requisition_id!) };
+    // Queued first, while the round still reads quotes_requested, so only the call that makes the move records it.
+    const receipt = this.receipt(
+      scope,
+      { receipt_id: this.deps.ids.next("rcpt") as ReceiptId, request_id: row.request_id, event: "outcome_unknown", actor: { actor_id: "svc_authority", role: "system" }, subject: { requisition_id: row.requisition_id! }, reason_codes: ["OUTCOME_UNKNOWN"], checks: [{ check: "quote.round_stale", result: "fail", reason_code: "OUTCOME_UNKNOWN" }], versions: this.versions(), recorded_at: at },
+      { select: "SELECT 1 FROM requests WHERE request_id = ? AND state = 'quotes_requested'", values: [row.request_id] }
+    );
+    await this.store.db.batch([receipt, ...this.store.expireQuoteRound(row.request_id, row.requisition_id!, at)]);
+    await this.deps.receipts.flush(scope);
     return this.store.getRequest(row.request_id);
   }
 
@@ -803,7 +873,8 @@ export class AuthorityService {
    * amount and category for the caller's org and demo run, exactly as createRequisition would run
    * them, but read-only: it creates no requisition, request, decision, spend record or receipt, and
    * asks no Jev question (no model call). Jev can only raise, so a real decision is the same or
-   * stricter. `merchant_id`, when given, must be in the vendor registry; its checks then apply.
+   * stricter, except that an approval which ran out but isn't recorded as expired yet still counts
+   * as spend here. `merchant_id`, when given, must be in the vendor registry; its checks then apply.
    */
   async dryRunPolicy(persona: Persona, proposal: { amount: Money; category: Category; merchant_id?: string; requester_role?: "requester" | "manager" | "owner" | "solo_owner" }): Promise<PolicyOutcome> {
     if (persona.org_id !== this.deps.config.org_id) {
@@ -822,7 +893,7 @@ export class AuthorityService {
       }
       payee = { merchant_id: vendor.merchant_id, verified_vendor: vendor.verified, agentfacts_valid: vendor.agentfacts_valid, ofac: vendor.ofac, payout_details_changed: vendor.payout_details_changed };
     }
-    const ctx = await this.policyContext(org_id, demoRun(persona), proposal.category, evaluated_at, null, proposal.merchant_id);
+    const ctx = await this.policyContext(org_id, demoRun(persona), proposal.category, evaluated_at, null, proposal.merchant_id, true);
     const role = proposal.requester_role ?? (REQUESTER_ROLES.has(persona.role) ? persona.role : "requester");
     const input = this.precheckInput({ request_id: DRY_RUN_REQUEST_ID, requisition_id: DRY_RUN_REQUISITION_ID, org_id, requester: { actor_id: persona.actor_id, role }, category: proposal.category, amount: proposal.amount, ctx, evaluated_at, payee });
     try {
@@ -852,9 +923,8 @@ export class AuthorityService {
 
   /**
    * Separation of duties at approval (requester ≠ approver ≠ receiver), evaluated by policy-guard's
-   * Cedar rules on the awarded total. Read-only: it records nothing.
-   * TODO(Day 6, WS4 approvals): POST /api/approvals/{card_id}/decision calls this with the
-   * approver from the session, then checks the card's decision_digest and step-up.
+   * Cedar rules on the awarded total. Read-only: it records nothing. Approvals.decide calls it
+   * with the approver from the session.
    */
   async evaluateApproval(requisition_id: string, approver: Party, receiver?: Party): Promise<PolicyOutcome> {
     const found = await this.store.getRequisition(requisition_id);

@@ -1,0 +1,12 @@
+{
+  "name": "@spendwrit/nonce-ledger",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit nonce ledger Worker: hosts the NonceLedger Durable Object (packages/mandates), the record of used mandate nonces that suppliers read. No route, no secrets.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "main": "./src/index.ts",
+  "dependencies": {
+    "@spendwrit/mandates": "0.1.0"
+  }
+}

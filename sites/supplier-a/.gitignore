@@ -3,4 +3,6 @@ public/runtime/
 public/actions/
 public/site-actions.js
 public/site.js
+public/assistant.js
+public/settings.js
 public/styles.css

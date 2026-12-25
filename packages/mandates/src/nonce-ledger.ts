@@ -9,7 +9,7 @@
  *   the rows-written check is atomic: of two concurrent consumers exactly one wins.
  * - `NonceLedgerClient` talks to the Durable Object over `stub.fetch` (no RPC class needed).
  *
- * The Worker that hosts it (the authority) must declare the binding; see README "Bindings".
+ * services/nonce-ledger hosts it; Workers that use it bind it by script_name. See README "Bindings".
  */
 import { PATTERNS, isRecord, isUnixSeconds, matches } from "./patterns.js";
 

@@ -1,0 +1,24 @@
+# SpendWrit nonce ledger Worker: hosts the NonceLedger Durable Object (src/index.ts says why it is
+# on its own). No secrets and no variables. Reached only through Durable Object bindings, so it has
+# no route and no workers.dev URL. The authority and the Supplier Kits bind it by script_name, so it
+# is deployed before them (it is first in .github/deploy/targets.json).
+
+name = "spendwrit-nonce-ledger"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+workers_dev = false
+preview_urls = false
+
+[[migrations]]
+tag = "nonce-ledger-v1"
+new_sqlite_classes = ["NonceLedger"]
+
+# PR previews: spendwrit-nonce-ledger-preview, in the separate preview account.
+[env.preview]
+name = "spendwrit-nonce-ledger-preview"
+workers_dev = false
+preview_urls = false
+
+[[env.preview.migrations]]
+tag = "nonce-ledger-v1"
+new_sqlite_classes = ["NonceLedger"]

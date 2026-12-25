@@ -23,7 +23,8 @@
 #   verify. Old public keys are never removed, so earlier signatures still do.
 #
 # Key layout (see .github/SETUP.md, "Keys"):
-#   spendwrit-authority  MANDATE_SIGNING_JWK (ES256), RECEIPT_SIGNING_JWK (ES256)
+#   spendwrit-authority  MANDATE_SIGNING_JWK (ES256), RECEIPT_SIGNING_JWK (ES256),
+#                        APPROVAL_SIGNING_JWK (ES256)
 #                        -> sites/buyer/public/.well-known/jwks.json
 #                        WEB_BOT_AUTH_SIGNING_JWK (Ed25519, RFC 9421)
 #                        -> sites/buyer/public/.well-known/http-message-signatures-directory
