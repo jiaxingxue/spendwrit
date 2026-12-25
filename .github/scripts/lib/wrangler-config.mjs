@@ -404,3 +404,71 @@ export function previewSafetyOfFile(configPath, productionWorkers, d1Pins = {}) 
     return { ok: false, reason: `config could not be read (${err.message}), so no preview` };
   }
 }
+
+/** The wrangler config files a Pages site may carry, in the order wrangler reads them. */
+export const PAGES_CONFIG_FILES = ["wrangler.json", "wrangler.jsonc", "wrangler.toml"];
+
+function serviceList(v, where) {
+  if (v === undefined) return { list: undefined, reason: null };
+  if (!Array.isArray(v)) return { list: null, reason: `${where} services is not a list` };
+  for (const b of v) {
+    if (!b || typeof b !== "object" || !nonEmpty(b.binding) || !nonEmpty(b.service)) return { list: null, reason: `${where} has a service binding without a binding and service name` };
+    if (b.environment !== undefined) return { list: null, reason: `${where} service binding ${b.binding} sets "environment"; name the Worker itself instead` };
+  }
+  return { list: v, reason: null };
+}
+
+/**
+ * Whether a Pages site's service bindings are safe for one deploy mode. Fail closed.
+ * Pages has only two environments: [env.production] / [env.preview] override the top level, and
+ * without an override the top level applies to both (Cloudflare, "Pages Functions: Configuration").
+ *   - production: the bindings production uses ([env.production] services, else the top level)
+ *     must each name a production Worker (targets.json); no service name in the top level or
+ *     [env.production] may end in -preview;
+ *   - preview: the bindings previews use ([env.preview] services, else the top level, which is
+ *     then refused) must each name <production Worker>-preview, never a production Worker.
+ * @param {Record<string, any>} cfg  parsed Pages config
+ * @param {"preview" | "production"} mode
+ * @param {Set<string>} productionWorkers  production Worker names (targets.json)
+ * @param {Set<string>} [previewWorkers]  preview only: the <name>-preview Workers this preview
+ *   deploys; when given, every preview binding must name one of them
+ * @returns {{ ok: boolean, reason: string | null }}
+ */
+export function pagesServiceSafety(cfg, mode, productionWorkers = new Set(), previewWorkers) {
+  const top = serviceList(cfg?.services, "the top level");
+  const prodEnv = serviceList(cfg?.env?.production?.services, "[env.production]");
+  const prevEnv = serviceList(cfg?.env?.preview?.services, "[env.preview]");
+  for (const s of [top, prodEnv, prevEnv]) if (s.reason) return { ok: false, reason: s.reason };
+  if (mode === "production") {
+    const named = [...(top.list ?? []), ...(prodEnv.list ?? [])].filter((b) => b.service.endsWith("-preview"));
+    if (named.length > 0) return { ok: false, reason: `production service binding ${named.map((b) => `${b.binding} -> ${b.service}`).join(", ")} names a -preview Worker` };
+    const used = prodEnv.list ?? top.list ?? [];
+    const unknown = used.filter((b) => !productionWorkers.has(b.service));
+    if (unknown.length > 0) return { ok: false, reason: `production service binding ${unknown.map((b) => `${b.binding} -> ${b.service}`).join(", ")} is not a production Worker in targets.json` };
+    return { ok: true, reason: null };
+  }
+  if (mode !== "preview") return { ok: false, reason: `unknown deploy mode ${mode}` };
+  if (prevEnv.list === undefined && top.list !== undefined && top.list.length > 0)
+    return { ok: false, reason: "the top-level service bindings would apply to previews too; declare [[env.preview.services]] bound to <name>-preview" };
+  const allowed = new Set([...productionWorkers].map((w) => `${w}-preview`));
+  const bad = (prevEnv.list ?? []).filter((b) => productionWorkers.has(b.service) || !allowed.has(b.service));
+  if (bad.length > 0) return { ok: false, reason: `[env.preview] service binding ${bad.map((b) => `${b.binding} -> ${b.service}`).join(", ")} must name <production Worker>-preview` };
+  const notDeployed = previewWorkers ? (prevEnv.list ?? []).filter((b) => !previewWorkers.has(b.service)) : [];
+  if (notDeployed.length > 0) return { ok: false, reason: `[env.preview] service binding ${notDeployed.map((b) => `${b.binding} -> ${b.service}`).join(", ")} names a Worker this preview does not deploy` };
+  return { ok: true, reason: null };
+}
+
+/**
+ * pagesServiceSafety for a Pages site directory. No config file: nothing is bound, safe.
+ * A config that can't be read, or more than one config file, is refused.
+ */
+export function pagesServiceSafetyOfDir(siteDir, mode, productionWorkers, previewWorkers) {
+  const files = PAGES_CONFIG_FILES.filter((f) => existsSync(`${siteDir}/${f}`));
+  if (files.length === 0) return { ok: true, reason: null };
+  if (files.length > 1) return { ok: false, reason: `more than one wrangler config (${files.join(", ")})` };
+  try {
+    return pagesServiceSafety(parseWranglerConfig(readFileSync(`${siteDir}/${files[0]}`, "utf8"), files[0]), mode, productionWorkers, previewWorkers);
+  } catch (err) {
+    return { ok: false, reason: `${files[0]} could not be read (${err.message})` };
+  }
+}

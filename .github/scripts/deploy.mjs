@@ -44,7 +44,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
 import { loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, projectFor, resolveTargets } from "./lib/targets.mjs";
-import { parseWranglerConfig, previewD1Pinned } from "./lib/wrangler-config.mjs";
+import { pagesServiceSafetyOfDir, parseWranglerConfig, previewD1Pinned } from "./lib/wrangler-config.mjs";
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -219,9 +219,23 @@ export function buildPages(runner, root, pages, { mode, out, env = process.env }
   return built;
 }
 
+/**
+ * Refuse unless every Pages site's service bindings are safe for mode (pagesServiceSafety):
+ * production binds only production Workers and never a -preview name; previews bind only
+ * <production Worker>-preview (and, given previewWorkers, only ones this preview deploys).
+ * Checked before anything deploys.
+ */
+export function assertPagesServices(root, pages, mode, productionWorkers, previewWorkers) {
+  for (const p of pages) {
+    const res = pagesServiceSafetyOfDir(path.join(root, p.source.dir), mode, productionWorkers, previewWorkers);
+    if (!res.ok) throw new Error(`refusing to deploy ${p.id} (${mode}): ${p.source.dir}: ${res.reason}`);
+  }
+}
+
 /** Deploy one Pages target from its prebuilt output (never builds here); previews go to previewProject. */
-export function deployPages(runner, root, page, { branch, mode, prebuilt }) {
+export function deployPages(runner, root, page, { branch, mode, prebuilt, productionWorkers = new Set() }) {
   if (mode === "preview") assertPreviewBranch(branch);
+  assertPagesServices(root, [page], mode, productionWorkers);
   if (!prebuilt) throw new Error("--prebuilt <dir> is required: sites are built in a job without secrets");
   const out = path.resolve(prebuilt, page.id);
   if (!runner.dryRun && !(existsSync(out) && statSync(out).isDirectory())) throw new Error(`${page.id}: no prebuilt output at ${out}`);
@@ -358,6 +372,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
   const targets = loadTargets(root);
   const resolved = resolveTargets(targets, root);
   const runner = makeRunner({ dryRun: Boolean(args.dryRun), strip: secretNamesOf(targets) });
+  const productionWorkers = new Set(targets.workers.map((w) => w.name));
 
   if (command === "plan") {
     setOutput("any", anyTargets(resolved));
@@ -401,6 +416,9 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
       return { resolved, runner };
     }
     if (!args.dryRun) requireCloudflare(env);
+    // Workers first, then Pages, so each Pages service binding finds its <name>-preview Worker.
+    const previewWorkers = new Set(resolved.workers.filter((w) => w.preview?.ok).map((w) => `${w.name}-preview`));
+    assertPagesServices(root, resolved.pages, "preview", productionWorkers, previewWorkers);
     const notes = [];
     for (const w of [...resolved.workers, ...resolved.unlisted]) {
       const { skipped, migrated } = deployWorker(runner, root, w, { mode: "preview" });
@@ -411,7 +429,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
     if (resolved.pages.length > 0) ensurePagesProjects(runner, root, resolved.pages, "preview");
     const urls = [];
     for (const p of resolved.pages) {
-      deployPages(runner, root, p, { branch, mode: "preview", prebuilt: args.prebuilt });
+      deployPages(runner, root, p, { branch, mode: "preview", prebuilt: args.prebuilt, productionWorkers });
       const url = pagesUrl(projectFor(p, "preview"), branch);
       urls.push(`- ${p.id}: ${url}`);
       setOutput(p.urlEnv, url);
@@ -424,6 +442,9 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
   if (command === "production") {
     if (!args.dryRun) requireCloudflare(env);
     const lines = [];
+    // The workflow runs --phase workers before --phase pages, so a site's service bindings find
+    // their Workers; both phases refuse a site whose production bindings are unsafe.
+    if (args.phase === "workers" || args.phase === "pages") assertPagesServices(root, resolved.pages, "production", productionWorkers);
     if (args.phase === "workers") {
       for (const w of [...resolved.workers, ...resolved.unlisted]) {
         const { migrated } = deployWorker(runner, root, w, { mode: "production" });
@@ -434,7 +455,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
       const created = resolved.pages.length > 0 ? ensurePagesProjects(runner, root, resolved.pages, "production") : [];
       for (const c of created) lines.push(`- Created Pages project ${c}`);
       for (const p of resolved.pages) {
-        deployPages(runner, root, p, { branch: "main", mode: "production", prebuilt: args.prebuilt });
+        deployPages(runner, root, p, { branch: "main", mode: "production", prebuilt: args.prebuilt, productionWorkers });
         lines.push(`- ${p.id}: ${pagesUrl(projectFor(p, "production"))}`);
       }
     } else {

@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { checkMustReject } from "../check-must-reject.mjs";
-import { assertPreviewBranch, buildPages, d1MigrationCommands, deployPages, ensurePagesProjects, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
+import { assertPagesServices, assertPreviewBranch, buildPages, d1MigrationCommands, deployPages, ensurePagesProjects, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
 import { generateKeys, main as generateMain } from "../generate-keys.mjs";
-import { parseToml, parseWranglerConfig, previewD1Pinned, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
+import { pagesServiceSafety, pagesServiceSafetyOfDir, parseToml, parseWranglerConfig, previewD1Pinned, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
 import { assertPublicJwk, generateJwkPair, mergeJwks, thumbprint, toPublicJwk } from "../lib/jwk.mjs";
 import { branchAlias, hasPreviewEnv, loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, productionD1Of, projectFor, resolveTargets, validateTargets } from "../lib/targets.mjs";
 import { publish } from "../publish-jwks.mjs";
@@ -726,4 +726,111 @@ test("runner: targets.json secret names never reach a child's env; the secret go
   assert.equal(calls[0].opts.input, "synthetic-hmac");
   assert.equal(calls[0].opts.env, undefined);
   assert.ok(!JSON.stringify(runner.log).includes("synthetic-hmac"));
+});
+
+const BUYER_TOML = readFileSync(new URL("../../../sites/buyer/wrangler.toml", import.meta.url), "utf8");
+
+test("buyer wrangler.toml: AUTHORITY binds spendwrit-authority in production and spendwrit-authority-preview in previews", () => {
+  const cfg = parseToml(BUYER_TOML);
+  assert.deepEqual(cfg.services, [{ binding: "AUTHORITY", service: "spendwrit-authority" }]);
+  assert.deepEqual(cfg.env.preview.services, [{ binding: "AUTHORITY", service: "spendwrit-authority-preview" }]);
+  assert.equal(cfg.env.production, undefined, "production uses the top level");
+  assert.deepEqual(pagesServiceSafety(cfg, "production", PROD_WORKERS), { ok: true, reason: null });
+  assert.deepEqual(pagesServiceSafety(cfg, "preview", PROD_WORKERS, new Set(["spendwrit-authority-preview"])), { ok: true, reason: null });
+  // services is non-inheritable in Pages: [env.preview] overriding it must also redeclare any other
+  // non-inheritable key the top level has, so the buyer config keeps none at the top level.
+  for (const k of ["vars", "d1_databases", "durable_objects", "hyperdrive", "kv_namespaces", "queues", "r2_buckets", "vectorize", "analytics_engine_datasets", "ai"])
+    assert.equal(cfg[k], undefined, `top-level ${k} would need an [env.preview] copy`);
+});
+
+test("Pages service bindings: production never binds a -preview Worker, previews bind only <production Worker>-preview", () => {
+  const svc = (service, binding = "AUTHORITY") => [{ binding, service }];
+  const check = (cfg, mode, pw) => pagesServiceSafety(cfg, mode, PROD_WORKERS, pw);
+  // no bindings at all: fine in both modes
+  assert.equal(check({}, "production").ok, true);
+  assert.equal(check({}, "preview").ok, true);
+  // production
+  assert.match(check({ services: svc("spendwrit-authority-preview") }, "production").reason, /names a -preview Worker/);
+  assert.match(check({ services: svc("spendwrit-authority"), env: { production: { services: svc("spendwrit-authority-preview") } } }, "production").reason, /-preview Worker/);
+  assert.match(check({ services: svc("spendwrit-authority-preview"), env: { production: { services: svc("spendwrit-authority") } } }, "production").reason, /-preview Worker/, "a -preview name anywhere production reads is refused");
+  assert.match(check({ services: svc("someone-else") }, "production").reason, /not a production Worker in targets\.json/);
+  assert.equal(check({ services: svc("spendwrit-authority"), env: { preview: { services: svc("spendwrit-authority-preview") } } }, "production").ok, true);
+  // preview
+  assert.match(check({ services: svc("spendwrit-authority") }, "preview").reason, /would apply to previews too/, "an inherited top-level binding reaches production");
+  assert.match(check({ services: svc("spendwrit-authority"), env: { preview: { services: svc("spendwrit-authority") } } }, "preview").reason, /must name <production Worker>-preview/);
+  assert.match(check({ env: { preview: { services: svc("other-preview") } } }, "preview").reason, /must name <production Worker>-preview/);
+  assert.match(check({ env: { preview: { services: svc("spendwrit-authority-preview") } } }, "preview", new Set()).reason, /does not deploy/);
+  assert.equal(check({ services: svc("spendwrit-authority"), env: { preview: { services: [] } } }, "preview").ok, true, "an empty override binds nothing");
+  // malformed: fail closed
+  assert.match(check({ services: { binding: "A", service: "spendwrit-authority" } }, "production").reason, /not a list/);
+  assert.match(check({ services: [{ binding: "A" }] }, "production").reason, /without a binding and service/);
+  assert.match(check({ env: { preview: { services: [{ binding: "A", service: "spendwrit-authority-preview", environment: "x" }] } } }, "preview").reason, /environment/);
+  assert.match(check({}, "staging").reason, /unknown deploy mode/);
+});
+
+test("pagesServiceSafetyOfDir: unreadable or duplicate configs are refused; no config is fine", () => {
+  const dir = tree({ "a/wrangler.toml": "services = [", "b/wrangler.toml": "", "b/wrangler.json": "{}", "c/x": "" });
+  try {
+    assert.match(pagesServiceSafetyOfDir(path.join(dir, "a"), "production", PROD_WORKERS).reason, /could not be read/);
+    assert.match(pagesServiceSafetyOfDir(path.join(dir, "b"), "preview", PROD_WORKERS).reason, /more than one wrangler config/);
+    assert.equal(pagesServiceSafetyOfDir(path.join(dir, "c"), "production", PROD_WORKERS).ok, true);
+    assert.throws(() => assertPagesServices(dir, [{ id: "x", source: { dir: "a" } }], "production", PROD_WORKERS), /refusing to deploy x \(production\): a: wrangler\.toml could not be read/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("buyer with AUTHORITY: preview deploys the authority Worker before the Pages site; refused if the authority preview is not deployed", async () => {
+  const dir = tree({ "sites/buyer/wrangler.toml": BUYER_TOML, "services/authority/wrangler.toml": "[env.preview]\n" });
+  try {
+    await withActionsFiles(dir, async () => {
+      const out = path.join(dir, "prebuilt");
+      mkdirSync(path.join(out, "buyer"), { recursive: true });
+      const { runner } = await deployMain(["preview", "--pr", "7", "--prebuilt", out, "--dry-run"], {}, dir);
+      const cmds = runner.log.map((l) => l.args.join(" "));
+      const worker = cmds.indexOf("deploy --config wrangler.toml --env preview");
+      const pages = cmds.findIndex((c) => c.startsWith("pages deploy"));
+      assert.ok(worker >= 0 && pages > worker, "Workers deploy before Pages in previews");
+    });
+    // authority preview refused (shares production data): nothing deploys at all
+    writeFileSync(path.join(dir, "services/authority/wrangler.toml"), '[[kv_namespaces]]\nbinding = "KV"\nid = "p"\n[env.preview]\n[[env.preview.kv_namespaces]]\nbinding = "KV"\nid = "p"\n');
+    await withActionsFiles(dir, async () => {
+      await assert.rejects(() => deployMain(["preview", "--pr", "7", "--prebuilt", path.join(dir, "prebuilt"), "--dry-run"], {}, dir), /refusing to deploy buyer \(preview\).*does not deploy/);
+    });
+    // a preview binding to the production authority: refused before anything deploys
+    writeFileSync(path.join(dir, "services/authority/wrangler.toml"), "[env.preview]\n");
+    writeFileSync(path.join(dir, "sites/buyer/wrangler.toml"), BUYER_TOML.replace('service = "spendwrit-authority-preview"', 'service = "spendwrit-authority"'));
+    await withActionsFiles(dir, async () => {
+      await assert.rejects(() => deployMain(["preview", "--pr", "7", "--prebuilt", path.join(dir, "prebuilt"), "--dry-run"], {}, dir), /must name <production Worker>-preview/);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("buyer with AUTHORITY: production phases accept spendwrit-authority and refuse a -preview binding in either phase", async () => {
+  const dir = tree({ "sites/buyer/wrangler.toml": BUYER_TOML, "services/authority/wrangler.toml": 'name = "spendwrit-authority"\n' });
+  try {
+    await withActionsFiles(dir, async () => {
+      const out = path.join(dir, "prebuilt");
+      mkdirSync(path.join(out, "buyer"), { recursive: true });
+      const w = await deployMain(["production", "--phase", "workers", "--dry-run"], {}, dir);
+      assert.deepEqual(w.runner.log.map((l) => l.args.join(" ")), ["deploy --config wrangler.toml"]);
+      const p = await deployMain(["production", "--phase", "pages", "--prebuilt", out, "--dry-run"], {}, dir);
+      assert.ok(p.runner.log.some((l) => l.args.join(" ").startsWith("pages deploy") && l.args.includes("spendwrit-buyer")));
+
+      writeFileSync(path.join(dir, "sites/buyer/wrangler.toml"), BUYER_TOML.replace('service = "spendwrit-authority"\n', 'service = "spendwrit-authority-preview"\n'));
+      await assert.rejects(() => deployMain(["production", "--phase", "workers", "--dry-run"], {}, dir), /refusing to deploy buyer \(production\).*-preview Worker/);
+      await assert.rejects(() => deployMain(["production", "--phase", "pages", "--prebuilt", out, "--dry-run"], {}, dir), /-preview Worker/);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("production workflow deploys Workers before Pages", () => {
+  const yml = readFileSync(new URL("../../workflows/deploy-production.yml", import.meta.url), "utf8");
+  const workers = yml.indexOf("deploy.mjs production --phase workers");
+  const pages = yml.indexOf("deploy.mjs production --phase pages");
+  assert.ok(workers > 0 && pages > workers);
 });

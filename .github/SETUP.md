@@ -289,8 +289,13 @@ easiest in the web UI as above.
   a `migrations_dir` gets `wrangler d1 migrations apply <database_name>
   --remote` (previews add `--env preview`) right before its worker deploys,
   so a migration must be safe to run before the new code is live. The buyer site's
-  `[env.preview]` service binding should point `AUTHORITY` at
-  `spendwrit-authority-preview`.
+  `wrangler.toml` binds `AUTHORITY` to `spendwrit-authority` (top level, production)
+  and to `spendwrit-authority-preview` (`[[env.preview.services]]`). deploy.mjs
+  checks every Pages site's service bindings before anything deploys: production
+  may bind only Workers in targets.json and never a `-preview` name; previews may
+  bind only `<production Worker>-preview` Workers that the same preview deploys
+  (a top-level binding with no `[env.preview]` override is refused, since Pages
+  would apply it to previews). Workers deploy before Pages in both modes.
 - `size-check` counts every changed line except fixtures and
   `package-lock.json` files (`docs/handoff/` counts); a binary file counts as
   1 line and is listed in the summary. If `main` has no
