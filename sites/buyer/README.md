@@ -49,6 +49,10 @@ the network JSON, `links.json` and `.well-known/*`; Pages adds it to every stati
 default, so the HTML pages detach it. Strict CSP on HTML (`script-src 'self'`, Trusted
 Types with the runtime's `agentify-website` policy, `connect-src 'self' https:` so a
 visitor's own router is reached straight from the browser). `bridge/` stays framable.
+`frame-src` allows `'self'` plus only the `/bridge/` folder of the three supplier origins the
+network links, production `spendwrit-supplier-{a,b,c}.pages.dev` and preview
+`*.spendwrit-pv-supplier-{a,b,c}.pages.dev` (CSP cannot spell `pr-<N>`), because the runtime
+loads each peer's `actions.bridge` in a hidden frame after consent.
 
 ## Conformance lab (`/lab`)
 
@@ -57,7 +61,7 @@ visitor's own router is reached straight from the browser). `bridge/` stays fram
 | 1 | `fetchManifest`, the network JSON: front desk + 4 agents, HTTPS | nothing |
 | 2 | One `LlmClient.chat` on the active router (`/llm/default`, or the visitor's saved router) | `/llm/default` (PR #27) or a saved key |
 | 3 | `engine.resolveMcp` → `McpClient.listTools` on the same-origin `/mcp`: `check_purchase_authority` | own origin in `allowed_peers` (P-WS7-1, #31) and the `AUTHORITY` binding (#30) |
-| 4 to 6 | `runner.js` `dispatchToolCall` on the `links.json` supplier link: limits, consent card, exact-name fetch, validation, the peer's agents on the caller's router; 6 passes the private context shown on the page as `sly_data`, and the runtime's allow rules send none | the supplier origins (#21) and a router |
+| 4 to 6 | `runner.js` `dispatchToolCall` on the `links.json` supplier link: limits, consent card, exact-name fetch, validation, the peer's agents on the caller's router; 6 passes the private context shown on the page as `sly_data`, and the runtime's allow rules send none. When the visitor's own router is on the host Supplier B's manifest names (say both Otari), check 5 says the two cannot be told apart instead of failing | the supplier origins (#21) and a router |
 | Invalid network | `engine._compile` on `lab-fixtures/lab_invalid_network.network.json`: the validator (with the duplicate-name patch) throws before a model client exists | nothing |
 | Cycle | `engine.resolveRemote` for a network already in the call chain: `RemoteRegistry.checkCycle` throws `COMPOSITION_CYCLE` | nothing |
 | Over budget | The message's third-party call budget spent with `consumeRemoteBudget` (the limits `engine.js` sets per message), then one more `dispatchToolCall`: skipped at the limit, before consent or contact | nothing |

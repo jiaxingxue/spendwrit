@@ -187,9 +187,16 @@ export async function check5(rt, resources = () => []) {
   const own = hostOf(rt.engine.top.llm.baseUrl);
   const theirs = r.session?.manifest?.llm_router?.base_url ? new URL(r.session.manifest.llm_router.base_url, `${r.session.base}/`) : null;
   const wrong = r.models.filter((m) => m.routerHost !== own);
-  const contacted = theirs ? resources().filter((u) => hostOf(u) === theirs.host) : [];
   if (!r.models.length) return fail("Supplier B's agents made no model call");
-  if (wrong.length || contacted.length) return fail(`Supplier B's router was used (${[...wrong.map((m) => m.routerHost), ...contacted].join(", ")})`);
+  if (wrong.length) return fail(`Supplier B's router was used (${wrong.map((m) => m.routerHost).join(", ")})`);
+  // When the visitor's own router is on the same host as the one Supplier B's manifest
+  // names (say both Otari), this page's requests to that host are the visitor's own calls:
+  // Resource Timing cannot tell them apart, so the check neither fails nor claims "never contacted".
+  if (theirs && theirs.host === own) {
+    return pass(`Supplier B's agents made ${r.models.length} model call(s), all on your router ${own}, and no key went to any supplier. The router Supplier B's manifest names is on the same host as yours (${own}), so this page cannot tell your own calls from calls to Supplier B's router; with a router on another host the lab also checks that Supplier B's router is never contacted.`, { indistinguishable: true });
+  }
+  const contacted = theirs ? resources().filter((u) => hostOf(u) === theirs.host) : [];
+  if (contacted.length) return fail(`Supplier B's router was used (${contacted.join(", ")})`);
   return pass(`Supplier B's agents made ${r.models.length} model call(s), all on your router ${own}. The router Supplier B's manifest names${theirs ? ` (${theirs.host})` : ""} was ignored and never contacted, and no key went to any supplier.`);
 }
 

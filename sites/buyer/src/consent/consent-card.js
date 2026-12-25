@@ -5,11 +5,29 @@
 // folder to public/consent/. Plain DOM, no innerHTML (the page enforces Trusted Types).
 /* global document */
 
+const PURPOSE_CHARS = 200;
+
+/** What approving does, by the runtime's consent kind ("network" peer load, or a third-party "mcp" discover/call). */
+function whatHappens(info) {
+  if (info.kind === "mcp" && info.phase === "discover") return "It asks that MCP server which tools it offers (tools/list); nothing from your conversation is sent.";
+  if (info.kind === "mcp") return "It sends the request below to that site's MCP tool, and that site receives it.";
+  return "It loads that site's published agent files and runs them in this browser, on your model router.";
+}
+
+/** The request line: for an MCP call it is the payload that is sent, so say when it is shortened here. */
+function purpose(info) {
+  const text = String(info.requestText || (info.kind === "mcp" ? "" : "answer your question"));
+  const shown = text.slice(0, PURPOSE_CHARS);
+  const more = text.length > PURPOSE_CHARS ? " … (shortened here; the whole request is sent)" : "";
+  if (info.kind === "mcp" && info.phase !== "discover") return `Request sent: ${shown}${more}`;
+  return `Purpose: ${shown}${text.length > PURPOSE_CHARS ? " …" : ""}`;
+}
+
 /**
  * Show one consent card and wait for the visitor's answer.
  *
  * :param container: Element the card is added to.
- * :param info: The runtime's consent request: { peerLabel, peerOrigin (host), requestText, kind }.
+ * :param info: The runtime's consent request: { peerLabel, peerOrigin (host), requestText, kind ("network" | "mcp"), phase (mcp: "discover" | "call") }.
  * :param onDecision: Optional callback ({ peerOrigin, peerLabel, decision }) for the activity panel.
  * :return: Promise of "allow" or "decline" (the runtime's answers).
  */
@@ -19,15 +37,16 @@ export function askConsent(container, info, onDecision = () => {}, doc = documen
     card.className = "consent-card";
     card.dataset.testid = "consent-card";
     card.setAttribute("role", "dialog");
+    card.tabIndex = -1;
     card.setAttribute("aria-label", `Consent to contact ${info.peerOrigin}`);
     const title = doc.createElement("p");
     title.className = "consent-title";
     title.textContent = `Contact ${info.peerLabel || info.peerOrigin} for you?`;
     const where = doc.createElement("p");
-    where.textContent = `Destination: ${info.peerOrigin}. It loads that site's published agent files and runs them in this browser, on your model router. No key is sent to it.`;
+    where.textContent = `Destination: ${info.peerOrigin}. ${whatHappens(info)} No key is sent to it.`;
     const why = doc.createElement("p");
     why.className = "consent-purpose";
-    why.textContent = `Purpose: ${String(info.requestText || "answer your question").slice(0, 200)}`;
+    why.textContent = purpose(info);
     const actions = doc.createElement("div");
     actions.className = "consent-actions";
     const approve = doc.createElement("button");
@@ -49,6 +68,7 @@ export function askConsent(container, info, onDecision = () => {}, doc = documen
     approve.addEventListener("click", () => done("allow"), { once: true });
     deny.addEventListener("click", () => done("decline"), { once: true });
     container.append(card);
-    approve.focus?.();
+    // Focus the card, never "Allow this once": a stray Enter or Space must not approve a contact.
+    card.focus?.();
   });
 }
