@@ -31,7 +31,7 @@ import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "./suppliers.js";
 
-/** Hosted here, bound by the Supplier Kit Workers (script_name): which mandate nonces are used up. */
+/** Only until the shared preview Worker has let go of this class; services/nonce-ledger hosts the ledger. */
 export { NonceLedger } from "@spendwrit/mandates";
 
 /** The one ledger instance; the Supplier Kit reads the same name (services/supplier-kit/src/index.ts). */
@@ -53,7 +53,7 @@ export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv {
   SUPPLIER_A?: Fetcher;
   SUPPLIER_B?: Fetcher;
   SUPPLIER_C?: Fetcher;
-  /** The NonceLedger Durable Object below. Optional: D1 is what refuses a used nonce. */
+  /** The NonceLedger Durable Object of services/nonce-ledger. Optional: D1 is what refuses a used nonce. */
   NONCE_LEDGER?: { idFromName(name: string): unknown; get(id: never): DurableObjectStubLike };
   /** Worker secret (never in wrangler config): base64url HMAC key for persona session cookies. */
   SESSION_HMAC_KEY?: string;

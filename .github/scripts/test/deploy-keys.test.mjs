@@ -661,7 +661,7 @@ test("preview refuses a production D1 placed only under [env.preview] (security 
     const cfg = parseToml(previewOnlyD1(name, id));
     assert.equal(previewSafety(cfg, PROD_WORKERS).ok, true, "the old guard alone passes it");
     const t = JSON.parse(REAL_TARGETS);
-    const d1Pins = { previewD1: t.workers[0].previewD1, productionD1: productionD1Of(t) };
+    const d1Pins = { previewD1: t.workers.find((w) => w.name === "spendwrit-authority").previewD1, productionD1: productionD1Of(t) };
     assert.match(previewD1Pinned(cfg, d1Pins).reason, /is a production D1 database/);
     assert.throws(() => d1MigrationCommands(cfg, { mode: "preview", configFile: "wrangler.toml", d1Pins }), /refusing to migrate or deploy a preview/);
     const dir = tree({ "services/authority/wrangler.toml": previewOnlyD1(name, id) });
@@ -679,7 +679,7 @@ test("preview refuses a production D1 placed only under [env.preview] (security 
 
 test("preview refuses an unpinned D1 and accepts only the pinned pair", async () => {
   const t = JSON.parse(REAL_TARGETS);
-  const d1Pins = { previewD1: t.workers[0].previewD1, productionD1: productionD1Of(t) };
+  const d1Pins = { previewD1: t.workers.find((w) => w.name === "spendwrit-authority").previewD1, productionD1: productionD1Of(t) };
   const other = "0f0f0f0f-0000-4000-8000-000000000000";
   assert.match(previewD1Pinned(parseToml(previewOnlyD1("spendwrit-authority-preview", other)), d1Pins).reason, /not a pinned preview database/);
   assert.match(previewD1Pinned(parseToml(previewOnlyD1("some-other-db", PREVIEW_D1_ID)), d1Pins).reason, /not a pinned preview database/);

@@ -1,5 +1,5 @@
 /**
- * One whole purchase on workerd, wired as a PR preview is: the authority, three Supplier Kits and the
+ * One whole purchase on workerd, wired as a PR preview is: the authority, the nonce ledger, three Supplier Kits and the
  * sim-acquirer, each with the bindings its [env.preview] config names. The Pages sites are stood in
  * for by the outbound handler, which forwards each PR 16 origin to its Worker and nothing else.
  *
@@ -73,12 +73,13 @@ const worker = (name: string, code: string, env: Json, extra: Json = {}, modules
 });
 
 beforeAll(async () => {
-  const [authority, kit, sim] = await Promise.all([
-    bundle(ROOT, `export { default, NonceLedger } from "./src/index.ts";`),
+  const [authority, kit, sim, nonces] = await Promise.all([
+    bundle(ROOT, `export { default } from "./src/index.ts";`),
     bundle(join(ROOT, "../supplier-kit"), `export { default, SupplierState } from "./src/index.ts";`),
-    bundle(join(ROOT, "../sim-acquirer"), `export { default } from "./src/index.ts";`)
+    bundle(join(ROOT, "../sim-acquirer"), `export { default } from "./src/index.ts";`),
+    bundle(join(ROOT, "../nonce-ledger"), `export { default, NonceLedger } from "./src/index.ts";`)
   ]);
-  const ledger = { type: "durable-object", worker: "authority", exportName: "NonceLedger" };
+  const ledger = { type: "durable-object", worker: "nonce-ledger", exportName: "NonceLedger" };
   const supplier = (letter: string) =>
     worker(
       `supplier-${letter}`,
@@ -96,10 +97,11 @@ beforeAll(async () => {
           AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` },
           NONCE_LEDGER: ledger
         },
-        { exports: { NonceLedger: { type: "durable-object", storage: "sqlite" } } },
+        {},
         { "cedar_wasm_bg.wasm": { type: "wasm", contents: WASM } }
       ),
       worker("sim-acquirer", sim, { ...text({ DEPLOYMENT: "preview", CARD_NETWORK_MODE: "simulated", SIM_NETWORK_WEBHOOK_SECRET: SIM_SECRET }), AUTHORITY: { type: "worker", worker: "authority" } }),
+      worker("nonce-ledger", nonces, {}, { exports: { NonceLedger: { type: "durable-object", storage: "sqlite" } } }),
       supplier("a"),
       supplier("b"),
       supplier("c")

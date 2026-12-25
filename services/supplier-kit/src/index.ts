@@ -10,7 +10,7 @@
  *                            project: the buyer trusted is its alias for the request's own PR
  *   AUTHORITY_MANDATE_JWKS   pinned public JWKS of the authority's mandate key (JSON). On previews it
  *                            is unset, and the key is read from that same buyer alias (preview.ts)
- *   NONCE_LEDGER             the authority's NonceLedger Durable Object (script_name binding)
+ *   NONCE_LEDGER             the NonceLedger Durable Object of services/nonce-ledger (script_name)
  *   SIM_ACQUIRER             service binding to spendwrit-sim-acquirer
  *   MISBEHAVIOUR             Supplier C only: comma-separated modes (misbehaviour.ts)
  *   ADMISSION                tests only: "mock-allow-unsigned" (turns RFC 9421 admission off)
@@ -22,7 +22,7 @@
  * Missing mandate or payment bindings never fail open: complete is rejected and nothing is
  * charged. Missing identity bindings (config, key, state) make every request a 503.
  * Previews bind all of them. TODO(production): the commented blocks in the configs, once
- * spendwrit-authority and spendwrit-sim-acquirer are deployed and the mandate key exists.
+ * spendwrit-nonce-ledger and spendwrit-sim-acquirer are deployed and the mandate key exists.
  */
 import { NonceLedgerClient, type Jwks } from "@spendwrit/mandates";
 import { ServiceBindingSimAcquirer, type FetcherLike } from "./acquirer.js";

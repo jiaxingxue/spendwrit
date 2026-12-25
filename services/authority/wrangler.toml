@@ -52,15 +52,11 @@ database_name = "spendwrit-authority"
 database_id = "c66e9486-795d-4f17-b90e-5e2a9f900dcc"
 migrations_dir = "migrations"
 
-# The ledger of used mandate nonces (packages/mandates). The Supplier Kit Workers bind this class by
-# script_name, so this Worker must be deployed before them.
+# The ledger of used mandate nonces, hosted by services/nonce-ledger, which must be deployed first.
 [[durable_objects.bindings]]
 name = "NONCE_LEDGER"
 class_name = "NonceLedger"
-
-[[migrations]]
-tag = "nonce-ledger-v1"
-new_sqlite_classes = ["NonceLedger"]
+script_name = "spendwrit-nonce-ledger"
 
 # Rate limits (src/rate-limit.ts says what each one counts, and why judges sharing an office address
 # aren't blocked): calls per 60 seconds, per Cloudflare location, approximate. namespace_id only has
@@ -122,6 +118,7 @@ migrations_dir = "migrations"
 [[env.preview.durable_objects.bindings]]
 name = "NONCE_LEDGER"
 class_name = "NonceLedger"
+script_name = "spendwrit-nonce-ledger-preview"
 
 [[env.preview.migrations]]
 tag = "nonce-ledger-v1"

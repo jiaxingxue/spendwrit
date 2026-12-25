@@ -59,6 +59,12 @@
   ],
   "workers": [
     {
+      "name": "spendwrit-nonce-ledger",
+      "sources": [{ "dir": "services/nonce-ledger", "config": "wrangler.toml" }],
+      "runtimeSecrets": [],
+      "keys": []
+    },
+    {
       "name": "spendwrit-authority",
       "sources": [{ "dir": "services/authority", "config": "wrangler.toml" }],
       "runtimeSecrets": [

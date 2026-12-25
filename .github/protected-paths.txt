@@ -60,6 +60,9 @@ services/*/migrations/
 # Sim-acquirer Worker (holds the restricted Stripe key).
 services/sim-acquirer/
 
+# Nonce ledger Worker (which mandates are used up).
+services/nonce-ledger/
+
 # Policy: Cedar policies and policy-guard rules.
 packages/policy-guard/
 

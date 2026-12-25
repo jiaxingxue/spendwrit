@@ -73,7 +73,7 @@ An approval starts it in the background: `approved` → `checkout_pending` → `
 - **Request IDs.** Suppliers, mandates and cards see the quote round's ID only, never the one that created the purchase.
 - **Receipts:** `checkout_signed`, `mandate_issued`, `card_minted`, `authorization_decided`, `order_confirmed`. The contract has no event for a purchase that stopped, so that is a `checkout_signed` with outcome `BLOCK` and the failed check, or `outcome_unknown`.
 - **Stored** (migration `0008_mandates.sql`): a summary and the presentation's digest, never the mandate. MCP `get_mandate` reads it, and `verify_receipt` checks `mandate_binding` against it.
-- **Nonce ledger.** The webhook's D1 transaction consumes a nonce. The result is then copied to the `NonceLedger` Durable Object this Worker hosts, which the suppliers read before they ask for money.
+- **Nonce ledger.** The webhook's D1 transaction consumes a nonce. The result is then copied to the `NonceLedger` Durable Object (hosted by `services/nonce-ledger`), which the suppliers read before they ask for money.
 - **Known limits.** If the counter-offer gets no answer, the approval card shows the list price while the supplier's checkout may apply its volume price; the amounts differ, so the purchase is declined and nothing is charged. A kill switch that is engaged and released again before the mandate exists does not stop that purchase.
 - **What stays put.** With `SUPPLIER_MODE = "fixtures"` the suppliers have no checkout: the purchase stays `approved` and the log says why. The same goes for a missing `MANDATE_SIGNING_JWK`. An award that needs no approver stays `awarded`, because the mandate contract requires a reference to an approver's signature.
 
