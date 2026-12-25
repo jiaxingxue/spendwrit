@@ -1,6 +1,7 @@
 // Scripted fallback (design §4 LLM spend): once the default budget is spent, /llm/default
 // still answers the guided demo's fixed prompts from this deterministic script, at no cost,
-// so the judge path keeps working. Everything else gets the quota-out reply.
+// so the judge path keeps working. That includes the one fixed sentence with which the script
+// itself hands step 1 on to quotes. Everything else gets the quota-out reply.
 //
 // The script only proposes what a model would: it calls the tools the runtime offered for
 // this agent, and the runtime still shows the write dialog before anything is sent.
@@ -53,14 +54,15 @@ const REQ_ID = "req_[A-Za-z0-9_-]{4,64}";
 const readyText = (id: string) => `Requisition ${id} is created and ready for quotes.`;
 const READY = new RegExp(`Requisition (${REQ_ID}) is created and ready for quotes\\.`);
 const quotesText = (id: string) => `Request binding quotes for ${id} from all three suppliers.`;
-const QUOTES_DONE = "The quote step has finished; its result is shown above.";
+// True whatever the result was: sent, declined in the write dialog, refused or unclear.
+const QUOTES_DONE = "The quote step has finished; its result is shown above, including the reason if no quotes were requested.";
 const ASK_QUOTES = new RegExp(`Request binding quotes for (${REQ_ID}) from all three suppliers\\.`);
 
 /** The requisition a create result reports as sent and past the policy precheck, or null. */
 function precheckedId(result: string): string | null {
   // A tool result can arrive as JSON inside a JSON string, so its quotes may be escaped.
   const plain = result.replace(/\\"/g, '"');
-  if (!/"state"\s*:\s*"prechecked"/.test(plain)) return null;
+  if (!/"status"\s*:\s*"succeeded"/.test(plain) || !/"state"\s*:\s*"prechecked"/.test(plain)) return null;
   return new RegExp(`"requisition_id"\\s*:\\s*"(${REQ_ID})"`).exec(plain)?.[1] ?? null;
 }
 
@@ -92,7 +94,7 @@ export function scriptedMessage(body: ChatBody): AssistantMessage | null {
       const collector = find("quote_collector");
       const ready = READY.exec(result)?.[1];
       if (collector && ready) return call(collector, { request: quotesText(ready) });
-      if (collector && result.includes(QUOTES_DONE)) return { role: "assistant", content: `${QUOTES_DONE} Follow the purchase under Purchase status. ${NOTE}` };
+      if (collector && result.includes(QUOTES_DONE)) return { role: "assistant", content: `${QUOTES_DONE} Purchase status shows how far the purchase has got. ${NOTE}` };
       const created = find("create_requisition") && precheckedId(result);
       if (created) return { role: "assistant", content: `${readyText(created)} ${NOTE}` };
     }

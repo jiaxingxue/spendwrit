@@ -551,10 +551,18 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
     expect(end.tool_calls).toBeUndefined();
     expect(end.content).toMatch(/^The quote step has finished.*Guided demo, scripted reply/);
 
+    // A declined, refused or unclear quote request is not asked again and not called sent.
+    for (const result of [{ status: "cancelled" }, { status: "unknown", requestId: "x" }, "Error from tool: quotes are not available"]) {
+      const m = await ask({ messages: turn(request, "website_request_quotes", result as object), tools: quoteTools });
+      expect(m.tool_calls).toBeUndefined();
+      expect(m.content).toMatch(/^The quote step has finished; its result is shown above, including the reason if no quotes were requested\./);
+    }
+
     // No quotes for a requisition that was declined, unclear or stopped by policy, or for step 6.
     for (const m of [
       await created({ status: "cancelled" }),
       await created({ status: "unknown", requestId: "x" }),
+      await created({ status: "unknown", result: { state: "prechecked", requisition_id: "req_Yx3uCIeF5Y3w5PIf" } }),
       await created({ status: "succeeded", result: { state: "blocked", requisition_id: "req_Yx3uCIeF5Y3w5PIf" } }),
       await created({ status: "succeeded", result: { state: "prechecked", requisition_id: "req_Yx3uCIeF5Y3w5PIf" } }, GUIDED_PROMPTS[1]),
     ]) {
