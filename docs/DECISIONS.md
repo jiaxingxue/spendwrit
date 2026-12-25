@@ -27,6 +27,9 @@ Each line: date (PT), decision, one-line reason. The hand-off pack's decisions l
 | 21 | 25 Dec | An approval waits as a row in D1 with an expiry time, not in a Durable Object with an alarm (spike S2). Reads and decisions check the time, and a database key lets one decision commit. | Nothing has to run while a card waits: checkout starts from the decision itself. It gives the same guarantees with no extra Worker class or binding. |
 | 22 | 25 Dec | A denial's receipt carries an approver signature over a digest with no lines and a zero amount. | The contract requires a signature on every `approval_decided` receipt. Signing the real purchase on a denial would leave a signature that reads as an approval. |
 | 23 | 25 Dec | The Supplier Kit has `POST /api/quotes/counter` for the one counter-offer. The buyer sends back the supplier's own signed quote; the answer is a normal signed quote. | The frozen quote request has no field for a counter-offer. No contract schema changes. |
+| 24 | 25 Dec | A purchase is attempted once per award, and is `paid` only when the supplier's signed order and our own webhook's approval agree. The mandate's holder key is made for that one purchase and never stored. | A retry could pay twice, and a supplier's word alone is not proof of payment. With no stored key and no stored mandate, a copy of the database can pay for nothing. |
+| 25 | 25 Dec | On previews a supplier reads the mandate key from the buyer site of the same PR. Production accepts only the pinned `AUTHORITY_MANDATE_JWKS`. | Preview keys are made on first use, so they cannot be pinned in config. Every mandate check stays the same. |
+| 26 | 25 Dec | A purchase that stops after approval gets a `checkout_signed` receipt with outcome `BLOCK` and the failed check. | The frozen receipt events have none for a declined purchase, and the chain should still show why it stopped. |
 
 ## Spike notes (Day 1)
 

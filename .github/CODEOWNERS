@@ -31,6 +31,8 @@
 /services/sim-acquirer/             @jiaxingxue
 # LLM budget Worker (default-model budget counter)
 /services/llm-budget/               @jiaxingxue
+# Nonce ledger
+/services/nonce-ledger/             @jiaxingxue
 # Policy
 /packages/policy-guard/             @jiaxingxue
 # Decision combiner

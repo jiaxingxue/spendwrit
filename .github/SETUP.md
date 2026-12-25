@@ -372,7 +372,7 @@ easiest in the web UI as above.
   artifact). Deploy jobs install with `--ignore-scripts`, so nothing a deploy
   needs may depend on an install script.
 - Workers: `name` in each wrangler config must match targets.json
-  (`spendwrit-authority`, `spendwrit-sim-acquirer`, `spendwrit-supplier-kit-a/b/c`
+  (`spendwrit-nonce-ledger`, `spendwrit-authority`, `spendwrit-sim-acquirer`, `spendwrit-supplier-kit-a/b/c`
   from `services/supplier-kit/wrangler.{a,b,c}.toml`). A worker gets a PR
   preview (deployed as `<name>-preview`, mocks only) only if its config has an
   `[env.preview]` section that declares its own bindings: every binding kind

@@ -1,0 +1,474 @@
+/**
+ * From approval to payment, in process, with the real parts: the three Supplier Kits (admission,
+ * signed checkouts, mandate checks), the sim-acquirer, its simulated card network and the authority's
+ * own webhook. `wire` can interfere with a request on its way to a supplier. Synthetic data only;
+ * every key is made here.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ApprovalCard } from "@spendwrit/contracts";
+import { signCheckout } from "@spendwrit/mandates";
+import { ServiceBindingSimAcquirer } from "../../supplier-kit/src/acquirer.js";
+import { admissionFor } from "../../supplier-kit/src/admission.js";
+import type { ConfigLetter } from "../../supplier-kit/src/configs.js";
+import type { KitDeps } from "../../supplier-kit/src/deps.js";
+import type { MisbehaviourMode } from "../../supplier-kit/src/misbehaviour.js";
+import { route } from "../../supplier-kit/src/router.js";
+import { harness as supplierHarness, makeWbaKey, MockDirectoryHost } from "../../supplier-kit/src/test-support.js";
+import { KeyDirectoryCache } from "../../supplier-kit/src/web-bot-auth/directory.js";
+import { handle as simAcquirer } from "../../sim-acquirer/src/index.js";
+import { SimulatedCardNetwork } from "../../sim-acquirer/src/simulated.js";
+import { WEBHOOK_PATH } from "../payments/src/index.js";
+import { CHECKOUT_STALE_MS } from "../src/checkout.js";
+import { HttpSupplierClient, SupplierKeyCache } from "../src/http-suppliers.js";
+import { MandateStore } from "../src/mandates.js";
+import { SUPPLIER_DIRECTORY } from "../src/suppliers.js";
+import { CHAIRS, harness, MANAGER, requestId, SIM_SECRET, STAPLER, T0 } from "./harness.js";
+
+const BUYER = "https://spendwrit-buyer.pages.dev";
+const ALL = { supplier_ids: Object.keys(SUPPLIER_DIRECTORY) };
+type H = ReturnType<typeof harness>;
+interface Sent { method: string; url: string; headers: Record<string, string>; body: string }
+type Send = (url?: string, init?: RequestInit) => Promise<Response>;
+type Wire = (send: Send, sent: Sent, h: H) => Promise<Response>;
+
+const isOpen = (s: Sent) => s.method === "POST" && s.url.endsWith("/checkout-sessions");
+const isRead = (s: Sent) => s.method === "GET" && s.url.includes("/checkout-sessions/");
+const isComplete = (s: Sent) => s.url.endsWith("/complete");
+const never = (init: RequestInit) => new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
+
+async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[] } = {}) {
+  const key = await makeWbaKey();
+  const now = () => Math.floor((h?.clock.now ?? T0) / 1000);
+  const sent: Sent[] = [];
+  const kits: Partial<Record<ConfigLetter, KitDeps>> = {};
+  let h: H = undefined as unknown as H;
+  const routes = await Promise.all(
+    (["a", "b", "c"] as const).map(async (letter) => {
+      const kit = await supplierHarness(letter, { now: now() });
+      const host = new MockDirectoryHost([key.publicJwk]);
+      const deps: KitDeps = { ...kit.deps, now, admission: admissionFor(undefined, { trustedAgents: [BUYER], directory: new KeyDirectoryCache(host.fetch, now), nonces: kit.deps.store, now }) };
+      if (letter === "a") deps.misbehaviour = new Set(options.misbehaviour ?? []);
+      kits[letter] = deps;
+      const supplier = SUPPLIER_DIRECTORY[`spendwrit-supplier-${letter}`];
+      return {
+        supplier,
+        origin: supplier.origin,
+        fetch: (url: string, init: RequestInit) => {
+          const record = { method: init.method!, url, headers: init.headers as Record<string, string>, body: (init.body as string | undefined) ?? "" };
+          sent.push(record);
+          const send: Send = (u = url, i = init) => route(deps, new Request(u, i));
+          return options.wire ? options.wire(send, record, h) : send();
+        }
+      };
+    })
+  );
+  const client = new HttpSupplierClient({ routes, key, agent: BUYER, now: () => h.clock.now, keyCache: new SupplierKeyCache() });
+  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000 });
+  // The sim-acquirer's simulated network delivers to this authority's own webhook.
+  const authority = { fetch: (url: string, init?: RequestInit) => h.payments.webhook(new Request(new URL(WEBHOOK_PATH, url).href, init), (work) => void work) };
+  const network = new SimulatedCardNetwork(authority, SIM_SECRET, () => h.clock.now);
+  const mandateKey = (await h.receipts.signingKeys.signer("mandate"))!;
+  for (const deps of Object.values(kits)) {
+    deps.issuerJwks = { keys: [mandateKey.publicJwk] };
+    deps.nonceLedger = h.ledger;
+    deps.acquirer = new ServiceBindingSimAcquirer({ fetch: (url, init) => simAcquirer(new Request(url, init), network) });
+  }
+  return { h, sent, kits: kits as Record<ConfigLetter, KitDeps> };
+}
+
+/** Request, three quotes and an award; then `approve` decides the card as the manager. */
+async function awarded(options: Parameters<typeof rig>[0] = {}, body: object = CHAIRS) {
+  const r = await rig(options);
+  const { h } = r;
+  const creating = requestId();
+  const requisition_id = (await h.call("POST", "/api/requisitions", { key: creating, body })).json!.requisition_id as string;
+  const round = requestId();
+  await h.call("POST", `/api/requisitions/${requisition_id}/quote-requests`, { key: round, body: ALL });
+  await h.settle();
+  const card = (await h.approvals.cards.forRequisition(requisition_id, h.clock.now))?.card as ApprovalCard;
+  const decision = { persona: MANAGER, key: requestId(), body: { decision: "approve", decision_digest: card?.gate.decision_digest } };
+  const approve = async () => {
+    const answer = await h.call("POST", `/api/approvals/${card.card_id}/decision`, decision);
+    await h.settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    return answer;
+  };
+  const status = async () => (await h.call("GET", `/api/requests/${round}/status`)).json!;
+  const events = () => h.receipts.records.map((x) => x.event);
+  const mandate = () => h.d1.prepare("SELECT * FROM mandates").first<Record<string, string>>();
+  const cardRow = () => h.d1.prepare("SELECT * FROM payment_cards").first<Record<string, unknown>>();
+  const activeSpend = async () => (await h.d1.prepare("SELECT active FROM spend_records WHERE requisition_id = ?").bind(requisition_id).first<{ active: number }>())!.active;
+  return { ...r, creating, round, requisition_id, card, approve, status, events, mandate, cardRow, activeSpend };
+}
+
+/** The supplier's own answer without its signature, to change and sign again. */
+async function unsigned(send: Send): Promise<Record<string, unknown>> {
+  const checkout = (await (await send()).json()) as Record<string, unknown>;
+  delete checkout.ap2;
+  return checkout;
+}
+
+const completes = (sent: Sent[]) => sent.filter(isComplete);
+const claimsOf = (presentation: string) => presentation.split("~").slice(1, -1).map((d) => JSON.parse(Buffer.from(d, "base64url").toString()) as [string, string, unknown]);
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("an approved purchase", () => {
+  it("is paid once at $4,780.80: checkout, mandate, card, our webhook's approval, signed order", async () => {
+    const p = await awarded();
+    expect((await p.approve()).status).toBe(201);
+    expect(await p.status()).toMatchObject({ state: "paid", next: "receiver", outcome: "NEEDS_MANAGER", reason_codes: expect.arrayContaining(["APPROVAL_GRANTED", "WEBHOOK_APPROVED"]) });
+    expect((await p.h.store.getRequisition(p.requisition_id))!.state).toBe("paid");
+    expect(p.sent.filter((s) => s.url.includes("/ucp/")).map((s) => s.method)).toEqual(["POST", "GET", "POST"]);
+    expect(await p.cardRow()).toMatchObject({ state: "used", amount_minor: 478080, merchant_id: "spendwrit-supplier-a", request_id: p.round, card_network: "simulated" });
+    expect(await p.mandate()).toMatchObject({ request_id: p.round, state: "issued", order_id: expect.stringMatching(/^ord_/), approved_action_digest: (await p.h.approvals.cards.forRequisition(p.requisition_id, T0))!.approved_action_digest });
+
+    expect(p.events().slice(-6)).toEqual(["approval_decided", "checkout_signed", "mandate_issued", "card_minted", "authorization_decided", "order_confirmed"]);
+    const receipts = p.h.receipts.records.slice(-5);
+    expect(new Set(receipts.map((r) => r.request_id))).toEqual(new Set([p.round]));
+    expect(new Set(receipts.flatMap((r) => r.approved_action_digest ?? []))).toEqual(new Set([(await p.mandate())!.approved_action_digest]));
+    // The suppliers' ledger learned that the nonce is used.
+    expect(await p.h.ledger.isConsumed((await p.mandate())!.nonce!)).toBe(true);
+  });
+
+  it("the ID that opens the receipt chain is never sent to a supplier, nor put in the mandate or the card", async () => {
+    const p = await awarded();
+    await p.approve();
+    const body = JSON.parse(completes(p.sent)[0]!.body) as { ap2: { checkout_mandate: string } };
+    const spendwrit = claimsOf(body.ap2.checkout_mandate).find(([, name]) => name === "spendwrit")![2] as Record<string, unknown>;
+    expect(spendwrit).toMatchObject({ request_id: p.round, quote_hash: p.card.signed_fields.quote_hash, policy_decision_digest: p.card.gate.decision_digest, amount: { amount_minor: 478080, currency: "USD" } });
+    for (const text of [JSON.stringify(p.sent), JSON.stringify(claimsOf(body.ap2.checkout_mandate)), JSON.stringify(await p.h.d1.prepare("SELECT * FROM payment_cards, payment_simulated_cards, mandates").all())]) {
+      expect(text).toContain(p.round);
+      expect(text).not.toContain(p.creating);
+    }
+    // The mandate itself is not kept.
+    expect(JSON.stringify(await p.mandate())).not.toContain(body.ap2.checkout_mandate.slice(0, 60));
+  });
+
+  it("is bought once, however often the approval is replayed or the checkout is started", async () => {
+    const p = await awarded();
+    await p.approve();
+    const before = p.sent.length;
+    expect((await p.approve()).json).toMatchObject({ replayed: true });
+    await Promise.all([p.h.checkout.start(p.requisition_id), p.h.checkout.start(p.requisition_id)]);
+    expect(p.sent).toHaveLength(before);
+    expect(await p.h.count("payment_cards")).toBe(1);
+  });
+
+  it("starts from a replayed approval if its background work never ran", async () => {
+    const p = await awarded();
+    const start = vi.spyOn(p.h.checkout, "start").mockResolvedValueOnce(undefined);
+    await p.approve();
+    start.mockResolvedValueOnce(undefined);
+    expect(await p.status()).toMatchObject({ state: "approved" });
+    await p.approve();
+    expect(start).toHaveBeenCalledTimes(3);
+    expect(await p.status()).toMatchObject({ state: "paid" });
+  });
+
+  it("starts from a status read if its background work never ran, once", async () => {
+    const p = await awarded();
+    vi.spyOn(p.h.checkout, "start").mockResolvedValueOnce(undefined);
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "approved" });
+    await p.status();
+    await p.h.settle();
+    await vi.waitFor(async () => expect(await p.status()).toMatchObject({ state: "paid" }));
+    expect(completes(p.sent)).toHaveLength(1);
+  });
+
+  it("a status read from another demo run starts nothing, nor does anything after a reset", async () => {
+    const p = await awarded();
+    vi.spyOn(p.h.checkout, "start").mockResolvedValueOnce(undefined);
+    await p.approve();
+    const read = (demo_run: string) => p.h.call("GET", `/api/requests/${p.round}/status`, { persona: { ...MANAGER, demo_run } });
+    await read("run_someone_else");
+    await p.h.settle();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(p.sent.filter(isOpen)).toHaveLength(0);
+    await p.h.store.db.batch([p.h.store.deactivateDemoRun(MANAGER.org_id, "default")]);
+    await p.status();
+    await p.approve();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await p.status()).toMatchObject({ state: "approved" });
+    expect(p.sent.filter(isOpen)).toHaveLength(0);
+  });
+
+  it("a reset while the checkout opens: no mandate, no card, declined", async () => {
+    const p = await awarded({ wire: async (send, s, h) => {
+      const answer = await send();
+      if (isRead(s)) await h.store.db.batch([h.store.deactivateDemoRun(MANAGER.org_id, "default")]);
+      return answer;
+    } });
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "declined" });
+    expect([await p.h.count("mandates"), await p.h.count("payment_cards")]).toEqual([0, 0]);
+  });
+
+  it("is declined, not bought, if its background work never ran and the approval has since expired", async () => {
+    const p = await awarded();
+    vi.spyOn(p.h.checkout, "start").mockResolvedValueOnce(undefined);
+    await p.approve();
+    p.h.clock.now += 73 * 3_600_000;
+    await p.status();
+    await vi.waitFor(async () => expect(await p.status()).toMatchObject({ state: "declined", reason_codes: expect.arrayContaining(["APPROVAL_EXPIRED"]) }));
+    expect(p.sent.filter(isOpen)).toHaveLength(0);
+    expect(await p.activeSpend()).toBe(0);
+  });
+
+  it("the mandate is served as a summary, active then consumed", async () => {
+    const p = await awarded({ wire: async (send, s, h) => {
+      if (isComplete(s)) seen = await new MandateStore(h.d1).get((JSON.parse(s.body) as { payment: { instruments: { credential: { mandate_id: string } }[] } }).payment.instruments[0]!.credential.mandate_id);
+      return send();
+    } });
+    let seen: Awaited<ReturnType<MandateStore["get"]>> = null;
+    await p.approve();
+    expect(seen).toMatchObject({ kind: "closed", revoked: false, consumed: false, summary: { iss: BUYER, request_id: p.round, merchant_id: "spendwrit-supplier-a", amount: { amount_minor: 478080 } } });
+    expect(seen!.summary.exp - seen!.summary.iat).toBe(1800);
+    expect(await new MandateStore(p.h.d1).get(seen!.mandate_id)).toMatchObject({ consumed: true, revoked: false });
+  });
+});
+
+describe("a checkout that is not what was approved is refused before any mandate or card exists", () => {
+  const refused = async (p: Awaited<ReturnType<typeof awarded>>, reason: string) => {
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "declined", next: "requester", reason_codes: expect.arrayContaining([reason]) });
+    expect([await p.h.count("mandates"), await p.h.count("payment_cards"), completes(p.sent).length]).toEqual([0, 0, 0]);
+    expect(p.events().at(-1)).toBe("checkout_signed");
+    expect(p.h.receipts.records.at(-1)).toMatchObject({ request_id: p.round, outcome: "BLOCK", checks: [{ result: "fail" }] });
+    expect(await p.activeSpend()).toBe(0);
+  };
+
+  it("the supplier raises its price after the approval", async () => {
+    const p = await awarded();
+    p.kits.a.misbehaviour = new Set(["raise_price"]);
+    await refused(p, "PRICE_RISE_RECONFIRM");
+  });
+
+  it("a cheaper checkout is refused too: only the approved amount will do", async () => {
+    const p = await awarded({ wire: async (send, s) => {
+      if (!isRead(s)) return send();
+      const checkout = await unsigned(send);
+      const text = JSON.stringify(checkout).replaceAll("478080", "476080").replaceAll('"price":23904', '"price":23804');
+      return Response.json(await signCheckout(JSON.parse(text), { kid: p.kits.a.signer.kid, privateKey: p.kits.a.signer.privateKey }));
+    } });
+    await refused(p, "MANDATE_AMOUNT_MISMATCH");
+  });
+
+  it("another item at the same total", async () => {
+    const p = await awarded({ wire: async (send, s) => {
+      if (!isRead(s)) return send();
+      const checkout = await unsigned(send);
+      return Response.json(await signCheckout(JSON.parse(JSON.stringify(checkout).replaceAll("A-CHAIR-ERGO-220", "A-CHAIR-ERGO-221")), { kid: p.kits.a.signer.kid, privateKey: p.kits.a.signer.privateKey }));
+    } });
+    await refused(p, "MANDATE_LINE_ITEMS_MISMATCH");
+  });
+
+  it("a checkout altered on the way", async () => {
+    await refused(await awarded({ wire: async (send, s) => (isRead(s) ? new Response((await (await send()).text()).replaceAll("478080", "478081")) : send()) }), "MERCHANT_AUTHORIZATION_INVALID");
+  });
+
+  it("a checkout signed by another merchant", async () => {
+    const p = await awarded({ wire: async (send, s) => {
+      if (!isRead(s)) return send();
+      const checkout = await unsigned(send);
+      return Response.json(await signCheckout(checkout, { kid: p.kits.b.signer.kid, privateKey: p.kits.b.signer.privateKey }));
+    } });
+    await refused(p, "MERCHANT_AUTHORIZATION_INVALID");
+  });
+
+  it("the kill switch is engaged between the approval and the mandate", async () => {
+    await refused(await awarded({ wire: async (send, s, h) => {
+      const answer = await send();
+      if (isRead(s)) await h.payments.store.engage("org_juniper_bakery", "usr_owner_jun", "2027-01-13T17:00:00Z", [], "default");
+      return answer;
+    } }), "KILL_SWITCH_ACTIVE");
+  });
+
+  it("the kill switch is engaged after the last look, just before the mandate is recorded", async () => {
+    const p = await awarded();
+    const look = p.h.payments.store.killSwitchActive.bind(p.h.payments.store);
+    let looks = 0;
+    vi.spyOn(p.h.payments.store, "killSwitchActive").mockImplementation(async (org, run) => {
+      const active = await look(org, run);
+      if (++looks === 2) await p.h.payments.store.engage("org_juniper_bakery", "usr_owner_jun", "2027-01-13T17:00:00Z", [], "default");
+      return active;
+    });
+    await refused(p, "KILL_SWITCH_ACTIVE");
+  });
+
+  it("the approval expires while the checkout opens", async () => {
+    await refused(await awarded({ wire: async (send, s, h) => {
+      const answer = await send();
+      if (isRead(s)) h.clock.now += 73 * 3_600_000;
+      return answer;
+    } }), "MANDATE_EXPIRED");
+  });
+});
+
+describe("after the mandate exists", () => {
+  it("the kill switch between mandate and card: no card, the mandate is revoked, and a quick release does not revive it", async () => {
+    const p = await awarded();
+    const mint = p.h.payments.mintCard.bind(p.h.payments);
+    vi.spyOn(p.h.payments, "mintCard").mockImplementation(async (input) => {
+      await p.h.payments.store.engage("org_juniper_bakery", "usr_owner_jun", "2027-01-13T17:00:00Z", [], "default");
+      await p.h.payments.store.release("org_juniper_bakery", "usr_owner_jun", "2027-01-13T17:00:00Z", [], "default");
+      return mint(input);
+    });
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "declined" });
+    expect([await p.h.count("payment_cards"), completes(p.sent).length]).toEqual([0, 0]);
+    expect(await p.mandate()).toMatchObject({ state: "revoked" });
+  });
+
+  it("the kill switch between card and payment: our webhook declines and nothing is charged", async () => {
+    const p = await awarded({ wire: async (send, s, h) => {
+      if (isComplete(s)) await h.payments.store.engage("org_juniper_bakery", "usr_owner_jun", "2027-01-13T17:00:00Z", [], "default");
+      return send();
+    } });
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "declined", reason_codes: expect.arrayContaining(["WEBHOOK_DECLINE_KILL_SWITCH"]) });
+    expect(await p.cardRow()).toMatchObject({ state: "revoked" });
+    expect(p.events()).not.toContain("order_confirmed");
+  });
+
+  it("a supplier that charges more than the mandate is declined, and its card cannot be used later", async () => {
+    const p = await awarded();
+    p.kits.a.misbehaviour = new Set(["overcharge"]);
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "declined", reason_codes: expect.arrayContaining(["WEBHOOK_DECLINE_AMOUNT_MISMATCH"]) });
+    expect(await p.cardRow()).toMatchObject({ state: "revoked" });
+    expect(await p.mandate()).toMatchObject({ state: "revoked" });
+  });
+
+  it("no answer to the complete request: outcome_unknown, sent once, never again, and it still counts as spend", async () => {
+    const p = await awarded({ timeoutMs: 400, wire: (send, s) => (isComplete(s) ? never({ signal: AbortSignal.timeout(2000) }) : send()) });
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "outcome_unknown", next: "requester", reason_codes: expect.arrayContaining(["OUTCOME_UNKNOWN"]) });
+    await p.approve();
+    await p.h.checkout.start(p.requisition_id);
+    expect(completes(p.sent)).toHaveLength(1);
+    expect(p.events().at(-1)).toBe("outcome_unknown");
+    expect(await p.activeSpend()).toBe(1);
+    // Nothing can be charged later either, and the receipt names the mandate.
+    expect([(await p.mandate())!.state, (await p.cardRow())!.state]).toEqual(["revoked", "revoked"]);
+    expect(p.h.receipts.records.at(-1)!.subject).toMatchObject({ mandate_id: (await p.mandate())!.mandate_id });
+  });
+
+  it("a signed order for other items at the same total is not paid", async () => {
+    const p = await awarded({ wire: async (send, s) => {
+      if (!isComplete(s)) return send();
+      const order = await unsigned(send);
+      return Response.json(await signCheckout(JSON.parse(JSON.stringify(order).replaceAll("A-CHAIR-ERGO-220", "A-CHAIR-ERGO-221")), { kid: p.kits.a.signer.kid, privateKey: p.kits.a.signer.privateKey }));
+    } });
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "outcome_unknown" });
+    expect(p.events()).not.toContain("order_confirmed");
+  });
+
+  it("one that died after its mandate and card were made ends them on the next status read", async () => {
+    const p = await awarded({ wire: (send, s) => (isComplete(s) ? new Promise<Response>(() => undefined) : send()), timeoutMs: 60_000 });
+    void p.approve();
+    await vi.waitFor(async () => expect(completes(p.sent)).toHaveLength(1));
+    p.h.clock.now += CHECKOUT_STALE_MS + 1000;
+    expect(await p.status()).toMatchObject({ state: "outcome_unknown" });
+    expect([(await p.mandate())!.state, (await p.cardRow())!.state, await p.activeSpend()]).toEqual(["revoked", "revoked", 1]);
+    expect(p.h.receipts.records.at(-1)!.subject).toMatchObject({ mandate_id: (await p.mandate())!.mandate_id });
+  });
+
+  it("an answer lost after the supplier was paid is outcome_unknown, not declined", async () => {
+    const p = await awarded({ wire: async (send, s) => {
+      const answer = await send();
+      return isComplete(s) ? new Response("bad gateway", { status: 502 }) : answer;
+    } });
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "outcome_unknown" });
+    expect(await p.cardRow()).toMatchObject({ state: "used" });
+  });
+
+  it("a supplier that denies a payment our webhook approved is outcome_unknown", async () => {
+    const p = await awarded({ wire: async (send, s) => {
+      const answer = await send();
+      return isComplete(s) ? new Response("{}", { status: 422 }) : answer;
+    } });
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "outcome_unknown" });
+  });
+
+  it("an order our webhook never approved a payment for is not paid", async () => {
+    const p = await awarded();
+    p.kits.a.acquirer = { authorize: async () => ({ status: "approved", authorization_ref: "iauth_SYNTHETIC_invented" }) };
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "outcome_unknown" });
+    expect(p.events()).not.toContain("order_confirmed");
+  }, 10_000);
+
+  it("a used mandate buys nothing more: not at the same supplier, not at another, not with a new checkout", async () => {
+    const p = await awarded();
+    await p.approve();
+    const used = completes(p.sent)[0]!;
+    const post = async (letter: ConfigLetter, path: string, body: string) => {
+      const deps = { ...p.kits[letter], admission: async () => ({ allowed: true as const }) };
+      const response = await route(deps, new Request(`${deps.config.supplier.origin}${path}`, { method: "POST", headers: { "content-type": "application/json", "ucp-agent": used.headers["ucp-agent"]!, "request-id": requestId(), "idempotency-key": requestId() }, body }));
+      return (await response.json()) as { id: string; status: string; messages?: { code: string; reason_code?: string }[] };
+    };
+    const again = await post("a", new URL(used.url).pathname, used.body);
+    expect(again).toMatchObject({ status: "completed", messages: [{ code: "invalid_state" }] });
+    const open = (letter: ConfigLetter, sku: string) => post(letter, "/ucp/v1/checkout-sessions", JSON.stringify({ line_items: [{ item: { id: sku }, quantity: 20 }] }));
+    const second = await post("a", `/ucp/v1/checkout-sessions/${(await open("a", "A-CHAIR-ERGO-220")).id}/complete`, used.body);
+    expect(second.messages?.[0]?.reason_code).toBe("MANDATE_CHECKOUT_UNBOUND");
+    const elsewhere = await post("b", `/ucp/v1/checkout-sessions/${(await open("b", "B-SEAT-PRO-9")).id}/complete`, used.body);
+    expect(elsewhere.messages?.[0]?.reason_code).toBe("MANDATE_MERCHANT_MISMATCH");
+    expect(await p.h.d1.prepare("SELECT COUNT(*) AS n FROM payment_webhook_decisions WHERE decision = 'approve'").first()).toEqual({ n: 1 });
+  });
+
+  it("a supplier that charges the mandate twice is paid once", async () => {
+    const p = await awarded();
+    p.kits.a.misbehaviour = new Set(["redeem_mandate_again"]);
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "paid" });
+    const { results } = await p.h.d1.prepare("SELECT reason_code FROM payment_webhook_decisions ORDER BY reason_code").all<{ reason_code: string }>();
+    expect(results.map((r) => r.reason_code)).toEqual(["WEBHOOK_APPROVED", "WEBHOOK_DECLINE_NONCE_REPLAYED"]);
+  });
+});
+
+describe("a checkout that stops, or never starts", () => {
+  it("a stopped one becomes outcome_unknown on the next status read, once", async () => {
+    const p = await awarded({ wire: (send, s) => (isOpen(s) ? new Promise<Response>(() => undefined) : send()), timeoutMs: 60_000 });
+    void p.approve();
+    await vi.waitFor(async () => expect(await p.status()).toMatchObject({ state: "checkout_pending", next: "supplier" }));
+    p.h.clock.now += CHECKOUT_STALE_MS + 1000;
+    const [one, two] = await Promise.all([p.status(), p.status()]);
+    expect([one.state, two.state]).toEqual(["outcome_unknown", "outcome_unknown"]);
+    expect(p.events().filter((e) => e === "outcome_unknown")).toHaveLength(1);
+    expect(p.h.receipts.records.at(-1)).toMatchObject({ checks: [{ check: "checkout.stale", result: "fail" }] });
+    // No card was ever made, so it does not count as spend.
+    expect(await p.activeSpend()).toBe(0);
+  });
+
+  it("without suppliers that have a checkout the purchase stays approved, and the log says why", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const h = harness();
+    const requisition_id = (await h.call("POST", "/api/requisitions", { key: requestId(), body: CHAIRS })).json!.requisition_id as string;
+    const round = requestId();
+    await h.call("POST", `/api/requisitions/${requisition_id}/quote-requests`, { key: round, body: ALL });
+    await h.settle();
+    const card = (await h.approvals.cards.forRequisition(requisition_id, T0))!.card;
+    await h.call("POST", `/api/approvals/${card.card_id}/decision`, { persona: MANAGER, key: requestId(), body: { decision: "approve", decision_digest: card.gate.decision_digest } });
+    await h.settle();
+    expect((await h.call("GET", `/api/requests/${round}/status`)).json).toMatchObject({ state: "approved" });
+    expect(warn.mock.calls.flat().join()).toContain("these suppliers have no checkout");
+    expect([await h.count("mandates"), await h.count("payment_cards")]).toEqual([0, 0]);
+  });
+
+  it("an award that needs no approver stops at awarded: a mandate must name an approver's signature", async () => {
+    const h = harness();
+    const requisition_id = (await h.call("POST", "/api/requisitions", { key: requestId(), body: STAPLER })).json!.requisition_id as string;
+    await h.call("POST", `/api/requisitions/${requisition_id}/quote-requests`, { key: requestId(), body: ALL });
+    await h.settle();
+    expect((await h.store.getRequisition(requisition_id))!.state).toBe("awarded");
+    await h.checkout.start(requisition_id);
+    expect((await h.store.getRequisition(requisition_id))!.state).toBe("awarded");
+    expect(await h.count("mandates")).toBe(0);
+  });
+});

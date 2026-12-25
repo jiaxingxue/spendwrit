@@ -52,6 +52,12 @@ database_name = "spendwrit-authority"
 database_id = "c66e9486-795d-4f17-b90e-5e2a9f900dcc"
 migrations_dir = "migrations"
 
+# The ledger of used mandate nonces, hosted by services/nonce-ledger, which must be deployed first.
+[[durable_objects.bindings]]
+name = "NONCE_LEDGER"
+class_name = "NonceLedger"
+script_name = "spendwrit-nonce-ledger"
+
 # Rate limits (src/rate-limit.ts says what each one counts, and why judges sharing an office address
 # aren't blocked): calls per 60 seconds, per Cloudflare location, approximate. namespace_id only has
 # to be unique in the account.
@@ -88,7 +94,7 @@ RUNTIME_VERSION = "authority-0.1.0-preview"
 BUYER_ORIGIN = "https://spendwrit-pv-buyer.pages.dev"
 # "http" calls the supplier sites of the same PR (https://pr-<N>.spendwrit-pv-supplier-<x>.pages.dev),
 # with signed requests. It needs those sites to forward to the Supplier Kit and the buyer site to
-# forward /.well-known/http-message-signatures-directory here. This Worker is shared by every PR and
+# forward /.well-known/http-message-signatures-directory and /.well-known/jwks.json here. This Worker is shared by every PR and
 # the last deploy wins, so switch it when that is true for the previews in use.
 SUPPLIER_MODE = "fixtures"
 SUPPLIER_TIMEOUT_MS = "8000"
@@ -108,6 +114,11 @@ binding = "AUTHORITY_DB"
 database_name = "spendwrit-authority-preview"
 database_id = "dedbe92c-a4d4-4172-9a8d-2b117b7352fb"
 migrations_dir = "migrations"
+
+[[env.preview.durable_objects.bindings]]
+name = "NONCE_LEDGER"
+class_name = "NonceLedger"
+script_name = "spendwrit-nonce-ledger-preview"
 
 [[env.preview.ratelimits]]
 name = "MCP_RUN_LIMITER"

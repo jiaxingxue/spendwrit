@@ -57,6 +57,26 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 - **Transport.** The suppliers' public origins, whose Pages sites forward to the Supplier Kit Workers. The optional service bindings `SUPPLIER_A`, `SUPPLIER_B` and `SUPPLIER_C` replace that hop and are not configured: a binding to a Worker that is not deployed yet fails the deploy.
 - **Key directory.** `GET /.well-known/http-message-signatures-directory` serves the throwaway public key on previews and local runs, and is 404 in production, where the buyer site serves the committed file.
 
+### Checkout (`src/checkout.ts`, `src/mandates.ts`)
+
+An approval starts it in the background: `approved` → `checkout_pending` → `paid`, `declined` or `outcome_unknown`, on the quote round's request and the requisition.
+
+1. Open a UCP checkout at the awarded supplier and read it back. Verify the supplier's signature and require exactly the approved lines, amounts and currency. A line price that rounds differently is refused, never adjusted.
+2. Issue one closed mandate (at most 30 minutes, never past the approval or the checkout). Its holder key is made for that purchase and cannot be exported.
+3. Mint the single-use card, then complete the checkout with the mandate and the card reference.
+4. `paid` needs both the supplier's signed order and our own webhook's approval.
+
+- **One attempt per award.** The first statement claims it, and no call to a supplier is repeated. Replaying the approval, or reading the status, starts a checkout that never began, and does nothing otherwise. If the approval has expired by then, the purchase is declined instead. A status read starts one only for a reader in the same demo run, and nothing starts in a run that was reset.
+- **Unknown stays unknown.** A supplier call with no clear answer, or a supplier and a webhook that disagree, ends `outcome_unknown`. A checkout still pending after 2 minutes gets there on the next status read. It still counts as spend, unless no card was ever minted for it: then nothing can have been charged. Its mandate and unused card are revoked either way.
+- **Declined means nothing can be charged.** The mandate and its unused card are revoked before `declined` is recorded.
+- **Kill switch.** Checked before anything starts and right before the mandate is issued, and again by the database as mandate and card are written. Engaging it also revokes a mandate whose card does not exist yet.
+- **Request IDs.** Suppliers, mandates and cards see the quote round's ID only, never the one that created the purchase.
+- **Receipts:** `checkout_signed`, `mandate_issued`, `card_minted`, `authorization_decided`, `order_confirmed`. The contract has no event for a purchase that stopped, so that is a `checkout_signed` with outcome `BLOCK` and the failed check, or `outcome_unknown`.
+- **Stored** (migration `0008_mandates.sql`): a summary and the presentation's digest, never the mandate. MCP `get_mandate` reads it, and `verify_receipt` checks `mandate_binding` against it.
+- **Nonce ledger.** The webhook's D1 transaction consumes a nonce. The result is then copied to the `NonceLedger` Durable Object (hosted by `services/nonce-ledger`), which the suppliers read before they ask for money.
+- **Known limits.** If the counter-offer gets no answer, the approval card shows the list price while the supplier's checkout may apply its volume price; the amounts differ, so the purchase is declined and nothing is charged. A kill switch that is engaged and released again before the mandate exists does not stop that purchase.
+- **What stays put.** With `SUPPLIER_MODE = "fixtures"` the suppliers have no checkout: the purchase stays `approved` and the log says why. The same goes for a missing `MANDATE_SIGNING_JWK`. An award that needs no approver stays `awarded`, because the mandate contract requires a reference to an approver's signature.
+
 ### Payments (WS5, `payments/`)
 
 | Operation | Route | Notes |
@@ -151,7 +171,7 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 | `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production leaves `SUPPLIER_MODE` unset until the supplier sites are live |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 
-Not today, by build-plan day: Slack (Day 6); passkey step-up and solo mode (Day 11); closed mandate issue and the checkout call to `Payments.mintCard` (WS2/WS5, Day 6); QBO (WS8, Day 11). The API works with no MCP.
+Not today, by build-plan day: Slack (Day 6); passkey step-up and solo mode (Day 11); QBO (WS8, Day 11). The API works with no MCP.
 
 Decision 12 (`X-SpendWrit-Simulate: budget-spent`) belongs to `/llm/default`, which the buyer site's Pages Function serves (contracts `llm/default-endpoint.md`, producer WS7), so this Worker has no hook for it.
 

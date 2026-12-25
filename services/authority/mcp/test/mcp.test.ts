@@ -7,9 +7,9 @@ import { describe, expect, it } from "vitest";
 import type { PolicyEngine, PolicyInput } from "@spendwrit/contracts";
 import type { ValidateFunction } from "ajv";
 import toolsFile from "@spendwrit/contracts/mcp/tools.json" with { type: "json" };
-import { exportChain } from "@spendwrit/receipts";
+import { exportChain, ReceiptChainWriter } from "@spendwrit/receipts";
 import { createAjv } from "../../../../packages/contracts/test/helpers.js";
-import { honestChain, makeKeys, pins } from "../../../../packages/receipts/src/test-support.js";
+import { draftFor, honestChain, makeKeys, pins } from "../../../../packages/receipts/src/test-support.js";
 import { CHAIRS, MANAGER, REQUESTER, requestId, T0 } from "../../test/harness.js";
 import type { Persona } from "../../src/session.js";
 import { MAX_BODY_BYTES, originPolicy, TOOL_DEFINITIONS, validateCheckArgs, validateMandateArgs, validateReceiptArgs, type MandateRecord, type ReceiptChainSource } from "../src/index.js";
@@ -594,6 +594,26 @@ describe("verify_receipt", () => {
     expectOutput("verify_receipt", res.json?.result?.structuredContent);
     expect(res.json?.result?.structuredContent).toMatchObject({ valid: false, first_break: "rcpt_synthetic_0001" });
     expect(res.json?.result?.content?.[1]?.text).toMatch(/first break at rcpt_synthetic_0001/);
+  });
+
+  it("mandate_binding: the receipt and the mandate it names must agree", async () => {
+    const keys = await makeKeys();
+    const writer = new ReceiptChainWriter("chn_synthetic_test", keys.authority);
+    await writer.append(await draftFor(0, "mandate_issued", keys, { subject: { requisition_id: "req_chairs_0001", mandate_id: "mdc_chairs_0001" } }));
+    const exported = exportChain({ issuer: BUYER, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z", external_records: [] });
+    const receipts: ReceiptChainSource = { available: true, load: async () => ({ chain: exported, ...pins(keys) }) };
+    const bound = exported.receipts[0]!;
+    const right: MandateRecord = { mandate_id: bound.subject.mandate_id!, kind: "closed", org_id: "org_juniper_bakery", demo_run: "default", revoked: false, consumed: true, approved_action_digest: bound.approved_action_digest!, presentation_digest: "B".repeat(43), summary: { iss: BUYER, iat: 1, exp: 2, merchant_id: "spendwrit-supplier-a", request_id: bound.request_id, ...(bound.amount ? { amount: bound.amount } : {}) } };
+    const check = async (mandate: MandateRecord | null) => {
+      const m = mcpHarness({ receipts, mandates: { available: true, get: async () => mandate } });
+      const out = (await m.call("verify_receipt", { receipt_id: bound.receipt_id })).json?.result?.structuredContent;
+      expectOutput("verify_receipt", out);
+      return { valid: out?.valid, result: out?.checks?.find((c) => c.check === "mandate_binding")?.result };
+    };
+    expect(await check(right)).toEqual({ valid: true, result: "pass" });
+    for (const wrong of [null, { ...right, demo_run: "run_b" }, { ...right, approved_action_digest: "C".repeat(43) }, { ...right, summary: { ...right.summary, request_id: "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a61" } }]) {
+      expect(await check(wrong)).toEqual({ valid: false, result: "fail" });
+    }
   });
 
   it("refuses both or neither of receipt_id and request_id", async () => {

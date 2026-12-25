@@ -20,11 +20,12 @@
  */
 import { IDEMPOTENCY_HEADER } from "@spendwrit/contracts";
 import type { Approvals } from "./approvals.js";
+import type { Checkout } from "./checkout.js";
 import type { McpServer } from "../mcp/src/server.js";
 import type { Payments } from "../payments/src/index.js";
 import { json, problem, ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
-import type { AuthorityService } from "./service.js";
+import { demoRun, type AuthorityService } from "./service.js";
 import type { PersonaSwitch } from "./persona-switch.js";
 import type { ReceiptRoutes } from "./receipt-routes.js";
 import type { PersonaResolver } from "./session.js";
@@ -59,8 +60,8 @@ function idempotencyKey(request: Request): string {
   return key;
 }
 
-export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null): App {
-  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals);
+export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null, checkout: Checkout | null = null): App {
+  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout);
   if (!payments) return inner;
   return {
     // Every response names the card network (SpendWrit-Card-Network, and the label "Simulated card
@@ -74,7 +75,7 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver, 
   };
 }
 
-function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null): App {
+function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null, checkout: Checkout | null): App {
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);
@@ -122,6 +123,8 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
         if (approvals && (m = path.match(/^\/api\/approvals\/([^/]+)\/decision$/)) && request.method === "POST") {
           const key = idempotencyKey(request);
           const result = await approvals.decide(persona, key, decodeURIComponent(m[1]!), await readJson(request, key));
+          // On a replay too: if the first answer's background work never ran, this starts it. It starts once.
+          if (checkout && result.ack.state === "approved" && result.ack.requisition_id) schedule(checkout.start(result.ack.requisition_id));
           return json(result.ack, result.status);
         }
         if (path === "/api/kill-switch" && payments) {
@@ -135,7 +138,10 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
           }
         }
         if ((m = path.match(/^\/api\/requests\/([^/]+)\/status$/)) && request.method === "GET") {
-          return json(await service.getStatus(persona, decodeURIComponent(m[1]!)));
+          const status = await service.getStatus(persona, decodeURIComponent(m[1]!));
+          // Approved, but its background work never ran: pick it up, for a reader in the same demo run. It starts once.
+          if (checkout && status.state === "approved" && status.requisition_id) schedule(checkout.start(status.requisition_id, demoRun(persona)));
+          return json(status);
         }
         throw new ProblemError("notFound");
       } catch (error) {
