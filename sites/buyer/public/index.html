@@ -65,13 +65,13 @@
           <h3>Switch to manager and approve</h3>
           <p>Use the labelled persona switch to act as the <em>manager</em>, then approve the card in the approver inbox (Slack shows the same card).</p>
           <p class="look-for"><strong>Look for:</strong> the requester cannot approve their own request; the card shows only signed fields. <strong>Control:</strong> separation of duties and human approval.</p>
-          <p class="step-actions"><button type="button" data-testid="guided-demo-run-4" data-run="4">Switch to manager</button> <label><input type="checkbox" data-testid="guided-demo-done-4" data-done="4"> Done</label></p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-4" data-run="4">Switch to manager and open the inbox</button> <label><input type="checkbox" data-testid="guided-demo-done-4" data-done="4"> Done</label></p>
         </li>
         <li data-testid="guided-demo-step-5" data-step="5">
           <h3>See "paid", the receipt and the Verifier</h3>
-          <p>The activity panel moves from "pending" to "paid" and shows the receipt. The single-use card is authorized on the <strong data-testid="guided-demo-card-network">Simulated card network</strong>: the mandate and webhook checks are real, the card network is simulated.</p>
+          <p>The purchase status moves from "Checkout pending" to "Paid" and links to its receipts. The single-use card is authorized on the <strong data-testid="guided-demo-card-network">Simulated card network</strong>: the mandate and webhook checks are real, the card network is simulated.</p>
           <p class="look-for"><strong>Look for:</strong> every check passes in the independent Verifier. <strong>Control:</strong> signed mandate, single-use card, verifiable receipt chain.</p>
-          <p class="step-actions"><a data-testid="guided-demo-verifier" href="https://spendwrit-verifier.pages.dev/" target="_blank" rel="noopener noreferrer">Open the Verifier</a> <label><input type="checkbox" data-testid="guided-demo-done-5" data-done="5"> Done</label></p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-5" data-run="5">Show the purchase status</button> <a data-testid="guided-demo-verifier" href="https://spendwrit-verifier.pages.dev/" target="_blank" rel="noopener noreferrer">Open the Verifier</a> <label><input type="checkbox" data-testid="guided-demo-done-5" data-done="5"> Done</label></p>
         </li>
         <li data-testid="guided-demo-step-6" data-step="6">
           <h3>Try a blocked case and the Conformance lab</h3>
@@ -120,6 +120,28 @@
           <!-- The runtime's own settings panel stays unused: the panel above keeps the key in this tab only. -->
           <div hidden><div data-ns-slot="settings"></div></div>
         </div>
+      </section>
+      <section class="inbox" data-testid="approver-inbox" aria-labelledby="inbox-heading">
+        <h2 id="inbox-heading" tabindex="-1">Approver inbox</h2>
+        <p class="note">Purchases waiting for a manager or owner. Each card shows what the supplier signed and what the policy decided. Synthetic data; no real money.</p>
+        <div class="inbox-controls">
+          <label for="inbox-filter">Show</label>
+          <select id="inbox-filter" data-testid="inbox-filter">
+            <option value="pending">waiting</option>
+            <option value="approved">approved</option>
+            <option value="denied">denied</option>
+            <option value="expired">expired</option>
+          </select>
+          <button type="button" data-testid="inbox-refresh">Refresh</button>
+        </div>
+        <p role="status" data-testid="inbox-status">Loading…</p>
+        <ul class="card-list" data-testid="inbox-cards"></ul>
+      </section>
+      <section class="purchases" data-testid="purchase-status" aria-labelledby="purchase-heading">
+        <h2 id="purchase-heading" tabindex="-1">Purchase status</h2>
+        <p class="note" data-testid="purchase-empty">Purchases you start in this tab appear here. Synthetic data; no real money.</p>
+        <ul class="card-list" data-testid="purchase-list" aria-live="polite"></ul>
+        <button type="button" data-testid="purchase-refresh">Refresh</button>
       </section>
       <section class="activity" data-testid="activity-panel" aria-labelledby="activity-heading">
         <h2 id="activity-heading">Activity</h2>

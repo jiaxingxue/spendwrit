@@ -17,9 +17,10 @@ const req = (path: string, init: RequestInit = {}) => new Request(`https://origi
 const binding = () => vi.fn(async (r: Request) => new Response(JSON.stringify({ path: new URL(r.url).pathname, auth: r.headers.get("authorization") })));
 
 describe("Pages Functions routes", () => {
-  it.each(["supplier-a", "supplier-b", "supplier-c"])("%s: only /api/*, /ucp/* and /.well-known/ucp, each to the Supplier Kit", async (site) => {
-    expect(routes(site)).toEqual(["/.well-known/ucp.ts", "/api/[[path]].ts", "/ucp/[[path]].ts"]);
-    for (const r of routes(site)) {
+  it.each(["supplier-a", "supplier-b", "supplier-c"])("%s: only /api/*, /ucp/*, /.well-known/ucp and the public key file, each to the Supplier Kit", async (site) => {
+    // The key file has rules of its own: keys.test.ts.
+    expect(routes(site)).toEqual(["/.well-known/jwks.json.ts", "/.well-known/ucp.ts", "/api/[[path]].ts", "/ucp/[[path]].ts"]);
+    for (const r of routes(site).filter((r) => r !== "/.well-known/jwks.json.ts")) {
       const mod = await import(join(SITES, site, "functions", r));
       const fetch = binding();
       const res = await mod.onRequest({ request: req("/api/catalogue"), env: { SUPPLIER_KIT: { fetch } } });
@@ -55,7 +56,7 @@ describe("supplier forwarding", () => {
     const fetch = binding();
     const env = { SUPPLIER_KIT: { fetch } };
     for (const [path, method, status] of [
-      ["/api/catalogue", "POST", 405], ["/api/supplier", "DELETE", 405], ["/api/quotes", "GET", 405],
+      ["/api/catalogue", "POST", 405], ["/api/supplier", "DELETE", 405], ["/api/quotes", "GET", 405], ["/api/quotes/counter", "GET", 405], ["/api/quotes/other", "POST", 404],
       ["/ucp/v1/checkout-sessions/cs_1", "DELETE", 405], ["/api/admin", "GET", 404], ["/api/llm/chat/completions", "POST", 404],
       ["/ucp/v1/checkout-sessions/cs_1/refund", "POST", 404], ["/.well-known/ucp/x", "GET", 404],
     ] as const) {
@@ -63,8 +64,8 @@ describe("supplier forwarding", () => {
       expect(res.status, `${method} ${path}`).toBe(status);
     }
     expect(fetch).not.toHaveBeenCalled();
-    for (const [path, method] of [["/api/catalogue", "GET"], ["/api/supplier", "GET"], ["/api/quotes", "POST"], ["/ucp/v1/checkout-sessions", "POST"],
-      ["/ucp/v1/checkout-sessions/cs_1", "PUT"], ["/ucp/v1/checkout-sessions/cs_1/cancel", "POST"], ["/.well-known/ucp", "GET"]] as const) {
+    for (const [path, method] of [["/api/catalogue", "GET"], ["/api/supplier", "GET"], ["/api/quotes", "POST"], ["/api/quotes/counter", "POST"], ["/ucp/v1/checkout-sessions", "POST"],
+      ["/ucp/v1/checkout-sessions/cs_1", "GET"], ["/ucp/v1/checkout-sessions/cs_1/complete", "POST"], ["/ucp/v1/checkout-sessions/cs_1", "PUT"], ["/ucp/v1/checkout-sessions/cs_1/cancel", "POST"], ["/.well-known/ucp", "GET"]] as const) {
       expect((await supplierForward({ request: req(path, { method, ...(method !== "GET" ? { body: "{}" } : {}) }), env })).status, `${method} ${path}`).toBe(200);
     }
   });
@@ -182,5 +183,7 @@ describe("verifier forwarding", () => {
     expect(fetch).not.toHaveBeenCalled();
     const res = await verifierForward({ request: req("/api/receipts/rcpt_0001", { headers: { authorization: "Bearer sk-test-VISITOR" } }), env });
     expect(await res.json()).toEqual({ path: "/api/receipts/rcpt_0001", auth: null });
+    await verifierForward({ request: req("/api/receipts/chain?request_id=3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60"), env });
+    expect(fetch.mock.lastCall![0].url).toBe("https://origin.test/api/receipts/chain?request_id=3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60");
   });
 });

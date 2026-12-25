@@ -4,8 +4,7 @@
 // Each origin forwards a fixed list of paths and methods to one Worker and nothing else:
 //   suppliers  SUPPLIER_KIT -> spendwrit-supplier-kit-<a|b|c>  (services/supplier-kit routes)
 //   verifier   RECEIPTS     -> spendwrit-authority             (read-only receipt export)
-// The bindings stay commented out in each wrangler.toml until those Workers deploy; until
-// then every forwarded route answers 503 problem+json and nothing is recorded.
+// Without its binding, every forwarded route answers 503 problem+json and nothing is recorded.
 //
 // No route here takes a model key: these origins have no /llm route at all, and BYOK
 // traffic goes from the browser straight to the visitor's router (design §2.1). As on the
@@ -60,7 +59,7 @@ export const SUPPLIER: Forwarding = {
   routes: [
     { path: /^\/\.well-known\/ucp$/, methods: ["GET"] },
     { path: /^\/api\/(catalogue|supplier)$/, methods: ["GET"] },
-    { path: /^\/api\/quotes$/, methods: ["POST"] },
+    { path: /^\/api\/quotes(\/counter)?$/, methods: ["POST"] },
     { path: /^\/ucp\/v1\/checkout-sessions$/, methods: ["POST"] },
     { path: /^\/ucp\/v1\/checkout-sessions\/[^/]+$/, methods: ["GET", "PUT"] },
     { path: /^\/ucp\/v1\/checkout-sessions\/[^/]+\/(complete|cancel)$/, methods: ["POST"] },

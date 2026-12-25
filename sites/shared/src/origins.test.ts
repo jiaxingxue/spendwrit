@@ -82,13 +82,14 @@ describe.each(Object.keys(ORIGINS) as (keyof typeof ORIGINS)[])("%s", (site) => 
     expect(html).not.toMatch(/\son[a-z]+=|<form\b|<input\b/i);
   });
 
-  it("builds with the shared script, keeps build output out of git and leaves its service binding commented out", () => {
+  it("builds with the shared script, keeps build output out of git and binds production to the production Worker and previews to its -preview Worker only", () => {
     expect(json(site, "package.json").scripts).toEqual({ build: "node ../shared/origin-build.mjs", check: "node ../shared/origin-build.mjs --check" });
-    for (const out of ["public/runtime/", "public/actions/", "public/site-actions.js", "public/site.js", "public/styles.css"]) expect(read(site, ".gitignore")).toContain(out);
+    for (const out of ["public/runtime/", "public/actions/", "public/site-actions.js", "public/site.js", "public/styles.css", ...(site === "verifier" ? ["public/verify.js"] : [])]) expect(read(site, ".gitignore")).toContain(out);
     const toml = read(site, "wrangler.toml");
     expect(toml).toMatch(new RegExp(`^name = "spendwrit-${site}"$`, "m"));
-    expect(toml).not.toMatch(/^\s*\[\[(env\.preview\.)?services\]\]/m);
-    expect(toml).toMatch(/^# \[\[services\]\]/m);
+    const [binding, worker] = site === "verifier" ? ["RECEIPTS", "spendwrit-authority"] : ["SUPPLIER_KIT", `spendwrit-supplier-kit-${site.at(-1)}`];
+    const live = toml.split("\n").filter((l) => !l.startsWith("#") && l.trim() !== "").slice(3);
+    expect(live).toEqual(["[[services]]", `binding = "${binding}"`, `service = "${worker}"`, "[[env.preview.services]]", `binding = "${binding}"`, `service = "${worker}-preview"`]);
   });
 
   it("_headers: CORS only on the public agent files, the Buyer Desk's strict CSP on the page, bridge framable", () => {
@@ -133,6 +134,24 @@ describe("Supplier B foreign router (design v3 §3 BYOK row, §6 check 5)", () =
 });
 
 describe("origin checks (sites/shared/origin-build.mjs)", () => {
+  it("copies every module the page script imports", async () => {
+    const copied = ["assistant.js", "settings.js"];
+    const imported = [readFileSync(join(SITES, "shared/src/origin-site.js"), "utf8"), ...copied.map((f) => read("buyer", `public/${f}`))].flatMap((text) => [...text.matchAll(/from "\.\/([^"/]+)"/g)].map((m) => m[1]!));
+    expect(copied).toEqual([...new Set(imported)].sort());
+  });
+
+  it("accept a read action's one query parameter, and only as a whole argument", async () => {
+    const { originProblems } = await kit();
+    const manifest = json("verifier", "public/agent-manifest.json");
+    const spec = json("verifier", "src/actions/read-actions.json");
+    const chain = spec.definitions.find((d: Any) => d.register.name === "get_receipt_chain");
+    expect(chain.destination.path).toBe("/api/receipts/chain?request_id={request_id}");
+    expect(chain.register.inputSchema.required).toEqual(["request_id"]);
+    expect(originProblems(NETWORK("verifier"), manifest, spec)).toEqual([]);
+    chain.destination.path = "/api/receipts/chain?all=1";
+    expect(originProblems(NETWORK("verifier"), manifest, spec)).toEqual(["get_receipt_chain: destination must be a same-origin GET under /api/"]);
+  });
+
   it("flag writes, partners, MCP, private context, same-origin routers and non-GET destinations", async () => {
     const { originProblems } = await kit();
     const manifest = json("supplier-a", "public/agent-manifest.json");

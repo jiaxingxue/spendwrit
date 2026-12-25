@@ -14,18 +14,19 @@
     <header class="shell-header" data-testid="app-shell">
       <div class="brand">
         <h1>SpendWrit Verifier</h1>
-        <p class="tagline">Checks SpendWrit receipts independently: hashes, signatures and mandate bindings are recomputed from public keys, not taken on the buyer's word.</p>
+        <p class="tagline">Checks SpendWrit receipts independently: hashes are recomputed and signatures checked with public keys, not taken on the buyer's word.</p>
       </div>
     </header>
 
     <main>
       <section aria-labelledby="verify-heading">
         <h2 id="verify-heading">Verify a receipt chain</h2>
-        <p data-testid="verifier-placeholder">Coming next: paste or open a receipt chain and see each check pass or fail. This skeleton does not verify anything yet.</p>
+        <p>Your browser fetches one purchase's signed receipts, then recomputes every hash and checks every signature with the buyer's published public keys. It detects edits to any recorded receipt.</p>
+        <div id="verify" class="verify" data-testid="verify"><p class="note">Loading the checker… If this message stays, the checker could not load and nothing has been verified.</p></div>
       </section>
       <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
         <h2 id="assistant-heading">Ask about a receipt</h2>
-        <p>The assistant explains receipts and what each check means, from the synthetic receipt chain. It never says a receipt is valid on its own word.</p>
+        <p>The assistant explains receipts and what each check means, from the synthetic receipt chain. Give it the request ID that created the purchase. It never says a receipt is valid on its own word.</p>
         <p class="assistant-note">Your messages go to the model router you choose in the AI model settings, called straight from this browser. A key you add is never sent to SpendWrit.</p>
         <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load.</p>
         <div id="agent-app">

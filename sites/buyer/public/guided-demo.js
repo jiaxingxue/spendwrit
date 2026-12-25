@@ -49,9 +49,10 @@ const MISSING = "The assistant has not loaded yet; type the request into the cha
 
 /**
  * Wire the panel. `persona` is the object mountPersonaSwitch returns (null when it is missing).
+ * `inbox` and `purchases` are what mountInbox and mountPurchases return: steps 4 and 5 open them.
  * `reload` restarts the page after a reset (the runtime keeps chat history in memory only).
  */
-export function mountGuidedDemo({ doc = document, storage = sessionStorage, persona = null, reload = () => window.location.reload() } = {}) {
+export function mountGuidedDemo({ doc = document, storage = sessionStorage, persona = null, inbox = null, purchases = null, reload = () => window.location.reload() } = {}) {
   const panel = doc.querySelector('[data-testid="guided-demo"]');
   const open = doc.querySelector('[data-testid="guided-demo-open"]');
   if (!panel || !open) return null;
@@ -116,7 +117,13 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     },
     4: async () => {
       if (!(await switchTo(4, "manager"))) return;
-      say(4, "Now acting as the manager (see the persona line at the top).");
+      say(4, "Now acting as the manager (see the persona line at the top). Open the card in the approver inbox.");
+      await inbox?.refresh();
+      inbox?.focus();
+    },
+    5: async () => {
+      await purchases?.refresh();
+      purchases?.focus();
     },
     6: async () => {
       if (chatBusy(doc)) { say(6, BUSY); return; }
