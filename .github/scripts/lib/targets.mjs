@@ -12,6 +12,19 @@ const SECRET = /^[A-Z][A-Z0-9_]*$/;
  * mocks, so integration keys never qualify; adding a name here is a Tier C change.
  */
 export const PREVIEW_SECRET_ALLOWLIST = Object.freeze(["SESSION_HMAC_KEY"]);
+/**
+ * The only secrets a Pages project may receive (runtimeSecrets of a page in targets.json), in its
+ * production environment only: the site key for /llm/default (sites/buyer/functions/llm/). Pages
+ * never get integration keys (those stay in Workers); adding a name here is a Tier C change.
+ */
+export const PAGES_SECRET_ALLOWLIST = Object.freeze(["LLM_DEFAULT_KEY", "LLM_DEFAULT_BASE_URL"]);
+/** Names that never go into any preview, whatever an allowlist says: the site's model key and router. */
+const NEVER_IN_PREVIEW = /^LLM_/;
+
+/** Whether a secret name may never reach a preview (checked again where preview secrets are pushed). */
+export function neverInPreview(name) {
+  return NEVER_IN_PREVIEW.test(name);
+}
 const D1_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REL = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/;
 
@@ -43,6 +56,12 @@ export function validateTargets(t) {
       if (!REL.test(s.dir ?? "") || !REL.test(s.output ?? "") || !REL.test(s.publicDir ?? "")) fail(`bad source paths for ${p.id}`);
       if (s.config !== undefined && !/^[a-z0-9-]+$/.test(s.config)) fail(`bad config for ${p.id}`);
     }
+    if (p.runtimeSecrets !== undefined && !Array.isArray(p.runtimeSecrets)) fail(`runtimeSecrets of ${p.id} must be a list`);
+    for (const s of p.runtimeSecrets ?? []) {
+      if (!SECRET.test(s)) fail(`bad secret name ${s}`);
+      if (!PAGES_SECRET_ALLOWLIST.includes(s)) fail(`${s} may not be pushed into a Pages project (allowed: ${PAGES_SECRET_ALLOWLIST.join(", ")})`);
+    }
+    if (p.previewSecrets !== undefined) fail(`${p.id}: Pages previews get no secrets, so a page may not have previewSecrets`);
   }
   // pages.dev names are global and previews live in their own Cloudflare account, so no project
   // name may appear twice, and a previewProject may never be a production project.
@@ -60,6 +79,7 @@ export function validateTargets(t) {
     for (const s of w.sources) if (!REL.test(s.dir ?? "") || !REL.test(s.config ?? "")) fail(`bad source paths for ${w.name}`);
     for (const s of w.runtimeSecrets ?? []) if (!SECRET.test(s)) fail(`bad secret name ${s}`);
     if (w.previewSecrets !== undefined && !Array.isArray(w.previewSecrets)) fail(`previewSecrets of ${w.name} must be a list`);
+    for (const s of w.previewSecrets ?? []) if (NEVER_IN_PREVIEW.test(s)) fail(`${s} may never be pushed into a preview (no LLM key in previews)`);
     for (const s of w.previewSecrets ?? []) if (!PREVIEW_SECRET_ALLOWLIST.includes(s)) fail(`${s} may not be pushed into a preview Worker (allowed: ${PREVIEW_SECRET_ALLOWLIST.join(", ")})`);
     for (const field of ["productionD1", "previewD1"]) {
       if (w[field] === undefined) continue;
@@ -87,7 +107,7 @@ export function productionD1Of(t) {
 /**
  * Which targets exist in the tree at root.
  * @returns {{
- *   pages: { id, project, previewProject, urlEnv, source: { dir, config?, output, publicDir } }[],
+ *   pages: { id, project, previewProject, urlEnv, runtimeSecrets, source: { dir, config?, output, publicDir } }[],
  *   workers: { name, dir, config, runtimeSecrets, previewSecrets, keys, d1Pins, hasPreviewEnv, preview: { ok, reason } }[],
  *   unlisted: { name: null, dir, config, d1Pins, hasPreviewEnv, preview: { ok, reason } }[],
  *   missingPages: string[], missingWorkers: string[]
@@ -98,7 +118,7 @@ export function resolveTargets(targets, root = ".") {
   const missingPages = [];
   for (const p of targets.pages) {
     const source = p.sources.find((s) => isDir(path.join(root, s.dir)));
-    if (source) pages.push({ id: p.id, project: p.project, previewProject: p.previewProject, urlEnv: p.urlEnv, source });
+    if (source) pages.push({ id: p.id, project: p.project, previewProject: p.previewProject, urlEnv: p.urlEnv, runtimeSecrets: p.runtimeSecrets ?? [], source });
     else missingPages.push(p.id);
   }
   const workers = [];

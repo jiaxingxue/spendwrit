@@ -11,6 +11,21 @@
  * if there was nothing to freeze). Replaying an engage while it is still on retries the freezes.
  * Release clears the flag only: revoked mandates and frozen cards stay so.
  *
+ * Scope (PR #33 review): a judge-mode session always carries a demo run (`run` claim), and its
+ * switch is that run's own: engage, release and state touch only the run's switch and the run's
+ * cards, so one visitor can never stop another visitor's sandbox, and "Reset demo" (a fresh run)
+ * starts clear. Only a session with no run (never minted by the judge-mode persona switch) works the
+ * org-wide switch, which every run obeys.
+ *
+ * Simulated card network (CARD_NETWORK_MODE = "simulated"): the same steps run; the freeze is a
+ * recorded simulated step (SimulatedCardIssuer sets the synthetic card record inactive with
+ * frozen_at; no Stripe call), and the receipt carries card_network "simulated" with its label
+ * "Simulated card network". With no mode set, mandates are still revoked and nothing is frozen
+ * (fail closed: kill_switch.cards_frozen is "fail" when there was a card to freeze). A card still
+ * active on the other network (minted before a mode change) can't be frozen from here and counts
+ * as not frozen, so cards_frozen is "fail" until it is frozen there. Both rules apply within the
+ * switch's scope: a run's switch freezes (or counts as stranded) only that run's cards.
+ *
  * Owner only (owner, solo_owner). Passkey step-up is a seam (StepUpVerifier) until Day 11: see
  * PendingStepUpVerifier for what is accepted meanwhile.
  */
@@ -23,29 +38,42 @@ import { sha256b64uOf } from "../../src/quotes.js";
 import type { ReceiptLog } from "../../src/receipts.js";
 import type { Persona } from "../../src/session.js";
 import type { RequestRow, Store } from "../../src/store.js";
-import type { PaymentsStore } from "./store.js";
+import { cardNetworkOf, networkMarker, type CardNetworkMode } from "./network.js";
+import type { KillScope, PaymentsStore } from "./store.js";
 import type { StripeIssuingClient } from "./stripe.js";
 
 export interface StepUpVerifier {
   verify(persona: Persona, action: KillSwitchRequest["action"], stepUp: KillSwitchRequest["step_up"]): Promise<boolean>;
 }
 
+/** The switch a session works: its own demo run's, or org-wide for a session with no run. */
+export function killScopeOf(persona: Persona): KillScope {
+  return persona.demo_run ?? null;
+}
+
 /**
  * Until passkey step-up lands (build plan Day 11): engaging only lowers what can be spent, so a
- * well-formed step_up from an owner session is accepted; releasing raises it again, so it is
- * refused (403 STEP_UP_PASSKEY_REQUIRED) until assertions are really verified.
+ * well-formed step_up from an owner session is accepted. Releasing the org-wide switch raises it
+ * again for everyone, so it is refused (403 STEP_UP_PASSKEY_REQUIRED) until assertions are really
+ * verified. Releasing a demo run's own switch only reopens that visitor's own sandbox run (its
+ * revoked mandates stay revoked), so it is accepted like engage.
  */
 export const PendingStepUpVerifier: StepUpVerifier = {
-  async verify(_persona, action) {
-    return action === "engage";
+  async verify(persona, action) {
+    return action === "engage" || killScopeOf(persona) !== null;
   }
 };
 
 export interface KillSwitchDeps {
   payments: PaymentsStore;
   core: Store;
-  /** Null where no Stripe client is configured: mandates are still revoked, nothing is frozen. */
+  /**
+   * The card network's issuer (Stripe Issuing, or the SimulatedCardIssuer in simulated mode). Null
+   * where none is configured: mandates are still revoked, nothing is frozen.
+   */
   stripe: StripeIssuingClient | null;
+  /** CARD_NETWORK_MODE (null: none set). Recorded on the receipt. */
+  network: CardNetworkMode | null;
   now: () => number;
   ids: IdSource;
   receipts: ReceiptLog;
@@ -106,10 +134,16 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 export class KillSwitch {
   constructor(private readonly deps: KillSwitchDeps) {}
 
+  /**
+   * The switch that applies to the caller: the org-wide one while it is engaged, otherwise the
+   * caller's run's own (inactive until that run engages it).
+   */
   async state(persona: Persona): Promise<KillSwitchState> {
-    const state = await this.deps.payments.killSwitch(persona.org_id);
-    if (!state) throw new ProblemError("notFound");
-    return state;
+    const org = await this.deps.payments.killSwitch(persona.org_id);
+    if (!org) throw new ProblemError("notFound");
+    const run = killScopeOf(persona);
+    if (run === null || org.active) return org;
+    return (await this.deps.payments.killSwitch(persona.org_id, run)) ?? { active: false, changed_at: org.changed_at, changed_by: org.changed_by, frozen_cards: 0, revoked_mandates: 0, elapsed_ms: 0 };
   }
 
   async set(persona: Persona, request_id: string, body: unknown): Promise<{ status: 200 | 201; ack: WriteAck }> {
@@ -133,14 +167,15 @@ export class KillSwitch {
     const row: Omit<RequestRow, "updated_at"> = { request_id, action: "kill_switch", org_id: persona.org_id, body_hash: hash, actor_id: persona.actor_id, requisition_id: null, receipt_id, state: ack.state, outcome: null, reason_codes: parsed.action === "engage" ? ["KILL_SWITCH_ACTIVE"] : [], next: "none", ack, created_at: at };
     const insert = this.deps.core.insertRequest(row);
 
+    const scope = killScopeOf(persona);
     let revoked = 0;
     let freeze: FreezeResult = { outcomes: [], frozen: 0 };
     try {
       if (parsed.action === "engage") {
-        revoked = (await this.deps.payments.engage(persona.org_id, persona.actor_id, at, [insert])).revoked;
-        freeze = await this.freezeAll(persona.org_id);
+        revoked = (await this.deps.payments.engage(persona.org_id, persona.actor_id, at, [insert], scope)).revoked;
+        freeze = await this.freezeAll(persona.org_id, scope);
       } else {
-        await this.deps.payments.release(persona.org_id, persona.actor_id, at, [insert]);
+        await this.deps.payments.release(persona.org_id, persona.actor_id, at, [insert], scope);
       }
     } catch (error) {
       if (isUniqueViolation(error)) {
@@ -150,7 +185,7 @@ export class KillSwitch {
       throw error;
     }
     const elapsed_ms = Math.max(0, this.deps.now() - startMs);
-    await this.deps.payments.recordKillSwitchResult(persona.org_id, freeze.frozen, revoked, elapsed_ms, receipt_id);
+    await this.deps.payments.recordKillSwitchResult(persona.org_id, freeze.frozen, revoked, elapsed_ms, receipt_id, scope);
     try {
       await this.deps.receipts.append({
         receipt_id,
@@ -166,6 +201,7 @@ export class KillSwitch {
           ...freeze.outcomes.map((ok) => ({ check: "kill_switch.card_frozen", result: (ok ? "pass" : "fail") as CheckResult })),
           { check: "kill_switch.cards_frozen", result: parsed.action === "release" ? "skipped" : freezeCheck(freeze) }
         ],
+        ...networkMarker(this.deps.network),
         versions: this.deps.versions,
         recorded_at: at,
         synthetic: true
@@ -177,15 +213,23 @@ export class KillSwitch {
   }
 
   /**
-   * Freeze every card still active at Stripe for the org, in parallel; returns each card's outcome.
-   * With no Stripe client every card counts as not frozen (fail closed: the receipt says "fail").
+   * Freeze every card still active at Stripe in scope (the org's, or one run's), in parallel; returns
+   * each card's outcome. With no Stripe client every card counts as not frozen (fail closed: the
+   * receipt says "fail").
    */
-  private async freezeAll(org_id: string): Promise<FreezeResult> {
-    const cards = await this.deps.payments.activeStripeCards(org_id);
+  private async freezeAll(org_id: string, scope: KillScope): Promise<FreezeResult> {
+    const all = await this.deps.payments.activeStripeCards(org_id, scope);
+    const network = this.deps.network === null ? null : cardNetworkOf(this.deps.network);
+    const cards = network === null ? all : await this.deps.payments.activeStripeCards(org_id, scope, network);
+    // Cards in scope still active on the other network (minted before a CARD_NETWORK_MODE change)
+    // can't be frozen from here: each counts as not frozen, so kill_switch.cards_frozen reads "fail".
+    const stranded = all.length - cards.length;
+    if (stranded > 0) console.error("payments: kill switch cannot freeze cards minted on the other card network (the webhook declines them; freeze them there by hand)", stranded);
+    const strandedOutcomes: boolean[] = Array.from({ length: stranded }, () => false);
     const stripe = this.deps.stripe;
     if (!stripe) {
-      if (cards.length > 0) console.error("payments: kill switch has no Stripe client; no card was frozen (the webhook still declines them)", cards.length);
-      return { outcomes: cards.map(() => false), frozen: 0 };
+      if (cards.length > 0) console.error("payments: kill switch has no card network client (CARD_NETWORK_MODE unset?); no card was frozen (the webhook still declines them)", cards.length);
+      return { outcomes: [...cards.map(() => false), ...strandedOutcomes], frozen: 0 };
     }
     const timeout = this.deps.freezeTimeoutMs ?? 3000;
     const results = await Promise.allSettled(
@@ -194,7 +238,7 @@ export class KillSwitch {
         await this.deps.payments.setStripeStatus(card_ref, card.status, iso(this.deps.now()));
       })
     );
-    const outcomes = results.map((r) => r.status === "fulfilled");
+    const outcomes = [...results.map((r) => r.status === "fulfilled"), ...strandedOutcomes];
     const frozen = outcomes.filter(Boolean).length;
     if (frozen < outcomes.length) console.error("payments: kill switch could not freeze some cards at Stripe (the webhook still declines them)", outcomes.length - frozen);
     return { outcomes, frozen };
@@ -206,9 +250,10 @@ export class KillSwitch {
       throw new ProblemError("idempotencyKeyReused", { request_id: existing.request_id, detail: "Use a new request ID for a different request; to learn what happened to this one, read its status." });
     }
     // A replayed engage retries any freeze that failed, while the switch is still on.
-    if (action === "engage" && (await this.deps.payments.killSwitchActive(persona.org_id))) {
-      const retry = await this.freezeAll(persona.org_id);
-      if (retry.frozen > 0) await this.deps.payments.addFrozenCards(persona.org_id, retry.frozen);
+    const scope = killScopeOf(persona);
+    if (action === "engage" && (await this.deps.payments.killSwitchActive(persona.org_id, scope))) {
+      const retry = await this.freezeAll(persona.org_id, scope);
+      if (retry.frozen > 0) await this.deps.payments.addFrozenCards(persona.org_id, retry.frozen, scope);
     }
     return { status: 200, ack: { ...existing.ack, replayed: true } };
   }

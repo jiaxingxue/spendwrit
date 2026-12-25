@@ -13,11 +13,11 @@
  * If Stripe mints the card but the D1 write fails, the card has no row and the webhook declines
  * every authorization on it (WEBHOOK_DECLINE_UNKNOWN_CARD): fail closed.
  *
- * Refused while the org's kill switch is engaged: checked before the Stripe call, and again by the
+ * Refused while the org's kill switch, or the mandate's demo run's own switch, is engaged: checked before the Stripe call, and again by the
  * conditional insert, so a mint racing an engage either lands before the engage commit (and is
  * revoked and frozen by it) or writes no row; in that case the new Stripe card is frozen at once.
  */
-import { CURRENCY_EXPONENTS, type CurrencyCode, type Money, type ReceiptId, type VersionTuple } from "@spendwrit/contracts";
+import { CARD_NETWORK_LABELS, CURRENCY_EXPONENTS, type CardNetwork, type CurrencyCode, type Money, type ReceiptId, type VersionTuple } from "@spendwrit/contracts";
 import type { IdSource } from "../../src/ids.js";
 import type { ReceiptLog } from "../../src/receipts.js";
 import { MCC_TO_STRIPE_CATEGORY } from "./mcc.js";
@@ -28,6 +28,11 @@ export interface ClosedMandateForCard {
   mandate_id: `mdc_${string}`;
   request_id: string;
   org_id: string;
+  /**
+   * The demo run (sandbox tenant) of the requisition, "default" outside judge mode. Required, so a
+   * caller cannot mint a card that its run's kill switch and Reset demo cannot reach (PR #33 review).
+   */
+  demo_run: string;
   /** The mandate's spendwrit.nonce: the webhook consumes it once. */
   nonce: string;
   /** The mandate's spendwrit.amount (the approved total). */
@@ -48,7 +53,10 @@ export interface MintedCard {
 
 export interface CardDeps {
   store: PaymentsStore;
+  /** Stripe Issuing (stripe mode) or the SimulatedCardIssuer (simulated mode); never chosen here. */
   stripe: StripeIssuingClient;
+  /** The network `stripe` belongs to, recorded on the card row and the receipt. */
+  network: CardNetwork;
   /** Stripe Issuing cardholder (ich_...) the sandbox cards are issued to (synthetic business). */
   cardholder: string;
   now: () => number;
@@ -67,7 +75,8 @@ const PATTERNS = {
   network_id: /^SYNTH[0-9A-Z]{4,20}$/,
   mcc: /^[0-9]{4}$/,
   country: /^[A-Z]{2}$/,
-  cardholder: /^ich_[A-Za-z0-9_]{6,64}$/
+  cardholder: /^ich_[A-Za-z0-9_]{6,64}$/,
+  demo_run: /^[A-Za-z0-9_-]{1,64}$/
 };
 
 function iso(ms: number): string {
@@ -81,6 +90,7 @@ function check(input: ClosedMandateForCard, nowMs: number): void {
   if (!PATTERNS.mandate_id.test(input.mandate_id)) fail("mandate_id must be a closed mandate (mdc_)");
   if (!PATTERNS.request_id.test(input.request_id)) fail("request_id must be a UUID v4");
   if (!PATTERNS.nonce.test(input.nonce)) fail("nonce must be 22..86 base64url characters");
+  if (typeof input.demo_run !== "string" || !PATTERNS.demo_run.test(input.demo_run)) fail("demo_run is missing or malformed");
   if (!Number.isSafeInteger(input.amount.amount_minor) || input.amount.amount_minor <= 0) fail("amount must be a positive integer number of minor units");
   if (!Object.hasOwn(CURRENCY_EXPONENTS, input.amount.currency) || !ISSUING_CURRENCIES.has(input.amount.currency)) fail(`currency ${String(input.amount.currency)} is not issuable`);
   if (input.amount.exponent !== undefined && input.amount.exponent !== CURRENCY_EXPONENTS[input.amount.currency]) fail("amount exponent does not match the currency");
@@ -112,13 +122,18 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
   if (!PATTERNS.cardholder.test(deps.cardholder)) {
     throw new MintRefused("payments: no Issuing cardholder is configured (STRIPE_ISSUING_CARDHOLDER)");
   }
-  if (await deps.store.killSwitchActive(input.org_id)) {
+  const demo_run = input.demo_run;
+  if (await deps.store.killSwitchActive(input.org_id, demo_run)) {
     throw new MintRefused("payments: refusing to mint a card: the kill switch is engaged");
   }
   const existing = await deps.store.cardByMandate(input.mandate_id);
   if (existing) {
     if (existing.nonce !== input.nonce || existing.amount_minor !== input.amount.amount_minor || existing.currency !== input.amount.currency || existing.merchant_id !== input.merchant.merchant_id) {
       throw new MintRefused("payments: a card already exists for this mandate with different terms");
+    }
+    if (existing.card_network !== deps.network) {
+      // CARD_NETWORK_MODE changed since this card was minted: refuse rather than bridge networks.
+      throw new MintRefused("payments: this mandate's card was minted on the other card network");
     }
     return { card_ref: existing.card_ref as `ic_${string}`, card_kind: "single_use", mandate_id: input.mandate_id, expires_at: existing.expires_at, synthetic: true };
   }
@@ -149,8 +164,10 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
     expires_at_s: Math.floor(Date.parse(input.expires_at) / 1000),
     state: "open",
     stripe_status: card.status,
+    card_network: deps.network,
     created_at: at,
-    updated_at: at
+    updated_at: at,
+    demo_run
   });
   if (!written) {
     // The kill switch was engaged while Stripe minted the card: freeze it, record nothing, refuse.
@@ -172,6 +189,8 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
       subject: { mandate_id: input.mandate_id, card_ref: card.id as `ic_${string}` },
       amount: { amount_minor: input.amount.amount_minor, currency: input.amount.currency },
       checks: [{ check: "card.spending_controls", result: "pass" }],
+      card_network: deps.network,
+      card_network_label: CARD_NETWORK_LABELS[deps.network],
       versions: deps.versions,
       recorded_at: at,
       synthetic: true

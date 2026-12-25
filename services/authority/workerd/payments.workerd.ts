@@ -1,7 +1,7 @@
 /**
  * Payments (WS5) inside workerd (Miniflare): the production entry with real D1, WebCrypto HMAC for
  * the Stripe-Signature, ctx.waitUntil for the decision record, and the in-memory Stripe mock
- * (STRIPE_MODE=mock). The unit tests cover the same logic over node:sqlite; this checks the runtime.
+ * (CARD_NETWORK_MODE=stripe, STRIPE_MODE=mock). The unit tests cover the same logic over node:sqlite; this checks the runtime.
  * SYNTHETIC data only: the card row is seeded directly, the webhook secret and session key are
  * random per run and never stored.
  */
@@ -35,7 +35,7 @@ async function deliver(body: string, secret = WEBHOOK_SECRET) {
 beforeAll(async () => {
   const wasmAlias = { name: "wasm-alias", setup(b: { onResolve: (o: { filter: RegExp }, f: () => { path: string; external: boolean }) => void }) { b.onResolve({ filter: /\.wasm$/ }, () => ({ path: "./cedar_wasm_bg.wasm", external: true })); } };
   const out = await build({ stdin: { contents: 'export { default } from "./src/index.ts";', resolveDir: ROOT, loader: "js" }, bundle: true, format: "esm", platform: "neutral", target: "es2022", conditions: ["workerd", "worker", "browser"], mainFields: ["module", "main"], plugins: [wasmAlias], write: false, logLevel: "warning" });
-  const vars = { DEPLOYMENT: "local", RUNTIME_VERSION: "authority-0.1.0+workerd", BUYER_ORIGIN: "https://spendwrit-buyer.pages.dev", SESSION_HMAC_KEY: SESSION_KEY, STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET, STRIPE_MODE: "mock" };
+  const vars = { DEPLOYMENT: "local", RUNTIME_VERSION: "authority-0.1.0+workerd", BUYER_ORIGIN: "https://spendwrit-buyer.pages.dev", SESSION_HMAC_KEY: SESSION_KEY, CARD_NETWORK_MODE: "stripe", STRIPE_WEBHOOK_SECRET: WEBHOOK_SECRET, STRIPE_MODE: "mock" };
   mf = new Miniflare({
     workers: [
       {
