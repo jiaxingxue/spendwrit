@@ -17,7 +17,7 @@
  * Off unless all four settings are present. Previews never have them.
  */
 import type { ApprovalCard, Money } from "@spendwrit/contracts";
-import type { ApprovalStore, Approvals, CardRow, StoredCard } from "./approvals.js";
+import type { ApprovalStore, Approvals, StoredCard } from "./approvals.js";
 import type { Checkout } from "./checkout.js";
 import type { D1DatabaseLike } from "./d1.js";
 import { ProblemError } from "./http.js";
@@ -229,23 +229,28 @@ export class SlackApprovals {
   }
 
   async #decide(click: Click): Promise<void> {
-    const { config, cards, approvals, checkout, now } = this.deps;
+    const { config, db, cards, approvals, checkout, now } = this.deps;
     if (click.user !== config.approver) return this.#tell(click.user, "Only the named approver can decide purchases here. Nothing was changed.");
-    let row: CardRow | null = null;
+    let refused: string | null = null;
     try {
-      row = await cards.byId(click.card_id, now());
+      const row = await cards.byId(click.card_id, now());
       if (!row || row.org_id !== DEMO_ORG) return await this.#tell(click.user, "That approval card doesn't exist. Nothing was changed.");
+      // "Reset demo" retires a run's spend; its open cards would otherwise look approvable here for ever.
+      const spend = await db.prepare("SELECT active FROM spend_records WHERE requisition_id = ?").bind(row.requisition_id).first<{ active: number }>();
+      if (row.status === "pending" && spend?.active !== 1) return await this.#tell(click.user, "That demo run was reset, so there is nothing to decide. Nothing was changed.");
       const { sub, role } = DEMO_PERSONAS.manager;
       const persona = { actor_id: sub, role, org_id: row.org_id, demo_run: row.demo_run };
-      const { ack } = await approvals.decide(persona, crypto.randomUUID(), click.card_id, { decision: click.decision, decision_digest: click.decision_digest }, "slack");
-      await Promise.all([this.sync(click.card_id), ack.state === "approved" ? checkout?.start(row.requisition_id) : null]);
+      await approvals.decide(persona, crypto.randomUUID(), click.card_id, { decision: click.decision, decision_digest: click.decision_digest }, "slack");
     } catch (error) {
-      const refused = error instanceof ProblemError;
-      if (!refused) console.error("slack: decision failed", (error as Error)?.message);
-      // The stored card says what happened, so redraw it either way.
-      if (row) await this.sync(click.card_id);
-      await this.#tell(click.user, refused ? `Refused: ${error.options.detail ?? "this card can't be decided that way now."}` : "No clear result. You can click again: a purchase can only be decided once.");
+      if (error instanceof ProblemError) refused = `Refused: ${error.options.detail ?? "this card can't be decided that way now."}`;
+      else {
+        refused = "No clear result. You can click again: a purchase can only be decided once.";
+        console.error("slack: decision failed", (error as Error)?.message);
+      }
     }
+    // The stored card says what happened, even after an error: redraw it, and start an approved purchase (it starts once).
+    const after = await cards.byId(click.card_id, now()).catch(() => null);
+    await Promise.all([this.sync(click.card_id), after?.status === "approved" ? checkout?.start(after.requisition_id) : null, refused ? this.#tell(click.user, refused) : null]);
   }
 
   /** A note only `user` sees. */

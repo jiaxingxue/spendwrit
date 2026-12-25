@@ -1,7 +1,7 @@
 /** Approvals in Slack: what is posted, whose click counts, and that the inbox's rules still decide. Synthetic data only. */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApprovalCard } from "@spendwrit/contracts";
-import { cardMessage, MAX_POSTS_PER_DAY, MAX_POSTS_PER_RUN, slackConfigFrom, verifySlackSignature } from "../src/slack.js";
+import { cardMessage, MAX_POSTS_PER_DAY, MAX_POSTS_PER_RUN, SlackApprovals, slackConfigFrom, verifySlackSignature } from "../src/slack.js";
 import type { Persona } from "../src/session.js";
 import { CHAIRS, harness, MANAGER, REQUESTER, requestId, STAPLER, type HarnessOptions } from "./harness.js";
 import { clickBody, clickSlack, fakeSlack, sendSlack, signSlack, SLACK_CONFIG, type SlackCall } from "./slack-support.js";
@@ -51,17 +51,19 @@ describe("posting a card", () => {
     expect((await rig({ body: STAPLER })).slack.calls).toEqual([]);
   });
 
-  it("posts nothing for a card Slack can't approve", async () => {
+  it("posts nothing for a card Slack can't approve, and never posts a card twice", async () => {
     const { h, slack, card } = await rig();
-    const before = slack.calls.length;
-    const { SlackApprovals } = await import("../src/slack.js");
+    h.d1.db.exec("DELETE FROM slack_messages");
+    slack.calls.length = 0;
     const direct = new SlackApprovals({ ...slack, db: h.d1, cards: h.approvals.cards, approvals: h.approvals, checkout: null, now: () => h.clock.now });
     const scope = { org_id: "org_juniper_bakery", demo_run: "default" };
     await direct.post({ ...card, gate: { ...card.gate, required_approver_role: "owner" } }, scope);
     await direct.post({ ...card, gate: { ...card.gate, step_up_required: true } }, scope);
     await direct.post(card, { ...scope, org_id: "org_someone_else" });
-    await direct.post(card, scope); // already posted
-    expect(slack.calls).toHaveLength(before);
+    expect(slack.calls).toHaveLength(0);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await Promise.all([direct.post(card, scope), direct.post(card, scope)]);
+    expect(slack.calls).toHaveLength(1);
   });
 
   it("supplier text can't become a mention, a link or formatting, or rearrange the message", async () => {
@@ -140,7 +142,7 @@ describe("a click in Slack", () => {
     await click("approve");
     expect(await status()).toBe("denied");
     expect(await h.count("approval_decisions")).toBe(1);
-    expect(slack.calls.at(-1)).toMatchObject({ method: "chat.postEphemeral", body: { user: SLACK_CONFIG.approver, text: "Refused: This card is already denied." } });
+    expect(slack.calls.filter((c) => c.method === "chat.postEphemeral").map((c) => c.body)).toEqual([{ channel: SLACK_CONFIG.channel, user: SLACK_CONFIG.approver, text: "Refused: This card is already denied." }]);
   });
 
   it("anyone else in the channel is refused", async () => {
@@ -199,6 +201,24 @@ describe("a click in Slack", () => {
     await late.click("approve");
     expect(await late.status()).toBe("expired");
     expect(JSON.stringify(late.slack.calls.find((c) => c.method === "chat.update")!.body)).toContain("Expired without a decision");
+  });
+
+  it("decides nothing in a run that was reset", async () => {
+    const { h, slack, click, status } = await rig();
+    await h.store.deactivateDemoRun("org_juniper_bakery", "default").run();
+    await click("approve");
+    expect(await status()).toBe("pending");
+    expect(slack.calls.at(-1)).toMatchObject({ method: "chat.postEphemeral", body: { text: expect.stringContaining("was reset") as unknown } });
+  });
+
+  it("starts the purchase even if something failed after the approval was stored", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { h, click, status } = await rig();
+    const start = vi.spyOn(h.checkout, "start").mockResolvedValue();
+    vi.spyOn(h.receipts, "flush").mockRejectedValueOnce(new Error("D1 is busy"));
+    await click("approve");
+    expect(await status()).toBe("approved");
+    expect(start).toHaveBeenCalledTimes(1);
   });
 
   it("acts in the card's own demo run, whichever run that is", async () => {
