@@ -28,6 +28,12 @@ export const FORWARDED_HEADERS = [
   // Earlier MCP versions only: 2026-07-28 removed sessions and resumable streams, and its
   // servers ignore these. Kept so an older client still reaches the authority unchanged.
   "mcp-session-id", "last-event-id",
+  // Cloudflare's visitor address (set by the edge, not by the client). Not a credential: the
+  // authority uses it only as the counter key for its rate limits on POST /api/session and
+  // /mcp tools/call. Only this authority allowlist carries it: the supplier forwarder
+  // (sites/shared/forward.ts) has its own list without it, and /llm/default builds its
+  // upstream headers from scratch, so it never reaches a supplier or a model router.
+  "cf-connecting-ip",
 ];
 
 /**
