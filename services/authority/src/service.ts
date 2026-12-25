@@ -205,7 +205,7 @@ export class AuthorityService {
   }
 
   private async policyContext(org_id: string, demo_run: string, category: Category, evaluated_at: string, excludeRequisition: string | null, merchant_id?: string) {
-    const flags = await this.store.orgFlags(org_id);
+    const flags = await this.store.orgFlags(org_id, demo_run);
     if (!flags) {
       throw new PolicyInputError(`no settings for ${org_id}`);
     }
@@ -339,9 +339,10 @@ export class AuthorityService {
     if (!parsed.ok) {
       throw new ProblemError("invalidRequest", { detail: parsed.detail, request_id });
     }
-    // Org and role first: a replay must not answer a caller who could not make the request.
+    // Org, demo run and role first: a replay must not answer a caller who could not make the request.
+    // Another demo run's requisition (another judge-mode visitor's) answers like an unknown one.
     const found = await this.store.getRequisition(requisition_id);
-    if (!found || found.requisition.org_id !== persona.org_id) {
+    if (!found || found.requisition.org_id !== persona.org_id || (await this.store.demoRunOf(requisition_id)) !== demoRun(persona)) {
       throw new ProblemError("notFound", { request_id, detail: "No such requisition." });
     }
     const requisition = found.requisition;
@@ -773,16 +774,13 @@ export class AuthorityService {
 
   /**
    * GET /api/requisitions/{id}/decision. Any persona of the requisition's org may read it (the
-   * design names no narrower role); another org's requisition is 404, like an unknown one.
+   * design names no narrower role); another org's or another demo run's requisition is 404, like an
+   * unknown one.
    */
-  /**
-   * The latest recorded decision for a requisition of the caller's org. With `sameDemoRun`
-   * (MCP reads), a requisition of another sandbox demo run is "not found" as well.
-   */
-  async getDecision(persona: Persona, requisition_id: string, options: { sameDemoRun?: boolean } = {}): Promise<PolicyOutcome> {
+  async getDecision(persona: Persona, requisition_id: string): Promise<PolicyOutcome> {
     const found = ID_PATTERN.test(requisition_id) ? await this.store.getRequisition(requisition_id) : null;
-    const inScope = !!found && found.requisition.org_id === persona.org_id && (!options.sameDemoRun || (await this.store.demoRunOf(requisition_id)) === demoRun(persona));
-    const decision = inScope ? await this.store.latestDecision(requisition_id) : null;
+    const sameRun = found !== null && (await this.store.demoRunOf(requisition_id)) === demoRun(persona);
+    const decision = found && sameRun && found.requisition.org_id === persona.org_id ? await this.store.latestDecision(requisition_id) : null;
     if (!decision) {
       throw new ProblemError("notFound", { detail: "No decision for that requisition." });
     }

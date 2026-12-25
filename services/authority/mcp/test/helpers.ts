@@ -49,7 +49,7 @@ export function mcpHarness(options: McpHarnessOptions = {}) {
     issuer: buyerOrigin,
     now: () => h.clock.now
   });
-  const app = createApp(h.service, h.sessions, null, mcp);
+  const app = createApp(h.service, h.sessions, null, null, mcp);
 
   /** POST a raw body to /mcp through the app. */
   async function post(body: string, headers: Record<string, string>, method = "POST") {

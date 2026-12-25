@@ -281,7 +281,7 @@ export function createMcpServer(deps: McpDeps): McpServer {
   async function checkPurchaseAuthority(persona: Persona, args: CheckArgs): Promise<ToolResult> {
     if ("requisition_id" in args) {
       // Scoped to the caller's demo run as well as its org: another visitor's run is "not found".
-      const decision = await deps.service.getDecision(persona, args.requisition_id, { sameDemoRun: true });
+      const decision = await deps.service.getDecision(persona, args.requisition_id);
       return toolOk(checkOutput(decision), `Recorded ${decision.stage} decision for ${args.requisition_id}, read only: nothing was created or authorized.`);
     }
     const decision = await deps.service.dryRunPolicy(persona, args);

@@ -7,6 +7,9 @@
  * check (Stripe has no session; its Stripe-Signature authenticates it), GET/POST /api/kill-switch
  * after it.
  *
+ * Persona switch (persona-switch.ts): GET/POST /api/session and POST /api/session/reset are routed
+ * before the session check too, since they are what issues the session.
+ *
  * MCP (WS8, ../mcp): POST /mcp is the read-only MCP 2026-07-28 server; it checks Origin and the
  * MCP headers itself and reads the persona session only for tools/call.
  *
@@ -19,6 +22,7 @@ import type { Payments } from "../payments/src/index.js";
 import { json, problem, ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
 import type { AuthorityService } from "./service.js";
+import type { PersonaSwitch } from "./persona-switch.js";
 import type { PersonaResolver } from "./session.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -51,7 +55,22 @@ function idempotencyKey(request: Request): string {
   return key;
 }
 
-export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, mcp: McpServer | null = null): App {
+export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null): App {
+  const inner = route(service, sessions, payments, personaSwitch, mcp);
+  if (!payments) return inner;
+  return {
+    // Every response names the card network (SpendWrit-Card-Network, and the label "Simulated card
+    // network" in simulated mode), so clients can label cards and authorizations without guessing.
+    async fetch(request, schedule) {
+      const response = await inner.fetch(request, schedule);
+      const headers = new Headers(response.headers);
+      for (const [name, value] of Object.entries(payments.networkHeaders())) headers.set(name, value);
+      return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+    }
+  };
+}
+
+function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null): App {
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);
@@ -65,6 +84,9 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver, 
         }
         if (payments?.isWebhook(request)) {
           return await payments.webhook(request, schedule);
+        }
+        if (personaSwitch?.handles(request)) {
+          return await personaSwitch.fetch(request);
         }
         const persona = await sessions.resolve(request);
         if (!persona) {

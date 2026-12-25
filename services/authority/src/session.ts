@@ -7,8 +7,8 @@
  * `{ sub, role, org, exp, run? }`. `run` is the sandbox demo run (tenant) the persona switch assigns
  * per visitor or "Reset demo"; history and budget are scoped to it. Absent means "default". The HMAC key is the Worker secret SESSION_HMAC_KEY (base64url, at least
  * 32 bytes). Without it every request is unauthenticated (fail closed).
- * TODO(Day 6, WS4 approvals + WS7 persona switch): the endpoint that issues this cookie, and adding
- * SESSION_HMAC_KEY to the authority's runtime secrets (.github/deploy/targets.json, Tier B).
+ * The endpoint that issues this cookie is persona-switch.ts (POST /api/session).
+ * SESSION_HMAC_KEY is already a runtime and preview secret in .github/deploy/targets.json.
  */
 import type { ActorId, Role } from "@spendwrit/contracts";
 import { ACTOR_ID_PATTERN, base64url } from "./ids.js";
@@ -80,6 +80,11 @@ function readCookie(header: string | null, name: string): string | null {
     }
   }
   return null;
+}
+
+/** True when the secret is a usable HMAC key (base64url of at least 32 bytes). */
+export async function sessionKeyUsable(secret: string | undefined): Promise<boolean> {
+  return secret !== undefined && secret !== "" && (await importKey(secret)) !== null;
 }
 
 /** Builds a cookie value. Used by tests now and by the Day 6 persona switch. */

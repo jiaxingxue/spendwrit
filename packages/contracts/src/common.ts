@@ -34,6 +34,11 @@ export interface Es256JwsHeader {
 }
 /** SD-JWT+KB serialization: issuer JWT ~ disclosures ~ KB-JWT. */
 export type SdJwtKb = string;
+/** common.json#/$defs/card_network: set by explicit configuration only, never as a fallback. */
+export type CardNetwork = "stripe_issuing_sandbox" | "simulated";
+/** common.json#/$defs/card_network_label: the fixed display text for each card network. */
+export const CARD_NETWORK_LABELS = { stripe_issuing_sandbox: "Stripe Issuing sandbox", simulated: "Simulated card network" } as const satisfies Record<CardNetwork, string>;
+export type CardNetworkLabel = (typeof CARD_NETWORK_LABELS)[CardNetwork];
 /** Stripe Issuing card reference; never a PAN. */
 export type CardRef = `ic_${string}`;
 export type MandateId = `mdc_${string}` | `mdo_${string}`;
