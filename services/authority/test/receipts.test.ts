@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { atPreview, previewPr } from "../src/preview-origin.js";
 import { ReceiptRoutes } from "../src/receipt-routes.js";
-import { signedReceiptChains } from "../src/receipt-chains.js";
+import { signedReceiptChains, VERIFY_WINDOW } from "../src/receipt-chains.js";
 import { D1ReceiptLog, type ReceiptDraft } from "../src/receipts.js";
 import { SigningKeys } from "../src/signing-keys.js";
 import { CHAIRS, harness, REQUESTER, requestId, T0 } from "./harness.js";
@@ -60,12 +60,12 @@ function rig() {
 describe("signed receipts from a real quote round", () => {
   it("seals every step, matches the contract schema and verifies from the published keys alone", async () => {
     const { h, get, purchase } = rig();
-    const { quotes } = await purchase(RUN_A);
+    const { created } = await purchase(RUN_A);
     const records = h.receipts.records;
     expect(records.map((r) => r.event)).toEqual(["requisition_created", "precheck_decided", "quotes_requested", "quote_received", "quote_received", "quote_received", "award_made"]);
     for (const r of records) expectSchema("receipt", r);
 
-    const exported = await get(`/api/receipts/chain?request_id=${quotes}`);
+    const exported = await get(`/api/receipts/chain?request_id=${created}`);
     expect(exported.status).toBe(200);
     const chain = parseChainExport(exported.text) as ChainExport;
     expectSchema("chain-export", chain);
@@ -78,20 +78,20 @@ describe("signed receipts from a real quote round", () => {
 
   it("feeds the MCP verify_receipt tool the caller's own run", async () => {
     const { h, purchase } = rig();
-    await purchase(RUN_A);
+    const a = await purchase(RUN_A);
     const source = signedReceiptChains({ log: h.receipts, keys: h.receipts.signingKeys, issuer: ISSUER, now: () => T0 });
-    const loaded = (await source.load(RUN_A))!;
+    const loaded = (await source.load(RUN_A, { request_id: a.quotes }))!;
     expect(loaded.chain.length).toBe(7);
     expect((await verifyChain(loaded.chain, { ...loaded, expectedIssuer: ISSUER })).valid).toBe(true);
-    expect(await source.load(RUN_B)).toBeNull();
+    expect(await source.load(RUN_B, { request_id: a.quotes })).toBeNull();
     const keyless = signedReceiptChains({ log: h.receipts, keys: new SigningKeys({ DEPLOYMENT: "production" }, h.d1), issuer: ISSUER, now: () => T0 });
-    expect(await keyless.load(RUN_A)).toBeNull();
+    expect(await keyless.load(RUN_A, { request_id: a.quotes })).toBeNull();
   });
 
   it("an edited receipt fails verification at the edited place", async () => {
     const { get, purchase, verify } = rig();
-    const { quotes } = await purchase(RUN_A);
-    const chain = JSON.parse((await get(`/api/receipts/chain?request_id=${quotes}`)).text) as ChainExport;
+    const { created } = await purchase(RUN_A);
+    const chain = JSON.parse((await get(`/api/receipts/chain?request_id=${created}`)).text) as ChainExport;
     chain.receipts[6]!.amount!.amount_minor -= 100;
     const report = await verify(chain);
     expect(report.valid).toBe(false);
@@ -103,7 +103,7 @@ describe("signed receipts from a real quote round", () => {
     const a = await purchase(RUN_A);
     const b = await purchase(RUN_B);
     const chainA = JSON.parse((await get("/api/receipts/chain", RUN_A)).text) as ChainExport;
-    const chainB = JSON.parse((await get(`/api/receipts/chain?request_id=${b.quotes}`)).text) as ChainExport;
+    const chainB = JSON.parse((await get(`/api/receipts/chain?request_id=${b.created}`)).text) as ChainExport;
     expect(chainA.chain_id).not.toBe(chainB.chain_id);
     expect(chainA.receipts[0]!.seq).toBe(0);
     expect(chainB.receipts[0]!.seq).toBe(0);
@@ -143,13 +143,26 @@ describe("receipt routes", () => {
     expect((await get("/api/receipts/chain?from_seq=-1", RUN_A)).status).toBe(400);
   });
 
-  it("exports a request's chain from its start to that request's last receipt, and honours from_seq", async () => {
-    const { get, purchase } = rig();
+  it("the request ID a supplier receives opens nothing without the visitor's session", async () => {
+    const { h, get, purchase } = rig();
+    const { created, quotes } = await purchase(RUN_A);
+    const signed = (await h.d1.prepare("SELECT jws FROM quotes LIMIT 1").first<{ jws: string }>())!.jws;
+    const seen = JSON.parse(Buffer.from(signed.split(".")[1]!, "base64url").toString()) as { request_id: string };
+    expect(seen.request_id).toBe(quotes);
+    expect((await get(`/api/receipts/chain?request_id=${quotes}`)).status).toBe(404);
+    expect((await get(`/api/receipts/chain?request_id=${quotes}`, RUN_B)).status).toBe(404);
+    expect((await get(`/api/receipts/chain?request_id=${quotes}`, RUN_A)).status).toBe(200);
+    expect((await get(`/api/receipts/chain?request_id=${created}`)).status).toBe(200);
+  });
+
+  it("exports a purchase from its start to its own last receipt, and honours from_seq", async () => {
+    const { h, get, purchase } = rig();
     const { created } = await purchase(RUN_A);
+    await h.call("POST", "/api/requisitions", { persona: RUN_A, key: requestId(), body: CHAIRS });
     const chain = JSON.parse((await get(`/api/receipts/chain?request_id=${created}`)).text) as ChainExport;
-    expect(chain.receipts.map((r) => r.event)).toEqual(["requisition_created", "precheck_decided"]);
+    expect(chain.receipts).toHaveLength(7);
     const later = JSON.parse((await get("/api/receipts/chain?from_seq=5", RUN_A)).text) as ChainExport;
-    expect(later).toMatchObject({ from_seq: 5, length: 2 });
+    expect(later).toMatchObject({ from_seq: 5, length: 4 });
   });
 
   it("publishes public keys only, with the contract's headers", async () => {
@@ -164,6 +177,27 @@ describe("receipt routes", () => {
 });
 
 describe("the receipt log", () => {
+  it("a receipt left queued by a crash is sealed by the next read", async () => {
+    const { h, get, purchase } = rig();
+    const { created } = await purchase(RUN_A);
+    await h.receipts.stage(SCOPE, draft(1, created)).run();
+    const chain = JSON.parse((await get(`/api/receipts/chain?request_id=${created}`)).text) as ChainExport;
+    expect(chain.receipts.at(-1)!.receipt_id).toBe("rcpt_test_0001");
+  });
+
+  it("verify_receipt checks a bounded window that ends at the receipt asked for", async () => {
+    const d1 = migratedDb();
+    const keys = new SigningKeys({ DEPLOYMENT: "local" }, d1);
+    const log = new D1ReceiptLog(d1, keys);
+    for (let i = 0; i < 60; i++) await log.stage(SCOPE, draft(i)).run();
+    const source = signedReceiptChains({ log, keys, issuer: ISSUER, now: () => T0 });
+    const loaded = (await source.load(RUN_A, { receipt_id: "rcpt_test_0050" }))!;
+    expect(loaded.chain).toMatchObject({ from_seq: 11, length: VERIFY_WINDOW });
+    const options = { ...loaded, expectedIssuer: ISSUER, expectGenesis: false };
+    expect((await verifyChain(loaded.chain, { ...options, trustedPoints: [loaded.anchor!] })).valid).toBe(true);
+    expect((await verifyChain(loaded.chain, options)).valid).toBe(false);
+  });
+
   it("stays gap-free when many writers append at once", async () => {
     const d1 = migratedDb();
     const keys = new SigningKeys({ DEPLOYMENT: "local" }, d1);
@@ -182,12 +216,14 @@ describe("the receipt log", () => {
     await new D1ReceiptLog(d1, new SigningKeys({ DEPLOYMENT: "local" }, d1)).append(SCOPE, draft(1));
     expect(() => d1.db.exec("UPDATE receipts SET event = 'award_made'")).toThrow(/append-only/);
     expect(() => d1.db.exec("DELETE FROM receipts")).toThrow(/append-only/);
+    expect(() => d1.db.exec("INSERT OR REPLACE INTO receipts SELECT chain_id, seq, receipt_id, org_id, demo_run, request_id, event, 'x', receipt_json, recorded_at FROM receipts")).toThrow(/append-only/);
   });
 
   it("refuses a draft that could never be sealed before the step commits", () => {
     const d1 = migratedDb();
     const log = new D1ReceiptLog(d1, new SigningKeys({ DEPLOYMENT: "local" }, d1));
     expect(() => log.stage(SCOPE, { ...draft(1), event: "card_minted" })).toThrow(/approved_action_digest/);
+    expect(() => log.stage(SCOPE, { ...draft(1), versions: { ...draft(1).versions, model_version: "bad \ud800" } })).toThrow();
   });
 
   it("production with no key keeps receipts queued, exports nothing, and seals them in order once it has one", async () => {

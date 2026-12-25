@@ -22,6 +22,7 @@
  * is the same code in both modes. The record and the receipt carry card_network (P-WS5-5).
  */
 import { CARD_NETWORK_LABELS, CURRENCY_EXPONENTS, type CurrencyCode, type ReceiptId, type VersionTuple, type WebhookDecision } from "@spendwrit/contracts";
+import type { D1PreparedStatementLike } from "../../src/d1.js";
 import type { IdSource } from "../../src/ids.js";
 import type { ReceiptLog } from "../../src/receipts.js";
 import { cardNetworkOf, type CardNetworkMode } from "./network.js";
@@ -311,19 +312,27 @@ function buildRecord(deps: WebhookDeps, obs: Observed, outcome: Outcome, checks:
 }
 
 async function persist(deps: WebhookDeps, record: WebhookDecision, card: CardWithFlags | null, network: ReturnType<typeof cardNetworkOf>): Promise<void> {
+  const decision = deps.store.insertDecision(record);
+  const receipt = card && stageReceipt(deps, record, card, network);
   try {
-    await deps.store.insertDecision(record).run();
+    // One transaction: the decision record and its receipt are both written or neither is.
+    await (receipt ? deps.store.db.batch([decision, receipt]) : decision.run());
   } catch (error) {
     console.error("payments: decision record write failed", (error as Error).message);
+    return;
   }
-  if (!card) return; // A receipt is bound to a request ID; an unknown card has none.
+  if (receipt) await deps.receipts.flush({ org_id: card.org_id, demo_run: card.demo_run });
+}
+
+/** Null where there is nothing to bind a receipt to. */
+function stageReceipt(deps: WebhookDeps, record: WebhookDecision, card: CardWithFlags, network: ReturnType<typeof cardNetworkOf>): D1PreparedStatementLike | null {
   if (card.approved_action_digest === null) {
     console.error("payments: no receipt for this decision: its card was minted before migration 0006 and names no approved action");
-    return;
+    return null;
   }
   try {
     const toReceipt = (c: Check) => (c === "not_run" ? "skipped" : c);
-    await deps.receipts.append({ org_id: card.org_id, demo_run: card.demo_run }, {
+    return deps.receipts.stage({ org_id: card.org_id, demo_run: card.demo_run }, {
       receipt_id: deps.ids.next("rcpt") as ReceiptId,
       request_id: card.request_id,
       event: "authorization_decided",
@@ -340,6 +349,7 @@ async function persist(deps: WebhookDeps, record: WebhookDecision, card: CardWit
       synthetic: true
     });
   } catch (error) {
-    console.error("payments: receipt append failed", "authorization_decided", (error as Error).message);
+    console.error("payments: receipt could not be built", "authorization_decided", (error as Error).message);
+    return null;
   }
 }

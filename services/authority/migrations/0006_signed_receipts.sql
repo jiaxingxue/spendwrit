@@ -22,6 +22,12 @@ CREATE INDEX receipts_by_request ON receipts (request_id, seq);
 -- Append-only: the database itself refuses to change or remove a sealed receipt.
 CREATE TRIGGER receipts_no_update BEFORE UPDATE ON receipts BEGIN SELECT RAISE(ABORT, 'receipts are append-only'); END;
 CREATE TRIGGER receipts_no_delete BEFORE DELETE ON receipts BEGIN SELECT RAISE(ABORT, 'receipts are append-only'); END;
+-- INSERT OR REPLACE would remove the old row without firing the delete trigger. The message reads
+-- like SQLite's own, because a writer that lost a race for a position tells by it (src/d1.ts).
+CREATE TRIGGER receipts_no_replace BEFORE INSERT ON receipts WHEN EXISTS (SELECT 1 FROM receipts r WHERE r.receipt_id = NEW.receipt_id OR (r.chain_id = NEW.chain_id AND r.seq = NEW.seq)) BEGIN SELECT RAISE(ABORT, 'UNIQUE constraint failed: receipts are append-only'); END;
+
+-- A purchase is exported by its requisition's request IDs.
+CREATE INDEX requests_by_requisition ON requests (requisition_id);
 
 -- Receipts waiting to be sealed. A step queues its receipt in the same transaction as the change it
 -- records, so a committed step always has one. Sealing (chain position, hash, signature) follows

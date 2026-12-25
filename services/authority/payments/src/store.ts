@@ -84,14 +84,15 @@ export class PaymentsStore {
    * settings count as engaged). Engage runs in one transaction, so a mint racing it either lands before the commit
    * (and is revoked and frozen by it) or writes nothing. Returns true when the row was written.
    */
-  async insertCardIfNotKilled(card: CardRow): Promise<boolean> {
-    const result = await this.db
+  /** `also` runs in the same transaction, after the insert. */
+  async insertCardIfNotKilled(card: CardRow, also: D1PreparedStatementLike[] = []): Promise<boolean> {
+    const insert = this.db
       .prepare(
         "INSERT INTO payment_cards (card_ref, mandate_id, card_kind, org_id, request_id, nonce, amount_minor, currency, merchant_id, merchant_network_id, expires_at, expires_at_s, state, stripe_status, card_network, created_at, updated_at, demo_run, approved_action_digest) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM org_settings o WHERE o.org_id = ? AND o.kill_switch_active = 0) AND " + RUN_NOT_KILLED
       )
-      .bind(card.card_ref, card.mandate_id, card.card_kind, card.org_id, card.request_id, card.nonce, card.amount_minor, card.currency, card.merchant_id, card.merchant_network_id, card.expires_at, card.expires_at_s, card.state, card.stripe_status, card.card_network, card.created_at, card.updated_at, card.demo_run, card.approved_action_digest, card.org_id, card.org_id, card.demo_run)
-      .run();
-    return result.meta.changes === 1;
+      .bind(card.card_ref, card.mandate_id, card.card_kind, card.org_id, card.request_id, card.nonce, card.amount_minor, card.currency, card.merchant_id, card.merchant_network_id, card.expires_at, card.expires_at_s, card.state, card.stripe_status, card.card_network, card.created_at, card.updated_at, card.demo_run, card.approved_action_digest, card.org_id, card.org_id, card.demo_run);
+    const [result] = await this.db.batch([insert, ...also]);
+    return (result as { meta: { changes: number } }).meta.changes === 1;
   }
 
   /**

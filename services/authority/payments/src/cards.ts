@@ -156,6 +156,26 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
   };
   const card = await deps.stripe.createCard(params, `spendwrit-card-${input.mandate_id}`);
   const at = iso(nowMs);
+  // Queued in the same transaction as the card row, and only if that row was written.
+  const receipt = deps.receipts.stage(
+    { org_id: input.org_id, demo_run },
+    {
+      receipt_id: deps.ids.next("rcpt") as ReceiptId,
+      request_id: input.request_id,
+      event: "card_minted",
+      actor: { actor_id: "svc_authority", role: "system" },
+      subject: { mandate_id: input.mandate_id, card_ref: card.id as `ic_${string}` },
+      amount: { amount_minor: input.amount.amount_minor, currency: input.amount.currency },
+      checks: [{ check: "card.spending_controls", result: "pass" }],
+      approved_action_digest: input.approved_action_digest,
+      card_network: deps.network,
+      card_network_label: CARD_NETWORK_LABELS[deps.network],
+      versions: deps.versions,
+      recorded_at: at,
+      synthetic: true
+    },
+    { select: "SELECT 1 FROM payment_cards WHERE card_ref = ?", values: [card.id] }
+  );
   const written = await deps.store.insertCardIfNotKilled({
     card_ref: card.id,
     mandate_id: input.mandate_id,
@@ -176,7 +196,7 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
     updated_at: at,
     demo_run,
     approved_action_digest: input.approved_action_digest
-  });
+  }, [receipt]);
   if (!written) {
     // The kill switch was engaged while Stripe minted the card: freeze it, record nothing, refuse.
     // If the freeze fails the card still has no row, so the webhook declines it (unknown card).
@@ -188,24 +208,6 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
     throw new MintRefused("payments: refusing to mint a card: the kill switch is engaged");
   }
 
-  try {
-    await deps.receipts.append({ org_id: input.org_id, demo_run }, {
-      receipt_id: deps.ids.next("rcpt") as ReceiptId,
-      request_id: input.request_id,
-      event: "card_minted",
-      actor: { actor_id: "svc_authority", role: "system" },
-      subject: { mandate_id: input.mandate_id, card_ref: card.id as `ic_${string}` },
-      amount: { amount_minor: input.amount.amount_minor, currency: input.amount.currency },
-      checks: [{ check: "card.spending_controls", result: "pass" }],
-      approved_action_digest: input.approved_action_digest,
-      card_network: deps.network,
-      card_network_label: CARD_NETWORK_LABELS[deps.network],
-      versions: deps.versions,
-      recorded_at: at,
-      synthetic: true
-    });
-  } catch (error) {
-    console.error("payments: receipt append failed", "card_minted", (error as Error).message);
-  }
+  await deps.receipts.flush({ org_id: input.org_id, demo_run });
   return { card_ref: card.id as `ic_${string}`, card_kind: "single_use", mandate_id: input.mandate_id, expires_at: input.expires_at, synthetic: true };
 }

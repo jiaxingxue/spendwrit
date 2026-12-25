@@ -89,7 +89,7 @@ async function generate(purpose: KeyPurpose): Promise<{ kid: string; text: strin
 }
 
 export class SigningKeys {
-  readonly #cache = new Map<KeyPurpose, Promise<SigningKey | null>>();
+  readonly #cache = new Map<KeyPurpose, SigningKey>();
 
   constructor(
     private readonly env: SigningKeyEnv,
@@ -102,18 +102,14 @@ export class SigningKeys {
   }
 
   /** The current signing key for a purpose, or null when this deployment has none (fail closed). */
-  signer(purpose: KeyPurpose): Promise<SigningKey | null> {
-    let entry = this.#cache.get(purpose);
-    if (!entry) {
-      entry = this.#load(purpose);
-      this.#cache.set(purpose, entry);
-      // A missing key or a database error is not remembered: the next request looks again.
-      entry.then(
-        (key) => key ?? this.#cache.delete(purpose),
-        () => this.#cache.delete(purpose)
-      );
-    }
-    return entry;
+  async signer(purpose: KeyPurpose): Promise<SigningKey | null> {
+    // Only finished keys are shared: workerd forbids one request from waiting on another's I/O.
+    // A missing key is not remembered, so the next request looks again.
+    const known = this.#cache.get(purpose);
+    if (known) return known;
+    const key = await this.#load(purpose);
+    if (key) this.#cache.set(purpose, key);
+    return key;
   }
 
   async #load(purpose: KeyPurpose): Promise<SigningKey | null> {

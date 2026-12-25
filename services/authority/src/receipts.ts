@@ -12,11 +12,14 @@
  * With no receipt key (production before Generate keys has run) receipts wait in the queue and are
  * sealed in order once there is one. Nothing unsigned is ever returned or exported.
  *
+ * A crash between the two leaves the receipt queued: reads flush first, so it is sealed the next time
+ * anyone looks at that run.
+ *
  * One chain per org and demo run: a visitor's chain is short enough to verify quickly and holds
  * nobody else's purchases.
  */
 import type { ChainExport, HttpsOrigin, Receipt } from "@spendwrit/contracts";
-import { checkDraft, DEFAULT_MAX_RECEIPTS, exportChain, genesisHead, headAfter, sealReceipt, type ChainHead, type ReceiptDraft } from "@spendwrit/receipts";
+import { checkDraft, DEFAULT_MAX_RECEIPTS, exportChain, genesisHead, headAfter, receiptSigningPayload, sealReceipt, type ChainHead, type ReceiptDraft } from "@spendwrit/receipts";
 import { isUniqueViolation, type D1DatabaseLike, type D1PreparedStatementLike, type D1Value } from "./d1.js";
 import { base64url } from "./ids.js";
 import type { SigningKeys } from "./signing-keys.js";
@@ -46,6 +49,8 @@ export interface ReceiptLog {
 
 const FLUSH_BATCH = 20;
 const FLUSH_ATTEMPTS = 10;
+/** Batches one flush may seal, so a long backlog is worked off over several requests. */
+const FLUSH_ROUNDS = 5;
 
 /** A chain's ID: derived, so writers need no lookup, and hashed, so it does not show the run ID. */
 export async function chainIdFor(scope: ReceiptScope): Promise<string> {
@@ -61,8 +66,10 @@ export class D1ReceiptLog implements ReceiptLog {
 
   stage(scope: ReceiptScope, draft: ReceiptDraft, onlyIf?: StageCondition): D1PreparedStatementLike {
     checkDraft(draft);
+    const draft_json = JSON.stringify(draft);
+    receiptSigningPayload(JSON.parse(draft_json) as Receipt); // what cannot be hashed must fail here, not block the queue
     const columns = "INSERT INTO receipt_outbox (receipt_id, org_id, demo_run, draft_json, queued_at)";
-    const values = [draft.receipt_id, scope.org_id, scope.demo_run, JSON.stringify(draft), draft.recorded_at];
+    const values = [draft.receipt_id, scope.org_id, scope.demo_run, draft_json, draft.recorded_at];
     return onlyIf
       ? this.db.prepare(`${columns} SELECT ?, ?, ?, ?, ? WHERE EXISTS (${onlyIf.select})`).bind(...values, ...onlyIf.values)
       : this.db.prepare(`${columns} VALUES (?, ?, ?, ?, ?)`).bind(...values);
@@ -89,7 +96,7 @@ export class D1ReceiptLog implements ReceiptLog {
     }
     const chain_id = await chainIdFor(scope);
     let conflicts = 0;
-    for (;;) {
+    for (let rounds = 0; rounds < FLUSH_ROUNDS; ) {
       const queued = (await this.db.prepare("SELECT outbox_id, draft_json FROM receipt_outbox WHERE org_id = ? AND demo_run = ? ORDER BY outbox_id LIMIT ?").bind(scope.org_id, scope.demo_run, FLUSH_BATCH).all<{ outbox_id: number; draft_json: string }>()).results;
       if (queued.length === 0) return;
       let head = await this.#head(chain_id);
@@ -112,6 +119,7 @@ export class D1ReceiptLog implements ReceiptLog {
         await new Promise((resolve) => setTimeout(resolve, Math.random() * 10 * conflicts));
         continue;
       }
+      rounds += 1;
       if (queued.length < FLUSH_BATCH) return;
     }
   }
@@ -128,10 +136,36 @@ export class D1ReceiptLog implements ReceiptLog {
     return row ? (JSON.parse(row.receipt_json) as Receipt) : null;
   }
 
-  /** The chain that holds a request's receipts, and the seq of the last one; null if there is none. */
-  async locate(request_id: string): Promise<{ scope: ReceiptScope; last_seq: number } | null> {
-    const row = await this.db.prepare("SELECT org_id, demo_run, seq FROM receipts WHERE request_id = ? ORDER BY seq DESC LIMIT 1").bind(request_id).first<{ org_id: string; demo_run: string; seq: number }>();
-    return row ? { scope: { org_id: row.org_id, demo_run: row.demo_run }, last_seq: Number(row.seq) } : null;
+  /** The last position of a request's receipts, or of one receipt, in the caller's own chain. */
+  async positionOf(scope: ReceiptScope, ref: { request_id: string } | { receipt_id: string }): Promise<number | null> {
+    const [column, value] = "request_id" in ref ? ["request_id", ref.request_id] : ["receipt_id", ref.receipt_id];
+    const row = await this.db.prepare(`SELECT MAX(seq) AS seq FROM receipts WHERE ${column} = ? AND org_id = ? AND demo_run = ?`).bind(value, scope.org_id, scope.demo_run).first<{ seq: number | null }>();
+    return row?.seq == null ? null : Number(row.seq);
+  }
+
+  /**
+   * The run a purchase belongs to, from the request ID that created it. Only that ID: the later
+   * request IDs of a purchase travel to suppliers, who must not be able to look anything up with them.
+   */
+  async purchase(created_request_id: string): Promise<{ scope: ReceiptScope; requisition_id: string } | null> {
+    const row = await this.db.prepare("SELECT s.org_id, s.demo_run, s.requisition_id FROM requests q JOIN spend_records s ON s.requisition_id = q.requisition_id WHERE q.request_id = ? AND q.action = 'create_requisition'").bind(created_request_id).first<{ org_id: string; demo_run: string; requisition_id: string }>();
+    return row ? { scope: { org_id: row.org_id, demo_run: row.demo_run }, requisition_id: row.requisition_id } : null;
+  }
+
+  /** The position of a purchase's last receipt, over every request made for its requisition. */
+  async lastOfPurchase(scope: ReceiptScope, requisition_id: string): Promise<number | null> {
+    const row = await this.db.prepare("SELECT MAX(r.seq) AS seq FROM requests q JOIN receipts r ON r.request_id = q.request_id WHERE q.requisition_id = ? AND r.org_id = ? AND r.demo_run = ?").bind(requisition_id, scope.org_id, scope.demo_run).first<{ seq: number | null }>();
+    return row?.seq == null ? null : Number(row.seq);
+  }
+
+  /** The hash at a position: the anchor for a partial check. */
+  async hashAt(scope: ReceiptScope, seq: number): Promise<string | null> {
+    return (await this.db.prepare("SELECT hash FROM receipts WHERE chain_id = ? AND seq = ?").bind(await chainIdFor(scope), seq).first<{ hash: string }>())?.hash ?? null;
+  }
+
+  async lastSeq(scope: ReceiptScope): Promise<number | null> {
+    const row = await this.db.prepare("SELECT MAX(seq) AS seq FROM receipts WHERE chain_id = ?").bind(await chainIdFor(scope)).first<{ seq: number | null }>();
+    return row?.seq == null ? null : Number(row.seq);
   }
 
   /**

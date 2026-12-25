@@ -7,7 +7,7 @@
  * tool answers a plain tool error saying so, never invented data.
  */
 import type { ChainExport, MandateId } from "@spendwrit/contracts";
-import type { Jwks } from "@spendwrit/receipts";
+import type { Jwks, TrustedPoint } from "@spendwrit/receipts";
 import type { Persona } from "../../src/session.js";
 
 /** The decoded claims a reader needs (contracts mcp/tools.json get_mandate summary). */
@@ -52,12 +52,14 @@ export interface ReceiptChain {
   jwks: Jwks;
   receiptKids: readonly string[];
   approverKids: readonly string[];
+  /** Set when the chain starts after seq 0: the receipt before it, as this deployment recorded it. */
+  anchor?: TrustedPoint;
 }
 
 export interface ReceiptChainSource {
   readonly available: boolean;
-  /** The chain export the caller may read (scoped to the persona's org and demo run). */
-  load(persona: Persona): Promise<ReceiptChain | null>;
+  /** The part of the caller's chain (their org and demo run) that ends at what they ask about. */
+  load(persona: Persona, query: { receipt_id: string } | { request_id: string }): Promise<ReceiptChain | null>;
 }
 
 export const UNAVAILABLE_MANDATES: MandateSource = {

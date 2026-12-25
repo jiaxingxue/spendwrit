@@ -3,9 +3,12 @@
  *
  *   GET /api/receipts/{receipt_id}   one sealed receipt of the caller's own demo run (persona session)
  *   GET /api/receipts/chain          the signed chain export for the Verifier and verify_receipt
- *     ?request_id=   no session needed: the chain that holds that request, from its first receipt to
- *                    the request's last one, so it verifies back to seq 0. A request ID is a random
- *                    UUID only its own visitor has, and the export holds that visitor's run only.
+ *     ?request_id=   without a session: only the ID of the request that created the requisition. It is
+ *                    a random UUID that stays between the visitor's browser and this Worker; the
+ *                    quote round's ID goes to every supplier asked, so it opens nothing here. The
+ *                    export runs from the visitor's first receipt to that purchase's last, so it
+ *                    verifies back to seq 0, and holds that visitor's run only.
+ *                    With a session: any request of the caller's own run too.
  *     (none)         the caller's own demo run, from the persona session; without one, 404
  *     ?from_seq=     start later in the chain (the verifier then needs an anchor)
  *   GET /.well-known/jwks.json       the public keys this deployment signs with now
@@ -13,7 +16,7 @@
  * Only sealed (signed) receipts are ever returned.
  */
 import type { HttpsOrigin } from "@spendwrit/contracts";
-import { buildJwks, JWKS_PATH, jwksResponse } from "@spendwrit/receipts";
+import { buildJwks, DEFAULT_MAX_RECEIPTS, JWKS_PATH, jwksResponse } from "@spendwrit/receipts";
 import { json, ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
 import type { D1ReceiptLog, ReceiptScope } from "./receipts.js";
@@ -52,6 +55,7 @@ export class ReceiptRoutes {
 
     const scope = await this.scope(request);
     if (!scope) throw new ProblemError("sessionRequired");
+    await this.deps.log.flush(scope);
     const receipt_id = url.pathname.slice("/api/receipts/".length);
     const receipt = RECEIPT_ID.test(receipt_id) ? await this.deps.log.get(scope, receipt_id) : null;
     if (!receipt) throw new ProblemError("notFound", { detail: "No such receipt." });
@@ -69,18 +73,24 @@ export class ReceiptRoutes {
     if (from !== null && !/^[0-9]{1,9}$/.test(from)) throw new ProblemError("invalidRequest", { detail: "from_seq must be a non-negative integer" });
     if (request_id !== null && !REQUEST_ID_PATTERN.test(request_id)) throw new ProblemError("invalidRequest", { detail: "request_id must be a UUID v4" });
 
-    let scope: ReceiptScope | null;
-    let to_seq: number | undefined;
+    const own = await this.scope(request);
+    let scope = own;
+    let to_seq: number | null = null;
     if (request_id !== null) {
-      const found = await this.deps.log.locate(request_id);
-      scope = found?.scope ?? null;
-      to_seq = found?.last_seq;
+      const purchase = await this.deps.log.purchase(request_id);
+      scope = purchase?.scope ?? own;
+      if (scope) {
+        await this.deps.log.flush(scope);
+        to_seq = purchase ? await this.deps.log.lastOfPurchase(scope, purchase.requisition_id) : await this.deps.log.positionOf(scope, { request_id });
+      }
+      if (to_seq === null) throw new ProblemError("notFound", { detail: "No signed receipts for that request. Without a session, use the ID of the request that created the purchase." });
+      if (to_seq - Number(from ?? 0) >= DEFAULT_MAX_RECEIPTS) throw new ProblemError("invalidRequest", { detail: `One export holds at most ${DEFAULT_MAX_RECEIPTS} receipts; that request's last one is at seq ${to_seq}. Use from_seq.` });
     } else {
-      scope = await this.scope(request);
-      if (!scope) throw new ProblemError("notFound", { detail: "Name a request with ?request_id= to export its receipts." });
+      if (!scope) throw new ProblemError("notFound", { detail: "Name a purchase with ?request_id= to export its receipts." });
+      await this.deps.log.flush(scope);
     }
     const exported_at = new Date(this.deps.now()).toISOString().replace(/\.\d{3}Z$/, "Z");
-    const chain = scope && (await this.deps.log.export(scope, { issuer: this.deps.issuer, exported_at, ...(from !== null ? { from_seq: Number(from) } : {}), ...(to_seq !== undefined ? { to_seq } : {}) }));
+    const chain = scope && (await this.deps.log.export(scope, { issuer: this.deps.issuer, exported_at, ...(from !== null ? { from_seq: Number(from) } : {}), ...(to_seq !== null ? { to_seq } : {}) }));
     if (!chain) throw new ProblemError("notFound", { detail: "No signed receipts for that request." });
     return json(chain);
   }
