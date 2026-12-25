@@ -13,7 +13,7 @@
  * If Stripe mints the card but the D1 write fails, the card has no row and the webhook declines
  * every authorization on it (WEBHOOK_DECLINE_UNKNOWN_CARD): fail closed.
  *
- * Refused while the org's kill switch is engaged: checked before the Stripe call, and again by the
+ * Refused while the org's kill switch, or the mandate's demo run's own switch, is engaged: checked before the Stripe call, and again by the
  * conditional insert, so a mint racing an engage either lands before the engage commit (and is
  * revoked and frozen by it) or writes no row; in that case the new Stripe card is frozen at once.
  */
@@ -28,6 +28,11 @@ export interface ClosedMandateForCard {
   mandate_id: `mdc_${string}`;
   request_id: string;
   org_id: string;
+  /**
+   * The demo run (sandbox tenant) of the requisition, "default" outside judge mode. Required, so a
+   * caller cannot mint a card that its run's kill switch and Reset demo cannot reach (PR #33 review).
+   */
+  demo_run: string;
   /** The mandate's spendwrit.nonce: the webhook consumes it once. */
   nonce: string;
   /** The mandate's spendwrit.amount (the approved total). */
@@ -70,7 +75,8 @@ const PATTERNS = {
   network_id: /^SYNTH[0-9A-Z]{4,20}$/,
   mcc: /^[0-9]{4}$/,
   country: /^[A-Z]{2}$/,
-  cardholder: /^ich_[A-Za-z0-9_]{6,64}$/
+  cardholder: /^ich_[A-Za-z0-9_]{6,64}$/,
+  demo_run: /^[A-Za-z0-9_-]{1,64}$/
 };
 
 function iso(ms: number): string {
@@ -84,6 +90,7 @@ function check(input: ClosedMandateForCard, nowMs: number): void {
   if (!PATTERNS.mandate_id.test(input.mandate_id)) fail("mandate_id must be a closed mandate (mdc_)");
   if (!PATTERNS.request_id.test(input.request_id)) fail("request_id must be a UUID v4");
   if (!PATTERNS.nonce.test(input.nonce)) fail("nonce must be 22..86 base64url characters");
+  if (typeof input.demo_run !== "string" || !PATTERNS.demo_run.test(input.demo_run)) fail("demo_run is missing or malformed");
   if (!Number.isSafeInteger(input.amount.amount_minor) || input.amount.amount_minor <= 0) fail("amount must be a positive integer number of minor units");
   if (!Object.hasOwn(CURRENCY_EXPONENTS, input.amount.currency) || !ISSUING_CURRENCIES.has(input.amount.currency)) fail(`currency ${String(input.amount.currency)} is not issuable`);
   if (input.amount.exponent !== undefined && input.amount.exponent !== CURRENCY_EXPONENTS[input.amount.currency]) fail("amount exponent does not match the currency");
@@ -115,7 +122,8 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
   if (!PATTERNS.cardholder.test(deps.cardholder)) {
     throw new MintRefused("payments: no Issuing cardholder is configured (STRIPE_ISSUING_CARDHOLDER)");
   }
-  if (await deps.store.killSwitchActive(input.org_id)) {
+  const demo_run = input.demo_run;
+  if (await deps.store.killSwitchActive(input.org_id, demo_run)) {
     throw new MintRefused("payments: refusing to mint a card: the kill switch is engaged");
   }
   const existing = await deps.store.cardByMandate(input.mandate_id);
@@ -158,7 +166,8 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
     stripe_status: card.status,
     card_network: deps.network,
     created_at: at,
-    updated_at: at
+    updated_at: at,
+    demo_run
   });
   if (!written) {
     // The kill switch was engaged while Stripe minted the card: freeze it, record nothing, refuse.
