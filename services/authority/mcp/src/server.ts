@@ -37,6 +37,8 @@ export const MAX_BODY_BYTES = 16 * 1024;
 const MAX_HEADER_CHARS = 256;
 /** tools/list and server/discover change only with a deploy. */
 const LIST_TTL_MS = 300_000;
+/** Roles that can make a request (the service's REQUESTER_ROLES); others dry-run as "requester". */
+const REQUESTER_ROLES: ReadonlySet<string> = new Set(["requester", "manager", "owner", "solo_owner"]);
 
 export const ERRORS = {
   PARSE: -32700,
@@ -276,7 +278,10 @@ export function createMcpServer(deps: McpDeps): McpServer {
       return toolOk(checkOutput(decision), `Recorded ${decision.stage} decision for ${args.requisition_id}, read only: nothing was created or authorized.`);
     }
     const decision = await deps.service.dryRunPolicy(persona, args);
-    return toolOk(checkOutput(decision), "Dry run of the spending-policy rules: nothing was created, recorded or authorized, and no Jev question was asked. Jev can only make a real decision stricter, never looser.");
+    const own = REQUESTER_ROLES.has(persona.role) ? persona.role : "requester";
+    const role = args.requester_role ?? own;
+    const whose = role === own ? `for a request by this persona (${role})` : `for a hypothetical ${role} requester, not for this persona (${own}): a request this persona makes is decided for a ${own}`;
+    return toolOk(checkOutput(decision), `Dry run of the spending-policy pre-check ${whose}. Nothing was created, recorded or authorized, and no Jev question was asked; for the same request Jev can only make a real decision stricter, never looser.`);
   }
 
   async function getMandate(persona: Persona, mandate_id: string): Promise<ToolResult> {
@@ -399,7 +404,9 @@ export function createMcpServer(deps: McpDeps): McpServer {
           if (era === "legacy") return reply({ jsonrpc: "2.0", id: rid, result: {} });
           break;
       }
-      return rpcError(rid, ERRORS.METHOD_NOT_FOUND, `Method not found: ${method.slice(0, 64)}`, 404);
+      // 2026-07-28 answers an unknown method with HTTP 404; in the legacy revisions a 404 on POST
+      // means "session expired", so there it is a plain JSON-RPC error on 200.
+      return rpcError(rid, ERRORS.METHOD_NOT_FOUND, `Method not found: ${method.slice(0, 64)}`, era === "modern" ? 404 : 200);
     } catch (error) {
       if (error instanceof RpcFailure) return rpcError(rid, error.code, error.message, error.status, error.data);
       console.error("mcp: unhandled error", (error as Error)?.message);

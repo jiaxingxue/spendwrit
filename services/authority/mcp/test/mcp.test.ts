@@ -65,6 +65,10 @@ describe("MCP transport: the buyer runtime's 2025-06-18 client (legacy era)", ()
     expect(old.json?.error).toMatchObject({ code: -32022, data: { supported: ["2026-07-28", "2025-11-25", "2025-06-18"], requested: "2025-03-26" } });
     const ping = await m.legacy("ping");
     expect(ping.json?.result).toEqual({});
+    // Legacy clients read a 404 on POST as "session expired": method-not-found stays on 200 there.
+    const prompts = await m.legacy("prompts/list");
+    expect(prompts.status).toBe(200);
+    expect(prompts.json?.error?.code).toBe(-32601);
   });
 
   it("still checks Mcp-Method and Mcp-Name when a legacy client sends them", async () => {
@@ -256,7 +260,7 @@ describe("check_purchase_authority: read-only policy dry run", () => {
     expect(result.structuredContent).toMatchObject({ outcome: "NEEDS_MANAGER", required_approver_role: "manager", quotes_required: 3, step_up_required: false, policy_version: "policy-1.0.0", dry_run: true });
     expect(result.structuredContent?.reason_codes).toEqual(expect.arrayContaining(["DOA_NEEDS_MANAGER", "QUOTES_THREE_REQUIRED", "VENDOR_VERIFIED", "OFAC_CLEAR"]));
     expect(JSON.parse(result.content![0]!.text)).toEqual(result.structuredContent);
-    expect(result.content![1]!.text).toMatch(/nothing was created, recorded or authorized/);
+    expect(result.content![1]!.text).toMatch(/Nothing was created, recorded or authorized/);
     const after = { requests: await m.count("requests"), requisitions: await m.count("requisitions"), decisions: await m.count("decisions"), spend: await m.count("spend_records"), receipts: m.receipts.records.length };
     expect(after).toEqual(before);
   });
@@ -268,6 +272,14 @@ describe("check_purchase_authority: read-only policy dry run", () => {
     const owner = await m.call("check_purchase_authority", { amount: { amount_minor: 600000, currency: "USD" }, category: "office_furniture" });
     expectOutput("check_purchase_authority", owner.json?.result?.structuredContent);
     expect(owner.json?.result?.structuredContent).toMatchObject({ outcome: "NEEDS_OWNER", required_approver_role: "owner" });
+    expect(owner.json?.result?.content?.[1]?.text).toMatch(/for a request by this persona \(requester\)/);
+  });
+
+  it("labels a dry run for another requester_role as hypothetical, not as the caller's own decision", async () => {
+    const m = mcpHarness();
+    const res = await m.call("check_purchase_authority", { ...PROPOSAL, requester_role: "owner" });
+    expectOutput("check_purchase_authority", res.json?.result?.structuredContent);
+    expect(res.json?.result?.content?.[1]?.text).toMatch(/hypothetical owner requester, not for this persona \(requester\)/);
   });
 
   it("reads a requisition's recorded decision by ID, scoped to the caller's org", async () => {
