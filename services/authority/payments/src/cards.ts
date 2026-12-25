@@ -28,8 +28,11 @@ export interface ClosedMandateForCard {
   mandate_id: `mdc_${string}`;
   request_id: string;
   org_id: string;
-  /** The demo run (sandbox tenant) of the requisition; absent = "default". Scopes a judge-mode kill switch. */
-  demo_run?: string;
+  /**
+   * The demo run (sandbox tenant) of the requisition, "default" outside judge mode. Required, so a
+   * caller cannot mint a card that its run's kill switch and Reset demo cannot reach (PR #33 review).
+   */
+  demo_run: string;
   /** The mandate's spendwrit.nonce: the webhook consumes it once. */
   nonce: string;
   /** The mandate's spendwrit.amount (the approved total). */
@@ -87,7 +90,7 @@ function check(input: ClosedMandateForCard, nowMs: number): void {
   if (!PATTERNS.mandate_id.test(input.mandate_id)) fail("mandate_id must be a closed mandate (mdc_)");
   if (!PATTERNS.request_id.test(input.request_id)) fail("request_id must be a UUID v4");
   if (!PATTERNS.nonce.test(input.nonce)) fail("nonce must be 22..86 base64url characters");
-  if (input.demo_run !== undefined && !PATTERNS.demo_run.test(input.demo_run)) fail("demo_run is malformed");
+  if (typeof input.demo_run !== "string" || !PATTERNS.demo_run.test(input.demo_run)) fail("demo_run is missing or malformed");
   if (!Number.isSafeInteger(input.amount.amount_minor) || input.amount.amount_minor <= 0) fail("amount must be a positive integer number of minor units");
   if (!Object.hasOwn(CURRENCY_EXPONENTS, input.amount.currency) || !ISSUING_CURRENCIES.has(input.amount.currency)) fail(`currency ${String(input.amount.currency)} is not issuable`);
   if (input.amount.exponent !== undefined && input.amount.exponent !== CURRENCY_EXPONENTS[input.amount.currency]) fail("amount exponent does not match the currency");
@@ -119,7 +122,7 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
   if (!PATTERNS.cardholder.test(deps.cardholder)) {
     throw new MintRefused("payments: no Issuing cardholder is configured (STRIPE_ISSUING_CARDHOLDER)");
   }
-  const demo_run = input.demo_run ?? "default";
+  const demo_run = input.demo_run;
   if (await deps.store.killSwitchActive(input.org_id, demo_run)) {
     throw new MintRefused("payments: refusing to mint a card: the kill switch is engaged");
   }

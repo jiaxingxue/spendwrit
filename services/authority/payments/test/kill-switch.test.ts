@@ -195,4 +195,52 @@ describe("kill switch scoped to a judge-mode demo run (PR #33 review)", () => {
     const h = paymentsHarness();
     await expect(h.payments.mintCard(chairsMandate({ demo_run: "run with spaces" }))).rejects.toThrow(/demo_run/);
   });
+
+  it("refuses a mandate with no demo_run (a JS caller that skips the type), without calling Stripe", async () => {
+    const h = paymentsHarness();
+    const noRun: Partial<ReturnType<typeof chairsMandate>> = chairsMandate();
+    delete noRun.demo_run;
+    await expect(h.payments.mintCard(noRun as never)).rejects.toThrow(/demo_run is missing/);
+    expect(h.stripe.calls).toHaveLength(0);
+  });
+
+  it("refuses to mint in a run whose switch is engaged without calling Stripe (the run goes to the pre-check), and still mints in another run", async () => {
+    const h = paymentsHarness();
+    expect((await h.call("POST", "/api/kill-switch", { persona: OWNER_A, key: newRequestId(), body: ENGAGE })).status).toBe(201);
+    await expect(h.payments.mintCard(chairsMandate({ demo_run: OWNER_A.demo_run }))).rejects.toThrow(/kill switch is engaged/);
+    expect(h.stripe.calls.filter((c) => c.op === "createCard")).toHaveLength(0);
+    await expect(h.payments.mintCard(chairsMandate({ mandate_id: "mdc_runb_0001", nonce: NONCE_B, demo_run: OWNER_B.demo_run }))).resolves.toMatchObject({ mandate_id: "mdc_runb_0001" });
+  });
+
+  it("writes no row and freezes the new card when the mandate's run switch is engaged while Stripe mints it (RUN_NOT_KILLED on the insert)", async () => {
+    const h = paymentsHarness();
+    const createCard = h.stripe.createCard.bind(h.stripe);
+    h.stripe.createCard = async (params, key) => {
+      const card = await createCard(params, key);
+      expect((await h.call("POST", "/api/kill-switch", { persona: OWNER_A, key: newRequestId(), body: ENGAGE })).status).toBe(201);
+      return card;
+    };
+    await expect(h.payments.mintCard(chairsMandate({ demo_run: OWNER_A.demo_run }))).rejects.toThrow(/kill switch is engaged/);
+    expect(await h.payments.store.cardByMandate("mdc_chairs_0001")).toBeNull();
+    expect(h.stripe.calls.filter((c) => c.op === "setCardStatus").map((c) => c.args)).toEqual([["ic_SYNTHETIC_mock_0001", "inactive"]]);
+    // The org-wide switch stayed off: only the run's own switch refused the insert.
+    expect((await h.call("GET", "/api/kill-switch")).json?.active).toBe(false);
+  });
+
+  it("does not consume the nonce when the card's run switch turns on between the webhook's read and its consume (run clause in consumeNonce)", async () => {
+    const h = await twoRuns();
+    const consume = h.payments.store.consumeNonce.bind(h.payments.store);
+    h.payments.store.consumeNonce = async (card, nowIso, nowSeconds) => {
+      // The run's switch is on but the card row is still open: only consumeNonce's run clause stands.
+      await h.d1
+        .prepare("INSERT INTO payment_run_kill_switch (org_id, demo_run, active, changed_at, changed_by, frozen_cards, revoked_mandates, elapsed_ms) VALUES (?, ?, 1, ?, ?, 0, 0, 0)")
+        .bind(OWNER_A.org_id, OWNER_A.demo_run, "2027-01-13T17:00:00Z", OWNER_A.actor_id)
+        .run();
+      return consume(card, nowIso, nowSeconds);
+    };
+    expect((await h.deliver(authEvent({ card: h.a.card_ref, authorization: "iauth_SYNTHETIC_raceA" }))).json).toEqual({ approved: false });
+    await h.settle();
+    expect((await h.payments.store.decisions("iauth_SYNTHETIC_raceA"))[0]).toMatchObject({ reason_code: "WEBHOOK_DECLINE_KILL_SWITCH" });
+    expect(await h.payments.store.card(h.a.card_ref)).toMatchObject({ state: "open" });
+  });
 });

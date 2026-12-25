@@ -29,6 +29,7 @@ export function chairsMandate(overrides: Partial<ClosedMandateForCard> = {}): Cl
     mandate_id: "mdc_chairs_0001",
     request_id: "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
     org_id: ORG,
+    demo_run: "default",
     nonce: SYNTHETIC_NONCE,
     amount: { amount_minor: 478080, currency: "USD" },
     merchant: { merchant_id: "spendwrit-supplier-a", network_id: "SYNTHA0001", category_code: "5021", country: "US" },
