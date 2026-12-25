@@ -40,6 +40,8 @@ const STATES = {
 export function describe(status) {
   if (!status) return { title: "Status not available", text: "The status could not be read just now. This does not say whether anything was paid.", tone: "warn", step: null, final: false };
   if (status.state === "denied" && status.reason_codes?.includes("APPROVAL_EXPIRED")) return { title: "Approval expired", text: "Nobody decided in time. No payment was made.", tone: "bad", step: null, final: true };
+  // Small enough to need nobody's approval: the authority can't pay these yet, so it stops here for good.
+  if (status.state === "awarded" && status.outcome === "APPROVE_WITHIN_LIMIT") return { title: "Stopped at supplier chosen: not paid", text: "This purchase is small enough to need no approval, and this sandbox cannot pay for those yet. A supplier was chosen, but nothing was ordered. No payment was made.", tone: "warn", step: 2, final: true };
   const known = Object.hasOwn(STATES, status.state) ? STATES[status.state] : ["Status not recognised", "Do not treat this as paid.", "warn", null];
   const [title, text, tone, step, final = false] = known;
   return { title: status.state === "pending_approval" && ["manager", "owner", "reviewer"].includes(status.next) ? `Waiting for ${status.next} approval` : title, text, tone, step, final };

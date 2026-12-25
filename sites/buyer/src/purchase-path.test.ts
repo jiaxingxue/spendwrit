@@ -98,6 +98,9 @@ describe("purchase status", () => {
     }
     expect(show({ state: "checkout_pending" }).title).toBe("Checkout pending");
     for (const odd of [{ state: "constructor" }, { state: "settled" }, null]) expect(show(odd).tone).toBe("warn");
+    const small = show({ state: "awarded", outcome: "APPROVE_WITHIN_LIMIT", next: "system" });
+    expect(small).toMatchObject({ title: "Stopped at supplier chosen: not paid", tone: "warn", final: true });
+    expect(small.text).toContain("No payment was made.");
     expect(show({ state: "pending_approval", next: "owner" }).title).toBe("Waiting for owner approval");
     expect(show({ state: "denied", reason_codes: ["APPROVAL_EXPIRED"] }).title).toBe("Approval expired");
   });

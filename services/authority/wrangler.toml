@@ -63,7 +63,7 @@ RUNTIME_VERSION = "authority-0.1.0-preview"
 # Each PR is served at its branch alias https://pr-<N>.spendwrit-pv-buyer.pages.dev; this var is
 # static, so it names the project origin.
 BUYER_ORIGIN = "https://spendwrit-pv-buyer.pages.dev"
-SUPPLIER_MODE = "fixtures"
+SUPPLIER_MODE = "http"
 SUPPLIER_TIMEOUT_MS = "8000"
 WEBHOOK_DEADLINE_MS = "1500"
 # Previews run the "Simulated card network": no Stripe call and no Stripe secret. Cards are
