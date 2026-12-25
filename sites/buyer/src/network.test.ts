@@ -51,11 +51,34 @@ describe("spendwrit_buyer network build", () => {
     const preview = JSON.parse(await b.compileNetwork(hocon, "https://pr-16.spendwrit-buyer.pages.dev"));
     expect(JSON.stringify(preview)).toContain('"url":"https://pr-16.spendwrit-buyer.pages.dev/mcp"');
     expect(JSON.stringify(preview)).not.toContain('"url":"/mcp"');
-    expect(await b.networkProblems(preview, manifest, contract, "https://pr-16.spendwrit-buyer.pages.dev")).toEqual([]);
+    expect(await b.networkProblems(preview, b.manifestForOrigin(manifest, "https://pr-16.spendwrit-buyer.pages.dev"), contract, "https://pr-16.spendwrit-buyer.pages.dev")).toEqual([]);
     expect(await b.networkProblems(preview, manifest, contract)).toContain(
       "policy_explainer calls MCP at https://pr-16.spendwrit-buyer.pages.dev/mcp, not the absolute https://spendwrit-buyer.pages.dev/mcp");
     const relative = JSON.parse(JSON.stringify(published).replaceAll("https://spendwrit-buyer.pages.dev/mcp", "/mcp"));
     expect(await b.networkProblems(relative, manifest, contract)).toContain("receipt_explainer calls MCP at /mcp, not the absolute https://spendwrit-buyer.pages.dev/mcp");
+  });
+
+  it("lists the site's own origin once in allowed_peers, swapped for SITE_ORIGIN on each deploy (P-WS7-1)", async () => {
+    const b = await build();
+    const PROD = "https://spendwrit-buyer.pages.dev";
+    const PREVIEW = "https://pr-16.spendwrit-pv-buyer.pages.dev";
+    expect(manifest.allowed_peers.filter((x: string) => x === PROD)).toHaveLength(1);
+    expect(b.manifestForOrigin(manifest)).toEqual(manifest);
+    const pv = b.manifestForOrigin(manifest, PREVIEW);
+    expect(pv.allowed_peers).toEqual(manifest.allowed_peers.map((x: string) => (x === PROD ? PREVIEW : x)));
+    expect({ ...pv, allowed_peers: manifest.allowed_peers }).toEqual(manifest);
+    const hocon = readFileSync(join(SITE, "network/spendwrit_buyer.hocon"), "utf8");
+    const previewNet = JSON.parse(await b.compileNetwork(hocon, PREVIEW));
+    expect(await b.networkProblems(previewNet, pv, contract, PREVIEW)).toEqual([]);
+    // The unswapped manifest on a preview build: own origin missing and production still listed.
+    expect(await b.networkProblems(previewNet, manifest, contract, PREVIEW)).toEqual(expect.arrayContaining([
+      `allowed_peers lists the site's own origin ${PREVIEW} 0 times, not once (its MCP server, P-WS7-1)`,
+      `allowed_peers lists the production origin ${PROD} on a build for ${PREVIEW}`,
+    ]));
+    const without = { ...manifest, allowed_peers: manifest.allowed_peers.filter((x: string) => x !== PROD) };
+    expect(await b.networkProblems(published, without, contract)).toContain(`allowed_peers lists the site's own origin ${PROD} 0 times, not once (its MCP server, P-WS7-1)`);
+    const twice = { ...manifest, allowed_peers: [...manifest.allowed_peers, PROD] };
+    expect(await b.networkProblems(published, twice, contract)).toContain(`allowed_peers lists the site's own origin ${PROD} 2 times, not once (its MCP server, P-WS7-1)`);
   });
 
   it("accepts only a bare HTTPS SITE_ORIGIN (http for loopback only)", async () => {
