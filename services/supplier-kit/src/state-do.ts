@@ -20,13 +20,18 @@ type Op =
   | { op: "claim"; scope: string; key: string; bodyHash: string }
   | { op: "finish"; scope: string; key: string; response: StoredResponse }
   | { op: "release"; scope: string; key: string }
-  | { op: "nonce"; key: string; expiresAt: number; now: number };
+  | { op: "nonce"; key: string; expiresAt: number; now: number }
+  | { op: "preview_quote_key"; candidate: string };
+
+const PREVIEW_QUOTE_KEY = "preview-quote-key";
 
 export class SupplierState {
   private readonly store: KvSessionStore;
+  private readonly kv: KvLike;
 
   constructor(ctx: SupplierStateContext) {
     const kv: KvLike = { get: (k) => ctx.storage.get(k), put: (k, v) => ctx.storage.put(k, v), delete: (k) => ctx.storage.delete(k) };
+    this.kv = kv;
     this.store = new KvSessionStore(kv);
   }
 
@@ -50,6 +55,12 @@ export class SupplierState {
         return Response.json({ value: true });
       case "nonce":
         return Response.json({ value: await this.store.claimNonce(body.key, body.expiresAt, body.now) });
+      case "preview_quote_key": {
+        // Preview and local only (preview.ts): the first candidate is kept, every caller gets that one.
+        const kept = await this.kv.get(PREVIEW_QUOTE_KEY);
+        if (kept === undefined) await this.kv.put(PREVIEW_QUOTE_KEY, body.candidate);
+        return Response.json({ value: kept ?? body.candidate });
+      }
       default:
         return new Response("unknown op", { status: 400 });
     }
@@ -92,6 +103,10 @@ export class DurableSessionStore implements SessionStore {
   }
   async release(scope: string, key: string): Promise<void> {
     await this.call({ op: "release", scope, key });
+  }
+  /** The deployment's kept throwaway quote key; `candidate` becomes it if there is none yet. */
+  previewQuoteKey(candidate: string): Promise<string> {
+    return this.call({ op: "preview_quote_key", candidate });
   }
   claimNonce(key: string, expiresAt: number, now: number): Promise<boolean> {
     return this.call({ op: "nonce", key, expiresAt, now });

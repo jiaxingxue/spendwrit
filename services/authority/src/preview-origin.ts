@@ -29,3 +29,18 @@ export function atPreview(origin: HttpsOrigin, pr: number | null): HttpsOrigin {
   if (pr === null || !PROJECT.test(origin)) return origin;
   return `https://pr-${pr}.${origin.slice("https://".length)}`;
 }
+
+/**
+ * Where to send a request for a supplier: its own origin in production, and on a preview the alias of
+ * the same PR in the preview project family (https://spendwrit-supplier-a.pages.dev, PR 16 →
+ * https://pr-16.spendwrit-pv-supplier-a.pages.dev). Null when a preview request names no PR, so a
+ * preview never calls a production supplier. The supplier's identity in every signed record stays
+ * its own origin; this is transport only.
+ */
+export function supplierTransport(supplier: { merchant_id: string; origin: HttpsOrigin }, buyerOrigin: string, pr: number | null, deployment: string | undefined): HttpsOrigin | null {
+  if (deployment === "production") return supplier.origin;
+  const letter = /^spendwrit-supplier-([a-z])$/.exec(supplier.merchant_id)?.[1];
+  const buyer = PROJECT.exec(buyerOrigin)?.[1];
+  if (deployment !== "preview" || pr === null || !letter || !buyer?.endsWith("-buyer")) return null;
+  return atPreview(`https://${buyer.slice(0, -"buyer".length)}supplier-${letter}.pages.dev`, pr);
+}

@@ -28,6 +28,18 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 - **Rotation.** The Worker knows its current keys only. Before a key is ever rotated, it needs the old public keys too, or receipts signed before would stop verifying in `verify_receipt`.
 - Tables: migration `0006_signed_receipts.sql`. Once applied anywhere, a migration is never edited.
 
+### Supplier connection (`src/http-suppliers.ts`)
+
+`SUPPLIER_MODE = "http"` sends each quote request to the real Supplier Kit origin: `POST /api/quotes`, then at most one `POST /api/quotes/counter`.
+
+- **Signed.** Every POST carries an RFC 9421 signature (Web Bot Auth) from the `web_bot_auth` key, made with the Supplier Kit's own signer (`@spendwrit/supplier-kit/web-bot-auth`). It says who asks. The reply is still checked by `src/quotes.ts` against the supplier's `/.well-known/jwks.json`.
+- **Sent once.** A timeout, a dropped connection or an unclear 5xx is `outcome_unknown` and is never sent again. A clear refusal is `denied`.
+- **Fixed destinations.** Only the three suppliers in `SUPPLIER_DIRECTORY`, no redirects, replies up to 256 KiB (key sets 64 KiB).
+- **Fails closed.** No key, no `SUPPLIER_MODE`, or a preview request that names no PR: `POST …/quote-requests` answers 503 and writes nothing.
+- **Previews.** A request that arrived at `https://pr-<N>.spendwrit-pv-buyer.pages.dev` goes to `https://pr-<N>.spendwrit-pv-supplier-<x>.pages.dev`, never to a production supplier. Signed records keep the supplier's own origin.
+- **Transport.** The suppliers' public origins, whose Pages sites forward to the Supplier Kit Workers. The optional service bindings `SUPPLIER_A`, `SUPPLIER_B` and `SUPPLIER_C` replace that hop and are not configured: a binding to a Worker that is not deployed yet fails the deploy.
+- **Key directory.** `GET /.well-known/http-message-signatures-directory` serves the throwaway public key on previews and local runs, and is 404 in production, where the buyer site serves the committed file.
+
 ### Payments (WS5, `payments/`)
 
 | Operation | Route | Notes |
@@ -106,7 +118,7 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 | Seam | Today | Real one |
 |---|---|---|
 | `DecisionClient` (contracts) | `NoOpinionDecisionClient`: lowest floor, recorded as `skipped`, changes nothing; category falls back to `other` | WS9 client and `Strictest` combiner (Day 4–5) |
-| `SupplierClient` (`src/suppliers.ts`) | `FixtureSupplierClient` (preview and local only, refused in production): three synthetic suppliers signing real ES256 quotes with throwaway in-memory keys | HTTP client with RFC 9421 signatures (Web Bot Auth -01) and supplier JWKS (WS6, Day 5–6) |
+| `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production leaves `SUPPLIER_MODE` unset until the supplier sites are live |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 
 Not today, by build-plan day: approval cards, durable wait (Durable Object alarm, spike S2), Slack and the inbox (Day 6); passkey step-up and solo mode (Day 11); closed mandate issue and the checkout call to `Payments.mintCard` (WS2/WS5, Day 6); QBO (WS8, Day 11). The API works with no MCP. `evaluateApproval` (SoD at the approval stage) is ready for the Day 6 approval route.

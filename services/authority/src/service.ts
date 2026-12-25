@@ -549,7 +549,7 @@ export class AuthorityService {
     if (!rule) return;
     a.rule = rule;
     const expected = counteredLines(payload.lines, rule);
-    const reply = await this.call((signal) => this.deps.suppliers!.counterOffer(a.supplier, { quote_request_id: a.quote_request_id, request_id, quote_id: payload.quote_id, quote_hash: a.quote_hash!, rule, lines: expected }, signal));
+    const reply = await this.call((signal) => this.deps.suppliers!.counterOffer(a.supplier, { quote_request_id: a.quote_request_id, request_id, quote_id: payload.quote_id, quote_hash: a.quote_hash!, quote_jws: a.jws!, rule, lines: expected }, signal));
     if (reply.kind !== "quote") {
       a.checks.push({ check: "negotiation.counter", result: "skipped" });
       return;
