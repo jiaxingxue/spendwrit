@@ -228,10 +228,24 @@ export function mountActivity(doc, trace, siteOrigin) {
 }
 
 /**
+ * The router a BYOK-only site's manifest names (llm_router.byok_router) and the runtime's
+ * suggested model for it, or null when the router is missing or on a SpendWrit origin.
+ */
+export function siteRouterSetup(manifest, providers, siteOrigin) {
+  const router = normalizeRouter(manifest?.llm_router?.byok_router);
+  if (routerProblem(router, siteOrigin)) return null;
+  const preset = (providers || []).find((p) => normalizeRouter(p.router) === router);
+  return { router, model: preset?.model || "", host: hostOf(router) };
+}
+
+/**
  * Wire the settings panel in index.html. The panel opens at once; saving and deleting wait for
  * `ready` ({engine, runtime}), the booted runtime, so a click during boot is not lost.
+ * `siteRouter` (the Supplier storefronts and the Verifier): the site has no default model, so
+ * the router field starts with the router the site's manifest names, and saving with that
+ * field empty uses it. The key still goes only to the router in the field, from this browser.
  */
-export function mountSettings(doc, { ready, siteOrigin, session = sessionStorage, local = localStorage, win = window }) {
+export function mountSettings(doc, { ready, siteOrigin, session = sessionStorage, local = localStorage, win = window, siteRouter = false }) {
   const $ = (id) => doc.querySelector(`[data-testid="${id}"]`);
   const open = $("settings-open");
   const panel = doc.querySelector("#byok-panel");
@@ -247,6 +261,17 @@ export function mountSettings(doc, { ready, siteOrigin, session = sessionStorage
   const emptyStockPanel = () => {
     for (const id of ["ns-key", "ns-router", "ns-model"]) { const el = doc.querySelector(`#${id}`); if (el) el.value = ""; }
   };
+  // A BYOK-only site: fill an empty router field (and model) with the manifest's router.
+  const suggestSiteRouter = (b) => {
+    const s = siteRouter && b ? siteRouterSetup(b.engine.top?.manifest, b.runtime.providers, siteOrigin) : null;
+    if (!s || routerEl.value.trim()) return s;
+    routerEl.value = s.router;
+    if (!modelEl.value.trim()) modelEl.value = s.model;
+    return s;
+  };
+  const noKeyText = (s) => (s
+    ? `This site has no default model: add your own key to chat. The router field starts with ${s.host}, the router this site names; your key goes only to the router you save, straight from this browser.`
+    : "This site has no default model: add your own key and router to chat. Your key goes only to that router, straight from this browser.");
 
   open.addEventListener("click", () => {
     panel.hidden = !panel.hidden;
@@ -277,12 +302,16 @@ export function mountSettings(doc, { ready, siteOrigin, session = sessionStorage
       if (!routerEl.value) routerEl.value = engine.routerOverride;
       if (!modelEl.value) modelEl.value = engine.modelOverride;
       say(`Using your own key with ${host}. It is sent only there, straight from this browser.`);
+    } else if (siteRouter) {
+      const s = suggestSiteRouter(b);
+      if (!status.textContent) say(noKeyText(s));
     } else if (!status.textContent) {
       say("Using the site's default model (site-funded, rate-limited). Add your own key to use your own router.");
     }
   });
 
   $("byok-save")?.addEventListener("click", async () => {
+    if (siteRouter && !routerEl.value.trim()) suggestSiteRouter(await booted);
     const router = normalizeRouter(routerEl.value);
     const key = keyEl.value.trim();
     const problem = routerProblem(router, siteOrigin) || (!modelEl.value.trim() ? "Enter a model your router supports." : "") || (!key ? "Paste your API key." : "");
@@ -321,6 +350,11 @@ export function mountSettings(doc, { ready, siteOrigin, session = sessionStorage
     const b = await booted;
     if (b) applySetup(b.engine, null, b.runtime);
     emptyStockPanel();
+    if (siteRouter) {
+      suggestSiteRouter(b);
+      say("Deleted. No key is stored in this browser any more. This site has no default model, so add a key to chat again.");
+      return;
+    }
     say("Deleted. No key is stored in this browser any more; the site's default model is in use.");
   });
 }
