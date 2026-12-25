@@ -44,7 +44,7 @@ export function limitsFrom(env: LimitEnv): Limits {
     reserveOpensAt: instant(env.LLM_RESERVE_OPENS_AT, RESERVE_OPENS_AT),
     visitorDailyCalls: whole(env.LLM_VISITOR_DAILY_CALLS, 40),
     visitorDailyMicros: whole(env.LLM_VISITOR_DAILY_MICROS, 1_000_000),
-    globalPerMinute: whole(env.LLM_GLOBAL_CALLS_PER_MINUTE, 30),
+    globalPerMinute: whole(env.LLM_GLOBAL_CALLS_PER_MINUTE, 60),
   };
 }
 

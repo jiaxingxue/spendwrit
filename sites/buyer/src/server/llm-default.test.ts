@@ -444,7 +444,7 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
 describe("budget ledger (Durable Object)", () => {
   it("holds the judging-week reserve until Sun 10 Jan 2027 00:00 PT", () => {
     const limits = limitsFrom({});
-    expect(limits).toEqual({ totalMicros: 25_000_000, reserveMicros: 10_000_000, reserveOpensAt: RESERVE_OPENS_AT, visitorDailyCalls: 40, visitorDailyMicros: 1_000_000, globalPerMinute: 30 });
+    expect(limits).toEqual({ totalMicros: 25_000_000, reserveMicros: 10_000_000, reserveOpensAt: RESERVE_OPENS_AT, visitorDailyCalls: 40, visitorDailyMicros: 1_000_000, globalPerMinute: 60 });
     expect(spendable(limits, Date.parse("2027-01-10T07:59:59Z"))).toBe(15_000_000);
     expect(spendable(limits, RESERVE_OPENS_AT)).toBe(25_000_000);
     expect(new Date(RESERVE_OPENS_AT).toLocaleString("en-US", { timeZone: "America/Los_Angeles" })).toBe("1/10/2027, 12:00:00 AM");

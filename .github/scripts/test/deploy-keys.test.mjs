@@ -828,7 +828,7 @@ test("spendwrit-llm-budget wrangler.toml: hosts LlmBudget, no URL, its own -prev
   assert.equal(cfg.routes, undefined);
   assert.equal(cfg.route, undefined);
   assert.deepEqual(cfg.migrations, [{ tag: "v1", new_sqlite_classes: ["LlmBudget"] }]);
-  assert.deepEqual(cfg.vars, { LLM_BUDGET_TOTAL_MICROS: "25000000", LLM_BUDGET_RESERVE_MICROS: "10000000", LLM_RESERVE_OPENS_AT: "2027-01-10T08:00:00Z", LLM_VISITOR_DAILY_CALLS: "200", LLM_VISITOR_DAILY_MICROS: "1000000", LLM_GLOBAL_CALLS_PER_MINUTE: "30" });
+  assert.deepEqual(cfg.vars, { LLM_BUDGET_TOTAL_MICROS: "25000000", LLM_BUDGET_RESERVE_MICROS: "10000000", LLM_RESERVE_OPENS_AT: "2027-01-10T08:00:00Z", LLM_VISITOR_DAILY_CALLS: "200", LLM_VISITOR_DAILY_MICROS: "1000000", LLM_GLOBAL_CALLS_PER_MINUTE: "60" });
   assert.equal(cfg.env.preview.name, "spendwrit-llm-budget-preview");
   assert.equal(cfg.env.preview.workers_dev, false);
   assert.equal(cfg.env.preview.preview_urls, false);

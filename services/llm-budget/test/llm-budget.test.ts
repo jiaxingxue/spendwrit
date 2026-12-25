@@ -115,7 +115,7 @@ describe("production limits: $25 total, $10 judging-week reserve from Sun 10 Jan
       reserveOpensAt: Date.parse("2027-01-10T08:00:00Z"),
       visitorDailyCalls: 200,
       visitorDailyMicros: 1_000_000,
-      globalPerMinute: 30,
+      globalPerMinute: 60,
     });
     expect(
       new Date(limits.reserveOpensAt).toLocaleString("en-US", {
@@ -156,6 +156,19 @@ describe("production limits: $25 total, $10 judging-week reserve from Sun 10 Jan
     expect(calls).toBe(Math.floor(15_000_000 / config.reserve)); // 111 worst-case calls
     now = Date.parse("2027-01-10T08:00:00Z");
     expect((await ledger.reserve("judge", config.reserve)).ok).toBe(true);
+  });
+
+  it("all visitors together: 60 calls a minute, the 61st refused, a new minute opens again", async () => {
+    let now = Date.parse("2027-01-12T15:00:00Z");
+    const ledger = new BudgetLedger(new MemStorage(), limits, () => now);
+    for (let i = 0; i < 60; i += 1)
+      expect(await ledger.reserve(`judge${i % 6}`, 1)).toEqual({ ok: true }); // six judges, 10 calls each
+    expect(await ledger.reserve("judge6", 1)).toEqual({
+      ok: false,
+      reason: "rate",
+    });
+    now += 60_000;
+    expect(await ledger.reserve("judge6", 1)).toEqual({ ok: true });
   });
 
   it("previews: a $0 counter that refuses everything (and previews have no key)", async () => {

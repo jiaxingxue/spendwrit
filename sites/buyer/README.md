@@ -85,7 +85,7 @@ the site's own gets 403, so another site cannot spend the budget from a visitor'
 address); `LLM_VISITOR_DAILY_MICROS` (default 1,000,000 = $1 per visitor hash per UTC day, counted
 at settled cost: a call is refused when the visitor's settled spend plus their in-flight
 reservations plus its own reservation would pass it, and gets the same quota-out reply);
-`LLM_GLOBAL_CALLS_PER_MINUTE` (default 30). Each call reserves
+`LLM_GLOBAL_CALLS_PER_MINUTE` (default 60). Each call reserves
 `LLM_CALL_RESERVE_MICROS` (default $0.005) and is settled with the router's reported
 `usage.cost`, or token prices (`LLM_PRICE_INPUT_MICROS_PER_MTOK`, `..._OUTPUT_...`) if set. A
 stream the visitor aborts, a call that times out or loses its connection after it may have been
