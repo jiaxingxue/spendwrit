@@ -22,7 +22,8 @@ import { CHECKOUT_STALE_MS } from "../src/checkout.js";
 import { HttpSupplierClient, SupplierKeyCache } from "../src/http-suppliers.js";
 import { MandateStore } from "../src/mandates.js";
 import { SUPPLIER_DIRECTORY } from "../src/suppliers.js";
-import { CHAIRS, harness, MANAGER, requestId, SIM_SECRET, STAPLER, T0 } from "./harness.js";
+import { CHAIRS, harness, MANAGER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
+import { clickSlack, fakeSlack } from "./slack-support.js";
 
 const BUYER = "https://spendwrit-buyer.pages.dev";
 const ALL = { supplier_ids: Object.keys(SUPPLIER_DIRECTORY) };
@@ -36,7 +37,7 @@ const isRead = (s: Sent) => s.method === "GET" && s.url.includes("/checkout-sess
 const isComplete = (s: Sent) => s.url.endsWith("/complete");
 const never = (init: RequestInit) => new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
 
-async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[] } = {}) {
+async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[]; slack?: HarnessOptions["slack"] } = {}) {
   const key = await makeWbaKey();
   const now = () => Math.floor((h?.clock.now ?? T0) / 1000);
   const sent: Sent[] = [];
@@ -63,7 +64,7 @@ async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: Mi
     })
   );
   const client = new HttpSupplierClient({ routes, key, agent: BUYER, now: () => h.clock.now, keyCache: new SupplierKeyCache() });
-  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000 });
+  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000, ...(options.slack ? { slack: options.slack } : {}) });
   // The sim-acquirer's simulated network delivers to this authority's own webhook.
   const authority = { fetch: (url: string, init?: RequestInit) => h.payments.webhook(new Request(new URL(WEBHOOK_PATH, url).href, init), (work) => void work) };
   const network = new SimulatedCardNetwork(authority, SIM_SECRET, () => h.clock.now);
@@ -129,6 +130,17 @@ describe("an approved purchase", () => {
     expect(new Set(receipts.flatMap((r) => r.approved_action_digest ?? []))).toEqual(new Set([(await p.mandate())!.approved_action_digest]));
     // The suppliers' ledger learned that the nonce is used.
     expect(await p.h.ledger.isConsumed((await p.mandate())!.nonce!)).toBe(true);
+  });
+
+  it("is paid the same way when it was approved in Slack", async () => {
+    const slack = fakeSlack();
+    const p = await awarded({ slack });
+    expect((await clickSlack(p.h, "approve", p.card)).status).toBe(200);
+    await p.h.settle();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(await p.status()).toMatchObject({ state: "paid", next: "receiver" });
+    expect(p.h.receipts.records.find((r) => r.event === "approval_decided")).toMatchObject({ actor: { role: "manager" }, approver_signature: { method: "slack" } });
+    expect(completes(p.sent)).toHaveLength(1);
   });
 
   it("the ID that opens the receipt chain is never sent to a supplier, nor put in the mandate or the card", async () => {

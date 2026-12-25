@@ -28,13 +28,14 @@ import { AuthorityService } from "./service.js";
 import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
 import { hmacSessionResolver } from "./session.js";
 import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
+import { SlackApprovals, slackConfigFrom, type SlackEnv } from "./slack.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "./suppliers.js";
 
 /** The one ledger instance; the Supplier Kit reads the same name (services/supplier-kit/src/index.ts). */
 const NONCE_LEDGER_NAME = "closed-mandate-nonces-v1";
 
-export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv {
+export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv, SlackEnv {
   AUTHORITY_DB: D1DatabaseLike;
   /** "production" | "preview" | "local" (wrangler vars). */
   DEPLOYMENT: string;
@@ -153,7 +154,7 @@ export default {
       supplierTimeoutMs,
       ledger: env.NONCE_LEDGER ? new NonceLedgerClient(env.NONCE_LEDGER.get(env.NONCE_LEDGER.idFromName(NONCE_LEDGER_NAME) as never)) : null
     });
-    const service = new AuthorityService({
+    const service: AuthorityService = new AuthorityService({
       store,
       engine: policyEngine(env.RUNTIME_VERSION),
       decisions,
@@ -166,8 +167,12 @@ export default {
       buyerOrigin: issuer,
       supplierTimeoutMs,
       jevDeadlineMs: 1500,
-      recoverCheckout: (row) => checkout.recover(row)
+      recoverCheckout: (row) => checkout.recover(row),
+      onCard: async (card, scope) => slack?.post(card, scope)
     });
+    const approvals: Approvals = new Approvals({ store, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.evaluateApproval(id, approver) });
+    const slackConfig = slackConfigFrom(env);
+    const slack: SlackApprovals | null = slackConfig && new SlackApprovals({ config: slackConfig, db: env.AUTHORITY_DB, cards: approvals.cards, approvals, checkout, now: () => Date.now() });
     const nowSeconds = () => Math.floor(Date.now() / 1000);
     const sessions = hmacSessionResolver(env.SESSION_HMAC_KEY, nowSeconds);
     const personaSwitch = new PersonaSwitch({ secret: env.SESSION_HMAC_KEY, buyerOrigin: env.BUYER_ORIGIN, deployment: env.DEPLOYMENT, sessions, nowSeconds,
@@ -176,8 +181,7 @@ export default {
     });
     const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer });
     const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: new MandateStore(env.AUTHORITY_DB), receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now(), limits: { run: env.MCP_RUN_LIMITER, address: env.MCP_ADDRESS_LIMITER } });
-    const approvals = new Approvals({ store, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.evaluateApproval(id, approver) });
-    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout);
+    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };
