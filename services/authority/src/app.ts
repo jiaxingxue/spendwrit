@@ -10,10 +10,14 @@
  * Persona switch (persona-switch.ts): GET/POST /api/session and POST /api/session/reset are routed
  * before the session check too, since they are what issues the session.
  *
+ * MCP (WS8, ../mcp): POST /mcp is the read-only MCP 2026-07-28 server; it checks Origin and the
+ * MCP headers itself and reads the persona session only for tools/call.
+ *
  * Not routed yet (404 until then): approvals, step-up challenge (Day 6 / Day 11), receipts and
  * chain export, /.well-known/jwks.json (WS3 #14).
  */
 import { IDEMPOTENCY_HEADER } from "@spendwrit/contracts";
+import type { McpServer } from "../mcp/src/server.js";
 import type { Payments } from "../payments/src/index.js";
 import { json, problem, ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
@@ -51,8 +55,8 @@ function idempotencyKey(request: Request): string {
   return key;
 }
 
-export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null): App {
-  const inner = route(service, sessions, payments, personaSwitch);
+export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null): App {
+  const inner = route(service, sessions, payments, personaSwitch, mcp);
   if (!payments) return inner;
   return {
     // Every response names the card network (SpendWrit-Card-Network, and the label "Simulated card
@@ -66,12 +70,15 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver, 
   };
 }
 
-function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null): App {
+function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null): App {
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);
       const path = url.pathname;
       try {
+        if (path === "/mcp" && mcp) {
+          return await mcp.fetch(request);
+        }
         if (!path.startsWith("/api/")) {
           throw new ProblemError("notFound");
         }

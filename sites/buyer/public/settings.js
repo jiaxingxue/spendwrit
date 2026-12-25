@@ -36,8 +36,9 @@ const PROFILE_COOKIE = "nsweb_byok_profiles_v1";
 
 /**
  * A host as compared against SpendWrit's: the URL parser's hostname (already lowercased,
- * percent-decoded and IDNA/punycode-mapped, so "SPENDWRIT-buyer．pages．dev" is
- * "spendwrit-buyer.pages.dev"), with any trailing dots of the fully qualified form removed.
+ * percent-decoded and IDNA/punycode-mapped, so "SPENDWRIT-buyer．pages．dev", with
+ * full-width dots, is the same lowercase ASCII host as the plain spelling), with any
+ * trailing dots of the fully qualified form removed.
  * The port is not part of it, so every port of a SpendWrit host counts as SpendWrit.
  */
 export function hostKey(hostname) {

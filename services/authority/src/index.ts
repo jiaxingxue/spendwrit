@@ -6,6 +6,7 @@
 import { CONTRACT_VERSION } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
+import { createMcpServer, originPolicy, UNAVAILABLE_MANDATES, UNAVAILABLE_RECEIPTS } from "../mcp/src/index.js";
 import { cardNetworkModeFrom, deadlineFrom, Payments, simNetworkSecretFor, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
 import { createApp } from "./app.js";
 import type { D1DatabaseLike } from "./d1.js";
@@ -109,7 +110,9 @@ export default {
     const personaSwitch = new PersonaSwitch({ secret: env.SESSION_HMAC_KEY, buyerOrigin: env.BUYER_ORIGIN, deployment: env.DEPLOYMENT, sessions, nowSeconds,
       endRun: endDemoRun(store, payments.store, () => Date.now())
     });
-    const app = createApp(service, sessions, payments, personaSwitch);
+    // TODO(WS2 mandate store, WS3 signed D1 chain): swap the Unavailable sources for the real ones.
+    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: UNAVAILABLE_RECEIPTS, issuer: env.BUYER_ORIGIN, now: () => Date.now() });
+    const app = createApp(service, sessions, payments, personaSwitch, mcp);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };
