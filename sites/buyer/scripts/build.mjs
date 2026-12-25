@@ -25,6 +25,17 @@
 //    writes that origin in its place, so each deploy lists only its own. (Deploys build a
 //    fresh checkout; after a local build with another SITE_ORIGIN, restore the manifest
 //    with `git checkout sites/buyer/public/agent-manifest.json`.)
+// 5. Writes frame-src on the HTML pages (/, /index.html, /lab, /lab.html) in public/_headers
+//    as 'self' plus exactly the three supplier bridge folders (Chris's choice on the PR #34
+//    review): the pinned runtime frames each peer's actions.bridge after consent
+//    (runtime/action-transport.js registerRemoteActions). Production names
+//    https://<project>.pages.dev/bridge/ for supplier-a/b/c; a buyer preview built for
+//    https://pr-<N>.<buyer previewProject>.pages.dev names that same PR's
+//    https://pr-<N>.<supplier previewProject>.pages.dev/bridge/ instead, never production.
+//    Projects come from .github/deploy/targets.json and the folder from each supplier
+//    manifest's actions.bridge. No wildcards. The committed _headers is the production
+//    build (--check keeps it so); after a local preview build, restore it with
+//    `git checkout sites/buyer/public/_headers`.
 // Plain Node 22, no dependencies, no network, no secrets.
 /* global process, console, URL */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -36,6 +47,12 @@ const ROOT = resolve(SITE, "../..");
 const PUBLIC = join(SITE, "public");
 const NETWORK = "spendwrit_buyer";
 const CONTRACT = join(ROOT, "packages/contracts/site-actions/buyer-actions.json");
+const TARGETS = join(ROOT, ".github/deploy/targets.json");
+const HEADERS = join(PUBLIC, "_headers");
+/** The supplier origins whose action bridge the Buyer Desk's pages may frame. */
+export const BRIDGE_SUPPLIERS = ["supplier-a", "supplier-b", "supplier-c"];
+/** The HTML pages that run the runtime and so frame the bridges (bridge/* keeps 'self'). */
+export const FRAMING_PAGES = ["/", "/index.html", "/lab", "/lab.html"];
 export const DEFAULT_SITE_ORIGIN = "https://spendwrit-buyer.pages.dev";
 const SAME_ORIGIN_MCP = "/mcp";
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
@@ -134,6 +151,79 @@ export async function networkProblems(config, manifest, contract, origin = DEFAU
   return problems;
 }
 
+/** The deploy targets (.github/deploy/targets.json) and each bridge supplier's actions.bridge. */
+export function bridgeInputs() {
+  const targets = readJson(TARGETS);
+  const bridges = Object.fromEntries(BRIDGE_SUPPLIERS.map((id) => [id, readJson(join(ROOT, "sites", id, "public/agent-manifest.json")).actions?.bridge]));
+  return { targets, bridges };
+}
+
+const pageTarget = (targets, id) => {
+  const page = (targets.pages || []).find((p) => p.id === id);
+  if (!page?.project || !page?.previewProject) throw new Error(`targets.json has no project and previewProject for ${id}`);
+  return page;
+};
+
+/**
+ * The PR number when `origin` is a Buyer Desk preview, https://pr-<N>.<buyer previewProject>.pages.dev
+ * (the origin deploy.mjs gives a preview build as SITE_ORIGIN), else null.
+ */
+export function previewNumber(origin, targets) {
+  const host = new URL(siteOrigin(origin)).hostname;
+  const m = /^pr-(\d+)\.([a-z0-9-]+)\.pages\.dev$/.exec(host);
+  return m && m[2] === pageTarget(targets, "buyer").previewProject ? m[1] : null;
+}
+
+/**
+ * The frame-src sources beyond 'self' for a build served from `origin`: the folder of each
+ * supplier's actions.bridge, resolved the way the runtime does (sameOriginAsset on the
+ * supplier's base), on that supplier's production origin, or on the same PR's preview origin
+ * for a buyer preview. Any other origin (a local build) gets the production bridges, which
+ * links.json names. `deploy` is SPENDWRIT_DEPLOY: "preview" requires a preview origin.
+ */
+export function bridgeFrameSources(origin, { targets, bridges }, deploy = "") {
+  const pr = previewNumber(origin, targets);
+  if (deploy === "preview" && !pr) throw new Error(`a preview build needs SITE_ORIGIN https://pr-<N>.${pageTarget(targets, "buyer").previewProject}.pages.dev, not ${origin}`);
+  return BRIDGE_SUPPLIERS.map((id) => {
+    const page = pageTarget(targets, id);
+    const base = pr ? `https://pr-${pr}.${page.previewProject}.pages.dev` : `https://${page.project}.pages.dev`;
+    if (typeof bridges[id] !== "string") throw new Error(`${id} manifest has no actions.bridge`);
+    const bridge = new URL(bridges[id], `${base}/`);
+    if (bridge.origin !== base || bridge.search || bridge.hash) throw new Error(`${id} actions.bridge ${bridges[id]} is not a plain path on ${base}`);
+    const folder = new URL("./", bridge).href;
+    if (folder === `${base}/` || /[*\s;,']/.test(folder)) throw new Error(`${id} actions.bridge ${bridges[id]} gives no narrow folder to frame`);
+    return folder;
+  });
+}
+
+/**
+ * public/_headers with frame-src on each FRAMING_PAGES rule set to 'self' plus `sources`.
+ * Nothing else changes; each of those rules must carry exactly one CSP with one frame-src.
+ */
+export function headersWithFrameSources(text, sources) {
+  const value = ["'self'", ...sources].join(" ");
+  const seen = new Map(FRAMING_PAGES.map((p) => [p, 0]));
+  let rule = null;
+  const lines = text.split("\n").map((line) => {
+    if (/^\S/.test(line) && !line.startsWith("#")) rule = line.trim();
+    if (!seen.has(rule) || !/^\s+Content-Security-Policy:/.test(line)) return line;
+    const parts = line.split(/;\s*/);
+    const at = parts.map((d, i) => (/^(\s+Content-Security-Policy:\s*)?frame-src(\s|$)/.test(d) ? i : -1)).filter((i) => i >= 0);
+    if (at.length !== 1) throw new Error(`_headers ${rule}: ${at.length} frame-src directives, not 1`);
+    const i = at[0];
+    parts[i] = parts[i].replace(/frame-src(\s.*)?$/, `frame-src ${value}`);
+    seen.set(rule, seen.get(rule) + 1);
+    return parts.join("; ");
+  });
+  for (const [p, n] of seen) if (n !== 1) throw new Error(`_headers ${p}: ${n} Content-Security-Policy lines, not 1`);
+  return lines.join("\n");
+}
+
+/** public/_headers as built for `origin` (the committed file is the production build). */
+export function headersForOrigin(origin = DEFAULT_SITE_ORIGIN, deploy = "", text = readFileSync(HEADERS, "utf8")) {
+  return headersWithFrameSources(text, bridgeFrameSources(origin, bridgeInputs(), deploy));
+}
+
 /** public/site-actions.js: the actions module the manifest names. */
 export function siteActionsModule(contract) {
   return [
@@ -159,6 +249,10 @@ async function main(argv, env) {
   const contract = readJson(CONTRACT);
   const json = await compileNetwork(readFileSync(join(SITE, "network", `${NETWORK}.hocon`), "utf8"), origin);
   const problems = await networkProblems(JSON.parse(json), manifest, contract, origin);
+  const committedHeaders = readFileSync(HEADERS, "utf8");
+  let headers = committedHeaders;
+  try { headers = headersForOrigin(origin, check ? "" : env.SPENDWRIT_DEPLOY || "", committedHeaders); } catch (e) { problems.push(e.message); }
+  if (check && headers !== committedHeaders) problems.push("public/_headers frame-src is not the production supplier bridges: run npm run build --workspace sites/buyer");
   const out = join(PUBLIC, `${NETWORK}.network.json`);
   if (check && (!existsSync(out) || readFileSync(out, "utf8") !== json)) problems.push(`public/${NETWORK}.network.json is out of date: run npm run build --workspace sites/buyer`);
   if (problems.length) {
@@ -171,6 +265,7 @@ async function main(argv, env) {
   }
   writeFileSync(out, json);
   if (JSON.stringify(manifest) !== JSON.stringify(committed)) writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
+  if (headers !== committedHeaders) writeFileSync(HEADERS, headers);
   rmSync(join(PUBLIC, "runtime"), { recursive: true, force: true });
   cpSync(join(SITE, "runtime/vendor"), join(PUBLIC, "runtime"), { recursive: true });
   mkdirSync(join(PUBLIC, "actions"), { recursive: true });
@@ -178,7 +273,7 @@ async function main(argv, env) {
   rmSync(join(PUBLIC, "consent"), { recursive: true, force: true });
   cpSync(join(SITE, "src/consent"), join(PUBLIC, "consent"), { recursive: true });
   writeFileSync(join(PUBLIC, "site-actions.js"), siteActionsModule(contract));
-  console.log(`built (MCP at ${origin}/mcp, own origin in allowed_peers): public/${NETWORK}.network.json, public/agent-manifest.json, public/runtime/, public/actions/dispatch.js, public/consent/, public/site-actions.js`);
+  console.log(`built (MCP at ${origin}/mcp, own origin in allowed_peers, frame-src ${bridgeFrameSources(origin, bridgeInputs()).join(" ")}): public/${NETWORK}.network.json, public/agent-manifest.json, public/_headers, public/runtime/, public/actions/dispatch.js, public/consent/, public/site-actions.js`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
