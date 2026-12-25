@@ -9,11 +9,11 @@ const FUNCTIONS = resolve(import.meta.dirname, "../../functions");
 const walk = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(join(d, e.name)) : [join(d, e.name)]));
 
 describe("Pages Functions", () => {
-  it("routes only /api/*, /mcp and /llm/default/*; never a BYOK proxy", () => {
+  it("routes only /api/*, /mcp, /llm/default/* and the two public key files; never a BYOK proxy", () => {
     const files = walk(FUNCTIONS).map((f) => f.slice(FUNCTIONS.length).split("\\").join("/")).sort();
     // A file is a route only if it exports an onRequest handler; lib/ holds helpers.
     const routes = files.filter((f) => /export const onRequest/.test(readFileSync(join(FUNCTIONS, f), "utf8")));
-    expect(routes).toEqual(["/api/[[path]].ts", "/llm/default/[[path]].ts", "/mcp.ts"]);
+    expect(routes).toEqual(["/.well-known/http-message-signatures-directory.ts", "/.well-known/jwks.json.ts", "/api/[[path]].ts", "/llm/default/[[path]].ts", "/mcp.ts"]);
     expect(files.filter((f) => !routes.includes(f)).every((f) => f.startsWith("/llm/lib/"))).toBe(true);
     expect(files.some((f) => /byok/i.test(f))).toBe(false);
     expect(existsSync(join(FUNCTIONS, "llm/byok"))).toBe(false);

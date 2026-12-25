@@ -59,7 +59,8 @@ for (const { site, file } of files) {
     it("is served at its exact URL, readable from any site", () => {
       expect(response.status).toBe(200);
       expect(response.headers.get("access-control-allow-origin")).toBe("*");
-      if (file.endsWith(".json")) expect(response.headers.get("content-type")).toMatch(/^application\/json\b/);
+      const type = file.endsWith(".json") ? "application/json" : "application/http-message-signatures-directory+json";
+      expect(response.headers.get("content-type")?.split(";")[0]).toBe(type);
     });
 
     it("holds a public key for every signing secret, and nothing private", () => {

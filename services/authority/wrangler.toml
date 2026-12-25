@@ -95,8 +95,8 @@ BUYER_ORIGIN = "https://spendwrit-pv-buyer.pages.dev"
 # "http" calls the supplier sites of the same PR (https://pr-<N>.spendwrit-pv-supplier-<x>.pages.dev),
 # with signed requests. It needs those sites to forward to the Supplier Kit and the buyer site to
 # forward /.well-known/http-message-signatures-directory and /.well-known/jwks.json here. This Worker is shared by every PR and
-# the last deploy wins, so switch it when that is true for the previews in use.
-SUPPLIER_MODE = "fixtures"
+# the last deploy wins, so another PR's preview can change it.
+SUPPLIER_MODE = "http"
 SUPPLIER_TIMEOUT_MS = "8000"
 WEBHOOK_DEADLINE_MS = "1500"
 # Previews run the "Simulated card network": no Stripe call and no Stripe secret. Cards are

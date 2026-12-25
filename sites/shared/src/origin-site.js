@@ -14,7 +14,7 @@
 // stays free of form fields. The runtime's own settings panel stays hidden and unused
 // (index.html), since it would keep keys in localStorage.
 // The page must keep working when the assistant fails to load.
-/* global document, window */
+/* global document, window, console */
 import { startAssistant } from "./assistant.js";
 
 /** One element with attributes and, optionally, text. */
@@ -134,6 +134,8 @@ export function fixSetupText(doc) {
 }
 
 if (typeof window !== "undefined" && typeof document !== "undefined") {
+  // The Verifier's receipt checker, which works even if the assistant fails to load.
+  if (document.querySelector("#verify")) import("./verify.js").catch((error) => console.error("The checker could not load", error));
   drawSettingsPanel(document);
   if (await startAssistant({ siteRouter: true })) fixSetupText(document);
 }

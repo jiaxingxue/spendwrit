@@ -1,0 +1,53 @@
+// A synthetic signed receipt chain of one purchase, with throwaway keys made at test time, for the
+// Verifier's unit and browser tests. The shape follows what the authority records.
+import type { Receipt } from "@spendwrit/contracts";
+import { exportPublicJwk, generateEs256KeyPair } from "@spendwrit/mandates";
+import { ReceiptChainWriter, buildJwks, exportChain, signApproval, type ReceiptDraft } from "@spendwrit/receipts";
+
+export const CREATE_ID = "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60";
+export const QUOTE_ID = "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d";
+const DIGEST = "6omp9Qpo2cP9ryrQqlFLFm2VIOg9VY7ZzdryvHWB-5k";
+export type Ending = "paid" | "stopped" | "declined" | "denied" | "unknown" | "charged twice" | "no quotes";
+
+export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer") {
+  const [receipt, approval, mandate] = await Promise.all([generateEs256KeyPair(), generateEs256KeyPair(), generateEs256KeyPair()]);
+  const kid = { receipt: `${prefix}-receipt-test`, approval: `${prefix}-approval-test`, mandate: `${prefix}-mandate-test` };
+  const jwks = buildJwks([await exportPublicJwk(mandate.publicKey, { kid: kid.mandate }), await exportPublicJwk(receipt.publicKey, { kid: kid.receipt }), await exportPublicJwk(approval.publicKey, { kid: kid.approval })]);
+  const writer = new ReceiptChainWriter("chn_synthetic_purchase", { kid: kid.receipt, privateKey: receipt.privateKey });
+  let n = 0;
+  const add = async (event: Receipt["event"], x: Partial<ReceiptDraft> = {}) => {
+    const recorded_at = `2027-01-12T17:00:${String(n).padStart(2, "0")}Z`;
+    await writer.append({
+      receipt_id: `rcpt_synthetic_${String(n++).padStart(4, "0")}`, request_id: QUOTE_ID, event, actor: { actor_id: "svc_authority", role: "system" },
+      amount: { amount_minor: 478080, currency: "USD" }, checks: [{ check: `test.${event}`, result: "pass" }],
+      versions: { policy_version: "policy-1.0.0", model_version: "jev-prompts-1.0.0", runtime_version: "authority-0.1.0+0000000", contract_version: "1.0.0" },
+      recorded_at, synthetic: true, ...x, subject: { requisition_id: "req_chairs_0001", ...x.subject },
+    } as ReceiptDraft);
+  };
+  const fail = [{ check: "test.refused", result: "fail" as const }];
+  const mandated = { subject: { mandate_id: "mdc_chairs_0001" }, approved_action_digest: DIGEST } as Partial<ReceiptDraft>;
+  const network = { card_network: "simulated", card_network_label: "Simulated card network" } as Partial<ReceiptDraft>;
+
+  await add("requisition_created", { request_id: CREATE_ID, amount: { amount_minor: 600000, currency: "USD" } });
+  await add("precheck_decided", { request_id: CREATE_ID });
+  await add("quotes_requested");
+  if (ending === "no quotes") {
+    await add("outcome_unknown", { checks: fail });
+    return { chain: exportChain({ issuer, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z" }), jwks };
+  }
+  await add("quote_received");
+  await add("award_made");
+  await add("approval_requested");
+  await add("approval_decided", { actor: { actor_id: "usr_manager_mara", role: "manager" }, approved_action_digest: DIGEST, approver_signature: await signApproval(DIGEST, { kid: kid.approval, privateKey: approval.privateKey }, "inbox", "2027-01-12T17:00:06Z"), ...(ending === "denied" ? { outcome: "BLOCK", checks: fail } : {}) });
+  if (ending === "stopped") await add("checkout_signed", { outcome: "BLOCK", checks: fail });
+  if (ending !== "stopped" && ending !== "denied") {
+    await add("checkout_signed");
+    await add("mandate_issued", mandated);
+    await add("card_minted", { ...mandated, ...network });
+    if (ending === "unknown") await add("outcome_unknown", { ...mandated, checks: fail });
+    else await add("authorization_decided", { ...mandated, ...network, ...(ending === "declined" ? { checks: fail } : {}) });
+    if (ending === "charged twice") await add("authorization_decided", { ...mandated, ...network, checks: fail });
+    if (ending === "paid") await add("order_confirmed", { ...mandated, ...network });
+  }
+  return { chain: exportChain({ issuer, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z" }), jwks };
+}

@@ -20,8 +20,15 @@ What every one of them is:
   Supplier B names a different, foreign router on purpose (design §3 BYOK row, §6 check 5).
   The Functions in `forward.ts` forward a fixed list of paths and methods and drop
   credential headers. Every other path is a 404 (`public/404.html`, which has no script).
-- **Not connected yet.** The service bindings are commented out in each `wrangler.toml`
-  until the Workers deploy. Until then, every forwarded route answers 503 problem+json.
+- **Connected through service bindings.** Production binds the production Worker, previews only
+  its `-preview` Worker. Without a binding, every forwarded route answers 503 problem+json.
+- **Public keys come from one place per deployment** (`keys.ts`, also on the Buyer Desk). A PR
+  preview forwards `/.well-known/jwks.json` to its `-preview` Worker. Everywhere else only the
+  committed file is served; a missing file, a preview key or a private key member is a 503.
+
+The Verifier's `src/verify/` checks a purchase's receipts in the browser. It trusts only the keys
+published by the buyer for its own address (production, or the same PR's preview), whatever the
+export says. The build bundles it to `public/verify.js` with esbuild.
 
 ## Shared with the Buyer Desk, not copied
 

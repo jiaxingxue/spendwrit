@@ -17,14 +17,17 @@
 // Committed and generated (so the conformance suite can serve public/ without a build, and
 // --check keeps them in step): <network>.network.json, _headers, bridge/action-bridge.html,
 // bridge/agent-manifest.json, 404.html. Build output only (git-ignored): runtime/, actions/,
-// site-actions.js, site.js, assistant.js, settings.js, styles.css.
+// site-actions.js, site.js, assistant.js, settings.js, styles.css, and verify.js.
+//
+// verify.js (the Verifier only) is sites/verifier/src/verify/page.ts bundled with the repository's
+// own packages/receipts by esbuild; site.js loads it where the page has a #verify.
 //
 // These origins are read-only to agents (design v3 §2.1 Supplier Kit "never calls further
 // peers", §2.3 step 3 "Q&A only"): every site action is a same-origin GET under /api/, no
 // network calls a partner or an MCP server, and the router is a third-party HTTPS router
 // (no /llm route exists on these origins, so no visitor key can reach them). The chat runs
 // only on a visitor's own key, sent from the browser straight to the router the visitor saves.
-// Plain Node 22, no dependencies, no network, no secrets.
+// Plain Node 22; esbuild only where there is a verify.js. No network, no secrets.
 /* global process, console, URL */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -151,7 +154,7 @@ export function originProblems(config, manifest, spec) {
   for (const d of spec.definitions || []) {
     const name = d.register?.name;
     if (d.register?.effect !== "read") problems.push(`${name}: effect ${d.register?.effect}, not read`);
-    if (d.destination?.method !== "GET" || !/^\/api\/[\w/{}-]+$/.test(d.destination?.path || "") || d.destination?.same_origin !== true) {
+    if (d.destination?.method !== "GET" || !/^\/api\/[\w/{}-]+(\?\w+=\{\w+\})?$/.test(d.destination?.path || "") || d.destination?.same_origin !== true) {
       problems.push(`${name}: destination must be a same-origin GET under /api/`);
     }
     if (d.request_id) problems.push(`${name}: a read action sends no request ID`);
@@ -213,12 +216,20 @@ export async function buildSite(site, { check = false } = {}) {
   cpSync(join(BUYER, "runtime/vendor"), join(pub, "runtime"), { recursive: true });
   mkdirSync(join(pub, "actions"), { recursive: true });
   cpSync(join(BUYER, "src/actions/dispatch.js"), join(pub, "actions/dispatch.js"));
+  const checker = join(site, "src/verify/page.ts");
+  if (existsSync(checker)) await bundle(checker, join(pub, "verify.js"));
   cpSync(join(SITES, "shared/src/origin-site.js"), join(pub, "site.js"));
   cpSync(join(BUYER, "public/assistant.js"), join(pub, "assistant.js"));
   cpSync(join(BUYER, "public/settings.js"), join(pub, "settings.js"));
   cpSync(join(BUYER, "public/styles.css"), join(pub, "styles.css"));
   writeFileSync(join(pub, "site-actions.js"), siteActionsModule(spec));
   return [];
+}
+
+/** One self-contained ES module for the browser, from a TypeScript entry. */
+async function bundle(entry, outfile) {
+  const { build } = await import("esbuild");
+  await build({ entryPoints: [entry], outfile, bundle: true, format: "esm", platform: "browser", target: "es2023", logLevel: "warning" });
 }
 
 async function main(argv) {
