@@ -86,7 +86,9 @@ describe("/llm/default: forwarding to the default router", () => {
     expect(s!.url).toBe(`${ROUTER}/chat/completions`);
     expect(s!.headers.get("authorization")).toBe(`Bearer ${SITE_KEY}`);
     expect([...s!.headers.keys()].sort()).toEqual(["accept", "authorization", "content-type"]);
+    expect(s!.headers.get("cf-connecting-ip")).toBeNull(); // the visitor address never reaches the model router
     expect(JSON.stringify(s)).not.toContain(VISITOR_KEY);
+    expect(JSON.stringify(s)).not.toContain("203.0.113.7");
     expect(s!.body).toMatchObject({ model: "mock/small-model", max_tokens: 1024, stream: false, messages: [{ role: "user", content: "Hello" }] });
     expect(s!.body.provider).toBeUndefined();
     expect(s!.body.tools).toHaveLength(1);
