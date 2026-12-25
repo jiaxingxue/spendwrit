@@ -14,6 +14,11 @@ const ORIGINS = [
   ["Supplier C", SUPPLIER.c, "https://openrouter.ai/api/v1"],
   ["Verifier", VERIFIER, "https://openrouter.ai/api/v1"],
 ] as const;
+// The no-key text these pages show (sites/shared/src/origin-site.js NO_KEY_TEXT), word for word.
+const NO_KEY = "This site has no default model, so the chat needs your own AI provider key. "
+  + "Select ⚙ AI model settings above the chat, check the router and model, paste your key into the API key field "
+  + "and select Save and use my key. Your key is kept only in this tab's session storage until you close the tab "
+  + "or select Delete saved settings, and goes from this browser straight to your router, never to SpendWrit.";
 
 test.describe("Supplier and Verifier pages run their chat", () => {
   gate();
@@ -38,6 +43,34 @@ test.describe("Supplier and Verifier pages run their chat", () => {
       await expect(tid(page, "byok-router-url")).toHaveValue(router);
       await expect(tid(page, "byok-key")).toHaveValue("");
       expect(errors).toEqual([]);
+    });
+
+    test(`${name}: without a key, the chat points to this page's settings and says the key stays in this tab`, async ({ page }) => {
+      const seen = await isolate(page, [{ text: "Scripted answer." }]);
+      await page.goto(`${origin}/`);
+      await expect(tid(page, "chat-input")).toBeVisible();
+      const chatText = page.locator("#ns-msgs");
+      const welcome = chatText.locator(".ns-msg.bot").first();
+      // The page's own text, naming the visible controls and this tab's session storage.
+      await expect(welcome).toContainText(NO_KEY);
+      await expect(page.locator("#byok-panel")).toBeHidden();
+      // "above the chat" holds: the settings button sits above the chat input.
+      const [gear, input] = await Promise.all([tid(page, "settings-open").boundingBox(), tid(page, "chat-input").boundingBox()]);
+      expect(gear!.y).toBeLessThan(input!.y);
+      await chat(page, "What chairs do you list?");
+      const error = tid(page, "chat-error").last();
+      await expect(error).toHaveText(`⚠️ ${NO_KEY}`);
+      // The stock panel's controls and storage, hidden on this page, are never named.
+      for (const stock of ["Save and start", "Connect with Otari", "Connect with OpenRouter", "saved in this browser", "stays in this browser"]) {
+        await expect(chatText, stock).not.toContainText(stock);
+      }
+      expect(await page.locator("#agent-app [title]").evaluateAll((els) => els.map((e) => e.getAttribute("title")).filter((t) => /Save and start|saved in this browser/.test(t || "")))).toEqual([]);
+      // The error opens this page's AI model settings at the key field; no model call was made.
+      await expect(page.locator("#byok-panel")).toBeVisible();
+      await expect(tid(page, "settings-open")).toHaveAttribute("aria-expanded", "true");
+      await expect(tid(page, "byok-key")).toBeFocused();
+      await expect(tid(page, "byok-save")).toHaveText("Save and use my key");
+      expect(seen.filter((s) => isByok(s.url))).toEqual([]);
     });
 
     test(`${name}: a saved key goes only to the visitor's router and is never stored persistently`, async ({ page }) => {

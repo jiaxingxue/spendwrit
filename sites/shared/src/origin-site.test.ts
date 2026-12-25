@@ -2,7 +2,7 @@
 // Buyer Desk's page core and BYOK settings without its buyer-only parts, and the settings'
 // siteRouter mode (no default model; the router field starts with the manifest's router).
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -10,6 +10,8 @@ const settings: Any = await import(new URL("../../buyer/public/settings.js", imp
 const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
 /** The source without its comments, so only code is matched. */
 const code = (f: string) => src(f).replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+// assistant.js is copied next to the page script at build time; the setup text needs none of it.
+vi.mock("./assistant.js", () => ({ startAssistant: async () => null }));
 const SITE = "https://spendwrit-supplier-a.pages.dev";
 const PROVIDERS = [
   { name: "Otari", router: "https://api.otari.ai/api/v1", model: "otari-model" },
@@ -59,6 +61,46 @@ describe("settings siteRouter mode", () => {
     for (const host of ["spendwrit-supplier-a.pages.dev", "pr-12.spendwrit-pv-supplier-b.pages.dev", "abc.spendwrit-supplier-c.pages.dev", "spendwrit-pv-verifier.pages.dev"]) {
       expect(settings.isOurs(`https://${host}/x`, SITE), host).toBe(true);
       expect(settings.leakReason(`https://${host}/api/catalogue`, { headers: { Authorization: "Bearer x" } }, { siteOrigin: SITE, key: "" }), host).toMatch(/authorization/);
+    }
+  });
+});
+
+// The runtime's setup text names its stock panel's controls and storage, which these pages
+// hide; the page shows its own text instead (src/origin-site.js; design v3 §4).
+describe("origin page setup text", async () => {
+  const site: Any = await import(new URL("./origin-site.js", import.meta.url).href);
+  const ui = src("../../buyer/runtime/vendor/ui.js");
+  const stock = [
+    ...[...ui.matchAll(/`(To start, [^`]*)`/g)].map((m) => (m[1] ?? "").replace(/\$\{AI_MODEL_SETTINGS_LABEL\}/g, "AI model settings").replace(/\$\{connectNames\}/g, "Connect with Otari or Connect with OpenRouter")),
+    "An AI provider key is required for openrouter.ai. Open ⚙ AI model settings, paste your key, then select Save and start. Your key stays in this browser and is sent only to the configured provider.",
+  ];
+
+  it("names only this page's controls and says the key stays in this tab's session storage", () => {
+    for (const text of [site.NO_KEY_TEXT, site.NO_MODEL_TEXT]) {
+      expect(text).toContain("⚙ AI model settings above the chat");
+      expect(text).toContain("Save and use my key");
+      expect(text).not.toMatch(/Save and start|Connect with|saved in this browser|stays in this browser/);
+    }
+    expect(site.NO_KEY_TEXT).toContain("API key field");
+    expect(site.NO_KEY_TEXT).toContain("kept only in this tab's session storage");
+    expect(site.NO_KEY_TEXT).toContain("never to SpendWrit");
+  });
+
+  it("replaces the runtime's no-key text in the welcome line and errors", () => {
+    expect(stock.length).toBe(3);
+    for (const s of stock) {
+      expect(site.pageSetupText(s), s).toEqual({ text: site.NO_KEY_TEXT, kind: "key" });
+      expect(site.pageSetupText(`⚠️ ${s}`), s).toEqual({ text: `⚠️ ${site.NO_KEY_TEXT}`, kind: "key" });
+      // The welcome line: the network title, then the runtime's "To start, ..." text.
+      if (s.startsWith("To start,")) expect(site.pageSetupText(`Supplier A storefront\n\n${s}`), s).toEqual({ text: `Supplier A storefront\n\n${site.NO_KEY_TEXT}`, kind: "key" });
+    }
+  });
+
+  it("replaces the runtime's no-model text, and leaves other text alone", () => {
+    const model = "A model is required for openrouter.ai. Open ⚙ AI model settings, enter a model your provider supports in the Model field, then select Save and start.";
+    expect(site.pageSetupText(`⚠️ ${model}`)).toEqual({ text: `⚠️ ${site.NO_MODEL_TEXT}`, kind: "model" });
+    for (const s of ["Scripted answer.", "⚠️ The router answered 500.", "Supplier A storefront\n\nAsk me anything to see the web of agents in action.", "", undefined]) {
+      expect(site.pageSetupText(s), String(s)).toBeNull();
     }
   });
 });

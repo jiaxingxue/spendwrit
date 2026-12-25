@@ -59,7 +59,81 @@ export function drawSettingsPanel(doc) {
   return section;
 }
 
+// The runtime's own setup text points at its stock panel, which is hidden here: its Connect
+// buttons, "Save and start", and a key "saved in this browser" (that panel's localStorage
+// profile). On these pages the key field is in ⚙ AI model settings above the chat, and the key
+// is kept only in this tab's sessionStorage (design v3 §4 Browser hardening). So the page
+// replaces that text in the welcome line, the error bubbles and tooltips.
+// The vendored runtime is not changed.
+export const NO_KEY_TEXT = "This site has no default model, so the chat needs your own AI provider key. "
+  + "Select ⚙ AI model settings above the chat, check the router and model, paste your key into the API key field "
+  + "and select Save and use my key. Your key is kept only in this tab's session storage until you close the tab "
+  + "or select Delete saved settings, and goes from this browser straight to your router, never to SpendWrit.";
+export const NO_MODEL_TEXT = "The chat needs a model. In ⚙ AI model settings above the chat, enter a model your "
+  + "router supports in the Model field and select Save and use my key.";
+
+/** Text that names the hidden stock panel's controls or its storage. */
+const STOCK_TEXT = /Save and start|saved in this browser|stays in this browser|Connect with (Otari|OpenRouter)|AI provider key is required|connect an AI provider|add an AI provider key/;
+const MODEL_TEXT = /model name before|A model is required|Model field|Your model is ready/;
+const KEY_MISSING = /key is required|API key field|AI provider key|Paste your key/;
+
+/**
+ * The page's text for a runtime setup message, or null when the text needs no change. Keeps a
+ * "⚠️ " error prefix and, in the welcome line, the network title before "To start,".
+ * `kind` is "key" or "model": the settings field the visitor needs next.
+ */
+export function pageSetupText(text) {
+  const s = String(text ?? "");
+  if (!STOCK_TEXT.test(s)) return null;
+  const warn = s.startsWith("⚠️") ? "⚠️ " : "";
+  const at = s.indexOf("To start,");
+  const lead = !warn && at > 0 ? s.slice(0, at) : "";
+  const body = warn ? s.slice(warn.length) : s.slice(lead.length);
+  const kind = MODEL_TEXT.test(body) && !KEY_MISSING.test(body) ? "model" : "key";
+  return { text: `${lead}${warn}${kind === "model" ? NO_MODEL_TEXT : NO_KEY_TEXT}`, kind };
+}
+
+/**
+ * Show the page's setup text in place of the runtime's in #agent-app: now in the welcome line
+ * (the first bot bubble) and tooltips, and in every later "⚠️" error bubble; model replies are
+ * left alone. An error also opens the AI model settings panel and focuses the field the
+ * visitor needs (the runtime focuses its own, hidden one).
+ */
+export function fixSetupText(doc) {
+  const root = doc.querySelector("#agent-app");
+  const msgs = root?.querySelector("#ns-msgs");
+  if (!root || !msgs) return null;
+  const fix = (node) => {
+    const t = pageSetupText(node.textContent);
+    if (t) node.textContent = t.text;
+    return t;
+  };
+  const welcome = msgs.querySelector(".ns-msg.bot");
+  if (welcome) fix(welcome);
+  for (const badge of root.querySelectorAll("[title]")) {
+    const t = pageSetupText(badge.getAttribute("title"));
+    if (t) badge.setAttribute("title", t.text);
+  }
+  const openSettings = (kind) => {
+    const panel = doc.querySelector("#byok-panel");
+    if (panel?.hidden) doc.querySelector('[data-testid="settings-open"]')?.click();
+    doc.querySelector(`[data-testid="${kind === "model" ? "byok-model" : "byok-key"}"]`)?.focus();
+  };
+  const observer = new window.MutationObserver((records) => {
+    for (const r of records) {
+      r.addedNodes.forEach((node) => {
+        if (!node?.classList?.contains("ns-msg") || !node.classList.contains("bot")) return;
+        if (!node.textContent.startsWith("⚠️")) return;
+        const t = fix(node);
+        if (t) openSettings(t.kind);
+      });
+    }
+  });
+  observer.observe(msgs, { childList: true });
+  return observer;
+}
+
 if (typeof window !== "undefined" && typeof document !== "undefined") {
   drawSettingsPanel(document);
-  await startAssistant({ siteRouter: true });
+  if (await startAssistant({ siteRouter: true })) fixSetupText(document);
 }
