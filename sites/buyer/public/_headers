@@ -10,15 +10,9 @@
 # rules at the end re-add it on the public agent files only. Rules apply in file order (each
 # rule's "!" before its own headers), so the detach must stay in the first rule.
 # bridge/ must stay framable by other agent sites: no X-Frame-Options or frame-ancestors.
-# frame-src on the pages: the pinned runtime (runtime/action-transport.js registerRemoteActions)
-# loads each peer's actions.bridge (./bridge/action-bridge.html) in a hidden frame after consent,
-# so the pages may frame exactly the bridge folder of the three supplier origins this network
-# links: production https://spendwrit-supplier-{a,b,c}.pages.dev and their previews
-# https://pr-<N>.spendwrit-pv-supplier-{a,b,c}.pages.dev (.github/deploy/targets.json). CSP has
-# no pattern for "pr-<N>", so each preview entry is the one wildcard CSP allows, the leftmost
-# label, anchored to that supplier's own preview project in SpendWrit's preview account. No
-# other origin may be framed. (Cloudflare's pretty-URL redirect to /bridge/action-bridge keeps
-# the origin; CSP checks the origin, not the path, after a redirect.)
+# frame-src stays 'self'. The pinned runtime frames each peer's actions.bridge after consent
+# (runtime/action-transport.js registerRemoteActions), so supplier bridges are refused here;
+# widening frame-src to the supplier origins is the owner's decision (PR #34 review).
 /*
   ! Access-Control-Allow-Origin
   X-Content-Type-Options: nosniff
@@ -26,19 +20,19 @@
   Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
 /
   ! Access-Control-Allow-Origin
-  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self' https://spendwrit-supplier-a.pages.dev/bridge/ https://spendwrit-supplier-b.pages.dev/bridge/ https://spendwrit-supplier-c.pages.dev/bridge/ https://*.spendwrit-pv-supplier-a.pages.dev/bridge/ https://*.spendwrit-pv-supplier-b.pages.dev/bridge/ https://*.spendwrit-pv-supplier-c.pages.dev/bridge/; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
   X-Frame-Options: DENY
 /index.html
   ! Access-Control-Allow-Origin
-  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self' https://spendwrit-supplier-a.pages.dev/bridge/ https://spendwrit-supplier-b.pages.dev/bridge/ https://spendwrit-supplier-c.pages.dev/bridge/ https://*.spendwrit-pv-supplier-a.pages.dev/bridge/ https://*.spendwrit-pv-supplier-b.pages.dev/bridge/ https://*.spendwrit-pv-supplier-c.pages.dev/bridge/; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
   X-Frame-Options: DENY
 /lab
   ! Access-Control-Allow-Origin
-  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self' https://spendwrit-supplier-a.pages.dev/bridge/ https://spendwrit-supplier-b.pages.dev/bridge/ https://spendwrit-supplier-c.pages.dev/bridge/ https://*.spendwrit-pv-supplier-a.pages.dev/bridge/ https://*.spendwrit-pv-supplier-b.pages.dev/bridge/ https://*.spendwrit-pv-supplier-c.pages.dev/bridge/; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
   X-Frame-Options: DENY
 /lab.html
   ! Access-Control-Allow-Origin
-  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self' https://spendwrit-supplier-a.pages.dev/bridge/ https://spendwrit-supplier-b.pages.dev/bridge/ https://spendwrit-supplier-c.pages.dev/bridge/ https://*.spendwrit-pv-supplier-a.pages.dev/bridge/ https://*.spendwrit-pv-supplier-b.pages.dev/bridge/ https://*.spendwrit-pv-supplier-c.pages.dev/bridge/; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
   X-Frame-Options: DENY
 /bridge/*
   ! Access-Control-Allow-Origin

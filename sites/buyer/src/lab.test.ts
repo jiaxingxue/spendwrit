@@ -28,13 +28,13 @@ const supplier = (k: "a" | "b" | "c", router = `${SUP[k]}/llm/default`) => ({
 const links = { version: 1, networks: { spendwrit_buyer: { supplier_a: `${SUP.a}/spendwrit_supplier_a`, supplier_b: `${SUP.b}/spendwrit_supplier_b`, supplier_c: `${SUP.c}/spendwrit_supplier_c` } } };
 
 /** A fake web: the buyer, three suppliers, the lab fixture and a scripted model on any /chat/completions. */
-function web(reply = "Peer answer (synthetic).") {
+function web(reply = "Peer answer (synthetic).", bRouter = FOREIGN_ROUTER) {
   const files: Record<string, unknown> = {
     [`${BASE}/agent-manifest.json`]: buyerManifest, [`${BASE}/spendwrit_buyer.network.json`]: buyerNet, [`${BASE}/links.json`]: links,
     [`${BASE}/lab-fixtures/lab_invalid_network.network.json`]: JSON.parse(readFileSync(resolve(PUBLIC, "lab-fixtures/lab_invalid_network.network.json"), "utf8")),
   };
   for (const k of ["a", "b", "c"] as const) {
-    const s = supplier(k, k === "b" ? FOREIGN_ROUTER : undefined);
+    const s = supplier(k, k === "b" ? bRouter : undefined);
     files[`${SUP[k]}/agent-manifest.json`] = s.manifest;
     files[`${SUP[k]}/spendwrit_supplier_${k}.network.json`] = s.net;
   }
@@ -144,6 +144,27 @@ describe("Conformance lab peer checks 4 to 6 (runner.js dispatchToolCall)", () =
     for (const c of calls.filter((x) => !x.url.startsWith("https://byok.test/"))) expect(JSON.stringify(c)).not.toContain(KEY);
   });
 
+  it("check 5: a visitor whose router is on the host Supplier B's manifest names (say both Otari) is not failed, and the result does not claim 'never contacted'", async () => {
+    const calls = web("Peer answer (synthetic).", "https://byok.test/api/v1");
+    const { rt } = await runtime({ key: KEY, router: "https://byok.test/v1" });
+    const { check5 } = await lab();
+    const r = await check5(rt, () => calls.map((c) => c.url));
+    expect(r.status, r.text).toBe("pass");
+    expect(r.indistinguishable).toBe(true);
+    expect(r.text).toMatch(/cannot tell/);
+    expect(r.text).not.toMatch(/ignored and never contacted/);
+    expect(calls.filter((c) => c.url.endsWith("/chat/completions")).every((c) => c.url === "https://byok.test/v1/chat/completions")).toBe(true);
+  });
+
+  it("check 5: with B's router on another host, a request to that host still fails the check", async () => {
+    web();
+    const { rt } = await runtime({ key: KEY, router: "https://byok.test/v1" });
+    const { check5 } = await lab();
+    const r = await check5(rt, () => [`${new URL(FOREIGN_ROUTER).origin}/v1/models`]);
+    expect(r.status).toBe("fail");
+    expect(r.text).toContain("supplier-b-router.test");
+  });
+
   it("check 6: Supplier C receives none of the private context, and the result says none", async () => {
     const calls = web("Received private context: none");
     const { rt } = await runtime();
@@ -169,6 +190,16 @@ describe("Conformance lab page, activity panel and network log", () => {
     expect(scripts[0]![1]).toMatch(/type="module" src="\.\/lab\.js"/);
     expect(scripts[0]![2]!.trim()).toBe("");
     expect(html).not.toMatch(/\son[a-z]+\s*=/i);
+  });
+
+  it("/lab has the Buyer Desk's AI model settings (tab-only storage) and installs the same key guard", () => {
+    const html = readFileSync(resolve(PUBLIC, "lab.html"), "utf8");
+    for (const id of ["settings-open", "byok-router-url", "byok-model", "byok-key", "byok-save", "byok-delete"]) expect(html, id).toContain(`data-testid="${id}"`);
+    const js = readFileSync(resolve(PUBLIC, "lab.js"), "utf8");
+    expect(js).toMatch(/import \{ guardNetwork, mountSettings \} from "\.\/settings\.js"/);
+    expect(js).toMatch(/guardNetwork\(window,/);
+    expect(js).toMatch(/mountSettings\(document,/);
+    expect(js).not.toMatch(/localStorage|document\.cookie/);
   });
 
   it("/lab and /lab.html get the same strict CSP as the start page and no CORS", () => {

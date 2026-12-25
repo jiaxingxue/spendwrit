@@ -68,6 +68,11 @@ visitor's own router is reached straight from the browser). `bridge/` stays fram
 
 Each error output shows a short label naming the reason, then the runtime's own message.
 
+Open (PR #34 review, owner's decision): the suppliers' manifests (#21) declare
+`actions.bridge`, and after consent the runtime frames that bridge on the supplier's origin
+(`registerRemoteActions`). `frame-src 'self'` refuses the frame, so checks 4 to 6 wait at the
+runtime's "Continue at …" prompt. `frame-src` is not widened here.
+
 ## BYOK: a visitor's own key
 
 The AI model settings panel (`public/settings.js`) takes any OpenAI-compatible router base URL

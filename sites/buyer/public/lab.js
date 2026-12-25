@@ -2,9 +2,15 @@
 // checks in lab-checks.js, run on the pinned runtime (runtime/, a build copy of the protected
 // runtime/vendor/). The consent card is the protected src/consent/ module (build copy in
 // consent/). Model calls use the same router as the Buyer Desk chat: the site's default, or
-// the visitor's own router from the runtime's saved AI model settings, read as boot() does.
-/* global document, window, URL, Blob, console */
-import { Engine, manifestAllowsPeer } from "./runtime/engine.js";
+// the visitor's own router from the AI model settings (settings.js, the same panel and tab
+// storage as the Buyer Desk), read as boot() does. Each check builds a fresh engine from that
+// storage, so the settings panel here only stores and deletes the setup.
+/* global document, window, fetch, URL, Blob, console */
+import { Engine, manifestAllowsPeer, selectTopRouter } from "./runtime/engine.js";
+import { LlmClient } from "./runtime/llm.js";
+import { API_KEY_PROVIDERS } from "./runtime/ui.js";
+import { normalizeModelName } from "./runtime/model.js";
+import { guardNetwork, mountSettings } from "./settings.js";
 import { TraceBus } from "./runtime/trace.js";
 import { RemoteRegistry, fetchManifest, fetchText } from "./runtime/remote.js";
 import { consumeRemoteBudget, dispatchToolCall } from "./runtime/runner.js";
@@ -98,7 +104,32 @@ function exportLog() {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** What mountSettings waits for: a stand-in engine with the site manifest (checks read the stored setup). */
+async function settingsReady() {
+  const res = await fetch(`${base}/agent-manifest.json`, { credentials: "omit" });
+  if (!res.ok) throw new Error(`agent-manifest.json: HTTP ${res.status}`);
+  const setup = loadTabByokSetup(getSelectedByokProfile());
+  const engine = { top: { manifest: await res.json() }, trace, byokKey: "", routerOverride: "", modelOverride: "", publisherFundedLLM: false };
+  const runtime = { selectTopRouter, LlmClient, normalizeModelName, providers: API_KEY_PROVIDERS };
+  applySetupIfAny(engine, setup, runtime);
+  return { engine, runtime };
+}
+
+function applySetupIfAny(engine, setup, runtime) {
+  if (!setup?.key || !setup?.router) return;
+  engine.byokKey = setup.key;
+  engine.routerOverride = setup.router;
+  engine.modelOverride = setup.model || "";
+  const selected = runtime.selectTopRouter(engine.top.manifest, engine.routerOverride, engine.byokKey, engine.modelOverride);
+  engine.publisherFundedLLM = selected.publisherFunded === true;
+  engine.top.llm = { baseUrl: selected.baseUrl };
+}
+
 function start() {
+  const siteOrigin = new URL(base).origin;
+  // No request to a SpendWrit origin may carry a credential header or the key (as on the Buyer Desk).
+  guardNetwork(window, { siteOrigin, getKey: () => activeKey || loadTabByokSetup(getSelectedByokProfile()).key || "" });
+  mountSettings(document, { siteOrigin, ready: settingsReady() });
   $('[data-testid="lab-private-context-6"]').textContent = JSON.stringify(PRIVATE_CONTEXT, null, 2);
   mountActivityPanel($('[data-testid="activity-panel"]'), trace, redact);
   for (const b of document.querySelectorAll("button[data-check]")) b.addEventListener("click", () => runCheck(b.dataset.check, b));

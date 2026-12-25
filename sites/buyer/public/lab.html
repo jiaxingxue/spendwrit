@@ -20,7 +20,26 @@
 
     <main class="lab">
       <p id="lab-status" role="status">Loading the lab… If this message stays, the lab could not load.</p>
-      <p class="assistant-note">Each button runs the runtime's own code: its validator, peer gate, call-chain and limit checks, consent and model routing. Peer checks ask for your consent first. Model calls go to the router in use: this site's default model, or your own router from the AI model settings on the Buyer Desk, called straight from this browser. Your key is never sent to SpendWrit or to a supplier.</p>
+      <p class="assistant-note">Each button runs the runtime's own code: its validator, peer gate, call-chain and limit checks, consent and model routing. Peer checks ask for your consent first. Model calls go to the router in use: this site's default model, or your own router from the AI model settings below (the same settings as the Buyer Desk, kept in this tab only), called straight from this browser. Your key is never sent to SpendWrit or to a supplier.</p>
+      <section class="byok" aria-labelledby="byok-heading">
+        <button type="button" class="settings-open" data-testid="settings-open" aria-expanded="false" aria-controls="byok-panel">⚙ AI model settings</button>
+        <div id="byok-panel" class="byok-panel" hidden>
+          <h3 id="byok-heading">AI model settings: use your own key</h3>
+          <p>Any OpenAI-compatible router, or Anthropic. Your browser sends your key <strong>straight to the router you enter</strong>; it is never sent to SpendWrit. It is kept only in this tab (until you close it or select Delete saved settings), never in cookies or permanent storage.</p>
+          <div id="byok-presets" class="byok-presets" role="group" aria-label="Presets"></div>
+          <label for="byok-router-url">Router base URL</label>
+          <input id="byok-router-url" data-testid="byok-router-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://openrouter.ai/api/v1">
+          <label for="byok-model">Model</label>
+          <input id="byok-model" data-testid="byok-model" type="text" autocomplete="off" spellcheck="false" placeholder="A model your router supports">
+          <label for="byok-key">API key</label>
+          <input id="byok-key" data-testid="byok-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+          <div class="byok-buttons">
+            <button type="button" data-testid="byok-save">Save and use my key</button>
+            <button type="button" class="ghost" data-testid="byok-delete">Delete saved settings</button>
+          </div>
+          <p id="byok-status" class="note" role="status" aria-live="polite"></p>
+        </div>
+      </section>
 
       <div class="lab-layout">
         <ol class="lab-checks">
@@ -63,7 +82,7 @@
           </li>
           <li class="lab-check">
             <h2>7 · Visible errors</h2>
-            <p>Each case must stop with a clear error. The invalid network is refused before any model call.</p>
+            <p>Each case must stop with a clear error. The invalid network is refused before any model call. Cycle and Over budget start from set-up state (synthetic): a call chain that already holds the network, and this message's third-party call budget already spent. The errors shown are the runtime's own.</p>
             <div class="lab-errors">
               <div>
                 <button type="button" data-testid="lab-error-invalid-network" data-error="invalid-network">Invalid network</button>
