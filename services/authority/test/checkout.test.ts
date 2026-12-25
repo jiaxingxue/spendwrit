@@ -159,10 +159,33 @@ describe("an approved purchase", () => {
     const p = await awarded();
     const start = vi.spyOn(p.h.checkout, "start").mockResolvedValueOnce(undefined);
     await p.approve();
+    start.mockResolvedValueOnce(undefined);
     expect(await p.status()).toMatchObject({ state: "approved" });
     await p.approve();
-    expect(start).toHaveBeenCalledTimes(2);
+    expect(start).toHaveBeenCalledTimes(3);
     expect(await p.status()).toMatchObject({ state: "paid" });
+  });
+
+  it("starts from a status read if its background work never ran, once", async () => {
+    const p = await awarded();
+    vi.spyOn(p.h.checkout, "start").mockResolvedValueOnce(undefined);
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "approved" });
+    await p.status();
+    await p.h.settle();
+    await vi.waitFor(async () => expect(await p.status()).toMatchObject({ state: "paid" }));
+    expect(completes(p.sent)).toHaveLength(1);
+  });
+
+  it("is declined, not bought, if its background work never ran and the approval has since expired", async () => {
+    const p = await awarded();
+    vi.spyOn(p.h.checkout, "start").mockResolvedValueOnce(undefined);
+    await p.approve();
+    p.h.clock.now += 73 * 3_600_000;
+    await p.status();
+    await vi.waitFor(async () => expect(await p.status()).toMatchObject({ state: "declined", reason_codes: expect.arrayContaining(["APPROVAL_EXPIRED"]) }));
+    expect(p.sent.filter(isOpen)).toHaveLength(0);
+    expect(await p.activeSpend()).toBe(0);
   });
 
   it("the mandate is served as a summary, active then consumed", async () => {
@@ -234,6 +257,18 @@ describe("a checkout that is not what was approved is refused before any mandate
     } }), "KILL_SWITCH_ACTIVE");
   });
 
+  it("the kill switch is engaged after the last look, just before the mandate is recorded", async () => {
+    const p = await awarded();
+    const look = p.h.payments.store.killSwitchActive.bind(p.h.payments.store);
+    let looks = 0;
+    vi.spyOn(p.h.payments.store, "killSwitchActive").mockImplementation(async (org, run) => {
+      const active = await look(org, run);
+      if (++looks === 2) await p.h.payments.store.engage("org_juniper_bakery", "usr_owner_jun", "2027-01-13T17:00:00Z", [], "default");
+      return active;
+    });
+    await refused(p, "KILL_SWITCH_ACTIVE");
+  });
+
   it("the approval expires while the checkout opens", async () => {
     await refused(await awarded({ wire: async (send, s, h) => {
       const answer = await send();
@@ -287,6 +322,30 @@ describe("after the mandate exists", () => {
     expect(completes(p.sent)).toHaveLength(1);
     expect(p.events().at(-1)).toBe("outcome_unknown");
     expect(await p.activeSpend()).toBe(1);
+    // Nothing can be charged later either, and the receipt names the mandate.
+    expect([(await p.mandate())!.state, (await p.cardRow())!.state]).toEqual(["revoked", "revoked"]);
+    expect(p.h.receipts.records.at(-1)!.subject).toMatchObject({ mandate_id: (await p.mandate())!.mandate_id });
+  });
+
+  it("a signed order for other items at the same total is not paid", async () => {
+    const p = await awarded({ wire: async (send, s) => {
+      if (!isComplete(s)) return send();
+      const order = await unsigned(send);
+      return Response.json(await signCheckout(JSON.parse(JSON.stringify(order).replaceAll("A-CHAIR-ERGO-220", "A-CHAIR-ERGO-221")), { kid: p.kits.a.signer.kid, privateKey: p.kits.a.signer.privateKey }));
+    } });
+    await p.approve();
+    expect(await p.status()).toMatchObject({ state: "outcome_unknown" });
+    expect(p.events()).not.toContain("order_confirmed");
+  });
+
+  it("one that died after its mandate and card were made ends them on the next status read", async () => {
+    const p = await awarded({ wire: (send, s) => (isComplete(s) ? new Promise<Response>(() => undefined) : send()), timeoutMs: 60_000 });
+    void p.approve();
+    await vi.waitFor(async () => expect(completes(p.sent)).toHaveLength(1));
+    p.h.clock.now += CHECKOUT_STALE_MS + 1000;
+    expect(await p.status()).toMatchObject({ state: "outcome_unknown" });
+    expect([(await p.mandate())!.state, (await p.cardRow())!.state, await p.activeSpend()]).toEqual(["revoked", "revoked", 1]);
+    expect(p.h.receipts.records.at(-1)!.subject).toMatchObject({ mandate_id: (await p.mandate())!.mandate_id });
   });
 
   it("an answer lost after the supplier was paid is outcome_unknown, not declined", async () => {
@@ -355,6 +414,8 @@ describe("a checkout that stops, or never starts", () => {
     expect([one.state, two.state]).toEqual(["outcome_unknown", "outcome_unknown"]);
     expect(p.events().filter((e) => e === "outcome_unknown")).toHaveLength(1);
     expect(p.h.receipts.records.at(-1)).toMatchObject({ checks: [{ check: "checkout.stale", result: "fail" }] });
+    // No card was ever made, so it does not count as spend.
+    expect(await p.activeSpend()).toBe(0);
   });
 
   it("without suppliers that have a checkout the purchase stays approved, and the log says why", async () => {

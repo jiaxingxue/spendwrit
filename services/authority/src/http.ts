@@ -3,6 +3,7 @@
  * secrets, keys or stack traces. Business endpoints send no CORS headers (same origin only).
  */
 import type { ApiError, ReasonCode, RequestId } from "@spendwrit/contracts";
+import { RETRY_AFTER_SECONDS } from "./rate-limit.js";
 
 const BASE_HEADERS = { "cache-control": "no-store", "x-content-type-options": "nosniff" } as const;
 
@@ -12,7 +13,7 @@ export function json(body: unknown, status = 200, extra: Record<string, string> 
 
 /**
  * Problem kinds. The contract's reason-code catalogue has no code yet for a malformed request, a
- * missing session, a wrong role or an unknown resource, so those use the nearest existing code
+ * missing session, a wrong role, too many requests or an unknown resource, so those use the nearest existing code
  * and a precise `type` URI; proposal P3 in the PR asks for dedicated codes (docs/CONTRACT_CHANGES.md
  * is the coordinator's to update).
  */
@@ -27,6 +28,7 @@ export const PROBLEMS = {
   approvalRefused: { status: 409, slug: "approval-refused", title: "This card can't be decided that way now", reason_code: "PRICE_RISE_RECONFIRM" },
   policyInputRejected: { status: 422, slug: "policy-input-rejected", title: "The policy engine refused this request; nothing was created", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   misconfigured: { status: 503, slug: "authority-misconfigured", title: "The authority is not configured on this deployment", reason_code: "RECEIPT_REQUEST_MISMATCH" },
+  rateLimited: { status: 429, slug: "rate-limited", title: "Too many requests in the last minute; wait a minute and try again", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   suppliersUnavailable: { status: 503, slug: "suppliers-unavailable", title: "No supplier client is configured on this deployment", reason_code: "QUOTE_REQUEST_DENIED" }
 } as const satisfies Record<string, { status: number; slug: string; title: string; reason_code: ReasonCode }>;
 
@@ -46,7 +48,7 @@ export function problem(kind: ProblemKind, options: { detail?: string; request_i
   if (options.request_id !== undefined) {
     body.request_id = options.request_id;
   }
-  return new Response(JSON.stringify(body), { status: p.status, headers: { "content-type": "application/problem+json", ...BASE_HEADERS } });
+  return new Response(JSON.stringify(body), { status: p.status, headers: { "content-type": "application/problem+json", ...BASE_HEADERS, ...(p.status === 429 ? { "retry-after": String(RETRY_AFTER_SECONDS) } : {}) } });
 }
 
 /** A failure the router turns into a problem response. */

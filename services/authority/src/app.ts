@@ -138,7 +138,10 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
           }
         }
         if ((m = path.match(/^\/api\/requests\/([^/]+)\/status$/)) && request.method === "GET") {
-          return json(await service.getStatus(persona, decodeURIComponent(m[1]!)));
+          const status = await service.getStatus(persona, decodeURIComponent(m[1]!));
+          // Approved, but its background work never ran: pick it up. It starts once, whoever asks.
+          if (checkout && status.state === "approved" && status.requisition_id) schedule(checkout.start(status.requisition_id));
+          return json(status);
         }
         throw new ProblemError("notFound");
       } catch (error) {

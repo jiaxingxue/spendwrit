@@ -267,18 +267,21 @@ describe("a whole purchase on a preview", () => {
   });
 
   it("another supplier can use neither the mandate nor the card", async () => {
-    let body = "";
+    const seen: { charge?: unknown; card?: unknown; token?: string } = {};
     intercept = async (request, deliver) => {
       if (!request.url.endsWith("/complete")) return deliver();
-      // Supplier A never gets it; what it would have got is used elsewhere below.
-      body = request.body;
+      // Supplier A never gets it. What it would have got is used elsewhere, while the card is still open.
+      const { token, mandate_id } = (JSON.parse(request.body) as { payment: { instruments: { credential: { token: string; mandate_id: string } }[] } }).payment.instruments[0]!.credential;
+      const charge = await (await mf.getWorker("sim-acquirer")).fetch("https://sim-acquirer/authorize", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ authorize_id: "auz_other00001", idempotency_key: crypto.randomUUID(), card_ref: token, amount: { amount_minor: 478080, currency: "USD" }, merchant: { merchant_id: "spendwrit-supplier-b", name: "SUPPLIER B SYNTH", category_code: "5045", network_id: "SYNTHB0001", city: "Sandbox City", country: "US" }, mandate_id, checkout_session_id: "chk_other", requested_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"), simulated: true, synthetic: true }) });
+      seen.token = token;
+      seen.charge = await charge.json();
+      seen.card = await one("SELECT state FROM payment_cards WHERE card_ref = ?", token);
       return new Response("bad gateway", { status: 502 });
     };
     const p = await purchase(visitor());
     expect(p.status).toMatchObject({ state: "outcome_unknown" });
-    const { token, mandate_id } = (JSON.parse(body) as { payment: { instruments: { credential: { token: string; mandate_id: string } }[] } }).payment.instruments[0]!.credential;
-    const charge = await (await mf.getWorker("sim-acquirer")).fetch("https://sim-acquirer/authorize", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ authorize_id: "auz_other00001", idempotency_key: crypto.randomUUID(), card_ref: token, amount: { amount_minor: 478080, currency: "USD" }, merchant: { merchant_id: "spendwrit-supplier-b", name: "SUPPLIER B SYNTH", category_code: "5045", network_id: "SYNTHB0001", city: "Sandbox City", country: "US" }, mandate_id, checkout_session_id: "chk_other", requested_at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"), simulated: true, synthetic: true }) });
-    expect(await charge.json()).toMatchObject({ status: "declined" });
-    expect(await one("SELECT state FROM payment_cards WHERE card_ref = ?", token)).toEqual({ state: "open" });
+    expect(seen).toMatchObject({ charge: { status: "declined" }, card: { state: "open" } });
+    // Once the purchase has ended without an answer, the card is ended too.
+    expect(await one("SELECT state FROM payment_cards WHERE card_ref = ?", seen.token!)).toEqual({ state: "revoked" });
   });
 });

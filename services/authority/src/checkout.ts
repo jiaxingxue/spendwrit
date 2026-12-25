@@ -41,6 +41,8 @@ export const CHECKOUT_STALE_MS = 120_000;
 const MIN_LIFETIME_SECONDS = 60;
 /** The webhook records its decision just after it answers; wait this long for the record. */
 const DECISION_WAIT_MS = [50, 100, 200, 400, 800];
+/** Opening and reading a checkout move no money: a short wait leaves room for the call that does. */
+const SHORT_CALL_MS = 5000;
 const HANDLER = "com.spendwrit.issuing_card";
 const HANDLER_ID = /^spendwrit_issuing_card_[a-z0-9_]{1,32}$/;
 const ORDER_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -113,6 +115,17 @@ function dearer(payload: Record<string, unknown>, approved: Money): boolean {
   }
 }
 
+interface Line {
+  sku: string;
+  quantity: number;
+  unit_amount: Money;
+}
+/** The same items, quantities and prices, in any order. */
+function sameLines(a: readonly Line[], b: readonly Line[]): boolean {
+  const key = (lines: readonly Line[]) => JSON.stringify(lines.map((l) => [l.sku, l.quantity, l.unit_amount.amount_minor, l.unit_amount.currency]).sort());
+  return key(a) === key(b);
+}
+
 export class Checkout {
   readonly #cards: ApprovalStore;
   readonly #mandates: MandateStore;
@@ -139,7 +152,8 @@ export class Checkout {
   async recover(request: Pick<RequestRow, "state" | "requisition_id" | "updated_at">): Promise<boolean> {
     if (request.state !== "checkout_pending" || !request.requisition_id || this.deps.now() - Date.parse(request.updated_at) <= CHECKOUT_STALE_MS) return false;
     const p = await this.#load(request.requisition_id);
-    return p ? this.#end(p, new Unknown("checkout.stale", "the checkout stopped without an outcome")) : false;
+    if (!p) return false;
+    return this.#end(p, new Unknown("checkout.stale", "the checkout stopped without an outcome"));
   }
 
   /** The purchase as approved, or null when there is no signed approval to act on. */
@@ -203,7 +217,11 @@ export class Checkout {
     const checkout = await this.#ask("checkout.read", (signal) => suppliers.readCheckout(p.payee, opened.id as string, { request_id }, signal));
     if (checkout.id !== opened.id) throw new Refused("checkout.read", "the supplier returned another checkout", ["MANDATE_CHECKOUT_UNBOUND"]);
 
-    const keys: Jwks = { keys: await suppliers.keys(p.payee.merchant_id).catch(() => []) };
+    const keys: Jwks = {
+      keys: await suppliers.keys(p.payee.merchant_id).catch(() => {
+        throw new Refused("checkout.supplier_keys", "the supplier's public keys could not be read");
+      })
+    };
     const signed = await verifyMerchantAuthorization(checkout, keys).catch((error: unknown) => {
       const code = (error as { reason_code?: ReasonCode }).reason_code;
       throw new Refused("checkout.supplier_signature", "the supplier's checkout signature did not verify", [code === "MERCHANT_AUTHORIZATION_MISSING" ? code : "MERCHANT_AUTHORIZATION_INVALID"]);
@@ -303,7 +321,7 @@ export class Checkout {
     const sold = await verifyMerchantAuthorization(answer, keys)
       .then(({ payload }) => summarizeSignedCheckout(payload))
       .catch(() => null);
-    if (!order || !sold || sold.id !== p.session_id || sold.currency !== p.total.currency || sold.total.amount_minor !== p.total.amount_minor) throw new Unknown("order.supplier_signature", "the supplier's order is not signed for this purchase");
+    if (!order || !sold || sold.id !== p.session_id || sold.currency !== p.total.currency || sold.total.amount_minor !== p.total.amount_minor || !sameLines(sold.lines, p.row.card.signed_fields.lines)) throw new Unknown("order.supplier_signature", "the supplier's order is not signed for this purchase");
     const decision = await this.#webhookDecision(card.card_ref);
     if (decision?.decision !== "approve") throw new Unknown("order.payment_authorized", "the supplier reports an order our webhook has no approval for");
 
@@ -328,14 +346,25 @@ export class Checkout {
   async #end(p: Purchase, error: unknown): Promise<boolean> {
     const at = iso(this.deps.now());
     let end = error;
+    // However it ended, first make sure nothing can be charged from now on. The first run may have
+    // recorded a mandate this call does not know of.
+    const mandate = p.mandate ? null : await this.#mandates.forAward(p.row.card.award_id);
+    if (mandate) {
+      p.mandate = { id: mandate.id as `mdc_${string}`, nonce: mandate.nonce, expires_at: mandate.expires_at };
+      p.session_id = mandate.checkout_session_id;
+    }
+    if (p.mandate) await this.deps.store.db.batch(this.#mandates.revoke(p.mandate.id, at));
     if (error instanceof Refused && p.mandate) {
-      // First make sure nothing can be charged from now on, then see whether something already was.
-      await this.deps.store.db.batch(this.#mandates.revoke(p.mandate.id, at));
+      // Then see whether something already was. A used card means yes, unless we know our webhook
+      // answered too late and the network declined.
       const decision = p.card ? await this.#webhookDecision(p.card.card_ref, DECISION_WAIT_MS.slice(0, 2)) : null;
       const card = await this.deps.payments.store.cardByMandate(p.mandate.id);
-      if (decision?.decision === "approve" || (card?.state === "used" && !decision)) end = new Unknown("order.payment_authorized", "the supplier refused a checkout our webhook approved a payment for");
+      if (decision?.decision === "approve" || (card?.state === "used" && decision?.reason_code !== "WEBHOOK_DECLINE_TIMEOUT")) end = new Unknown("order.payment_authorized", "the supplier refused a checkout our webhook approved a payment for");
       else if (decision) end = new Refused(error.check, error.message, [decision.reason_code]);
     }
+    // With no card there was nothing to pay with, and now there never will be: whatever the supplier
+    // made of the checkout, this is not spend.
+    const unpaid = !p.mandate || !(await this.deps.payments.store.cardByMandate(p.mandate.id));
     const refused = end instanceof Refused ? end : null;
     const check = refused ? refused.check : end instanceof Unknown ? end.check : "checkout.run";
     const reasons: readonly ReasonCode[] = refused ? refused.reasons : ["OUTCOME_UNKNOWN"];
@@ -343,8 +372,10 @@ export class Checkout {
     const receipt = this.#receipt(p, refused ? "checkout_signed" : "outcome_unknown", at, { ...(p.mandate ? { subject: { mandate_id: p.mandate.id } } : {}), checks: [fail(check, reasons[0])], reason_codes: [...reasons], ...(refused ? { outcome: "BLOCK" as const } : {}) }, this.#pending(p));
     const results = await this.deps.store.db.batch([
       receipt,
-      // Not bought: it stops counting as spend. Unknown keeps counting, since it may have been paid.
-      ...(refused ? [this.deps.store.db.prepare("UPDATE spend_records SET active = 0 WHERE requisition_id = ? AND EXISTS (SELECT 1 FROM requests WHERE request_id = ? AND state = 'checkout_pending')").bind(p.row.requisition_id, p.row.card.request_id)] : []),
+      // Not bought: it stops counting as spend. Unknown keeps counting if it may have been paid.
+      ...(refused || unpaid ? [this.deps.store.db.prepare("UPDATE spend_records SET active = 0 WHERE requisition_id = ? AND EXISTS (SELECT 1 FROM requests WHERE request_id = ? AND state = 'checkout_pending')").bind(p.row.requisition_id, p.row.card.request_id)] : []),
+      // In case the first run is somehow still going and recorded its mandate just now.
+      ...(p.mandate ? [] : [this.#mandates.revokeForAward(p.row.card.award_id, at)]),
       ...this.#move(p, refused ? "declined" : "outcome_unknown", reasons, "requester", at)
     ]);
     await this.deps.receipts.flush(p.scope);
@@ -393,7 +424,7 @@ export class Checkout {
       timer = setTimeout(() => {
         controller.abort();
         resolve({ kind: "unknown", detail: "no answer before the deadline" });
-      }, this.deps.supplierTimeoutMs);
+      }, check === "checkout.completed" ? this.deps.supplierTimeoutMs : Math.min(this.deps.supplierTimeoutMs, SHORT_CALL_MS));
     });
     try {
       const reply = await Promise.race([call(controller.signal).catch((e: unknown): CheckoutReply => ({ kind: "unknown", detail: String((e as Error)?.message ?? e) })), late]);

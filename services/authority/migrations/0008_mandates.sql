@@ -8,7 +8,7 @@
 -- Used or not is on its card (payment_cards.state 'used'); state here is what the authority did.
 CREATE TABLE mandates (
   mandate_id TEXT PRIMARY KEY NOT NULL,
-  requisition_id TEXT NOT NULL UNIQUE REFERENCES requisitions (requisition_id),
+  requisition_id TEXT NOT NULL REFERENCES requisitions (requisition_id),
   award_id TEXT NOT NULL UNIQUE,
   request_id TEXT NOT NULL,
   org_id TEXT NOT NULL,
@@ -24,6 +24,7 @@ CREATE TABLE mandates (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE INDEX mandates_by_requisition ON mandates (requisition_id);
 CREATE INDEX mandates_by_run ON mandates (org_id, demo_run, state);
 
 -- What a card can be locked to besides the amount: the merchant's category and country. The same

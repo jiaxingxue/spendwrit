@@ -161,7 +161,7 @@ export class ApprovalStore {
 
   /** Record every expiry that is due in a run. */
   async recordExpired(scope: ReceiptScope, now_ms: number): Promise<void> {
-    const { results } = await this.core.db.prepare(`${ApprovalStore.#SELECT} WHERE c.org_id = ? AND c.demo_run = ? AND d.card_id IS NULL AND c.expires_at <= ? LIMIT 20`).bind(scope.org_id, scope.demo_run, iso(now_ms)).all();
+    const { results } = await this.core.db.prepare(`${ApprovalStore.#SELECT} WHERE c.org_id = ? AND c.demo_run = ? AND d.card_id IS NULL AND c.expires_at <= ? LIMIT 200`).bind(scope.org_id, scope.demo_run, iso(now_ms)).all();
     for (const r of results) await this.recordExpiry(this.#row(r, now_ms), now_ms);
   }
 

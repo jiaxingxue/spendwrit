@@ -66,14 +66,15 @@ An approval starts it in the background: `approved` → `checkout_pending` → `
 3. Mint the single-use card, then complete the checkout with the mandate and the card reference.
 4. `paid` needs both the supplier's signed order and our own webhook's approval.
 
-- **One attempt per award.** The first statement claims it, and no call to a supplier is repeated. Replaying the approval starts a checkout that never began, and does nothing otherwise.
-- **Unknown stays unknown.** A supplier call with no clear answer, or a supplier and a webhook that disagree, ends `outcome_unknown`. A checkout still pending after 2 minutes gets there on the next status read. It still counts as spend.
+- **One attempt per award.** The first statement claims it, and no call to a supplier is repeated. Replaying the approval, or reading the status, starts a checkout that never began (or declines it if the approval has expired by then), and does nothing otherwise.
+- **Unknown stays unknown.** A supplier call with no clear answer, or a supplier and a webhook that disagree, ends `outcome_unknown`. A checkout still pending after 2 minutes gets there on the next status read. It still counts as spend, unless no card was ever minted for it: then nothing can have been charged. Its mandate and unused card are revoked either way.
 - **Declined means nothing can be charged.** The mandate and its unused card are revoked before `declined` is recorded.
 - **Kill switch.** Checked before anything starts and right before the mandate is issued, and again by the database as mandate and card are written. Engaging it also revokes a mandate whose card does not exist yet.
 - **Request IDs.** Suppliers, mandates and cards see the quote round's ID only, never the one that created the purchase.
 - **Receipts:** `checkout_signed`, `mandate_issued`, `card_minted`, `authorization_decided`, `order_confirmed`. The contract has no event for a purchase that stopped, so that is a `checkout_signed` with outcome `BLOCK` and the failed check, or `outcome_unknown`.
 - **Stored** (migration `0008_mandates.sql`): a summary and the presentation's digest, never the mandate. MCP `get_mandate` reads it, and `verify_receipt` checks `mandate_binding` against it.
 - **Nonce ledger.** The webhook's D1 transaction consumes a nonce. The result is then copied to the `NonceLedger` Durable Object this Worker hosts, which the suppliers read before they ask for money.
+- **Known limits.** If the counter-offer gets no answer, the approval card shows the list price while the supplier's checkout may apply its volume price; the amounts differ, so the purchase is declined and nothing is charged. A kill switch that is engaged and released again before the mandate exists does not stop that purchase. "Reset demo" revokes mandates and cards; a checkout that has no mandate yet runs on.
 - **What stays put.** With `SUPPLIER_MODE = "fixtures"` the suppliers have no checkout: the purchase stays `approved` and the log says why. The same goes for a missing `MANDATE_SIGNING_JWK`. An award that needs no approver stays `awarded`, because the mandate contract requires a reference to an approver's signature.
 
 ### Payments (WS5, `payments/`)
@@ -113,9 +114,22 @@ Known limits: used single-use cards stay `active` at Stripe (the webhook decline
 | Switch persona | `POST /api/session` | Body `{"persona": "requester" \| "manager" \| "receiver" \| "owner" \| "solo-owner"}`. The authority maps it to a synthetic Juniper Bakery Co. actor and role and sets `__Host-spendwrit_session` (HttpOnly, Secure, SameSite=Strict, 8 h). The run claim is server-assigned and kept across switches. `Origin` must be `BUYER_ORIGIN`, or on `DEPLOYMENT = "preview"` only, that Pages project's PR alias `https://pr-<N>.<project>.pages.dev` (matched whole; production accepts `BUYER_ORIGIN` only); JSON only. No usable `SESSION_HMAC_KEY` (unset or under 32 bytes): 503, no cookie. |
 | Reset demo | `POST /api/session/reset` | Body `{}`. In one transaction, retires the old run's spend history (as `resetDemo`) and revokes its open mandates (cards), then issues the same persona on a fresh run, whose kill switch starts off. Other runs are untouched. Same Origin and JSON rules. Old-run requisitions stay readable only from that run's sessions. |
 
-Requisitions are scoped to the demo run too: another run's requisition answers 404 on `quote-requests` and `decision`. No rate limit on minting sessions yet (see the PR).
+Requisitions are scoped to the demo run too: another run's requisition answers 404 on `quote-requests` and `decision`. Both POSTs are rate limited: see "Rate limits" below.
 
 These are not in the frozen OpenAPI (it names only the `personaSession` security scheme); see the proposal in the PR.
+
+### Rate limits (`src/rate-limit.ts`, `[[ratelimits]]` in `wrangler.toml`)
+
+| What | Limit a minute | Counted by | Over the limit |
+|---|---|---|---|
+| `/mcp` `tools/call` | 60 | demo run (one browser's sandbox run) | tool error asking to wait a minute; nothing is read |
+| `/mcp` `tools/call`, all runs together | 600 | visitor address | the same tool error |
+| `POST /api/session` that starts a run, and `POST /api/session/reset` | 240 | visitor address | 429 `rate-limited`, `Retry-After: 60`; no cookie, no reset |
+| `POST /api/session` that switches persona inside a run | 240 | demo run | the same 429 |
+
+Judges in one office share an address, so the address limits are sized for a room: in one minute, 60 judges can each open the site and reset the demo three times, and each make 10 tool calls. One judge's use never counts against another's run. Discovery, `tools/list` and `GET /api/session` are not limited here (no D1).
+
+Counts are per Cloudflare location and approximate (Workers rate limiting binding). A missing or failing limiter lets calls through and logs it. The address is `cf-connecting-ip`, used only as a counter key, IPv6 by /64. The buyer's forwarder must pass that header (`sites/buyer/src/server/forward.ts`); without it the address limits are skipped and logged, rather than shared by every visitor (one script could then lock everyone out), and only the per-run limits hold.
 
 ### MCP (WS8, `mcp/`)
 
@@ -128,7 +142,7 @@ These are not in the frozen OpenAPI (it names only the `personaSession` security
 | Origin | Present and not the buyer site: 403. Production: exactly `BUYER_ORIGIN`; preview also `https://pr-<N>.<buyer host>` (string comparison of prefix, PR number and host; no pattern is built from the configured host); local also loopback. No CORS headers. |
 | HTTP | POST only (405, `Allow: POST`); `Content-Type: application/json` (415); `Accept` must allow JSON (406); body at most 16 KiB (413); one message per POST (no batches); notifications 202. |
 | `_meta` | Must be an object, and its protocol version a string; otherwise 400 `-32602` (invalid params). |
-| Rate limit | None in this Worker yet: the authority has no rate-limit store to reuse, and an in-isolate counter would not hold across isolates. To do before launch: a Cloudflare rate-limiting rule on `/mcp` `tools/call` (or the Workers rate-limit binding, a `wrangler.toml` change, Tier B), keyed by session. One `verify_receipt` call checks at most 40 receipts, ending at the one asked for (`src/receipt-chains.ts`, `packages/receipts/BENCH.md`), and says when it skipped earlier ones. |
+| Rate limit | `tools/call` only: see "Rate limits" above. One `verify_receipt` call also checks at most 40 receipts, ending at the one asked for (`src/receipt-chains.ts`, `packages/receipts/BENCH.md`), and says when it skipped earlier ones. |
 | Persona | `server/discover` and `tools/list` need none. `tools/call` reads the session cookie; without one it answers a tool error and reads nothing. ID reads (`requisition_id`, `mandate_id`) are scoped to the persona's org and demo run: another org's or run's IDs look unknown (the REST `GET` decision route is run-scoped the same way). |
 | `check_purchase_authority` | `requisition_id`: the recorded decision. Otherwise `AuthorityService.dryRunPolicy`: the pre-check rules for the proposal in the caller's org and demo run, read-only, no Jev call (Jev can only raise). Unknown `merchant_id`: tool error. |
 | `get_mandate`, `verify_receipt` | Behind read seams (`mcp/src/sources.ts`). There is no mandate store yet, so `get_mandate` answers a plain tool error saying so. `verify_receipt` reads the caller's own demo run from the signed chain in D1 and runs `@spendwrit/receipts` `verifyChain` against the pinned JWKS and kids. |

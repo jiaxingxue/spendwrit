@@ -44,6 +44,17 @@ export class MandateStore implements MandateSource {
     ];
   }
 
+  /** The same for a mandate that has no card yet; minting one then refuses. */
+  revokeForAward(award_id: string, at: string): D1PreparedStatementLike {
+    return this.db.prepare("UPDATE mandates SET state = 'revoked', updated_at = ? WHERE award_id = ? AND NOT EXISTS (SELECT 1 FROM payment_cards c WHERE c.mandate_id = mandates.mandate_id)").bind(at, award_id);
+  }
+
+  /** The mandate issued for an award, for a checkout picked up after its first run died. */
+  async forAward(award_id: string): Promise<{ id: MandateId; nonce: string; expires_at: number; checkout_session_id: string } | null> {
+    const r = await this.db.prepare("SELECT mandate_id, nonce, checkout_session_id, summary_json FROM mandates WHERE award_id = ?").bind(award_id).first<Record<string, string>>();
+    return r ? { id: r.mandate_id as MandateId, nonce: r.nonce!, expires_at: (JSON.parse(r.summary_json!) as MandateSummary).exp, checkout_session_id: r.checkout_session_id! } : null;
+  }
+
   /** The supplier's order for a mandate, recorded with the paid state. */
   setOrder(mandate_id: string, order_id: string, at: string): D1PreparedStatementLike {
     return this.db.prepare("UPDATE mandates SET order_id = ?, updated_at = ? WHERE mandate_id = ?").bind(order_id, at, mandate_id);
