@@ -46,6 +46,18 @@ describe("Pages Functions", () => {
     for (const h of FORWARDED_HEADERS) expect(sent.headers.get(h)).toBe(`v-${h}`);
   });
 
+  it("cf-connecting-ip reaches the authority on POST /api/session and POST /mcp (the counter key for their rate limits)", async () => {
+    for (const path of ["/api/session", "/mcp"]) {
+      const fetch = vi.fn<(r: Request) => Promise<Response>>(async () => new Response("{}"));
+      const headers = { "cf-connecting-ip": "203.0.113.7", "content-type": "application/json", "x-forwarded-for": "198.51.100.9", "x-real-ip": "198.51.100.9", "true-client-ip": "198.51.100.9" };
+      await forward({ request: new Request(`https://buyer.test${path}`, { method: "POST", headers, body: "{}" }), env: { AUTHORITY: { fetch } } });
+      const sent = fetch.mock.calls[0]![0];
+      expect(sent.headers.get("cf-connecting-ip"), path).toBe("203.0.113.7");
+      // Only Cloudflare's own header: client-settable address headers are still dropped.
+      for (const h of ["x-forwarded-for", "x-real-ip", "true-client-ip"]) expect(sent.headers.get(h), `${path} ${h}`).toBeNull();
+    }
+  });
+
   it("Stripe webhook (WS5): Stripe-Signature, Stripe-Version and the raw body pass byte for byte, and Stripe-Version comes back", async () => {
     // Synthetic event bytes: odd spacing, key order, a non-ASCII byte and a trailing newline that
     // any JSON re-serialisation would change, so the signed bytes must arrive untouched.

@@ -78,6 +78,15 @@ describe("supplier forwarding", () => {
     const sent = fetch.mock.calls[0]![0];
     for (const h of DROPPED_HEADERS) expect(sent.headers.get(h)).toBeNull();
   });
+
+  it("never passes the visitor address (cf-connecting-ip) to a supplier: it is only on the authority's allowlist", async () => {
+    expect(SUPPLIER_FORWARDED_HEADERS).not.toContain("cf-connecting-ip");
+    for (const [path, method] of [["/api/catalogue", "GET"], ["/api/quotes", "POST"], ["/ucp/v1/checkout-sessions", "POST"], ["/.well-known/ucp", "GET"]] as const) {
+      const fetch = vi.fn<(r: Request) => Promise<Response>>(async () => new Response("ok"));
+      await supplierForward({ request: req(path, { method, headers: { "cf-connecting-ip": "203.0.113.7" }, ...(method === "POST" ? { body: "{}" } : {}) }), env: { SUPPLIER_KIT: { fetch } } });
+      expect(fetch.mock.calls[0]![0].headers.get("cf-connecting-ip"), `${method} ${path}`).toBeNull();
+    }
+  });
 });
 
 describe("forwarded request (scrub is awaited)", () => {
