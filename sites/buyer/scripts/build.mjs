@@ -141,7 +141,9 @@ export async function networkProblems(config, manifest, contract, origin = DEFAU
   const own = siteOrigin(origin);
   const mcp = `${own}${SAME_ORIGIN_MCP}`;
   const ownEntries = (manifest.allowed_peers || []).filter((x) => x === own).length;
-  if (mcpRefs(config).length && ownEntries !== 1) problems.push(`allowed_peers lists the site's own origin ${own} ${ownEntries} times, not once (its MCP server, P-WS7-1)`);
+  // The buyer always serves /mcp, so its build needs its own origin exactly once (#40). Other
+  // origins (sites/shared/origin-build.mjs) need it only when their network calls an MCP server.
+  if ((name === NETWORK || mcpRefs(config).length) && ownEntries !== 1) problems.push(`allowed_peers lists the site's own origin ${own} ${ownEntries} times, not once (its MCP server, P-WS7-1)`);
   for (const x of manifest.allowed_peers || []) {
     if (x !== own && x === DEFAULT_SITE_ORIGIN) problems.push(`allowed_peers lists the production origin ${x} on a build for ${own}`);
   }

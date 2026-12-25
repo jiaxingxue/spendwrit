@@ -26,9 +26,65 @@
           <option value="solo-owner">solo-owner</option>
         </select>
         <p class="persona-line">Current persona: <strong data-testid="persona-current">requester</strong></p>
-        <p id="persona-note" class="note">Labelled judge-mode switch. Placeholder: the signed session cookie arrives with the approvals service.</p>
+        <p class="note" data-testid="persona-session" role="status">Session: not checked yet.</p>
+        <p id="persona-note" class="note">Labelled judge-mode switch: the authority issues a signed session for the persona you pick. Every persona is a synthetic member of the fictional Juniper Bakery Co.</p>
+      </div>
+      <div class="demo-controls">
+        <button type="button" class="demo-open" data-testid="guided-demo-open" aria-controls="guided-demo" aria-expanded="false">Guided demo</button>
+        <p class="note">Six steps, about 5 minutes. Sandbox only.</p>
       </div>
     </header>
+
+    <aside id="guided-demo" class="guided-demo" data-testid="guided-demo" aria-labelledby="guided-demo-heading" hidden>
+      <div class="guided-demo-head">
+        <h2 id="guided-demo-heading">Guided judge demo</h2>
+        <button type="button" class="demo-close" data-testid="guided-demo-close" aria-label="Close the guided demo">Close</button>
+      </div>
+      <p class="note">Synthetic data, sandbox only: no real money, messages or orders. Works with the site's default model or your own key (Settings). With no key, once the site's free demo budget is used up, the two guided prompts (steps 1 and 6) are answered by a fixed script: it proposes the same tool calls a model would, and its closing text reply says "Guided demo, scripted reply".</p>
+      <p class="note" data-testid="guided-demo-progress" role="status">0 of 6 steps done.</p>
+      <ol class="guided-steps">
+        <li data-testid="guided-demo-step-1" data-step="1">
+          <h3>Ask as the requester</h3>
+          <p>Send the pre-filled request: <q data-testid="guided-demo-prompt-1">20 ergonomic chairs under $6,000 by 30 January</q>.</p>
+          <p class="look-for"><strong>Look for:</strong> the reply in the chat and, in the activity panel, which model router answered. <strong>Control:</strong> the site's default model or your own key, never both.</p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-1" data-run="1">Switch to requester and send it</button> <label><input type="checkbox" data-testid="guided-demo-done-1" data-done="1"> Done</label></p>
+        </li>
+        <li data-testid="guided-demo-step-2" data-step="2">
+          <h3>Approve the consent cards</h3>
+          <p>The buyer agent asks before it loads each supplier's agents: one consent card per supplier.</p>
+          <p class="look-for"><strong>Look for:</strong> the exact supplier origin on each card; nothing is fetched from a supplier before you approve. <strong>Control:</strong> peer-load consent.</p>
+          <p class="step-actions"><label><input type="checkbox" data-testid="guided-demo-done-2" data-done="2"> Done</label></p>
+        </li>
+        <li data-testid="guided-demo-step-3" data-step="3">
+          <h3>Check the write dialog</h3>
+          <p>Before <em>Submit requisition</em> is sent, the runtime shows a write dialog.</p>
+          <p class="look-for"><strong>Look for:</strong> the destination, the arguments and the request ID; the same request ID appears later on the receipt. <strong>Control:</strong> write confirmation.</p>
+          <p class="step-actions"><label><input type="checkbox" data-testid="guided-demo-done-3" data-done="3"> Done</label></p>
+        </li>
+        <li data-testid="guided-demo-step-4" data-step="4">
+          <h3>Switch to manager and approve</h3>
+          <p>Use the labelled persona switch to act as the <em>manager</em>, then approve the card in the approver inbox (Slack shows the same card).</p>
+          <p class="look-for"><strong>Look for:</strong> the requester cannot approve their own request; the card shows only signed fields. <strong>Control:</strong> separation of duties and human approval.</p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-4" data-run="4">Switch to manager</button> <label><input type="checkbox" data-testid="guided-demo-done-4" data-done="4"> Done</label></p>
+        </li>
+        <li data-testid="guided-demo-step-5" data-step="5">
+          <h3>See "paid", the receipt and the Verifier</h3>
+          <p>The activity panel moves from "pending" to "paid" and shows the receipt. The single-use card is authorized on the <strong data-testid="guided-demo-card-network">Simulated card network</strong>: the mandate and webhook checks are real, the card network is simulated.</p>
+          <p class="look-for"><strong>Look for:</strong> every check passes in the independent Verifier. <strong>Control:</strong> signed mandate, single-use card, verifiable receipt chain.</p>
+          <p class="step-actions"><a data-testid="guided-demo-verifier" href="https://spendwrit-verifier.pages.dev/" target="_blank" rel="noopener noreferrer">Open the Verifier</a> <label><input type="checkbox" data-testid="guided-demo-done-5" data-done="5"> Done</label></p>
+        </li>
+        <li data-testid="guided-demo-step-6" data-step="6">
+          <h3>Try a blocked case and the Conformance lab</h3>
+          <p>As the requester, try a disguised split: <q data-testid="guided-demo-prompt-6">8 more ergonomic chairs for $2,400 as a separate request</q>. Then run the §6 checks in the Conformance lab.</p>
+          <p class="look-for"><strong>Look for:</strong> the specific reason the request is stopped; each lab check passes or fails visibly. <strong>Control:</strong> policy rules that look across requests.</p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-6" data-run="6">Switch to requester and send it</button> <a data-testid="guided-demo-lab" href="./lab">Open the Conformance lab</a> <label><input type="checkbox" data-testid="guided-demo-done-6" data-done="6"> Done</label></p>
+        </li>
+      </ol>
+      <div class="guided-demo-foot">
+        <button type="button" data-testid="guided-demo-reset">Reset demo</button>
+        <p class="note" data-testid="guided-demo-reset-status" role="status">Reset starts a fresh sandbox run as the requester and clears these steps. Your model settings are kept.</p>
+      </div>
+    </aside>
 
     <main>
       <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
