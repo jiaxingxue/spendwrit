@@ -868,6 +868,26 @@ test("deploy-production.yml: Pages secrets go to production only, on stdin, afte
   assert.ok(!previewWf.includes("LLM_DEFAULT_KEY"));
 });
 
+test("deploy-production.yml: started by hand only, from main only, behind the production approval, with every check kept", () => {
+  const block = (text, key) => text.match(new RegExp(`^${key}:\\n((?:(?: .*)?\\n)+)`, "m"))[1];
+  const triggers = block(WORKFLOW, "on").split("\n").filter((l) => /^ {2}[^\s#]/.test(l));
+  assert.deepEqual(triggers, ["  workflow_dispatch:"], "no push, schedule or other automatic trigger");
+  const jobs = Object.fromEntries(
+    block(WORKFLOW, "jobs").split(/^(?= {2}[a-z-]+:$)/m).filter((j) => j.trim()).map((j) => [j.match(/^ {2}([a-z-]+):/)[1], j]),
+  );
+  assert.deepEqual(Object.keys(jobs), ["plan", "build", "deploy", "smoke", "tag", "on-failure"]);
+  assert.match(jobs.plan, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
+  // Each later job needs the one before, so a run from another branch skips them all.
+  assert.match(jobs.build, /^ {4}needs: plan$/m);
+  assert.match(jobs.deploy, /^ {4}needs: \[plan, build\]$/m);
+  assert.match(jobs.deploy, /^ {4}environment: production$/m);
+  assert.match(jobs.smoke, /^ {4}needs: deploy$/m);
+  assert.match(jobs.tag, /^ {4}needs: smoke$/m);
+  for (const [name, job] of Object.entries(jobs)) assert.ok(!/always\(\)|!cancelled\(\)/.test(job), `${name} can't run past a skipped job`);
+  assert.ok(jobs.deploy.includes("deploy.mjs check-runtime-secrets"));
+  assert.ok(jobs.smoke.includes("official-checker.sh") && jobs.smoke.includes("npm run test:conformance"));
+});
+
 test("workflows: the preview build gets the PR number through env (never inlined in run:); production builds with no PR", () => {
   const preview = readFileSync(new URL("../../workflows/preview.yml", import.meta.url), "utf8");
   const step = preview.slice(preview.indexOf("- name: Build sites (no secrets)"), preview.indexOf("- uses: actions/upload-artifact"));

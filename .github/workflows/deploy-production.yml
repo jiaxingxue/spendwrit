@@ -1,5 +1,8 @@
 # Production deploy from main only, through the `production` environment
-# (required reviewer: Chris; deployment branches: main). Order:
+# (required reviewer: Chris; deployment branches: main). Started by hand
+# (workflow_dispatch) once per batch of merges; a push to main never starts it.
+# It deploys main as it is when the run starts. A run started from any other
+# branch does nothing (`plan` is skipped, so every later job is too). Order:
 #   plan   (no secrets) what exists under sites/ and services/
 #   build  (no secrets) npm ci + each site's build script; the output goes on
 #          as an artifact. Builds run code a Tier A PR can change, so they
@@ -17,8 +20,6 @@
 name: Deploy production
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -281,5 +282,5 @@ jobs:
             echo "Commit \`${GITHUB_SHA:0:12}\` is not tagged. Next steps:"
             echo "1. Coordinator: open a revert PR for the change that caused this (same tier as the original)."
             echo "2. If production is broken now: Cloudflare dashboard > Workers & Pages > the project > Deployments > roll back to the previous deployment (one step)."
-            echo "3. Re-run this workflow after the revert merges."
+            echo "3. After the revert merges, start a new Deploy production run from main. Don't re-run this one: a re-run deploys this same commit again."
           } >> "$GITHUB_STEP_SUMMARY"
