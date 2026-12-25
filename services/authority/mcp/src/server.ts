@@ -332,9 +332,9 @@ export function createMcpServer(deps: McpDeps): McpServer {
     const args = params.arguments === undefined ? {} : params.arguments;
     if (!isRecord(args)) throw new RpcFailure(ERRORS.INVALID_PARAMS, "Invalid params: arguments must be an object", 200);
     // The address first: it also bounds calls with no session, or with many sessions.
-    if (!(await withinLimit(deps.limits?.address, addressKey(request)))) return toolError(TOO_MANY_CALLS);
+    if (!(await withinLimit("MCP_ADDRESS_LIMITER", deps.limits?.address, addressKey(request)))) return toolError(TOO_MANY_CALLS);
     const persona = await deps.sessions.resolve(request);
-    if (persona && !(await withinLimit(deps.limits?.run, runKey(persona.org_id, demoRun(persona))))) return toolError(TOO_MANY_CALLS);
+    if (persona && !(await withinLimit("MCP_RUN_LIMITER", deps.limits?.run, runKey(persona.org_id, demoRun(persona))))) return toolError(TOO_MANY_CALLS);
     if (!persona) {
       return toolError("A persona session is required: choose a persona on the SpendWrit buyer site (judge mode) first. Nothing was read.");
     }

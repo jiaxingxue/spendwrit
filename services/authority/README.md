@@ -60,12 +60,12 @@ These are not in the frozen OpenAPI (it names only the `personaSession` security
 |---|---|---|---|
 | `/mcp` `tools/call` | 60 | demo run (one browser's sandbox run) | tool error asking to wait a minute; nothing is read |
 | `/mcp` `tools/call`, all runs together | 600 | visitor address | the same tool error |
-| `POST /api/session` that starts a run, and `POST /api/session/reset` | 120 | visitor address | 429 `rate-limited`, `Retry-After: 60`; no cookie, no reset |
-| `POST /api/session` that switches persona inside a run | 120 | demo run | the same 429 |
+| `POST /api/session` that starts a run, and `POST /api/session/reset` | 240 | visitor address | 429 `rate-limited`, `Retry-After: 60`; no cookie, no reset |
+| `POST /api/session` that switches persona inside a run | 240 | demo run | the same 429 |
 
-Judges in one office share an address, so the address limits are sized for a room: in one minute, 60 judges can each open the site and reset once, and each make 10 tool calls. One judge's use never counts against another's run. Discovery, `tools/list` and `GET /api/session` are not limited here (no D1).
+Judges in one office share an address, so the address limits are sized for a room: in one minute, 60 judges can each open the site and reset the demo three times, and each make 10 tool calls. One judge's use never counts against another's run. Discovery, `tools/list` and `GET /api/session` are not limited here (no D1).
 
-Counts are per Cloudflare location and approximate (Workers rate limiting binding). A missing or failing limiter lets calls through and logs it. The address is `cf-connecting-ip`, used only as a counter key, IPv6 by /64. The buyer's forwarder must pass that header (`sites/buyer/src/server/forward.ts`); until it does, all visitors share one address key.
+Counts are per Cloudflare location and approximate (Workers rate limiting binding). A missing or failing limiter lets calls through and logs it. The address is `cf-connecting-ip`, used only as a counter key, IPv6 by /64. The buyer's forwarder must pass that header (`sites/buyer/src/server/forward.ts`); without it the address limits are skipped and logged, rather than shared by every visitor (one script could then lock everyone out), and only the per-run limits hold.
 
 ### MCP (WS8, `mcp/`)
 

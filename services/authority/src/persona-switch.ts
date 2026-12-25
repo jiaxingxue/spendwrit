@@ -146,7 +146,7 @@ export class PersonaSwitch {
     }
     const current = await this.options.sessions.resolve(request);
     const switching = path === "/api/session" && current?.demo_run !== undefined;
-    if (!(await withinLimit(this.options.limiter, switching ? runKey(current.org_id, current.demo_run!) : addressKey(request)))) {
+    if (!(await withinLimit("SESSION_LIMITER", this.options.limiter, switching ? runKey(current.org_id, current.demo_run!) : addressKey(request)))) {
       throw new ProblemError("rateLimited", { detail: "Too many demo sessions were started or switched in the last minute. Nothing was changed; wait a minute and try again." });
     }
     const body = await readBody(request);

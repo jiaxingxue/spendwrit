@@ -63,7 +63,7 @@ simple = { limit = 600, period = 60 }
 [[ratelimits]]
 name = "SESSION_LIMITER"
 namespace_id = "7103"
-simple = { limit = 120, period = 60 }
+simple = { limit = 240, period = 60 }
 
 # PR previews: deployed by CI into the separate preview Cloudflare account as
 # spendwrit-authority-preview with its own D1 database, never the
@@ -113,4 +113,4 @@ simple = { limit = 600, period = 60 }
 [[env.preview.ratelimits]]
 name = "SESSION_LIMITER"
 namespace_id = "7203"
-simple = { limit = 120, period = 60 }
+simple = { limit = 240, period = 60 }

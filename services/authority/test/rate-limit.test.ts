@@ -61,7 +61,7 @@ function sessionRig() {
 describe("wrangler.toml", () => {
   it("binds the same three limiters in production and preview, each with its own counter", () => {
     const shape = (l: { name: string; limit: number; period: number }) => [l.name, l.limit, l.period];
-    expect(configured("").map(shape)).toEqual([["MCP_RUN_LIMITER", 60, 60], ["MCP_ADDRESS_LIMITER", 600, 60], ["SESSION_LIMITER", 120, 60]]);
+    expect(configured("").map(shape)).toEqual([["MCP_RUN_LIMITER", 60, 60], ["MCP_ADDRESS_LIMITER", 600, 60], ["SESSION_LIMITER", 240, 60]]);
     expect(configured("env.preview.").map(shape)).toEqual(configured("").map(shape));
     const ids = [...configured(""), ...configured("env.preview.")].map((l) => l.id);
     expect(new Set(ids).size).toBe(6);
@@ -70,7 +70,7 @@ describe("wrangler.toml", () => {
 });
 
 describe("POST /api/session", () => {
-  it("lets 60 judges behind one address open the site, switch persona five times and reset, all in one minute", async () => {
+  it("lets 60 judges behind one address open the site, switch persona five times and reset three times, all in one minute", async () => {
     const { post } = sessionRig();
     for (let judge = 0; judge < 60; judge++) {
       const first = await post("/api/session", { persona: "requester" }, OFFICE);
@@ -78,14 +78,14 @@ describe("POST /api/session", () => {
       for (const persona of ["manager", "receiver", "owner", "solo-owner", "requester"]) {
         expect((await post("/api/session", { persona }, OFFICE, first.cookie)).status, `judge ${judge} ${persona}`).toBe(200);
       }
-      expect((await post("/api/session/reset", {}, OFFICE, first.cookie)).status, `judge ${judge} reset`).toBe(200);
+      for (let i = 0; i < 3; i++) expect((await post("/api/session/reset", {}, OFFICE, first.cookie)).status, `judge ${judge} reset`).toBe(200);
     }
   });
 
   it("stops one address starting sessions without limit: 429, no cookie, no reset, and other addresses carry on", async () => {
     const { post, ended } = sessionRig();
     const mine = await post("/api/session", { persona: "requester" }, OFFICE);
-    for (let i = 1; i < 120; i++) expect((await post("/api/session", { persona: "requester" }, OFFICE)).status).toBe(200);
+    for (let i = 1; i < limitOf("SESSION_LIMITER"); i++) expect((await post("/api/session", { persona: "requester" }, OFFICE)).status).toBe(200);
     const refused = await post("/api/session", { persona: "requester" }, OFFICE);
     expect(refused.status).toBe(429);
     expect(refused.headers.get("retry-after")).toBe("60");
@@ -103,7 +103,7 @@ describe("POST /api/session", () => {
     const { post, sessionLimiter } = sessionRig();
     const a = await post("/api/session", { persona: "requester" }, OFFICE);
     const b = await post("/api/session", { persona: "requester" }, OFFICE);
-    for (let i = 0; i < 120; i++) expect((await post("/api/session", { persona: "manager" }, OFFICE, a.cookie)).status).toBe(200);
+    for (let i = 0; i < limitOf("SESSION_LIMITER"); i++) expect((await post("/api/session", { persona: "manager" }, OFFICE, a.cookie)).status).toBe(200);
     expect((await post("/api/session", { persona: "manager" }, OFFICE, a.cookie)).status).toBe(429);
     expect((await post("/api/session", { persona: "manager" }, OFFICE, b.cookie)).status).toBe(200);
     const before = sessionLimiter.keys.get(`ip4:${OFFICE}`)!;
@@ -158,10 +158,24 @@ describe("/mcp tools/call", () => {
   });
 });
 
+describe("without a visitor address (the forwarder doesn't pass cf-connecting-ip)", () => {
+  it("never lets one script lock everyone out: address limits are skipped, run limits still hold", async () => {
+    const session = sessionRig();
+    for (let i = 0; i <= limitOf("SESSION_LIMITER"); i++) expect((await session.post("/api/session", { persona: "requester" }, null)).status).toBe(200);
+    expect(session.sessionLimiter.keys.size).toBe(0);
+
+    const limits = { run: limiter(limitOf("MCP_RUN_LIMITER")), address: limiter(0) };
+    const { call } = mcpHarness({ limits });
+    const persona = { ...REQUESTER, demo_run: "run_judge1" };
+    for (let i = 0; i < 60; i++) expect((await call("check_purchase_authority", PROPOSAL, { persona })).json?.result?.isError).toBeUndefined();
+    expect((await call("check_purchase_authority", PROPOSAL, { persona })).json?.result?.isError).toBe(true);
+  });
+});
+
 describe("limiter keys and failures", () => {
   const key = (address?: string) => addressKey(new Request(BUYER, address === undefined ? {} : { headers: { "cf-connecting-ip": address } }));
 
-  it("counts IPv4 whole and IPv6 by /64, and shares one key when there is no usable address", () => {
+  it("counts IPv4 whole and IPv6 by /64, and has no key without a usable address", () => {
     expect(key("203.0.113.7")).toBe("ip4:203.0.113.7");
     const home = key("2001:db8:12:3400:aaaa:bbbb:cccc:dddd");
     expect(home).toBe("ip6:2001:db8:12:3400");
@@ -170,14 +184,15 @@ describe("limiter keys and failures", () => {
     expect(key("2001:db8::1")).toBe("ip6:2001:db8:0:0");
     expect(key("::1")).toBe("ip6:0:0:0:0");
     expect(key("::ffff:203.0.113.7")).toBe("ip6:0:0:0:0");
-    for (const bad of [undefined, "", "unknown", "1:2:3", "1::2::3", "2001:db8:1:2:3:4:5:6:7", "203.0.113.7, 198.51.100.1"]) expect(key(bad), String(bad)).toBe("ip6:unknown");
+    for (const bad of [undefined, "", "unknown", "1:2:3", "1::2::3", "2001:db8:1:2:3:4:5:6:7", "203.0.113.7, 198.51.100.1"]) expect(key(bad), String(bad)).toBeNull();
   });
 
   it("lets the call through when a limiter is missing or fails", async () => {
     const log = vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await withinLimit(undefined, "k")).toBe(true);
-    expect(await withinLimit({ limit: async () => { throw new Error("down"); } }, "k")).toBe(true);
-    expect(log).toHaveBeenCalledOnce();
+    expect(await withinLimit("SESSION_LIMITER", undefined, "k")).toBe(true);
+    expect(await withinLimit("SESSION_LIMITER", { limit: async () => { throw new Error("down"); } }, "k")).toBe(true);
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/SESSION_LIMITER failed/), "down");
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/SESSION_LIMITER is not bound/));
     log.mockRestore();
   });
 });
