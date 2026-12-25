@@ -3,25 +3,29 @@
  * here, server side), the Jev seam, the receipt seam and the supplier seam. Sandbox only; all data
  * is synthetic. No secret is read from config: SESSION_HMAC_KEY is a Worker secret.
  */
-import { CONTRACT_VERSION } from "@spendwrit/contracts";
+import { CONTRACT_VERSION, type HttpsOrigin } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
-import { createMcpServer, originPolicy, UNAVAILABLE_MANDATES, UNAVAILABLE_RECEIPTS } from "../mcp/src/index.js";
+import { createMcpServer, originPolicy, UNAVAILABLE_MANDATES } from "../mcp/src/index.js";
 import { cardNetworkModeFrom, deadlineFrom, Payments, simNetworkSecretFor, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
 import { createApp } from "./app.js";
 import type { D1DatabaseLike } from "./d1.js";
 import { NoOpinionDecisionClient } from "./decisions.js";
 import { problem } from "./http.js";
 import { randomIds } from "./ids.js";
+import { atPreview, previewPr } from "./preview-origin.js";
 import type { RateLimitEnv } from "./rate-limit.js";
-import { InMemoryReceiptLog } from "./receipts.js";
+import { D1ReceiptLog } from "./receipts.js";
+import { signedReceiptChains } from "./receipt-chains.js";
+import { ReceiptRoutes } from "./receipt-routes.js";
 import { AuthorityService } from "./service.js";
 import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
 import { hmacSessionResolver } from "./session.js";
+import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, type SupplierClient } from "./suppliers.js";
 
-export interface Env extends PaymentsEnv, RateLimitEnv {
+export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv {
   AUTHORITY_DB: D1DatabaseLike;
   /** "production" | "preview" | "local" (wrangler vars). */
   DEPLOYMENT: string;
@@ -41,8 +45,12 @@ interface ExecutionContextLike {
   waitUntil(promise: Promise<unknown>): void;
 }
 
-// Per isolate. TODO(WS3 #14): the real receipt chain lives in D1, not memory.
-const receipts = new InMemoryReceiptLog();
+/** Imported signing keys, per isolate. `env` is one object for the life of an isolate; a new one means new secrets. */
+let signingKeys: { env: Env; keys: SigningKeys } | undefined;
+function keysFor(env: Env): SigningKeys {
+  if (signingKeys?.env !== env) signingKeys = { env, keys: new SigningKeys(env, env.AUTHORITY_DB) };
+  return signingKeys.keys;
+}
 // TODO(WS9): the WS9 DecisionClient (mock on preview, Jev in production).
 const decisions = new NoOpinionDecisionClient();
 let engine: { version: string; engine: ReturnType<typeof createPolicyEngine> } | undefined;
@@ -72,6 +80,8 @@ export default {
       return problem("misconfigured", { detail: "BUYER_ORIGIN or RUNTIME_VERSION is missing" });
     }
     const store = new Store(env.AUTHORITY_DB);
+    const keys = keysFor(env);
+    const receipts = new D1ReceiptLog(env.AUTHORITY_DB, keys);
     const payments = new Payments({
       db: env.AUTHORITY_DB,
       core: store,
@@ -112,9 +122,12 @@ export default {
       endRun: endDemoRun(store, payments.store, () => Date.now()),
       limiter: env.SESSION_LIMITER
     });
-    // TODO(WS2 mandate store, WS3 signed D1 chain): swap the Unavailable sources for the real ones.
-    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: UNAVAILABLE_RECEIPTS, issuer: env.BUYER_ORIGIN, now: () => Date.now(), limits: { run: env.MCP_RUN_LIMITER, address: env.MCP_ADDRESS_LIMITER } });
-    const app = createApp(service, sessions, payments, personaSwitch, mcp);
+    const buyerOrigin = env.BUYER_ORIGIN as HttpsOrigin;
+    const issuer = atPreview(buyerOrigin, previewPr(request.url, buyerOrigin, env.DEPLOYMENT));
+    const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer });
+    // TODO(WS2 mandate store): swap UNAVAILABLE_MANDATES for the real one.
+    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now(), limits: { run: env.MCP_RUN_LIMITER, address: env.MCP_ADDRESS_LIMITER } });
+    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };
