@@ -34,7 +34,17 @@ export says. The build bundles it to `public/verify.js` with esbuild.
 
 `origin-build.mjs` reuses `sites/buyer/scripts/build.mjs` (HOCON parser, validator and
 network checks), the one pinned and patched runtime in `sites/buyer/runtime/vendor/`, the
-action dispatch in `sites/buyer/src/actions/dispatch.js`, the page script and the styles.
+action dispatch in `sites/buyer/src/actions/dispatch.js`, the page core and the styles.
+The page core is `sites/buyer/public/assistant.js` (runtime boot, network guard, chat test IDs)
+with `sites/buyer/public/settings.js` (AI model settings, BYOK straight from the browser). The
+page script, `sites/shared/src/origin-site.js` (built to `public/site.js`), draws the AI model
+settings panel and starts the chat; it has no persona switch, guided demo or activity panel.
+These sites have no default model, so the chat runs only on a visitor's own key: the router
+field starts with the router the manifest names (OpenRouter for A, C and the Verifier, Otari
+for B), and the key goes from the browser only to the router the visitor saves, never to a
+SpendWrit origin (`settings.js` refuses a SpendWrit router and guards every request to a
+SpendWrit host, `spendwrit-pv-*` previews included). The runtime's own settings panel stays
+hidden, since it would keep keys in localStorage.
 `forward.ts` reuses the Buyer Desk's header scrubbing. The supplier routes forward their own explicit
 allowlist (`SUPPLIER_FORWARDED_HEADERS`: the RFC 9421 Web Bot Auth and UCP 2026-08-25 headers the
 Supplier Kit reads); the Verifier uses the Buyer Desk's `/api` allowlist.

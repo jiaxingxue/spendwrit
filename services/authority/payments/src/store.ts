@@ -35,6 +35,8 @@ export interface CardRow {
   updated_at: string;
   /** The demo run the card was minted in ('default' when the session carried none). */
   demo_run: string;
+  /** What the approver approved (migration 0006). Null only on rows written before it. */
+  approved_action_digest: string | null;
 }
 
 /** Kill switch scope: null = org-wide; otherwise one demo run. */
@@ -69,7 +71,8 @@ function toCard(r: Raw): CardRow {
     card_network: (r.card_network ?? "stripe_issuing_sandbox") as CardNetwork,
     created_at: r.created_at as string,
     updated_at: r.updated_at as string,
-    demo_run: typeof r.demo_run === "string" ? r.demo_run : "default"
+    demo_run: typeof r.demo_run === "string" ? r.demo_run : "default",
+    approved_action_digest: (r.approved_action_digest as string | null | undefined) ?? null
   };
 }
 
@@ -81,14 +84,15 @@ export class PaymentsStore {
    * settings count as engaged). Engage runs in one transaction, so a mint racing it either lands before the commit
    * (and is revoked and frozen by it) or writes nothing. Returns true when the row was written.
    */
-  async insertCardIfNotKilled(card: CardRow): Promise<boolean> {
-    const result = await this.db
+  /** `also` runs in the same transaction, after the insert. */
+  async insertCardIfNotKilled(card: CardRow, also: D1PreparedStatementLike[] = []): Promise<boolean> {
+    const insert = this.db
       .prepare(
-        "INSERT INTO payment_cards (card_ref, mandate_id, card_kind, org_id, request_id, nonce, amount_minor, currency, merchant_id, merchant_network_id, expires_at, expires_at_s, state, stripe_status, card_network, created_at, updated_at, demo_run) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM org_settings o WHERE o.org_id = ? AND o.kill_switch_active = 0) AND " + RUN_NOT_KILLED
+        "INSERT INTO payment_cards (card_ref, mandate_id, card_kind, org_id, request_id, nonce, amount_minor, currency, merchant_id, merchant_network_id, expires_at, expires_at_s, state, stripe_status, card_network, created_at, updated_at, demo_run, approved_action_digest) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM org_settings o WHERE o.org_id = ? AND o.kill_switch_active = 0) AND " + RUN_NOT_KILLED + " AND NOT EXISTS (SELECT 1 FROM mandates m WHERE m.mandate_id = ? AND m.state = 'revoked')"
       )
-      .bind(card.card_ref, card.mandate_id, card.card_kind, card.org_id, card.request_id, card.nonce, card.amount_minor, card.currency, card.merchant_id, card.merchant_network_id, card.expires_at, card.expires_at_s, card.state, card.stripe_status, card.card_network, card.created_at, card.updated_at, card.demo_run, card.org_id, card.org_id, card.demo_run)
-      .run();
-    return result.meta.changes === 1;
+      .bind(card.card_ref, card.mandate_id, card.card_kind, card.org_id, card.request_id, card.nonce, card.amount_minor, card.currency, card.merchant_id, card.merchant_network_id, card.expires_at, card.expires_at_s, card.state, card.stripe_status, card.card_network, card.created_at, card.updated_at, card.demo_run, card.approved_action_digest, card.org_id, card.org_id, card.demo_run, card.mandate_id);
+    const [result] = await this.db.batch([insert, ...also]);
+    return (result as { meta: { changes: number } }).meta.changes === 1;
   }
 
   /**
@@ -211,6 +215,7 @@ export class PaymentsStore {
         ? this.db.prepare("UPDATE payment_cards SET state = 'revoked', updated_at = ? WHERE org_id = ? AND state = 'open'").bind(at, org_id)
         : this.revokeRunCards(org_id, run, at),
       this.setState(org_id, run, 1, at, actor_id),
+      this.revokeMandates(org_id, run, at),
       ...alsoCommit
     ])) as { meta: { changes?: number } }[];
     if (results[0]?.meta.changes !== 1) {
@@ -222,6 +227,26 @@ export class PaymentsStore {
   /** Every open mandate (card) of one demo run revoked; never reopened. Used by engage and by "Reset demo". */
   revokeRunCards(org_id: string, run: string, at: string): D1PreparedStatementLike {
     return this.db.prepare("UPDATE payment_cards SET state = 'revoked', updated_at = ? WHERE org_id = ? AND demo_run = ? AND state = 'open'").bind(at, org_id, run);
+  }
+
+  /**
+   * Every mandate in scope that has not paid for anything revoked, including one whose card is not
+   * minted yet: insertCardIfNotKilled refuses a revoked mandate, even after a quick release.
+   */
+  revokeMandates(org_id: string, run: KillScope, at: string): D1PreparedStatementLike {
+    const sql = "UPDATE mandates SET state = 'revoked', updated_at = ? WHERE org_id = ? AND state = 'issued' AND NOT EXISTS (SELECT 1 FROM payment_cards c WHERE c.mandate_id = mandates.mandate_id AND c.state = 'used')";
+    return run === null ? this.db.prepare(sql).bind(at, org_id) : this.db.prepare(`${sql} AND demo_run = ?`).bind(at, org_id, run);
+  }
+
+  /** What a card for this merchant is locked to, or null for a merchant the network does not know. */
+  async networkMerchant(merchant_id: string): Promise<{ network_id: string; category_code: string | null; country: string | null } | null> {
+    return this.db.prepare("SELECT network_id, category_code, country FROM payment_merchants WHERE merchant_id = ?").bind(merchant_id).first();
+  }
+
+  /** The recorded webhook decision that says most about a card: its approval, else the latest decline. */
+  async decisionForCard(card_ref: string): Promise<WebhookDecision | null> {
+    const r = await this.db.prepare("SELECT record_json FROM payment_webhook_decisions WHERE card_ref = ? ORDER BY decision = 'approve' DESC, decided_at DESC, record_id DESC LIMIT 1").bind(card_ref).first<{ record_json: string }>();
+    return r ? (JSON.parse(r.record_json) as WebhookDecision) : null;
   }
 
   /** Release: flag off (org-wide, or the run's own). Revoked mandates stay revoked; frozen cards stay frozen. */

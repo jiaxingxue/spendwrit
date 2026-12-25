@@ -35,6 +35,13 @@ it("covers the two buyer files and one per supplier", () => {
   ]);
 });
 
+// Generate keys starts from main, which has no sites/, so its commit can hold only the newest key:
+// copying that file over this one would drop the others.
+it("asks for the buyer's mandate, receipt and approval keys in one file", () => {
+  const purposes = published.filter((k) => k.publish.site === "buyer" && k.publish.file === ".well-known/jwks.json").map((k) => k.purpose);
+  expect(purposes.sort()).toEqual(["buyer-approval", "buyer-mandate", "buyer-receipt"]);
+});
+
 for (const { site, file } of files) {
   const target = resolveOrigin(site);
   describe.skipIf(target.mode === "absent")(`${site} /${file} (${target.mode})`, () => {

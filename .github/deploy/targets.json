@@ -59,6 +59,12 @@
   ],
   "workers": [
     {
+      "name": "spendwrit-nonce-ledger",
+      "sources": [{ "dir": "services/nonce-ledger", "config": "wrangler.toml" }],
+      "runtimeSecrets": [],
+      "keys": []
+    },
+    {
       "name": "spendwrit-authority",
       "sources": [{ "dir": "services/authority", "config": "wrangler.toml" }],
       "runtimeSecrets": [
@@ -68,6 +74,7 @@
         "SLACK_SIGNING_SECRET",
         "QBO_CLIENT_ID",
         "QBO_CLIENT_SECRET",
+        "QBO_TOKEN_KEY",
         "JEV_API_KEY",
         "SESSION_HMAC_KEY",
         "SIM_NETWORK_WEBHOOK_SECRET"
@@ -86,6 +93,12 @@
           "secret": "RECEIPT_SIGNING_JWK",
           "alg": "ES256",
           "purpose": "buyer-receipt",
+          "publish": { "site": "buyer", "file": ".well-known/jwks.json" }
+        },
+        {
+          "secret": "APPROVAL_SIGNING_JWK",
+          "alg": "ES256",
+          "purpose": "buyer-approval",
           "publish": { "site": "buyer", "file": ".well-known/jwks.json" }
         },
         {

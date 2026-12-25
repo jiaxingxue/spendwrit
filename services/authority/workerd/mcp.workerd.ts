@@ -60,7 +60,8 @@ beforeAll(async () => {
           name: "authority",
           compatibilityDate: "2026-12-01",
           manifest: { mainModule: "worker.mjs", modulesRoot: "/", modules: { "worker.mjs": { type: "esm", contents: out.outputFiles[0]!.text }, "cedar_wasm_bg.wasm": { type: "wasm", contents: WASM } } },
-          env: { AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` }, ...Object.fromEntries(Object.entries(vars).map(([k, value]) => [k, { type: "text" as const, value }])) }
+          // The real rate limiting binding, with small, different limits so the tests reach each one.
+          env: { ...Object.fromEntries(Object.entries({ MCP_RUN_LIMITER: 6, MCP_ADDRESS_LIMITER: 30, SESSION_LIMITER: 12 }).map(([name, limit], i) => [name, { type: "rate-limit" as const, namespace: String(i + 1), simple: { limit, period: 60 as const } }])), AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` }, ...Object.fromEntries(Object.entries(vars).map(([k, value]) => [k, { type: "text" as const, value }])) }
         }
       }
     ]
@@ -90,12 +91,28 @@ describe("MCP server on workerd (preview deployment, PR alias origin)", () => {
     const check = await legacy("tools/call", { name: "check_purchase_authority", arguments: PROPOSAL });
     expect(check.status).toBe(200);
     expect(check.json?.result?.structuredContent).toMatchObject({ outcome: "NEEDS_MANAGER", required_approver_role: "manager", quotes_required: 3, dry_run: true });
-    for (const [name, args] of [["get_mandate", { mandate_id: "mdc_chairs_0001" }], ["verify_receipt", { receipt_id: "rcpt_approval_0001" }]] as const) {
+    for (const [name, args, answer] of [
+      ["get_mandate", { mandate_id: "mdc_chairs_0001" }, /^No mandate mdc_chairs_0001 for this organisation\.$/],
+      ["verify_receipt", { receipt_id: "rcpt_approval_0001" }, /No receipt chain for this organisation yet/]
+    ] as const) {
       const res = await legacy("tools/call", { name, arguments: args });
       expect(res.json?.result?.isError, name).toBe(true);
-      expect(res.json?.result?.content[0]?.text, name).toMatch(/not served on this deployment yet/);
+      expect(res.json?.result?.content[0]?.text, name).toMatch(answer);
     }
     expect([await count("requests"), await count("requisitions"), await count("decisions"), await count("spend_records")]).toEqual(before);
+  });
+
+  it("verifies a signed receipt the authority wrote for the same visitor", async () => {
+    const created = await mf.dispatchFetch(`${PR_ALIAS}/api/requisitions`, {
+      method: "POST",
+      headers: { cookie, "content-type": "application/json", "Idempotency-Key": crypto.randomUUID() },
+      body: JSON.stringify({ items: [{ description: "Ergonomic office chairs with lumbar support", quantity: 20, requirements: ["ergonomic", "lumbar support"] }], budget_cap: { amount_minor: 600000, currency: "USD" }, need_by: "2027-01-30" })
+    });
+    expect(created.status).toBe(201);
+    const { receipt_id } = (await created.json()) as { receipt_id: string };
+    const res = await legacy("tools/call", { name: "verify_receipt", arguments: { receipt_id } });
+    expect(res.json?.result?.isError).not.toBe(true);
+    expect(res.json?.result?.structuredContent).toMatchObject({ valid: true, receipt_ids: [receipt_id] });
   });
 
   it("serves a 2026-07-28 tools/call with the standard headers, and refuses a mismatch", async () => {
@@ -118,5 +135,30 @@ describe("MCP server on workerd (preview deployment, PR alias origin)", () => {
     const status = await mf.dispatchFetch(`${PR_ALIAS}/api/requests/${crypto.randomUUID()}/status`, { headers: { cookie } });
     expect(status.status).toBe(200);
     expect((await mf.dispatchFetch(`${PR_ALIAS}/mcp/extra`, { method: "POST" })).status).toBe(404);
+  });
+
+  /** Calls until `done`, at most twice the limit plus one: the binding's minute may turn over once in between. Returns how many it took, or null. */
+  async function until(limit: number, done: () => Promise<boolean>): Promise<number | null> {
+    for (let i = 1; i <= 2 * limit + 1; i++) if (await done()) return i;
+    return null;
+  }
+
+  it("wires each limiter to its own call: session starts, and tool calls per address", async () => {
+    const office = { "cf-connecting-ip": "203.0.113.7" };
+    const start = async (address: string) => (await mf.dispatchFetch(`${PR_ALIAS}/api/session`, { method: "POST", headers: { origin: PR_ALIAS, "content-type": "application/json", "cf-connecting-ip": address }, body: JSON.stringify({ persona: "requester" }) })).status;
+    expect(await until(12, async () => (await start("203.0.113.7")) === 429)).toBeGreaterThan(12);
+    expect(await start("198.51.100.20")).toBe(200);
+    // No session, so only the address limit can answer "too many".
+    const call = async (headers: Record<string, string>) => (await legacy("tools/call", { name: "check_purchase_authority", arguments: PROPOSAL }, false, { cookie: "", ...headers })).json?.result?.content[0]?.text ?? "";
+    expect(await until(30, async () => /Too many tool calls/.test(await call(office)))).toBeGreaterThan(30);
+    expect(await call({ "cf-connecting-ip": "198.51.100.20" })).toMatch(/persona session is required/);
+  });
+
+  it("enforces the run limit through the real rate limiting binding, one run at a time", async () => {
+    const as = async (run: string) => ({ cookie: `__Host-spendwrit_session=${await signSession({ sub: "usr_requester_rowan", role: "requester", org: "org_juniper_bakery", exp: Math.floor(Date.now() / 1000) + 3600, run }, SESSION_KEY)}` });
+    const busy = await as("run_busy");
+    const call = async (headers: Record<string, string>) => (await legacy("tools/call", { name: "check_purchase_authority", arguments: PROPOSAL }, false, headers)).json?.result;
+    expect(await until(6, async () => /Too many tool calls in the last minute/.test((await call(busy))?.content[0]?.text ?? ""))).toBeGreaterThan(6);
+    expect((await call(await as("run_neighbour")))?.isError).toBeUndefined();
   });
 });

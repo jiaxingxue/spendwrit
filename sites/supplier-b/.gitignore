@@ -3,10 +3,6 @@ public/runtime/
 public/actions/
 public/site-actions.js
 public/site.js
-public/styles.css
-public/dom.js
-public/guided-demo.js
-public/inbox.js
-public/persona.js
-public/purchase.js
+public/assistant.js
 public/settings.js
+public/styles.css

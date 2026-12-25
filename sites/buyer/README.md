@@ -28,7 +28,8 @@ inbox, zero-key replay.
 | `src/consent/consent-card.js` | Consent card the runtime asks before each peer contact (`engine.onConsent`). Protected |
 | `public/inbox.js`, `public/purchase.js` | Approver inbox and purchase status. A decision or status is never guessed: with no clear answer the page reads the request's status and sends nothing again |
 | `functions/` | `/api/*`, `/mcp`, `/llm/default/*` (`functions/llm/`, protected) and the two public key files (`../shared/keys.ts`). Never a BYOK proxy |
-| `public/settings.js` | AI model settings (BYOK) and the activity panel's model-call lines; network guard |
+| `public/site.js`, `public/assistant.js` | Page script: the buyer-only persona switch and guided demo (`site.js`) on the page core shared with the other origins (`assistant.js`: runtime boot, settings, chat test IDs; `sites/shared/origin-build.mjs` copies it) |
+| `public/settings.js` | AI model settings (BYOK) and the activity panel's model-call lines; network guard. Also copied to the other origins, which use its `siteRouter` mode (no default model) |
 | `scripts/build.mjs` | HOCON → `public/spendwrit_buyer.network.json` with the runtime's parser and validator; assembles `public/` |
 | `public/` | Pages output: `index.html`, `site.js`, `styles.css`, `agent-manifest.json`, `spendwrit_buyer.network.json` (generated, committed), `links.json`, `bridge/`, `404.html` (no script, strict CSP; Pages serves it for unknown paths instead of `index.html`), `_headers` |
 

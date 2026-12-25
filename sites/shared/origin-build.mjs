@@ -9,20 +9,24 @@
 // It reuses the Buyer Desk's build (sites/buyer/scripts/build.mjs): the same HOCON parser
 // and validator from the one pinned, patched runtime copy (sites/buyer/runtime/vendor/,
 // a protected path; no second copy in git), the same network checks, the same action
-// dispatch (sites/buyer/src/actions/dispatch.js) and the same page script and styles.
+// dispatch (sites/buyer/src/actions/dispatch.js), the same page core (assistant.js: runtime
+// boot, network guard, AI model settings from settings.js) and styles. The page script itself
+// is sites/shared/src/origin-site.js: the Buyer Desk's persona switch and guided demo are not
+// on these origins.
 //
 // Committed and generated (so the conformance suite can serve public/ without a build, and
 // --check keeps them in step): <network>.network.json, _headers, bridge/action-bridge.html,
 // bridge/agent-manifest.json, 404.html. Build output only (git-ignored): runtime/, actions/,
-// site-actions.js, site.js and the modules it imports, styles.css, and verify.js.
+// site-actions.js, site.js, assistant.js, settings.js, styles.css, and verify.js.
 //
 // verify.js (the Verifier only) is sites/verifier/src/verify/page.ts bundled with the repository's
-// own packages/receipts by esbuild; site.js on that origin starts by importing it.
+// own packages/receipts by esbuild; site.js loads it where the page has a #verify.
 //
 // These origins are read-only to agents (design v3 §2.1 Supplier Kit "never calls further
 // peers", §2.3 step 3 "Q&A only"): every site action is a same-origin GET under /api/, no
 // network calls a partner or an MCP server, and the router is a third-party HTTPS router
-// (no /llm route exists on these origins, so no visitor key can reach them).
+// (no /llm route exists on these origins, so no visitor key can reach them). The chat runs
+// only on a visitor's own key, sent from the browser straight to the router the visitor saves.
 // Plain Node 22; esbuild only where there is a verify.js. No network, no secrets.
 /* global process, console, URL */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -212,24 +216,14 @@ export async function buildSite(site, { check = false } = {}) {
   cpSync(join(BUYER, "runtime/vendor"), join(pub, "runtime"), { recursive: true });
   mkdirSync(join(pub, "actions"), { recursive: true });
   cpSync(join(BUYER, "src/actions/dispatch.js"), join(pub, "actions/dispatch.js"));
-  const siteModule = readFileSync(join(BUYER, "public/site.js"), "utf8");
-  for (const file of siteImports()) cpSync(join(BUYER, "public", file), join(pub, file));
-  const page = join(site, "src/verify/page.ts");
-  if (existsSync(page)) await bundle(page, join(pub, "verify.js"));
-  writeFileSync(join(pub, "site.js"), existsSync(page) ? `import("./verify.js").catch((error) => console.error("The checker could not load", error));\n${siteModule}` : siteModule);
+  const checker = join(site, "src/verify/page.ts");
+  if (existsSync(checker)) await bundle(checker, join(pub, "verify.js"));
+  cpSync(join(SITES, "shared/src/origin-site.js"), join(pub, "site.js"));
+  cpSync(join(BUYER, "public/assistant.js"), join(pub, "assistant.js"));
+  cpSync(join(BUYER, "public/settings.js"), join(pub, "settings.js"));
   cpSync(join(BUYER, "public/styles.css"), join(pub, "styles.css"));
   writeFileSync(join(pub, "site-actions.js"), siteActionsModule(spec));
   return [];
-}
-
-/** The Buyer Desk's page modules that site.js loads through static "./x.js" imports, without site.js. */
-export function siteImports() {
-  const found = new Set(["site.js"]);
-  for (const file of found) {
-    for (const m of readFileSync(join(BUYER, "public", file), "utf8").matchAll(/^import .* from "\.\/([\w-]+\.js)";$/gm)) found.add(m[1]);
-  }
-  found.delete("site.js");
-  return [...found].sort();
 }
 
 /** One self-contained ES module for the browser, from a TypeScript entry. */
@@ -244,7 +238,7 @@ async function main(argv) {
   const problems = await buildSite(site, { check });
   for (const p of problems) console.error(`error: ${p}`);
   if (problems.length) process.exit(1);
-  console.log(check ? `ok: ${site} is consistent` : `built ${site}/public (network, _headers, bridge, runtime, actions, page script)`);
+  console.log(check ? `ok: ${site} is consistent` : `built ${site}/public (network, _headers, bridge, runtime, actions, page script, settings)`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

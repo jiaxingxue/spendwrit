@@ -12,6 +12,7 @@
 // Key layout (also in .github/SETUP.md):
 //   spendwrit-authority     MANDATE_SIGNING_JWK      ES256  -> buyer /.well-known/jwks.json
 //                           RECEIPT_SIGNING_JWK      ES256  -> buyer /.well-known/jwks.json
+//                           APPROVAL_SIGNING_JWK     ES256  -> buyer /.well-known/jwks.json
 //                           WEB_BOT_AUTH_SIGNING_JWK Ed25519 -> buyer /.well-known/http-message-signatures-directory
 //   spendwrit-supplier-kit-{a,b,c} QUOTE_SIGNING_JWK ES256  -> supplier-{a,b,c} /.well-known/jwks.json
 //   The verifier signs nothing, so it gets no key.

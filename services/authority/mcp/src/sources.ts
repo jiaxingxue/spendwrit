@@ -2,13 +2,12 @@
  * Read seams for `get_mandate` and `verify_receipt`. Both read only; neither can return a
  * replayable credential.
  *
- * Today the authority has no mandate store (WS2 mandate issue lands with checkout, Day 6) and its
- * receipt log is the unsigned in-memory seam (src/receipts.ts; the signed D1 chain is the WS3
- * integration). So production wires the `Unavailable*` sources: the tools answer a plain tool
- * error saying so, never invented data. The real sources plug in here unchanged.
+ * Both read D1: the signed chain (../../src/receipt-chains.ts) and closed mandates
+ * (../../src/mandates.ts). Where a source is not wired, the UNAVAILABLE_ ones below make the tool
+ * answer a plain error saying so, never invented data.
  */
 import type { ChainExport, MandateId } from "@spendwrit/contracts";
-import type { Jwks } from "@spendwrit/receipts";
+import type { Jwks, TrustedPoint } from "@spendwrit/receipts";
 import type { Persona } from "../../src/session.js";
 
 /** The decoded claims a reader needs (contracts mcp/tools.json get_mandate summary). */
@@ -39,6 +38,8 @@ export interface MandateRecord {
   consumed: boolean;
   summary: MandateSummary;
   presentation_digest: string;
+  /** What the approver approved (receipt.json approved_action_digest), for verify_receipt's mandate_binding. */
+  approved_action_digest?: string;
 }
 
 export interface MandateSource {
@@ -53,12 +54,14 @@ export interface ReceiptChain {
   jwks: Jwks;
   receiptKids: readonly string[];
   approverKids: readonly string[];
+  /** Set when the chain starts after seq 0: the receipt before it, as this deployment recorded it. */
+  anchor?: TrustedPoint;
 }
 
 export interface ReceiptChainSource {
   readonly available: boolean;
-  /** The chain export the caller may read (scoped to the persona's org and demo run). */
-  load(persona: Persona): Promise<ReceiptChain | null>;
+  /** The part of the caller's chain (their org and demo run) that ends at what they ask about. */
+  load(persona: Persona, query: { receipt_id: string } | { request_id: string }): Promise<ReceiptChain | null>;
 }
 
 export const UNAVAILABLE_MANDATES: MandateSource = {

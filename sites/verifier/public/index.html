@@ -35,7 +35,8 @@
             <div data-ns-slot="chat"></div>
             <div data-ns-slot="agents"></div>
           </div>
-          <div data-ns-slot="settings"></div>
+          <!-- The runtime's own settings panel stays unused: the page script draws AI model settings that keep the key in this tab only. -->
+          <div hidden><div data-ns-slot="settings"></div></div>
         </div>
       </section>
     </main>

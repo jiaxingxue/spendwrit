@@ -3,7 +3,8 @@
  * RequestQuotesBody). Hand-written rather than ajv because Workers forbid `new Function`; a unit
  * test checks them against ajv and the contract's own schemas so they cannot drift.
  */
-import { CURRENCY_EXPONENTS, type CurrencyCode, type IsoDate, type Money } from "@spendwrit/contracts";
+import { CURRENCY_EXPONENTS, type ApprovalAction, type CurrencyCode, type IsoDate, type Money } from "@spendwrit/contracts";
+import { ID_PATTERN } from "./ids.js";
 
 export const SUPPLIER_IDS = ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] as const;
 export type SupplierId = (typeof SUPPLIER_IDS)[number];
@@ -141,4 +142,25 @@ export function validateRequestQuotes(value: unknown): Validation<RequestQuotesB
     return { ok: false, detail: "supplier_ids: 1 to 3 distinct values of spendwrit-supplier-a, -b, -c" };
   }
   return { ok: true, value: { supplier_ids: [...(ids as SupplierId[])] } };
+}
+
+const B64U = /^[A-Za-z0-9_-]+$/;
+
+/** Body of POST /api/approvals/{card_id}/decision (contracts approval-action.json). */
+export function validateApprovalAction(value: unknown): Validation<ApprovalAction> {
+  const fail = (detail: string) => ({ ok: false as const, detail });
+  if (!isRecord(value)) return fail("body must be a JSON object");
+  const extra = onlyKeys(value, ["decision", "decision_digest", "step_up", "comment"], "body");
+  if (extra) return fail(extra);
+  if (value.decision !== "approve" && value.decision !== "deny") return fail("decision must be approve or deny");
+  if (typeof value.decision_digest !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.decision_digest)) return fail("decision_digest must be a base64url SHA-256");
+  if (value.comment !== undefined && (typeof value.comment !== "string" || [...value.comment].length > 500)) return fail("comment must be at most 500 characters");
+  if (value.step_up !== undefined) {
+    const s = value.step_up;
+    if (!isRecord(s) || onlyKeys(s, ["method", "credential_id", "challenge_id", "assertion"], "step_up")) return fail("step_up is malformed");
+    const a = s.assertion;
+    if (s.method !== "webauthn_passkey" || typeof s.credential_id !== "string" || !/^[A-Za-z0-9_-]{16,1024}$/.test(s.credential_id) || typeof s.challenge_id !== "string" || !ID_PATTERN.test(s.challenge_id)) return fail("step_up is malformed");
+    if (!isRecord(a) || onlyKeys(a, ["client_data_json", "authenticator_data", "signature"], "step_up.assertion") || ![a.client_data_json, a.authenticator_data, a.signature].every((v) => typeof v === "string" && B64U.test(v))) return fail("step_up.assertion is malformed");
+  }
+  return { ok: true, value: value as unknown as ApprovalAction };
 }

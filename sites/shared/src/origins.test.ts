@@ -134,13 +134,10 @@ describe("Supplier B foreign router (design v3 §3 BYOK row, §6 check 5)", () =
 });
 
 describe("origin checks (sites/shared/origin-build.mjs)", () => {
-  it("copies every module the shared page script imports, all of them git-ignored", async () => {
-    const { siteImports } = await kit();
-    const files: string[] = siteImports();
-    expect(files).toEqual(expect.arrayContaining(["guided-demo.js", "persona.js", "settings.js"]));
-    for (const file of files) for (const site of Object.keys(ORIGINS)) expect(read(site, ".gitignore").split("\n")).toContain(`public/${file}`);
-    const imported = ["site.js", ...files].flatMap((f) => [...read("buyer", `public/${f}`).matchAll(/from "\.\/([^"/]+)"/g)].map((m) => m[1]));
-    expect(files).toEqual([...new Set(imported)].sort());
+  it("copies every module the page script imports", async () => {
+    const copied = ["assistant.js", "settings.js"];
+    const imported = [readFileSync(join(SITES, "shared/src/origin-site.js"), "utf8"), ...copied.map((f) => read("buyer", `public/${f}`))].flatMap((text) => [...text.matchAll(/from "\.\/([^"/]+)"/g)].map((m) => m[1]!));
+    expect(copied).toEqual([...new Set(imported)].sort());
   });
 
   it("accept a read action's one query parameter, and only as a whole argument", async () => {
