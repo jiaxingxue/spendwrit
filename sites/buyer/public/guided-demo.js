@@ -1,0 +1,164 @@
+// Guided judge demo (design §1, v2/v3): a side panel with six numbered steps along the judge
+// path, "Reset demo", and step buttons that drive the same controls a judge would use (the
+// persona switch and the chat). Nothing here sends a write: the runtime's write dialog still
+// asks first. Works on a cold browser with no key: the prompts go to whatever router is in use,
+// and once the site's free budget is spent /llm/default answers both fixed prompts (steps 1 and
+// 6) from a labelled script ("Guided demo, scripted reply"; PR #27's functions/llm script).
+// Synthetic data only; sandbox only.
+/* global document, sessionStorage, window */
+
+/** The fixed prompts. Steps 1 and 6 must match the scripted fallback's GUIDED_PROMPTS[0] and [1] (functions/llm). */
+export const GUIDED_PROMPTS = {
+  1: "20 ergonomic chairs under $6,000 by 30 January",
+  6: "8 more ergonomic chairs for $2,400 as a separate request",
+};
+export const STEPS = 6;
+const DONE = "spendwrit.demo.done";
+const OPEN = "spendwrit.demo.open";
+
+const read = (storage, key, fallback) => { try { return JSON.parse(storage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; } };
+const write = (storage, key, value) => { try { storage.setItem(key, JSON.stringify(value)); } catch { /* storage blocked */ } };
+
+/**
+ * True while the runtime's chat is running a turn: its send button is then "Update" (the
+ * ns-send-steering class, runtime ui.js), so a click would add guidance to that turn instead
+ * of sending a new request.
+ */
+export function chatBusy(doc) {
+  const send = doc.querySelector('[data-testid="chat-send"]');
+  return !!send && (send.classList?.contains("ns-send-steering") === true || send.disabled === true);
+}
+
+/**
+ * Put a prompt in the runtime's chat box and send it (the same as typing it and pressing Send).
+ * Returns "sent", "busy" (a turn is still running, so nothing is sent) or "missing" (no chat yet).
+ */
+export function sendPrompt(doc, prompt) {
+  const input = doc.querySelector('[data-testid="chat-input"]');
+  const send = doc.querySelector('[data-testid="chat-send"]');
+  if (!input || !send) return "missing";
+  if (chatBusy(doc)) return "busy";
+  input.value = prompt;
+  input.dispatchEvent(new window.Event("input", { bubbles: true }));
+  send.click();
+  return "sent";
+}
+
+const BUSY = "The assistant is still working on the last request, so nothing was sent. Wait until the chat button says Send again, then press this step again.";
+const MISSING = "The assistant has not loaded yet; type the request into the chat instead.";
+
+/**
+ * Wire the panel. `persona` is the object mountPersonaSwitch returns (null when it is missing).
+ * `reload` restarts the page after a reset (the runtime keeps chat history in memory only).
+ */
+export function mountGuidedDemo({ doc = document, storage = sessionStorage, persona = null, reload = () => window.location.reload() } = {}) {
+  const panel = doc.querySelector('[data-testid="guided-demo"]');
+  const open = doc.querySelector('[data-testid="guided-demo-open"]');
+  if (!panel || !open) return null;
+  const close = panel.querySelector('[data-testid="guided-demo-close"]');
+  const progress = panel.querySelector('[data-testid="guided-demo-progress"]');
+  const resetBtn = panel.querySelector('[data-testid="guided-demo-reset"]');
+  const resetStatus = panel.querySelector('[data-testid="guided-demo-reset-status"]');
+  const boxes = [...panel.querySelectorAll("input[data-done]")];
+
+  const show = (visible) => {
+    panel.hidden = !visible;
+    // On wide screens the page makes room, so the persona switch stays in view beside the panel.
+    doc.body?.classList.toggle("guided-demo-open", visible);
+    open.setAttribute("aria-expanded", String(visible));
+    write(storage, OPEN, visible);
+  };
+  open.addEventListener("click", () => show(panel.hidden));
+  close?.addEventListener("click", () => show(false));
+
+  const done = new Set(read(storage, DONE, []).filter((n) => Number.isInteger(n) && n >= 1 && n <= STEPS));
+  const paint = () => {
+    for (const box of boxes) {
+      const n = Number(box.dataset.done);
+      box.checked = done.has(n);
+      box.closest("li")?.classList.toggle("is-done", done.has(n));
+    }
+    if (progress) progress.textContent = `${done.size} of ${STEPS} steps done.`;
+  };
+  const mark = (n, on) => {
+    if (on) done.add(n); else done.delete(n);
+    write(storage, DONE, [...done].sort());
+    paint();
+  };
+  for (const box of boxes) box.addEventListener("change", () => mark(Number(box.dataset.done), box.checked));
+
+  const say = (n, text) => {
+    const step = panel.querySelector(`[data-testid="guided-demo-step-${n}"]`);
+    let note = step?.querySelector(".step-note");
+    if (step && !note) {
+      note = doc.createElement("p");
+      note.className = "step-note note";
+      note.setAttribute("role", "status");
+      step.append(note);
+    }
+    if (note) note.textContent = text;
+  };
+  // Switch persona for a step. False when the switch failed for a reason other than "authority
+  // not connected" (503): then the cookie may still hold someone else, so the step stops there.
+  const switchTo = async (n, who) => {
+    if (!persona) return true;
+    const view = await persona.set(who);
+    if (view || persona.lastFailure() === 503) return true;
+    say(n, `Could not switch to the ${who}, so nothing was sent. The persona line at the top shows who is really acting.`);
+    return false;
+  };
+  const runs = {
+    1: async () => {
+      if (chatBusy(doc)) { say(1, BUSY); return; }
+      if (!(await switchTo(1, "requester"))) return;
+      const r = sendPrompt(doc, GUIDED_PROMPTS[1]);
+      say(1, r === "sent" ? "Sent. Watch the chat and the activity panel." : r === "busy" ? BUSY : MISSING);
+    },
+    4: async () => {
+      if (!(await switchTo(4, "manager"))) return;
+      say(4, "Now acting as the manager (see the persona line at the top).");
+    },
+    6: async () => {
+      if (chatBusy(doc)) { say(6, BUSY); return; }
+      if (!(await switchTo(6, "requester"))) return;
+      const r = sendPrompt(doc, GUIDED_PROMPTS[6]);
+      say(6, r === "sent" ? "Sent. Look for the reason it is stopped." : r === "busy" ? BUSY : MISSING);
+    },
+  };
+  for (const btn of panel.querySelectorAll("button[data-run]")) {
+    const n = Number(btn.dataset.run);
+    btn.addEventListener("click", () => { void runs[n]?.(); });
+  }
+
+  const reset = async () => {
+    if (resetBtn) resetBtn.disabled = true;
+    if (resetStatus) resetStatus.textContent = "Resetting the sandbox run…";
+    const view = persona ? await persona.reset() : null;
+    const failure = persona && !view ? persona.lastFailure() : null;
+    if (failure !== null && failure !== 503) {
+      // A real failure: keep the steps and the chat, and say what happened.
+      if (resetStatus) {
+        resetStatus.textContent = failure === "network"
+          ? "Reset failed: the authority could not be reached. Nothing was reset; try again."
+          : `Reset failed: the authority answered ${failure}. Nothing was reset; try again.`;
+      }
+      if (resetBtn) resetBtn.disabled = false;
+      return;
+    }
+    done.clear();
+    write(storage, DONE, []);
+    write(storage, OPEN, true);
+    paint();
+    if (resetStatus) {
+      resetStatus.textContent = view
+        ? "Reset done: a fresh sandbox run as the requester. Reloading the page to clear the chat…"
+        : "Steps cleared. The authority is not connected here, so there was no sandbox run to reset. Reloading the page to clear the chat…";
+    }
+    reload();
+  };
+  resetBtn?.addEventListener("click", () => { void reset(); });
+
+  paint();
+  if (read(storage, OPEN, false) === true) show(true);
+  return { show, mark, reset, runs };
+}

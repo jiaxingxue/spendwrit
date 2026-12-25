@@ -5,10 +5,12 @@ no real money; all sample data is synthetic. Cloudflare Pages project `spendwrit
 static files in `public/` plus same-origin Pages Functions (DECISIONS S3).
 
 Day 3 skeleton: shell, pinned runtime with the write-confirm patch, network, manifest and
-public files, plus the Conformance lab (`/lab`, below). Day 5: BYOK straight from the browser
-(AI model settings), `/llm/default` (site-funded default model with budget, reserve and limits)
-and the `/api/*` header allowlist. Not here yet: the chat's full activity panel (Day 6; only
-model-call lines today), guided demo, approver inbox.
+public files, plus the judge-path surfaces: synthetic-data banner, labelled persona switch on
+the authority's signed session, the six-step guided demo with "Reset demo", and the Conformance
+lab (`/lab`, below). Day 5: BYOK straight from the browser (AI model settings), `/llm/default`
+(site-funded default model with budget, reserve and limits) and the `/api/*` header allowlist.
+Not here yet: the chat's full activity panel (Day 6; only model-call lines today), approver
+inbox, zero-key replay.
 
 ## Layout
 
@@ -17,6 +19,8 @@ model-call lines today), guided demo, approver inbox.
 | `runtime/vendor/` | Pinned agentic-web runtime (`c664b0f`) with the SpendWrit patch. Protected. See [`runtime/PATCH.md`](runtime/PATCH.md) and [`runtime/write-confirm.patch`](runtime/write-confirm.patch) |
 | `network/spendwrit_buyer.hocon` | Network source (design §2.2): `front_desk` + `requisition_agent`, `quote_collector`, `policy_explainer`, `receipt_explainer` |
 | `src/actions/dispatch.js` | Site-action dispatch for the frozen contract `packages/contracts/site-actions/buyer-actions.json`. Protected |
+| `public/persona.js` | Labelled persona switch. `POST /api/session {persona}` makes the authority sign the HttpOnly session cookie; `GET /api/session` reads it back; only a persona the authority confirmed is shown as acting; a failed switch re-reads the session and shows an error; without the authority (503) the persona shows as "unsigned" |
+| `public/guided-demo.js` | Guided judge demo (design §1): six steps, step buttons that use the persona switch and the chat, "Reset demo" (`POST /api/session/reset`, a fresh sandbox run, then reload). Steps 1 and 6's prompts match the scripted no-key fallback's `GUIDED_PROMPTS` (PR #27, `functions/llm/lib/script.ts`). A step stops if its persona switch fails |
 | `src/server/forward.ts` | Pages Functions helper: forwards to the authority Worker binding with an explicit request-header allowlist (with MCP 2026-07-28's `Origin`, `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*`) and the raw body (Stripe-Signature and Stripe-Version, and no cookie, only on `POST /api/stripe/issuing-authorization`); answers 503 until WS4 binds it |
 | `public/lab.html`, `lab.js`, `lab-checks.js` | Conformance lab (`/lab`, design §3.1): buttons for the seven MVP Profile 0.3 §6 checks and the four §6.7 errors, an activity panel and an exportable network log. Each check runs the runtime's own code (validator, peer gate, cycle check, call limits, consent, routing); see "Conformance lab" below |
 | `public/lab-fixtures/` | Synthetic, deliberately invalid network for the "invalid network" case. Listed in no manifest |
