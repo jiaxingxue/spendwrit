@@ -34,6 +34,7 @@ describe("mintSingleUseCard", () => {
         allowed_categories: ["office_and_commercial_furniture"],
         allowed_merchant_countries: ["US"]
       },
+      lifecycle_controls: { cancel_after: { payment_count: 1 } },
       metadata: { spendwrit_mandate_id: "mdc_chairs_0001", spendwrit_request_id: "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d", spendwrit_merchant_id: "spendwrit-supplier-a", synthetic: "true" }
     });
     expect(await h.payments.store.card(card.card_ref)).toMatchObject({ state: "open", amount_minor: 478080, currency: "USD", merchant_id: "spendwrit-supplier-a", merchant_network_id: "SYNTHA0001" });
@@ -121,13 +122,14 @@ describe("HttpStripeIssuingClient (fake fetch, no network)", () => {
       return new Response(JSON.stringify({ id: "ic_SYNTHETIC_http_01", object: "issuing.card", status: "active", livemode: false }), { status: 200 });
     }) as unknown as typeof fetch;
     const client = new HttpStripeIssuingClient(FAKE_TEST_KEY, fetcher);
-    const card = await client.createCard({ cardholder: "ich_SYNTHETIC_juniper", currency: "usd", type: "virtual", status: "active", spending_controls: { spending_limits: [{ amount: 478080, interval: "all_time" }] }, metadata: { synthetic: "true" } }, "spendwrit-card-mdc_chairs_0001");
+    const card = await client.createCard({ cardholder: "ich_SYNTHETIC_juniper", currency: "usd", type: "virtual", status: "active", spending_controls: { spending_limits: [{ amount: 478080, interval: "all_time" }] }, lifecycle_controls: { cancel_after: { payment_count: 1 } }, metadata: { synthetic: "true" } }, "spendwrit-card-mdc_chairs_0001");
     expect(card).toEqual({ id: "ic_SYNTHETIC_http_01", status: "active" });
     const headers = seen[0]!.init.headers as Record<string, string>;
     expect(seen[0]!.url).toBe("https://api.stripe.com/v1/issuing/cards");
     expect(headers["stripe-version"]).toBe(STRIPE_API_VERSION);
     expect(headers["idempotency-key"]).toBe("spendwrit-card-mdc_chairs_0001");
     expect(decodeURIComponent(seen[0]!.init.body as string)).toContain("spending_controls[spending_limits][0][amount]=478080");
+    expect(decodeURIComponent(seen[0]!.init.body as string)).toContain("lifecycle_controls[cancel_after][payment_count]=1");
   });
 
   it("rejects a live-mode object and surfaces Stripe errors by status and code only", async () => {

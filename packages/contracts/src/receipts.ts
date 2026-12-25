@@ -1,4 +1,4 @@
-import type { ActorId, CardRef, ContractVersion, DetachedJws, HttpsOrigin, Id, Kid, MandateId, ReceiptId, RequestId, Role, Sha256B64u, Timestamp, VersionTuple } from "./common.js";
+import type { ActorId, CardNetwork, CardNetworkLabel, CardRef, ContractVersion, DetachedJws, HttpsOrigin, Id, Kid, MandateId, ReceiptId, RequestId, Role, Sha256B64u, Timestamp, VersionTuple } from "./common.js";
 import type { Money } from "./money.js";
 import type { OutcomeLevel } from "./outcome.js";
 import type { ReasonCode } from "./reason-codes.js";
@@ -68,6 +68,9 @@ export interface Receipt {
   checks: ReceiptCheck[];
   approved_action_digest?: Sha256B64u;
   approver_signature?: ApproverSignature;
+  /** Optional; always paired with its fixed label (see CARD_NETWORK_LABELS). */
+  card_network?: CardNetwork;
+  card_network_label?: CardNetworkLabel;
   versions: VersionTuple;
   recorded_at: Timestamp;
   signature: { kid: Kid; alg: "ES256"; jws: DetachedJws };

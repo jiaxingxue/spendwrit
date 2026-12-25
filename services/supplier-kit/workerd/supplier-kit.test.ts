@@ -10,7 +10,10 @@ import { Miniflare } from "miniflare";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AuthorizeRequest, SignedQuote, UcpCheckout } from "@spendwrit/contracts";
 import { issueClosedMandate, presentClosedMandate } from "@spendwrit/mandates";
-import { CHAIRS_SKU, golden, makeKey, schemaErrors, type TestKey } from "../src/test-support.js";
+import { canonicalize } from "@spendwrit/mandates";
+import { CHAIRS_SKU, golden, makeKey, makeWbaKey, schemaErrors, type TestKey, type TestWbaKey } from "../src/test-support.js";
+import { directoryDocument } from "../src/web-bot-auth/directory.js";
+import { signRequest } from "../src/web-bot-auth/signer.js";
 import { CONFIGS, type ConfigLetter } from "../src/configs.js";
 
 const ROOT = `${import.meta.dirname}/..`;
@@ -46,8 +49,9 @@ async function bundle(contents: string): Promise<string> {
   return out.outputFiles[0]!.text;
 }
 
-function workerOf(name: string, code: string, env: Record<string, unknown>, exportsMap: Record<string, unknown> = {}) {
+function workerOf(name: string, code: string, env: Record<string, unknown>, exportsMap: Record<string, unknown> = {}, extra: Record<string, unknown> = {}) {
   return {
+    ...extra,
     config: {
       name,
       compatibilityDate: "2026-12-01",
@@ -62,13 +66,17 @@ let mf: Miniflare;
 let issuer: TestKey;
 let holder: TestKey;
 const supplierKeys = {} as Record<ConfigLetter, TestKey>;
+let wbaKey: TestWbaKey;
+const directoryFetches: string[] = [];
 
 beforeAll(async () => {
   issuer = await makeKey("authority-mandates-2027-01");
   holder = await makeKey("buyer-holder-2027-01");
   for (const letter of ["a", "b", "c"] as const) supplierKeys[letter] = await makeKey(`supplier-${letter}-2027-01`);
+  wbaKey = await makeWbaKey();
+  const directoryBody = JSON.stringify(await directoryDocument([wbaKey.publicJwk]));
   const supplierCode = await bundle(`export { default, SupplierState } from "./src/index.ts";`);
-  const supplier = async (name: string, letter: ConfigLetter, misbehaviour = "") =>
+  const supplier = async (name: string, letter: ConfigLetter, misbehaviour = "", admission = "mock-allow-unsigned") =>
     workerOf(
       name,
       supplierCode,
@@ -77,13 +85,25 @@ beforeAll(async () => {
         AUTHORITY_ISSUER: { type: "text", value: BUYER },
         AUTHORITY_MANDATE_JWKS: { type: "text", value: JSON.stringify({ keys: [issuer.publicJwk] }) },
         QUOTE_SIGNING_JWK: { type: "text", value: JSON.stringify({ ...(await crypto.subtle.exportKey("jwk", supplierKeys[letter].privateKey)), kid: supplierKeys[letter].kid, alg: "ES256", use: "sig" }) },
-        ADMISSION: { type: "text", value: "mock-allow-unsigned" },
+        ...(admission ? { ADMISSION: { type: "text", value: admission } } : {}),
         MISBEHAVIOUR: { type: "text", value: misbehaviour },
         SUPPLIER_STATE: { type: "durable-object", worker: name, exportName: "SupplierState" },
         NONCE_LEDGER: { type: "durable-object", worker: "authority", exportName: "NonceLedger" },
         SIM_ACQUIRER: { type: "worker", worker: "sim-acquirer" }
       },
-      { SupplierState: { type: "durable-object", storage: "sqlite" } }
+      { SupplierState: { type: "durable-object", storage: "sqlite" } },
+      // Outbound fetches (the buyer's key directory) go to this stand-in buyer origin.
+      {
+        dev: {
+          outboundService: {
+            type: "fetcher",
+            handler: (request: Request) => {
+              directoryFetches.push(request.url);
+              return request.url === `${BUYER}/.well-known/http-message-signatures-directory` ? new Response(directoryBody, { headers: { "content-type": "application/http-message-signatures-directory+json", "cache-control": "max-age=300" } }) : new Response("not found", { status: 404 });
+            }
+          }
+        }
+      }
     );
   mf = new Miniflare({
     workers: [
@@ -91,6 +111,7 @@ beforeAll(async () => {
       await supplier("supplier-b", "b"),
       await supplier("supplier-c", "c"),
       await supplier("supplier-c-overcharge", "c", "overcharge"),
+      await supplier("supplier-a-signed", "a", "", ""),
       workerOf("authority", await bundle(AUTHORITY_ENTRY), { NONCE_LEDGER: { type: "durable-object", worker: "authority", exportName: "NonceLedger" } }, { NonceLedger: { type: "durable-object", storage: "sqlite" } }),
       workerOf("sim-acquirer", await bundle(ACQUIRER_ENTRY), {})
     ]
@@ -205,5 +226,24 @@ describe("Supplier Kit on workerd", () => {
     await call("supplier-c-overcharge", `/ucp/v1/checkout-sessions/${checkout.id}/complete`, { method: "POST", body: completeBody("c", mandate.presentation, mandateId) });
     const sent = (await calls()).filter((c) => c.mandate_id === mandateId);
     expect(sent.map((c) => c.amount.amount_minor)).toEqual([18100]);
+  });
+  it("RFC 9421 admission on, as deployed: unsigned denied, signed admitted once, replay denied", async () => {
+    const worker = await mf.getWorker("supplier-a-signed");
+    const origin = CONFIGS.a.supplier.origin;
+    const body = canonicalize(golden<{ body: Record<string, unknown> }>("quote-request/chairs-supplier-a.json").body);
+    const unsigned = await worker.fetch(`${origin}/api/quotes`, { method: "POST", headers: { "content-type": "application/json" }, body });
+    expect(unsigned.status).toBe(401);
+    expect(((await unsigned.json()) as { type: string }).type).toBe("https://spendwrit.dev/problems/admission-signature-missing");
+
+    const request = new Request(`${origin}/api/quotes`, { method: "POST", headers: { "content-type": "application/json" }, body });
+    const headers = { "content-type": "application/json", ...(await signRequest(request, { key: wbaKey, signatureAgent: BUYER, created: Math.floor(Date.now() / 1000) })) };
+    const signed = await worker.fetch(`${origin}/api/quotes`, { method: "POST", headers, body });
+    expect(signed.status).toBe(200);
+    expect(schemaErrors("signed-quote", await signed.json())).toEqual([]);
+    expect(directoryFetches).toEqual([`${BUYER}/.well-known/http-message-signatures-directory`]);
+
+    const replay = await worker.fetch(`${origin}/api/quotes`, { method: "POST", headers, body });
+    expect(replay.status).toBe(401);
+    expect(((await replay.json()) as { type: string }).type).toBe("https://spendwrit.dev/problems/admission-nonce-replayed");
   });
 });

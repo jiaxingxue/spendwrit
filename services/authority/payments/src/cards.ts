@@ -1,7 +1,9 @@
 /**
  * Card minting (design §2.3 step 7): one single-use Stripe Issuing card per closed mandate, spending
  * controls capped at the mandate amount (integer minor units in the card currency), locked to the
- * supplier's merchant category and country. Stripe's merchant-ID spending control is a private
+ * supplier's merchant category and country. Single use is also set at Stripe
+ * (lifecycle_controls.cancel_after.payment_count = 1), which standard "Issuing for your business"
+ * programs require. Stripe's merchant-ID spending control is a private
  * preview, so the merchant itself is locked at the webhook (network ID → SpendWrit merchant ID,
  * compared byte for byte with the mandate). Caps live in both places: the authority decides, the
  * card's controls are the backstop.
@@ -127,6 +129,7 @@ export async function mintSingleUseCard(deps: CardDeps, input: ClosedMandateForC
     type: "virtual",
     status: "active",
     spending_controls: spendingControlsFor(input),
+    lifecycle_controls: { cancel_after: { payment_count: 1 } },
     metadata: { spendwrit_mandate_id: input.mandate_id, spendwrit_request_id: input.request_id, spendwrit_merchant_id: input.merchant.merchant_id, synthetic: "true" }
   };
   const card = await deps.stripe.createCard(params, `spendwrit-card-${input.mandate_id}`);

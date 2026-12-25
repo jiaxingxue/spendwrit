@@ -17,7 +17,8 @@
   "https://spendwrit-supplier-a.pages.dev",
   "https://spendwrit-supplier-b.pages.dev",
   "https://spendwrit-supplier-c.pages.dev",
-  "https://spendwrit-verifier.pages.dev"
+  "https://spendwrit-verifier.pages.dev",
+  "https://spendwrit-buyer.pages.dev"
  ],
  "peer_policy": {
   "mode": "closed",

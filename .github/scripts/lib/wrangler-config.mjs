@@ -6,7 +6,8 @@
 // booleans, inline arrays and inline tables. Anything else throws, and a
 // config that can't be read is never deployed as a preview (fail closed).
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 
 /** Binding tables whose identity says which data or route a Worker uses. */
 export const BINDING_KINDS = {
@@ -402,5 +403,144 @@ export function previewSafetyOfFile(configPath, productionWorkers, d1Pins = {}) 
     return safety.ok ? previewD1Pinned(cfg, d1Pins) : safety;
   } catch (err) {
     return { ok: false, reason: `config could not be read (${err.message}), so no preview` };
+  }
+}
+
+/** The wrangler config files a Pages site may carry, in the order wrangler reads them. */
+export const PAGES_CONFIG_FILES = ["wrangler.json", "wrangler.jsonc", "wrangler.toml"];
+
+function serviceList(v, where) {
+  if (v === undefined) return { list: undefined, reason: null };
+  if (!Array.isArray(v)) return { list: null, reason: `${where} services is not a list` };
+  for (const b of v) {
+    if (!b || typeof b !== "object" || !nonEmpty(b.binding) || !nonEmpty(b.service)) return { list: null, reason: `${where} has a service binding without a binding and service name` };
+    if (b.environment !== undefined) return { list: null, reason: `${where} service binding ${b.binding} sets "environment"; name the Worker itself instead` };
+  }
+  return { list: v, reason: null };
+}
+
+/**
+ * Whether a Pages site's service bindings are safe for one deploy mode. Fail closed.
+ * Pages has only two environments: [env.production] / [env.preview] override the top level, and
+ * without an override the top level applies to both (Cloudflare, "Pages Functions: Configuration").
+ *   - production: the bindings production uses ([env.production] services, else the top level)
+ *     must each name a production Worker (targets.json); no service name in the top level or
+ *     [env.production] may end in -preview;
+ *   - preview: the bindings previews use ([env.preview] services, else the top level, which is
+ *     then refused) must each name <production Worker>-preview, never a production Worker.
+ * @param {Record<string, any>} cfg  parsed Pages config
+ * @param {"preview" | "production"} mode
+ * @param {Set<string>} productionWorkers  production Worker names (targets.json)
+ * @param {Set<string>} [previewWorkers]  preview only: the <name>-preview Workers this preview
+ *   deploys; when given, every preview binding must name one of them
+ * @returns {{ ok: boolean, reason: string | null }}
+ */
+export function pagesServiceSafety(cfg, mode, productionWorkers = new Set(), previewWorkers) {
+  const top = serviceList(cfg?.services, "the top level");
+  const prodEnv = serviceList(cfg?.env?.production?.services, "[env.production]");
+  const prevEnv = serviceList(cfg?.env?.preview?.services, "[env.preview]");
+  for (const s of [top, prodEnv, prevEnv]) if (s.reason) return { ok: false, reason: s.reason };
+  if (mode === "production") {
+    const named = [...(top.list ?? []), ...(prodEnv.list ?? [])].filter((b) => b.service.endsWith("-preview"));
+    if (named.length > 0) return { ok: false, reason: `production service binding ${named.map((b) => `${b.binding} -> ${b.service}`).join(", ")} names a -preview Worker` };
+    const used = prodEnv.list ?? top.list ?? [];
+    const unknown = used.filter((b) => !productionWorkers.has(b.service));
+    if (unknown.length > 0) return { ok: false, reason: `production service binding ${unknown.map((b) => `${b.binding} -> ${b.service}`).join(", ")} is not a production Worker in targets.json` };
+    return { ok: true, reason: null };
+  }
+  if (mode !== "preview") return { ok: false, reason: `unknown deploy mode ${mode}` };
+  if (prevEnv.list === undefined && top.list !== undefined && top.list.length > 0)
+    return { ok: false, reason: "the top-level service bindings would apply to previews too; declare [[env.preview.services]] bound to <name>-preview" };
+  const allowed = new Set([...productionWorkers].map((w) => `${w}-preview`));
+  const bad = (prevEnv.list ?? []).filter((b) => productionWorkers.has(b.service) || !allowed.has(b.service));
+  if (bad.length > 0) return { ok: false, reason: `[env.preview] service binding ${bad.map((b) => `${b.binding} -> ${b.service}`).join(", ")} must name <production Worker>-preview` };
+  const notDeployed = previewWorkers ? (prevEnv.list ?? []).filter((b) => !previewWorkers.has(b.service)) : [];
+  if (notDeployed.length > 0) return { ok: false, reason: `[env.preview] service binding ${notDeployed.map((b) => `${b.binding} -> ${b.service}`).join(", ")} names a Worker this preview does not deploy` };
+  return { ok: true, reason: null };
+}
+
+/**
+ * Wrangler's redirected config, relative to a directory. `wrangler pages deploy` looks for it in
+ * its working directory and every parent and, if found, uses the config it points to instead of
+ * wrangler.{json,jsonc,toml} (wrangler 4.176.0, findRedirectedWranglerConfig). Pages refuses
+ * `--config`, so the only safe answer is to refuse any redirect at all.
+ */
+export const REDIRECT_CONFIG = ".wrangler/deploy/config.json";
+
+/** dir and each parent up to the filesystem root, the way wrangler walks them. */
+function selfAndParents(dir) {
+  const out = [];
+  for (let d = path.resolve(dir); ; ) {
+    out.push(d);
+    const up = path.dirname(d);
+    if (up === d) return out;
+    d = up;
+  }
+}
+
+function isFile(p) {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Every REDIRECT_CONFIG in dir or a parent of it (anything at that path counts, file or not). */
+export function redirectsAbove(dir) {
+  return selfAndParents(dir)
+    .map((d) => path.join(d, REDIRECT_CONFIG))
+    .filter((p) => existsSync(p));
+}
+
+/** Every REDIRECT_CONFIG at any depth under dir (symlinked directories are checked, not entered). */
+export function redirectsBelow(dir) {
+  const found = [];
+  const visit = (d) => {
+    if (existsSync(path.join(d, REDIRECT_CONFIG))) found.push(path.join(d, REDIRECT_CONFIG));
+    let entries;
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) if (e.isDirectory() && !lstatSync(path.join(d, e.name)).isSymbolicLink()) visit(path.join(d, e.name));
+  };
+  if (existsSync(dir)) visit(path.resolve(dir));
+  return found;
+}
+
+/**
+ * The config `wrangler pages deploy` reads from cwd `dir` when no redirect exists: for each name
+ * in PAGES_CONFIG_FILES order, dir and then every parent (so a wrangler.json in a parent wins over
+ * a wrangler.toml in dir, as in wrangler). Undefined when there is none.
+ */
+export function pagesConfigFor(dir) {
+  for (const name of PAGES_CONFIG_FILES) for (const d of selfAndParents(dir)) if (isFile(path.join(d, name))) return path.join(d, name);
+  return undefined;
+}
+
+/**
+ * pagesServiceSafety for a Pages site directory, checking exactly the config wrangler will use
+ * when deploying from it. Fail closed: a redirected config (REDIRECT_CONFIG) in the directory or
+ * any parent, more than one config file in the directory, or a config that can't be read is
+ * refused. A config in a parent directory is checked like the site's own. No config anywhere:
+ * nothing is bound, safe.
+ */
+export function pagesServiceSafetyOfDir(siteDir, mode, productionWorkers, previewWorkers) {
+  const redirects = redirectsAbove(siteDir);
+  if (redirects.length > 0)
+    return { ok: false, reason: `wrangler would follow a redirected config (${redirects.map((r) => path.relative(siteDir, r) || r).join(", ")}) instead of the one checked here; remove it` };
+  const local = PAGES_CONFIG_FILES.filter((f) => existsSync(path.join(siteDir, f)));
+  if (local.length > 1) return { ok: false, reason: `more than one wrangler config (${local.join(", ")})` };
+  const configPath = pagesConfigFor(siteDir);
+  if (configPath === undefined) return { ok: true, reason: null };
+  const inDir = path.dirname(configPath) === path.resolve(siteDir);
+  const label = inDir ? path.basename(configPath) : `parent-directory config ${path.relative(siteDir, configPath)}`;
+  try {
+    const res = pagesServiceSafety(parseWranglerConfig(readFileSync(configPath, "utf8"), configPath), mode, productionWorkers, previewWorkers);
+    return res.ok || inDir ? res : { ok: false, reason: `${label}: ${res.reason}` };
+  } catch (err) {
+    return { ok: false, reason: `${label} could not be read (${err.message})` };
   }
 }

@@ -53,6 +53,34 @@ describe("conformance checks catch failures (self-test against fixtures)", () =>
     expect(c.checkForeignRouter(sites.broken, { SPENDWRIT_SUPPLIER_B_URL: "https://api.openrouter.example" })).not.toEqual([]);
     expect(c.checkForeignRouter({ ...sites.broken, m: { llm_router: { base_url: "https://spendwrit-x.evil.example/v1" } } }, {})).toEqual([]);
   });
+  it("design §3 Peers row, P-WS7-1: allowed_peers may add the buyer's own origin once, and nothing else", () => {
+    const PROD = "https://spendwrit-buyer.pages.dev";
+    const PREVIEW = "https://pr-16.spendwrit-pv-buyer.pages.dev";
+    const base = sites.good.m.allowed_peers as string[];
+    expect(base).toContain(PROD);
+    const suppliers = base.filter((x) => x !== PROD);
+    const peers = (extra: string[], env: NodeJS.ProcessEnv = {}, url = sites.good.base) =>
+      c.checkBuyerRouterAndPeers({ ...sites.good, base: url, m: { ...sites.good.m, allowed_peers: [...suppliers, ...extra] } }, env);
+    const unexpected = (p: string[]) => p.filter((x) => x.startsWith("allowed_peers has unexpected"));
+    // Own origin accepted: production, the site under test, or the configured preview origin.
+    expect(peers([])).toEqual([]);
+    expect(peers([PROD])).toEqual([]);
+    expect(peers([new URL(sites.good.base).origin])).toEqual([]);
+    expect(peers([PREVIEW], { SPENDWRIT_BUYER_URL: `${PREVIEW}/` }, `${PREVIEW}/`)).toEqual([]);
+    // Any other extra origin refused, including another SpendWrit origin or an unconfigured preview.
+    for (const other of ["https://evil.example", "https://spendwrit-sim-acquirer.pages.dev", PREVIEW, "https://pr-17.spendwrit-pv-buyer.pages.dev"]) {
+      expect(unexpected(peers([other])), other).toEqual([`allowed_peers has unexpected ${other}`]);
+    }
+    // Two extras refused: own + another, own twice, or production + preview together.
+    expect(unexpected(peers([PROD, "https://evil.example"]))).toEqual(["allowed_peers has unexpected https://evil.example"]);
+    expect(unexpected(peers([PROD, PROD]))).toEqual([`allowed_peers has unexpected ${PROD}`]);
+    expect(unexpected(peers([PROD, PREVIEW], { SPENDWRIT_BUYER_URL: PREVIEW }, `${PREVIEW}/`))).toHaveLength(1);
+    // Look-alike origins refused (exact match only).
+    for (const look of ["https://spendwrit-buyer.pages.dev.", "https://spendwrit-buyer.pages.dev:8443", "http://spendwrit-buyer.pages.dev",
+      "https://spendwrit-buyer.pages.dev/", "https://SPENDWRIT-BUYER.pages.dev", "https://spendwrit-buyer.pages.dev.evil.example"]) {
+      expect(unexpected(peers([look])), look).toEqual([`allowed_peers has unexpected ${look}`]);
+    }
+  });
   it("§2, §2.2, §3.1 network rules name each broken rule; agent order is not a spec rule", () => {
     const p = c.checkNetworks(sites.broken).join("\n");
     for (const s of expected.brokenNetworkRules) expect(p).toContain(s);

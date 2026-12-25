@@ -39,6 +39,17 @@ describe("create_requisition: pre-check (decision 15: provisional)", () => {
     expect(bound.every((r) => r.request_id === key && r.synthetic === true)).toBe(true);
   });
 
+  it("refuses a session whose MAC differs only in base64url padding bits", async () => {
+    const h = harness();
+    const good = await h.cookie(REQUESTER);
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    // Toggle the lowest bit of the last character: for a MAC whose length is not a
+    // multiple of 4 characters that bit is padding, so a lax decoder would accept it.
+    const last = good.at(-1)!;
+    const twin = good.slice(0, -1) + alphabet[alphabet.indexOf(last) ^ 1]!;
+    expect((await h.call("POST", "/api/requisitions", { cookie: twin, key: requestId(), body: CHAIRS })).status).toBe(401);
+  });
+
   it("refuses a receiver (separation of duties) and a missing or forged session", async () => {
     const h = harness();
     const asReceiver = await h.call("POST", "/api/requisitions", { persona: RECEIVER, key: requestId(), body: CHAIRS });
