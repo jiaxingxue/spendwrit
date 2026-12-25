@@ -23,6 +23,7 @@
 import type { Role } from "@spendwrit/contracts";
 import { json, ProblemError } from "./http.js";
 import { base64url } from "./ids.js";
+import { addressKey, runKey, withinLimit, type RateLimiter } from "./rate-limit.js";
 import type { PaymentsStore } from "../payments/src/store.js";
 import type { Store } from "./store.js";
 import { SESSION_COOKIE, sessionKeyUsable, signSession, type Persona, type PersonaResolver } from "./session.js";
@@ -81,6 +82,8 @@ export interface PersonaSwitchOptions {
   newRun?: () => string;
   /** "Reset demo": retire the old run's spend history and revoke its open mandates (cards). */
   endRun?: (org_id: string, demo_run: string) => Promise<void>;
+  /** POSTs that start a run count per address; persona switches inside a run count per run (rate-limit.ts). */
+  limiter?: RateLimiter | undefined;
 }
 
 export interface SessionView {
@@ -141,8 +144,12 @@ export class PersonaSwitch {
     if (secret === undefined || !(await sessionKeyUsable(secret))) {
       throw new ProblemError("misconfigured", { detail: "SESSION_HMAC_KEY is not set or not usable; no persona session can be issued" });
     }
-    const body = await readBody(request);
     const current = await this.options.sessions.resolve(request);
+    const switching = path === "/api/session" && current?.demo_run !== undefined;
+    if (!(await withinLimit("SESSION_LIMITER", this.options.limiter, switching ? runKey(current.org_id, current.demo_run!) : addressKey(request)))) {
+      throw new ProblemError("rateLimited", { detail: "Too many demo sessions were started or switched in the last minute. Nothing was changed; wait a minute and try again." });
+    }
+    const body = await readBody(request);
     let persona: DemoPersona;
     let run: string;
     if (path === "/api/session/reset") {
