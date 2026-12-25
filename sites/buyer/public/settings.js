@@ -13,8 +13,14 @@
 // same way the runtime's boot does, with the runtime's own selectTopRouter and LlmClient.
 /* global window, sessionStorage, localStorage, AbortSignal, URL, URLSearchParams, FormData, Blob, Request, TextDecoder */
 
-/** Production hosts of the five SpendWrit sites, and their Pages preview subdomains. */
-export const SPENDWRIT_HOST = /^(?:[a-z0-9-]+\.)?spendwrit-(?:buyer|supplier-a|supplier-b|supplier-c|verifier)\.pages\.dev$/i;
+/**
+ * Hosts of the five SpendWrit sites (compared after hostKey: lowercase, no trailing dot, no
+ * port), anchored at both ends: the production Pages projects spendwrit-<site>.pages.dev, the
+ * preview projects spendwrit-pv-<site>.pages.dev (.github/deploy/targets.json `previewProject`,
+ * in the preview account), and one subdomain label of either (pr-<N>.… previews, <hash>.…
+ * deployments).
+ */
+export const SPENDWRIT_HOST = /^(?:[a-z0-9-]+\.)?spendwrit-(?:pv-)?(?:buyer|supplier-a|supplier-b|supplier-c|verifier)\.pages\.dev$/i;
 
 /** Headers that carry a credential; none may go to a SpendWrit origin. */
 export const CREDENTIAL_HEADERS = ["authorization", "proxy-authorization", "x-api-key", "api-key", "anthropic-api-key", "openai-api-key", "x-goog-api-key"];
