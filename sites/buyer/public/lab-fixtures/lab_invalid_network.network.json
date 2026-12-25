@@ -1,0 +1,24 @@
+{
+  "metadata": {
+    "description": "SpendWrit Conformance lab fixture (synthetic, deliberately invalid): two agents share one name and the front agent calls an agent that does not exist. The runtime must refuse it before any model call. It is in no agent-manifest.json."
+  },
+  "llm_config": { "model_name": "default" },
+  "tools": [
+    {
+      "name": "lab_front",
+      "function": { "description": "Lab front agent (synthetic).", "parameters": { "type": "object", "properties": { "request": { "type": "string" } }, "required": ["request"] } },
+      "instructions": "Synthetic lab fixture. Never run.",
+      "tools": ["lab_helper", "lab_missing_agent"]
+    },
+    {
+      "name": "lab_helper",
+      "function": { "description": "Lab helper agent (synthetic).", "parameters": { "type": "object", "properties": { "request": { "type": "string" } }, "required": ["request"] } },
+      "instructions": "Synthetic lab fixture. Never run."
+    },
+    {
+      "name": "lab_helper",
+      "function": { "description": "A second agent with the same name (synthetic).", "parameters": { "type": "object", "properties": { "request": { "type": "string" } }, "required": ["request"] } },
+      "instructions": "Synthetic lab fixture. Never run."
+    }
+  ]
+}
