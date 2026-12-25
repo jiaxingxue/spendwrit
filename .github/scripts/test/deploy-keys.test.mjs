@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1031,6 +1031,16 @@ test("nonce ledger: its own Worker, deployed before every Worker that binds it, 
   assert.equal(bound, 8, "the authority and the three Supplier Kits, in production and in previews");
 });
 
+/** The file's text, or null if there is no such file. */
+function readFileSyncOrNull(file) {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 test("production Supplier Kits: one pinned public mandate key, the same in all three, and the one the buyer publishes", () => {
   const vars = ["a", "b", "c"].map((x) => parseToml(readFileSync(path.join(REPO_ROOT, `services/supplier-kit/wrangler.${x}.toml`), "utf8")));
   const pins = vars.map((cfg) => cfg.vars.AUTHORITY_MANDATE_JWKS);
@@ -1044,6 +1054,6 @@ test("production Supplier Kits: one pinned public mandate key, the same in all t
     assert.equal(cfg.env.preview.vars.AUTHORITY_MANDATE_JWKS, undefined, "previews read their own PR's key");
   }
   // sites/ reaches main with the buyer site; from then on the pin must be the published key.
-  const published = path.join(REPO_ROOT, "sites/buyer/public/.well-known/jwks.json");
-  if (existsSync(published)) assert.deepEqual(JSON.parse(readFileSync(published, "utf8")).keys.filter((k) => k.kid.startsWith("buyer-mandate-")), keys);
+  const published = readFileSyncOrNull(path.join(REPO_ROOT, "sites/buyer/public/.well-known/jwks.json"));
+  if (published !== null) assert.deepEqual(JSON.parse(published).keys.filter((k) => k.kid.startsWith("buyer-mandate-")), keys);
 });
