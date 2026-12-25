@@ -97,4 +97,47 @@ describe("Buyer Desk frame-src: the three supplier bridges", () => {
     const strip = (t: string) => t.split("\n").map((l) => l.replace(/frame-src [^;]*/, "frame-src X"));
     expect(strip(built)).toEqual(strip(committed));
   });
+
+  // Chris (PR #45): any other frame is refused. CSP Level 3 §6.7.2 source matching, for the source
+  // forms these policies use ('self' and https host-sources with a path, no port, no wildcard).
+  const allows = (sources: string[], self: string, target: string): boolean => {
+    const t = new URL(target);
+    return sources.some((s) => {
+      if (s === "'self'") return t.origin === new URL(self).origin;
+      if (s.startsWith("'")) return false;
+      const src = new URL(s);
+      if (src.protocol !== t.protocol || src.host !== t.host) return false;
+      return src.pathname.endsWith("/") ? t.pathname.startsWith(src.pathname) : t.pathname === src.pathname;
+    });
+  };
+
+  it("any other frame is refused: only 'self' and the three listed bridges match frame-src", async () => {
+    const cases: [string, string, string[], number][] = [
+      ["https://spendwrit-buyer.pages.dev", committed, PROD, 0],
+      [PREVIEW_ORIGIN, (await build()).headersForOrigin(PREVIEW_ORIGIN, "preview"), preview(42), 42]
+    ];
+    for (const [self, text, bridges, pr] of cases) {
+      for (const p of PAGES) {
+        const src = frameSrc(csp(text, p));
+        const ok = (u: string) => allows(src, self, u);
+        // Allowed: the buyer's own pages and each listed supplier's bridge.
+        expect(ok(`${self}/lab`), p).toBe(true);
+        for (const b of bridges) expect(ok(`${b}action-bridge.html`), `${p} ${b}`).toBe(true);
+        // A URL nobody listed.
+        for (const u of ["https://example.com/bridge/action-bridge.html", "https://evil.pages.dev/bridge/", "https://spendwrit-verifier.pages.dev/bridge/action-bridge.html", "https://spendwrit-supplier-d.pages.dev/bridge/action-bridge.html"]) expect(ok(u), `${p} ${u}`).toBe(false);
+        for (const b of bridges) {
+          const { origin, host } = new URL(b);
+          // Another path on a supplier origin.
+          for (const path of ["/", "/index.html", "/agent-manifest.json", "/bridge", "/bridges/action-bridge.html", "/api/catalogue", "/x/bridge/action-bridge.html"]) expect(ok(`${origin}${path}`), `${p} ${origin}${path}`).toBe(false);
+          // The same bridge over another scheme, port or subdomain.
+          for (const u of [`http://${host}/bridge/action-bridge.html`, `https://${host}:8443/bridge/action-bridge.html`, `https://x.${host}/bridge/action-bridge.html`]) expect(ok(u), `${p} ${u}`).toBe(false);
+        }
+        // Another preview's hosts (and, for a preview, the production hosts).
+        const others = pr === 0 ? [...preview(42), ...preview(7)] : [...preview(7), ...preview(43), ...PROD];
+        for (const b of others) expect(ok(`${b}action-bridge.html`), `${p} ${b}`).toBe(false);
+      }
+      // The bridge page itself frames nothing but its own origin.
+      expect(frameSrc(csp(text, "/bridge/action-bridge.html"))).toEqual(["'self'"]);
+    }
+  });
 });

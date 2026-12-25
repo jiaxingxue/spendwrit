@@ -15,6 +15,18 @@ const read = (site: string, file: string) => readFileSync(join(SITES, site, file
 const json = (site: string, file: string): Any => JSON.parse(read(site, file));
 const ORIGINS = { "supplier-a": "spendwrit_supplier_a", "supplier-b": "spendwrit_supplier_b", "supplier-c": "spendwrit_supplier_c", verifier: "spendwrit_verifier" } as const;
 const NETWORK = (site: keyof typeof ORIGINS) => json(site, `public/${ORIGINS[site]}.network.json`);
+const BUYER_BRIDGES = ["a", "b", "c"].map((x) => `https://spendwrit-supplier-${x}.pages.dev/bridge/`);
+// directive name -> its sources, in policy order; a repeated directive fails the test.
+const cspDirectives = (policy: string | undefined): Map<string, string[]> => {
+  expect(policy).toBeTruthy();
+  const out = new Map<string, string[]>();
+  for (const part of policy!.split(";").map((x) => x.trim()).filter(Boolean)) {
+    const [name, ...sources] = part.split(/\s+/);
+    expect(out.has(name!.toLowerCase()), `duplicate ${name}`).toBe(false);
+    out.set(name!.toLowerCase(), sources);
+  }
+  return out;
+};
 
 describe.each(Object.keys(ORIGINS) as (keyof typeof ORIGINS)[])("%s", (site) => {
   const manifest = json(site, "public/agent-manifest.json");
@@ -94,8 +106,17 @@ describe.each(Object.keys(ORIGINS) as (keyof typeof ORIGINS)[])("%s", (site) => 
     for (const p of ["/", "/index.html", "/404.html", "/site.js", "/site-actions.js", "/runtime/engine.js", "/actions/dispatch.js", "/bridge/action-bridge.html", "/api/catalogue", "/llm/x"]) {
       expect(acao(p), p).toBeUndefined();
     }
-    const buyer = headersFor(parseHeaders(readFileSync(join(SITES, "buyer/public/_headers"), "utf8")), "/");
-    expect(headersFor(rules, "/")["content-security-policy"]).toBe(buyer["content-security-policy"]);
+    // Chris (PR #45): all other rules must still match. Buyer frames must be exactly self + 3
+    // bridges; supplier and Verifier frames must be exactly 'self'.
+    const buyerRules = parseHeaders(readFileSync(join(SITES, "buyer/public/_headers"), "utf8"));
+    const buyer = cspDirectives(headersFor(buyerRules, "/")["content-security-policy"]);
+    for (const p of ["/", "/lab"]) expect(cspDirectives(headersFor(buyerRules, p)["content-security-policy"]).get("frame-src"), p).toEqual(["'self'", ...BUYER_BRIDGES]);
+    for (const p of ["/", "/index.html"]) {
+      const own = cspDirectives(headersFor(rules, p)["content-security-policy"]);
+      expect([...own.keys()], p).toEqual([...buyer.keys()]);
+      for (const [d, sources] of buyer) if (d !== "frame-src") expect(own.get(d), `${p} ${d}`).toEqual(sources);
+      expect(own.get("frame-src"), p).toEqual(["'self'"]);
+    }
     expect(headersFor(rules, "/bridge/action-bridge.html")["x-frame-options"]).toBeUndefined();
     expect(headersFor(rules, "/bridge/action-bridge.html")["content-security-policy"]).not.toMatch(/frame-ancestors/);
   });
