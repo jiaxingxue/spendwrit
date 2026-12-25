@@ -10,6 +10,7 @@ const settings: Any = await import(new URL("../public/settings.js", import.meta.
 const engineMod: Any = await import(new URL("../runtime/vendor/engine.js", import.meta.url).href);
 const llmMod: Any = await import(new URL("../runtime/vendor/llm.js", import.meta.url).href);
 const manifest = (await import("../public/agent-manifest.json", { with: { type: "json" } })).default;
+const targets = (await import("../../../.github/deploy/targets.json", { with: { type: "json" } })).default as { pages: { project: string; previewProject: string }[] };
 
 const SITE = "https://spendwrit-buyer.pages.dev";
 const KEY = "sk-test-VISITOR-KEY-DO-NOT-SEND";
@@ -67,6 +68,44 @@ describe("router checks", () => {
       expect(settings.routerProblem(r, SITE), r).toBe("");
     }
     expect(settings.hostKey("Spendwrit-Buyer.Pages.Dev..")).toBe("spendwrit-buyer.pages.dev");
+  });
+
+  // Review of PR #27: previews deploy to spendwrit-pv-<site> projects (targets.json previewProject).
+  const PREVIEW_HOSTS = targets.pages.flatMap((p) => [`pr-16.${p.previewProject}.pages.dev`, `${p.previewProject}.pages.dev`, `0123abcd.${p.previewProject}.pages.dev`]);
+
+  it("covers every production and preview Pages project in targets.json", () => {
+    expect(targets.pages.map((p) => p.previewProject).sort()).toEqual(["spendwrit-pv-buyer", "spendwrit-pv-supplier-a", "spendwrit-pv-supplier-b", "spendwrit-pv-supplier-c", "spendwrit-pv-verifier"]);
+    for (const p of targets.pages) {
+      expect(settings.SPENDWRIT_HOST.test(`${p.project}.pages.dev`), p.project).toBe(true);
+      expect(settings.SPENDWRIT_HOST.test(`${p.previewProject}.pages.dev`), p.previewProject).toBe(true);
+    }
+  });
+
+  it.each(PREVIEW_HOSTS)("refuses the preview host %s, with trailing dot, mixed case and any port", (host) => {
+    for (const r of [`https://${host}/v1`, `https://${host}./v1`, `https://${host.toUpperCase()}/v1`, `https://${host}:8443/v1`, `https://${host}.:443/v1`]) {
+      expect(settings.isOurs(r, SITE), r).toBe(true);
+      expect(settings.routerProblem(r, SITE), r).toMatch(/SpendWrit address/);
+    }
+  });
+
+  it("preview host matching stays anchored: lookalikes are not SpendWrit", () => {
+    for (const r of ["https://pr-16.spendwrit-pv-supplier-a.pages.dev.evil.test/v1", "https://spendwrit-pv-supplier-a.pages.dev-evil.test/v1", "https://xspendwrit-pv-buyer.pages.dev/v1",
+      "https://spendwrit-pv-supplier-d.pages.dev/v1", "https://spendwrit-pvbuyer.pages.dev/v1", "https://spendwrit-pv-pv-buyer.pages.dev/v1", "https://a.b.spendwrit-pv-verifier.pages.dev.x/v1"]) {
+      expect(settings.isOurs(r, SITE), r).toBe(false);
+      expect(settings.routerProblem(r, SITE), r).toBe("");
+    }
+  });
+
+  it("the network guard refuses a credential to every preview supplier site and the preview verifier", async () => {
+    const sent: string[] = [];
+    const win: Any = { fetch: vi.fn(async (u: string) => { sent.push(String(u)); return new Response("ok"); }) };
+    settings.guardNetwork(win, { siteOrigin: "https://pr-16.spendwrit-pv-buyer.pages.dev", getKey: () => KEY });
+    for (const site of ["supplier-a", "supplier-b", "supplier-c", "verifier"]) {
+      const r = `https://pr-16.spendwrit-pv-${site}.pages.dev`;
+      await expect(win.fetch(`${r}/api/catalogue`, { headers: { "x-api-key": KEY } }), r).rejects.toThrow(/Blocked/);
+      await expect(win.fetch(`${r.toUpperCase()}.:8443/api/catalogue`, { headers: { Authorization: `Bearer ${KEY}` } }), r).rejects.toThrow(/Blocked/);
+    }
+    expect(sent).toEqual([]);
   });
 
   it("the network guard refuses a credential to every normalised SpendWrit host variant", async () => {

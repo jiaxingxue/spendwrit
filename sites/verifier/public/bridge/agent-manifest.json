@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "name": "spendwrit_verifier"
+    }
+  ],
+  "actions": {
+    "version": 1
+  }
+}

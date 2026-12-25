@@ -1,0 +1,52 @@
+# Other origins: Supplier A/B/C storefronts and the Verifier (WS7 skeletons)
+
+Four Cloudflare Pages projects next to the Buyer Desk (`sites/buyer`), one per origin in
+design v3 §1. Sandbox only, no real money; all sample data is synthetic.
+
+| Site | Pages project | Network (front agent) | Read actions | Functions forward to |
+|---|---|---|---|---|
+| `sites/supplier-a` | `spendwrit-supplier-a` | `spendwrit_supplier_a` (`storefront`) | `get_catalogue`, `get_supplier_facts` | `SUPPLIER_KIT` → `spendwrit-supplier-kit-a` |
+| `sites/supplier-b` | `spendwrit-supplier-b` | `spendwrit_supplier_b` (`storefront`) | same | `SUPPLIER_KIT` → `spendwrit-supplier-kit-b` |
+| `sites/supplier-c` | `spendwrit-supplier-c` | `spendwrit_supplier_c` (`storefront`) | same | `SUPPLIER_KIT` → `spendwrit-supplier-kit-c` |
+| `sites/verifier` | `spendwrit-verifier` | `spendwrit_verifier` (`verifier_desk`) | `get_receipt_chain`, `get_receipt` | `RECEIPTS` → `spendwrit-authority` (GET only) |
+
+What every one of them is:
+
+- **Read-only to agents.** Storefronts are Q&A only (design §2.3 step 3): read actions
+  only, no partner networks, no MCP server, no private-context allow rules,
+  `allowed_peers: []`, `peer_policy.mode: closed`. The build refuses anything else.
+- **No route can receive a visitor key.** There is no `/llm` route. Each manifest names a
+  third-party HTTPS router that the browser calls directly, with `publisher_funded: false`.
+  Supplier B names a different, foreign router on purpose (design §3 BYOK row, §6 check 5).
+  The Functions in `forward.ts` forward a fixed list of paths and methods and drop
+  credential headers. Every other path is a 404 (`public/404.html`, which has no script).
+- **Not connected yet.** The service bindings are commented out in each `wrangler.toml`
+  until the Workers deploy. Until then, every forwarded route answers 503 problem+json.
+
+## Shared with the Buyer Desk, not copied
+
+`origin-build.mjs` reuses `sites/buyer/scripts/build.mjs` (HOCON parser, validator and
+network checks), the one pinned and patched runtime in `sites/buyer/runtime/vendor/`, the
+action dispatch in `sites/buyer/src/actions/dispatch.js`, the page script and the styles.
+`forward.ts` reuses the Buyer Desk's header scrubbing. The supplier routes forward their own explicit
+allowlist (`SUPPLIER_FORWARDED_HEADERS`: the RFC 9421 Web Bot Auth and UCP 2026-08-25 headers the
+Supplier Kit reads); the Verifier uses the Buyer Desk's `/api` allowlist.
+
+## Files per site
+
+| Path | What |
+|---|---|
+| `network/<network>.hocon` | Network source. Edit this, never the JSON |
+| `src/actions/read-actions.json` | The manifest's `actions` block plus each action's definition and same-origin GET path (protected) |
+| `public/agent-manifest.json`, `public/links.json`, `public/index.html` | Hand-written |
+| `public/<network>.network.json`, `public/_headers`, `public/bridge/*`, `public/404.html` | Generated and committed; `--check` fails if they are stale |
+| `functions/` | Thin route files that call `sites/shared/forward.ts` |
+
+## Commands (from the repository root)
+
+```shell
+npm run build --workspace sites/supplier-a   # or supplier-b, supplier-c, verifier
+npm run check --workspace sites/supplier-a
+npx vitest run --project unit sites/shared
+npx vitest run --project conformance
+```

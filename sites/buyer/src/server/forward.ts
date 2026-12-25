@@ -71,8 +71,17 @@ export function problem(status: number, title: string, detail: string): Response
 
 /** The request as the authority sees it: same method and URL, allowlisted headers, the body's exact bytes. */
 export async function scrubbed(request: Request): Promise<Request> {
+  return scrubbedWith(request, forwardedHeaderNames(request));
+}
+
+/**
+ * `request` with only the headers in `names` (lowercase), same method and URL, and the body's
+ * exact bytes. Shared with the other origins' forwarders (sites/shared/forward.ts), which pass
+ * their own allowlists.
+ */
+export async function scrubbedWith(request: Request, names: readonly string[]): Promise<Request> {
   const headers = new Headers();
-  for (const name of forwardedHeaderNames(request)) {
+  for (const name of names) {
     const value = request.headers.get(name);
     if (value !== null) headers.set(name, value);
   }
