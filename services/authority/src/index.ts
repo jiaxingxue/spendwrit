@@ -8,6 +8,7 @@ import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-gua
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
 import { createMcpServer, originPolicy, UNAVAILABLE_MANDATES } from "../mcp/src/index.js";
 import { cardNetworkModeFrom, deadlineFrom, Payments, simNetworkSecretFor, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
+import { Approvals } from "./approvals.js";
 import { createApp } from "./app.js";
 import type { D1DatabaseLike } from "./d1.js";
 import { NoOpinionDecisionClient } from "./decisions.js";
@@ -151,7 +152,8 @@ export default {
     const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer });
     // TODO(WS2 mandate store): swap UNAVAILABLE_MANDATES for the real one.
     const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now() });
-    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes);
+    const approvals = new Approvals({ store, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.evaluateApproval(id, approver) });
+    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };

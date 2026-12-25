@@ -16,9 +16,10 @@
  * MCP (WS8, ../mcp): POST /mcp is the read-only MCP 2026-07-28 server; it checks Origin and the
  * MCP headers itself and reads the persona session only for tools/call.
  *
- * Not routed yet (404 until then): approvals, step-up challenge (Day 6 / Day 11).
+ * Not routed yet (404 until then): the passkey step-up challenge (Day 11).
  */
 import { IDEMPOTENCY_HEADER } from "@spendwrit/contracts";
+import type { Approvals } from "./approvals.js";
 import type { McpServer } from "../mcp/src/server.js";
 import type { Payments } from "../payments/src/index.js";
 import { json, problem, ProblemError } from "./http.js";
@@ -58,8 +59,8 @@ function idempotencyKey(request: Request): string {
   return key;
 }
 
-export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null): App {
-  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes);
+export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null): App {
+  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals);
   if (!payments) return inner;
   return {
     // Every response names the card network (SpendWrit-Card-Network, and the label "Simulated card
@@ -73,7 +74,7 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver, 
   };
 }
 
-function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null): App {
+function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null): App {
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);
@@ -111,6 +112,17 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
         }
         if ((m = path.match(/^\/api\/requisitions\/([^/]+)\/decision$/)) && request.method === "GET") {
           return json(await service.getDecision(persona, decodeURIComponent(m[1]!)));
+        }
+        if (approvals && path === "/api/approvals" && request.method === "GET") {
+          return json(await approvals.list(persona, url.searchParams.get("status")));
+        }
+        if (approvals && (m = path.match(/^\/api\/approvals\/([^/]+)$/)) && request.method === "GET") {
+          return json(await approvals.get(persona, decodeURIComponent(m[1]!)));
+        }
+        if (approvals && (m = path.match(/^\/api\/approvals\/([^/]+)\/decision$/)) && request.method === "POST") {
+          const key = idempotencyKey(request);
+          const result = await approvals.decide(persona, key, decodeURIComponent(m[1]!), await readJson(request, key));
+          return json(result.ack, result.status);
         }
         if (path === "/api/kill-switch" && payments) {
           if (request.method === "GET") {

@@ -28,6 +28,23 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 - **Rotation.** The Worker knows its current keys only. Before a key is ever rotated, it needs the old public keys too, or receipts signed before would stop verifying in `verify_receipt`.
 - Tables: migration `0006_signed_receipts.sql`. Once applied anywhere, a migration is never edited.
 
+### Approver inbox (`src/approvals.ts`)
+
+| Operation | Route | Notes |
+|---|---|---|
+| `listApprovals` | `GET /api/approvals` | Cards the persona may decide, in its own demo run. `?status=` pending (default), approved, denied or expired. |
+| `getApprovalCard` | `GET /api/approvals/{card_id}` | Any persona of the same run, so the requester can follow it. |
+| `decideApproval` | `POST /api/approvals/{card_id}/decision` | `Idempotency-Key`. Approve or deny, naming the `decision_digest` shown on the card. |
+
+- **The card** is written with the award, in one transaction, from fields the supplier signed and the policy decision only. The agent's note is labelled and decides nothing.
+- **Who decides.** The role the policy asked for (the owner may act for a manager, and reviews escalated purchases), never the requester. Cedar's separation-of-duties rules run again at the decision.
+- **The rules run again on an approval.** If they now block, ask for a higher role or need a passkey, it is refused. The kill switch stops approvals; denials still work.
+- **One decision per card.** A primary key lets one commit, whoever races. A card expires after 72 hours or with the supplier's quote, whichever is first, and no approval can follow.
+- **Signed.** An approval is signed with the `approval` key over the digest of exactly what was approved. A denial's receipt signs a digest with no lines and a zero amount, so it can never be read as an approval.
+- **Without an approval key** (production until `APPROVAL_SIGNING_JWK` exists) nothing can be decided: 503.
+- **Not built yet:** the passkey step-up (owner-tier cards can be denied, not approved) and Slack, which will call the same `decide`.
+- Tables: migration `0007_approvals.sql`.
+
 ### Supplier connection (`src/http-suppliers.ts`)
 
 `SUPPLIER_MODE = "http"` sends each quote request to the real Supplier Kit origin: `POST /api/quotes`, then at most one `POST /api/quotes/counter`.
@@ -121,7 +138,7 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 | `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production leaves `SUPPLIER_MODE` unset until the supplier sites are live |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 
-Not today, by build-plan day: approval cards, durable wait (Durable Object alarm, spike S2), Slack and the inbox (Day 6); passkey step-up and solo mode (Day 11); closed mandate issue and the checkout call to `Payments.mintCard` (WS2/WS5, Day 6); QBO (WS8, Day 11). The API works with no MCP. `evaluateApproval` (SoD at the approval stage) is ready for the Day 6 approval route.
+Not today, by build-plan day: Slack (Day 6); passkey step-up and solo mode (Day 11); closed mandate issue and the checkout call to `Payments.mintCard` (WS2/WS5, Day 6); QBO (WS8, Day 11). The API works with no MCP.
 
 Decision 12 (`X-SpendWrit-Simulate: budget-spent`) belongs to `/llm/default`, which the buyer site's Pages Function serves (contracts `llm/default-endpoint.md`, producer WS7), so this Worker has no hook for it.
 

@@ -57,6 +57,7 @@ import { ProblemError } from "./http.js";
 import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
 import type { ReceiptDraft, ReceiptLog, ReceiptScope, StageCondition } from "./receipts.js";
+import { ApprovalStore, buildCard, cardDigest, type StoredCard } from "./approvals.js";
 import type { Persona } from "./session.js";
 import { DEFAULT_DEMO_RUN, quarterOf, type Next, type RequestRow, type SpendRow, type Store, type VendorRow } from "./store.js";
 import { SUPPLIER_DIRECTORY, type QuoteRequestBody, type SupplierClient, type SupplierReply } from "./suppliers.js";
@@ -157,6 +158,14 @@ interface QuoteAssessment {
   revised_jws: string | null;
   rule: VolumeRule | null;
   counter_applied: boolean;
+  /** Until when the supplier honours the final lines. */
+  valid_until: string | null;
+}
+
+/** The kid that signed a quote whose signature was already verified. */
+function signerKid(jws: string): string {
+  const header = JSON.parse(atob(jws.slice(0, jws.indexOf(".")).replace(/-/g, "+").replace(/_/g, "/"))) as { kid: string };
+  return header.kid;
 }
 
 export class AuthorityService {
@@ -467,7 +476,7 @@ export class AuthorityService {
   }
 
   private async assess(request_id: string, requisition: Requisition, qr: { quote_request_id: string; supplier: Supplier }, reply: SupplierReply, strictOwner: boolean): Promise<QuoteAssessment> {
-    const a: QuoteAssessment = { quote_request_id: qr.quote_request_id, supplier: qr.supplier, reply: reply.kind, jws: null, quote_hash: null, payload: null, compliant: false, codes: [], checks: [], verdicts: [], vendor: null, final_lines: [], final_total: 0, final_hash: null, revised_jws: null, rule: null, counter_applied: false };
+    const a: QuoteAssessment = { quote_request_id: qr.quote_request_id, supplier: qr.supplier, reply: reply.kind, jws: null, quote_hash: null, payload: null, compliant: false, codes: [], checks: [], verdicts: [], vendor: null, final_lines: [], final_total: 0, final_hash: null, revised_jws: null, rule: null, counter_applied: false, valid_until: null };
     if (reply.kind === "unknown") {
       a.codes.push("OUTCOME_UNKNOWN");
       a.checks.push({ check: "quote.reply", result: "fail", reason_code: "OUTCOME_UNKNOWN" });
@@ -491,6 +500,7 @@ export class AuthorityService {
     const payload = verdict.payload;
     a.payload = payload;
     a.final_lines = payload.lines;
+    a.valid_until = payload.valid_until;
     a.final_total = payload.totals.total.amount_minor;
     a.final_hash = verdict.quote_hash;
 
@@ -564,6 +574,7 @@ export class AuthorityService {
     a.revised_jws = reply.jws;
     a.final_hash = revised.quote_hash;
     a.final_lines = revised.payload.lines;
+    a.valid_until = revised.payload.valid_until;
     a.final_total = revised.payload.totals.total.amount_minor;
     a.checks.push({ check: "negotiation.counter", result: "pass", reason_code: "NEGOTIATION_COUNTER_APPLIED" });
   }
@@ -629,6 +640,7 @@ export class AuthorityService {
     let next: Next;
     let decision: PolicyOutcome | null = null;
     let award: Record<string, unknown> | null = null;
+    let card: StoredCard | null = null;
 
     if (!best || (unknown.length > 0 && compliant.length < quotesNeeded)) {
       if (unknown.length > 0) {
@@ -714,8 +726,19 @@ export class AuthorityService {
         this.store.updateRequisitionState(requisition.requisition_id, finalState),
         this.store.updateRequestState(request_id, finalState, decision.outcome, decision.reason_codes, next, at)
       );
-      // TODO(Day 6, WS4 approvals): for pending_approval, build the approval card from signed fields
-      // and gate data, start the durable wait (Durable Object alarm, spike S2) and post to Slack.
+      const signed_jws = best.counter_applied ? best.revised_jws! : best.jws!;
+      card = buildCard({
+        card_id: this.deps.ids.next("apc"),
+        request_id,
+        award_id,
+        signed: { supplier: payload.supplier, total: money(best.final_total, currency), lines: best.final_lines, quote_hash: best.final_hash!, signer_kid: signerKid(signed_jws), valid_until: best.valid_until! },
+        decision,
+        requester_id: requisition.requester.actor_id,
+        note: `Asked for: ${requisition.items.map((i) => `${i.quantity} x ${i.description}`).join("; ")}`,
+        created_ms: Date.parse(at)
+      });
+      if (card) statements.push(new ApprovalStore(this.store).insert(card, { requisition_id: requisition.requisition_id, scope: await this.scopeOf(requisition), approved_action_digest: await cardDigest(card) }));
+      // TODO(Slack): post the card. The Slack button calls Approvals.decide with method "slack".
     }
     const scope = await this.scopeOf(requisition);
     const system = { actor_id: "svc_authority", role: "system" } as const;
@@ -750,6 +773,21 @@ export class AuthorityService {
         recorded_at: at
       }));
     }
+    if (card && decision) {
+      statements.push(this.receipt(scope, {
+        receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
+        request_id,
+        event: "approval_requested",
+        actor: system,
+        subject: { requisition_id: requisition.requisition_id, award_id: card.award_id, card_id: card.card_id, decision_id: decision.decision_id },
+        amount: card.signed_fields.amount,
+        outcome: decision.outcome,
+        reason_codes: decision.reason_codes,
+        checks: [{ check: "approval.card_from_signed_fields", result: "pass" }],
+        versions: decision.versions,
+        recorded_at: at
+      }));
+    }
     await this.store.db.batch(statements);
     await this.deps.receipts.flush(scope);
   }
@@ -778,6 +816,14 @@ export class AuthorityService {
     }
     if (row.state === "quotes_requested" && row.requisition_id && this.deps.now() - Date.parse(row.updated_at) > (this.deps.quoteRoundStaleMs ?? DEFAULT_QUOTE_ROUND_STALE_MS)) {
       row = (await this.expireStaleRound(row)) ?? row;
+    }
+    if (row.state === "pending_approval" && row.requisition_id) {
+      const cards = new ApprovalStore(this.store);
+      const card = await cards.forRequisition(row.requisition_id, this.deps.now());
+      if (card?.status === "expired") {
+        await cards.recordExpiry(card, this.deps.now());
+        row = (await this.store.getRequest(request_id)) ?? row;
+      }
     }
     const status: RequestStatus = { request_id, known: true, receipt_id: row.receipt_id as ReceiptId, action: row.action, state: row.state, updated_at: row.updated_at };
     if (row.requisition_id) status.requisition_id = row.requisition_id;
@@ -871,9 +917,8 @@ export class AuthorityService {
 
   /**
    * Separation of duties at approval (requester ≠ approver ≠ receiver), evaluated by policy-guard's
-   * Cedar rules on the awarded total. Read-only: it records nothing.
-   * TODO(Day 6, WS4 approvals): POST /api/approvals/{card_id}/decision calls this with the
-   * approver from the session, then checks the card's decision_digest and step-up.
+   * Cedar rules on the awarded total. Read-only: it records nothing. Approvals.decide calls it
+   * with the approver from the session.
    */
   async evaluateApproval(requisition_id: string, approver: Party, receiver?: Party): Promise<PolicyOutcome> {
     const found = await this.store.getRequisition(requisition_id);
