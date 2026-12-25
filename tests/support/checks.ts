@@ -231,9 +231,13 @@ export function checkBuyerRouterAndPeers(s: Site, env = process.env): string[] {
   }
   const known = (["supplier-a", "supplier-b", "supplier-c", "verifier"] as const).flatMap((o) => spendwritOrigins(o, env));
   // P-WS7-1 (approved by Chris, 24 Dec): the buyer's own origin, for its same-origin MCP 2026-07-28
-  // server, may be listed once. "Own" is an exact string match on the site under test or a
-  // configured buyer origin; anything else (or a second own entry) stays unexpected.
-  const own = [origin, ...spendwritOrigins("buyer", env)];
+  // server, may be listed once, as an exact string match; anything else (or a second own entry)
+  // stays unexpected. A deployed site (preview or production) must list exactly the origin it is
+  // served from: each deploy builds with SITE_ORIGIN = that origin (.github/scripts/deploy.mjs),
+  // so a preview listing production is refused. Local dev only: a loopback site serves the
+  // committed default build, which names the production origin (or the configured buyer URL)
+  // because a 127.0.0.1 port is not a deploy origin, so those are accepted there as well.
+  const own = isLoopback(new URL(s.base)) ? [origin, ...spendwritOrigins("buyer", env)] : [origin];
   let ownSeen = false;
   for (const x of peers) {
     if (known.includes(x)) continue;
