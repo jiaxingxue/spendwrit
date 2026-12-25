@@ -413,17 +413,24 @@ test("generateKeys: skips existing secrets unless rotating; private JWK only goe
     assert.deepEqual(first.rows.map((r) => [r.secret, r.action.split(" ")[0]]), [
       ["MANDATE_SIGNING_JWK", "skipped"],
       ["RECEIPT_SIGNING_JWK", "generated"],
+      ["APPROVAL_SIGNING_JWK", "generated"],
       ["WEB_BOT_AUTH_SIGNING_JWK", "generated"],
       ["QUOTE_SIGNING_JWK", "error:"]
     ]);
     assert.equal(first.errors.length, 1);
-    assert.deepEqual(puts.map((p) => p.n), ["RECEIPT_SIGNING_JWK", "WEB_BOT_AUTH_SIGNING_JWK"]);
+    assert.deepEqual(puts.map((p) => p.n), ["RECEIPT_SIGNING_JWK", "APPROVAL_SIGNING_JWK", "WEB_BOT_AUTH_SIGNING_JWK"]);
     assert.ok(puts.every((p) => typeof p.v.d === "string"));
     assert.ok(first.published.every((p) => !("d" in p.jwk)));
     assert.deepEqual(first.published.map((p) => [p.site, p.file]), [
       ["buyer", ".well-known/jwks.json"],
+      ["buyer", ".well-known/jwks.json"],
       ["buyer", ".well-known/http-message-signatures-directory"]
     ]);
+
+    // The run that adds the approval key to a deployment that already has the others makes only that one.
+    const added = generateKeys({ resolved, rotate: false, cf: cf(["MANDATE_SIGNING_JWK", "RECEIPT_SIGNING_JWK", "WEB_BOT_AUTH_SIGNING_JWK"]) });
+    assert.deepEqual(added.published.map((p) => p.secret), ["APPROVAL_SIGNING_JWK"]);
+    assert.match(added.published[0].jwk.kid, /^buyer-approval-\d{8}-/);
 
     const rotated = generateKeys({ resolved, rotate: true, cf: cf(["MANDATE_SIGNING_JWK"]) });
     assert.equal(rotated.rows[0].action, "rotated");
@@ -436,7 +443,7 @@ test("generateKeys: skips existing secrets unless rotating; private JWK only goe
       }
     };
     const partial = generateKeys({ resolved, rotate: false, cf: flaky });
-    assert.deepEqual(partial.published.map((p) => p.secret), ["MANDATE_SIGNING_JWK", "WEB_BOT_AUTH_SIGNING_JWK", "QUOTE_SIGNING_JWK"]);
+    assert.deepEqual(partial.published.map((p) => p.secret), ["MANDATE_SIGNING_JWK", "APPROVAL_SIGNING_JWK", "WEB_BOT_AUTH_SIGNING_JWK", "QUOTE_SIGNING_JWK"]);
     assert.equal(partial.errors.length, 1);
     assert.match(partial.rows.find((r) => r.secret === "RECEIPT_SIGNING_JWK").action, /^error/);
   } finally {
@@ -466,7 +473,7 @@ test("generate-keys main always writes public-keys.json, even when listing or pu
         process.stdout.write = silence;
       }
       const written = JSON.parse(readFileSync(path.join(out, "public-keys.json"), "utf8"));
-      assert.deepEqual(written.map((p) => p.secret), ["MANDATE_SIGNING_JWK", "RECEIPT_SIGNING_JWK"]);
+      assert.deepEqual(written.map((p) => p.secret), ["MANDATE_SIGNING_JWK", "RECEIPT_SIGNING_JWK", "APPROVAL_SIGNING_JWK"]);
       assert.ok(written.every((p) => !("d" in p.jwk)));
       assert.equal(res.errors.length, 1);
       assert.match(readFileSync(process.env.GITHUB_OUTPUT, "utf8"), /^errors=true$/m);
