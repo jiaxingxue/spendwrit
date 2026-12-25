@@ -523,6 +523,49 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
     expect(router.sent).toHaveLength(0);
   });
 
+  it("guided demo step 1: with the budget spent the script goes on to quotes once the requisition passed the precheck", async () => {
+    const router = mockRouter();
+    const headers = { [SIMULATE_HEADER]: SIMULATE_BUDGET_SPENT };
+    const env = { ...ENV, LLM_BUDGET: namespace().ns };
+    const tool = (name: string) => ({ type: "function", function: { name, parameters: { type: "object" } } });
+    const ask = async (body: object) => (await (await handleDefault({ request: chatRequest(body, headers), env }, { fetch: router.fetch })).json()).choices[0].message;
+    // What each agent sees: its own request, its tool call, and that tool's result as the runtime writes it.
+    const turn = (said: string, name: string, result: object) => [{ role: "user", content: said }, { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name, arguments: "{}" } }] }, { role: "tool", tool_call_id: "c1", content: JSON.stringify(result) }];
+    const requisitionTools = [tool("website_create_requisition"), tool("website_get_request_status")];
+    const frontTools = [tool("requisition_agent"), tool("quote_collector"), tool("policy_explainer")];
+    const quoteTools = [tool("website_request_quotes")];
+    const created = (result: object, prompt: string = GUIDED_PROMPTS[0]) => ask({ messages: turn(prompt, "website_create_requisition", result), tools: requisitionTools });
+
+    const made = await created({ status: "succeeded", result: { state: "prechecked", requisition_id: "req_Yx3uCIeF5Y3w5PIf" } });
+    expect(made.content).toMatch(/^Requisition req_Yx3uCIeF5Y3w5PIf is created and ready for quotes\. \(Guided demo, scripted reply/);
+    const front = await ask({ messages: turn(GUIDED_PROMPTS[0], "requisition_agent", { cruse: 1, text: made.content }), tools: frontTools });
+    expect(front.tool_calls[0].function.name).toBe("quote_collector");
+    const request = JSON.parse(front.tool_calls[0].function.arguments).request;
+    const quotes = await ask({ messages: [{ role: "user", content: request }], tools: quoteTools });
+    expect(quotes.tool_calls[0].function.name).toBe("website_request_quotes");
+    expect(JSON.parse(quotes.tool_calls[0].function.arguments)).toEqual({ requisition_id: "req_Yx3uCIeF5Y3w5PIf", supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] });
+    // It asks once: after the result, both agents finish with a labelled sentence.
+    const asked = await ask({ messages: turn(request, "website_request_quotes", { status: "succeeded", result: { state: "quotes_requested", requisition_id: "req_Yx3uCIeF5Y3w5PIf" } }), tools: quoteTools });
+    expect(asked.tool_calls).toBeUndefined();
+    const end = await ask({ messages: turn(GUIDED_PROMPTS[0], "quote_collector", { cruse: 1, text: asked.content }), tools: frontTools });
+    expect(end.tool_calls).toBeUndefined();
+    expect(end.content).toMatch(/^The quote step has finished.*Guided demo, scripted reply/);
+
+    // No quotes for a requisition that was declined, unclear or stopped by policy, or for step 6.
+    for (const m of [
+      await created({ status: "cancelled" }),
+      await created({ status: "unknown", requestId: "x" }),
+      await created({ status: "succeeded", result: { state: "blocked", requisition_id: "req_Yx3uCIeF5Y3w5PIf" } }),
+      await created({ status: "succeeded", result: { state: "prechecked", requisition_id: "req_Yx3uCIeF5Y3w5PIf" } }, GUIDED_PROMPTS[1]),
+    ]) {
+      expect(m.tool_calls).toBeUndefined();
+      expect(m.content).not.toMatch(/ready for quotes/);
+      const next = await ask({ messages: turn(GUIDED_PROMPTS[0], "requisition_agent", { cruse: 1, text: m.content }), tools: frontTools });
+      expect(next.tool_calls).toBeUndefined();
+    }
+    expect(router.sent).toHaveLength(0);
+  });
+
   it("guided demo step 6: with the budget spent the blocked-case prompt gets its own labelled scripted answer", async () => {
     const router = mockRouter();
     const headers = { [SIMULATE_HEADER]: SIMULATE_BUDGET_SPENT };
