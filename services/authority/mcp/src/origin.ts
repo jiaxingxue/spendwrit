@@ -4,6 +4,7 @@
  * own pages, never a supplier, the Verifier or any other site, and it sends no CORS headers.
  *
  *   - production: exactly BUYER_ORIGIN.
+ *     A missing or unknown deployment value gets the same strict rule.
  *   - preview: BUYER_ORIGIN and its per-PR Pages aliases `https://pr-<N>.<buyer host>` (the CI
  *     preview deploys to branch pr-<N>, .github/scripts/deploy.mjs).
  *   - local: also http://127.0.0.1:<port> and http://localhost:<port> (`wrangler pages dev`).
@@ -13,7 +14,7 @@
  */
 export type OriginPolicy = (origin: string) => boolean;
 
-export function originPolicy(buyerOrigin: string, deployment: string): OriginPolicy {
+export function originPolicy(buyerOrigin: string, deployment: string | undefined): OriginPolicy {
   const buyer = new URL(buyerOrigin);
   const exact = buyer.origin;
   // Exact string comparison, no regex built from the configured host: the alias is the literal
@@ -28,7 +29,7 @@ export function originPolicy(buyerOrigin: string, deployment: string): OriginPol
   };
   return (origin) => {
     if (origin === exact) return true;
-    if (deployment !== "production" && isPreviewAlias(origin)) return true;
+    if (deployment === "preview" && isPreviewAlias(origin)) return true;
     return deployment === "local" && local.test(origin);
   };
 }

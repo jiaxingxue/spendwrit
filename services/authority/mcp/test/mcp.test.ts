@@ -282,7 +282,7 @@ describe("MCP transport: HTTP rules, Origin and size limits", () => {
   });
 
   it("matches origins exactly: a backslash or any other lookalike of the buyer site is refused", () => {
-    for (const deployment of ["production", "preview", "local"]) {
+    for (const deployment of ["production", "preview", "local", "", "Production", undefined]) {
       const allowed = originPolicy("https://spendwrit-pv-buyer.pages.dev", deployment);
       expect(allowed("https://spendwrit-pv-buyer.pages.dev"), deployment).toBe(true);
       for (const origin of [
@@ -303,7 +303,7 @@ describe("MCP transport: HTTP rules, Origin and size limits", () => {
       ]) {
         expect(allowed(origin), `${deployment} ${origin}`).toBe(false);
       }
-      expect(allowed("https://pr-16.spendwrit-pv-buyer.pages.dev"), deployment).toBe(deployment !== "production");
+      expect(allowed("https://pr-16.spendwrit-pv-buyer.pages.dev"), deployment).toBe(deployment === "preview");
     }
   });
 
