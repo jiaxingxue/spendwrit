@@ -52,6 +52,8 @@ export interface SessionStore {
   claim(scope: string, key: string, bodyHash: string): Promise<IdempotencyClaim>;
   finish(scope: string, key: string, response: StoredResponse): Promise<void>;
   release(scope: string, key: string): Promise<void>;
+  /** RFC 9421 nonce ledger for admission: true on first use of `key`, false while it is remembered. */
+  claimNonce(key: string, expiresAt: number, now: number): Promise<boolean>;
 }
 
 interface IdemRow {
@@ -61,6 +63,7 @@ interface IdemRow {
 
 const sessionKey = (id: string) => `s:${id}`;
 const idemKey = (scope: string, key: string) => `i:${scope}:${key}`;
+const nonceKey = (key: string) => `n:${key}`;
 
 export class KvSessionStore implements SessionStore {
   constructor(private readonly kv: KvLike) {}
@@ -100,5 +103,12 @@ export class KvSessionStore implements SessionStore {
 
   async release(scope: string, key: string): Promise<void> {
     await this.kv.delete(idemKey(scope, key));
+  }
+
+  async claimNonce(key: string, expiresAt: number, now: number): Promise<boolean> {
+    const seen = (await this.kv.get(nonceKey(key))) as { expires_at: number } | undefined;
+    if (seen && seen.expires_at > now) return false;
+    await this.kv.put(nonceKey(key), { expires_at: expiresAt });
+    return true;
   }
 }

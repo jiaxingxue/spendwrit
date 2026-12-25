@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Supplier C General Supplies (synthetic) storefront · SpendWrit sandbox (synthetic data)</title>
+    <meta name="description" content="Storefront of Supplier C General Supplies (synthetic), a fictional general supplies supplier in the SpendWrit sandbox. Q&amp;A only, no real goods or money, synthetic data.">
+    <link rel="agent-manifest" href="./agent-manifest.json">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./site.js"></script>
+  </head>
+  <body>
+    <div class="synthetic-banner" data-testid="synthetic-data-banner" role="note">SANDBOX, no real money · Synthetic data</div>
+    <header class="shell-header" data-testid="app-shell">
+      <div class="brand">
+        <h1>Supplier C General Supplies (synthetic)</h1>
+        <p class="tagline">A fictional general supplies supplier in the SpendWrit sandbox. Ask about the catalogue; this storefront answers questions only.</p>
+      </div>
+    </header>
+
+    <main>
+      <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+        <h2 id="assistant-heading">Ask Supplier C</h2>
+        <p>Ask about products, list prices, attributes or lead times. The assistant answers from the synthetic catalogue. It takes no orders and gives no binding quotes: those come only through a buyer's purchasing system, signed by the supplier.</p>
+        <p class="assistant-note">Your messages go to the model router you choose in the AI model settings, called straight from this browser. A key you add is never sent to SpendWrit.</p>
+        <p class="assistant-note">Supplier C also has a labelled "misbehaving" test mode in the sandbox (overcharge, injected notes, wrong item) so the buyer's controls can be shown catching it.</p>
+        <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load.</p>
+        <div id="agent-app">
+          <div data-ns-slot="header"></div>
+          <div class="assistant-panels">
+            <div data-ns-slot="chat"></div>
+            <div data-ns-slot="agents"></div>
+          </div>
+          <div data-ns-slot="settings"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="shell-footer">
+      <p class="synthetic-label" data-testid="synthetic-data-footer">Synthetic data only: Supplier C General Supplies (synthetic), its catalogue, prices and merchant details are fictional. Sandbox: no real money, goods or orders.</p>
+      <nav aria-label="Agent files">
+        <span>Agent files:</span>
+        <a data-testid="agent-files-manifest" href="./agent-manifest.json">agent-manifest.json</a>
+        <a data-testid="agent-files-network" href="./spendwrit_supplier_c.network.json">spendwrit_supplier_c.network.json</a>
+        <a href="./links.json">links.json</a>
+      </nav>
+      <p class="note">Open Agentic Web MVP Profile 0.3 (c664b0f) site. Runtime: agentic-web skill runtime at c664b0f with the SpendWrit write-confirm patch (shared with the Buyer Desk).</p>
+    </footer>
+  </body>
+</html>

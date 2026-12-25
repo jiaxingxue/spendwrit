@@ -31,12 +31,13 @@
     "https://spendwrit-supplier-a.pages.dev",
     "https://spendwrit-supplier-b.pages.dev",
     "https://spendwrit-supplier-c.pages.dev",
-    "https://spendwrit-verifier.pages.dev"
+    "https://spendwrit-verifier.pages.dev",
+    "https://spendwrit-buyer.pages.dev"
   ],
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "Only the three SpendWrit supplier storefronts and the SpendWrit Verifier, each after the visitor approves a consent card. Supplier answers are never decision inputs."
+    "note": "Only the three SpendWrit supplier storefronts and the SpendWrit Verifier, each after the visitor approves a consent card, plus this site's own origin for its same-origin MCP 2026-07-28 server at /mcp (no consent card; a preview build lists its own preview origin instead). Supplier answers are never decision inputs."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",

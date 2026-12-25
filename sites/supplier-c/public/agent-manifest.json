@@ -1,0 +1,86 @@
+{
+  "brand": "SpendWrit Supplier C General Supplies (synthetic)",
+  "networks": [
+    {
+      "name": "spendwrit_supplier_c",
+      "front_man": "storefront",
+      "hocon": "./spendwrit_supplier_c.network.json",
+      "description": "Storefront assistant of Supplier C General Supplies (synthetic), a fictional general supplies supplier in the SpendWrit sandbox: answers questions about its synthetic catalogue. Q&A only: it takes no orders, gives no binding quotes and moves no money.",
+      "tags": [
+        "agentified-website",
+        "storefront",
+        "sandbox",
+        "synthetic-data"
+      ],
+      "sample_queries": [
+        "Do you sell ergonomic chairs?",
+        "Do you have bread flour?",
+        "What paper do you stock?"
+      ]
+    }
+  ],
+  "llm_router": {
+    "base_url": "https://openrouter.ai/api/v1",
+    "publisher_funded": false,
+    "mock": false,
+    "byok_router": "https://openrouter.ai/api/v1"
+  },
+  "allowed_peers": [],
+  "peer_policy": {
+    "mode": "closed",
+    "deny_origins": [],
+    "note": "Calls no partner sites and shares no actions with them. Q&A only: a buyer site that loads this network shows its answers as \"supplier says\", never as a quote or a decision input."
+  },
+  "agent_mcp": {
+    "protocol": "nsdeploy-agent-mcp/v1",
+    "network": "spendwrit_supplier_c",
+    "front_man": "storefront",
+    "available": false,
+    "reason": "This network runs in the visitor's browser; this origin publishes no MCP server."
+  },
+  "theme": {
+    "primary": "#7a4b16"
+  },
+  "linking": {
+    "protocol": "nsdeploy-link/v1",
+    "exports": [
+      {
+        "network": "spendwrit_supplier_c",
+        "front_man": "storefront",
+        "aliases": [
+          "spendwrit_supplier_c",
+          "storefront"
+        ],
+        "url": "spendwrit_supplier_c"
+      }
+    ],
+    "imports": [],
+    "link_updates": {
+      "mode": "browser-local"
+    }
+  },
+  "deployment": {
+    "mode": "static",
+    "self_contained_runtime": true,
+    "browser_mock": false,
+    "direct_byok": true,
+    "direct_mcp_requires_cors": true,
+    "public_mcp_facade": false,
+    "note": "Cloudflare Pages: static files plus same-origin Pages Functions that forward /api, /ucp and /.well-known/ucp to the Supplier Kit Worker. No model key ever reaches this origin."
+  },
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_catalogue",
+      "get_supplier_facts"
+    ],
+    "effects": {
+      "read": [
+        "get_catalogue",
+        "get_supplier_facts"
+      ]
+    }
+  }
+}
