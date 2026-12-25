@@ -264,8 +264,9 @@ export class Store {
 
   /** Every category a requisition is checked under. */
   async categoriesOf(requisition: Requisition): Promise<Categories> {
-    const row = await this.db.prepare("SELECT description, categories FROM spend_records WHERE requisition_id = ?").bind(requisition.requisition_id).first<{ description: string; categories: string | null }>();
-    return row ? parseCategories(row) : [requisition.category ?? "other"];
+    const row = await this.db.prepare("SELECT categories FROM spend_records WHERE requisition_id = ?").bind(requisition.requisition_id).first<{ categories: string | null }>();
+    if (row?.categories) return JSON.parse(row.categories) as Categories;
+    return purchaseCategories(requisition.items.map((i) => i.description), []);
   }
 
   /** The demo run a requisition was created in (its spend record's run). */

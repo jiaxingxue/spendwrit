@@ -171,6 +171,9 @@ describe("categories and the split rule", () => {
     await create(h, wants("Ergonomic office chairs", 240000));
     await h.d1.prepare("UPDATE spend_records SET category = 'other', categories = NULL").run();
     expect((await create(h, wants("Office stools", 240000))).decision.reason_codes).toContain("SPLIT_AGGREGATED");
+    const { id } = await create(h, { ...wants("", 100000), items: [...wants("Desk stapler", 1, 1).items, ...wants("Office chair", 1, 1).items] });
+    await h.d1.prepare("UPDATE spend_records SET category = 'other', categories = NULL").run();
+    expect(await h.store.categoriesOf((await h.store.getRequisition(id))!.requisition)).toEqual(["general_supplies", "office_furniture"]);
   });
 
   it("looks at every item, not only the first", async () => {

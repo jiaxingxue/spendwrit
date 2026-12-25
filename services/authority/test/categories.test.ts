@@ -31,7 +31,6 @@ describe("keywordCategories", () => {
     ["Bench scrapers", ["general_supplies"]],
     ["Hand cream", ["general_supplies"]],
     ["Mouse traps", ["general_supplies"]],
-    ["Dining service for 8", ["general_supplies"]],
     // Apart, both count.
     ["Ergonomic chairs – ink black", ["office_furniture", "general_supplies"]],
     ["Chairs - laptops", ["office_furniture", "it_equipment"]],
@@ -63,7 +62,7 @@ describe("keywordCategories", () => {
 
 describe("isChair", () => {
   it("is true for chairs, not for things that go with them", () => {
-    for (const d of ["Ergonomic office chairs with lumbar support", "Office chair", "Chairs, black"]) expect(isChair(d), d).toBe(true);
+    for (const d of ["Ergonomic office chairs with lumbar support", "Office chair", "Chairs, black", "Office chairs part no. AB-12"]) expect(isChair(d), d).toBe(true);
     for (const d of ["Chair cushions", "Chair covers", "Desk", "Chairman's portrait"]) expect(isChair(d), d).toBe(false);
   });
 });

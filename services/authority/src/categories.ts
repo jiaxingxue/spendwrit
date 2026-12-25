@@ -31,7 +31,7 @@ export const CATEGORY_KEYWORDS: Record<Exclude<Category, "other">, readonly stri
     "ink", "toner", "battery", "light bulb", "lamp", "mat", "tablecloth", "cloth", "towel", "tissue", "napkin", "glove", "apron",
     "soap", "detergent", "bleach", "disinfectant", "sponge", "mop", "broom", "dishwasher tablet", "cleaning tablet", "bench scraper", "hand cream", "mouse trap", "cake server", "pie server", "measuring cup",
     "egg timer", "machine oil", "engine oil", "toilet seat", "bin liner", "cleaning supply", "cleaning product",
-    "dining service", "dinner service", "tea service", "knife", "knives", "spoon", "fork", "whisk", "spatula", "utensil", "tray", "bowl"
+    "knife", "knives", "spoon", "fork", "whisk", "spatula", "utensil", "tray", "bowl"
   ],
   baking_ingredients: [
     "flour", "sugar", "yeast", "butter", "margarine", "egg", "milk", "cream", "salt", "oil", "baking powder", "baking soda", "cornstarch",
@@ -115,7 +115,7 @@ export function purchaseCategories(descriptions: readonly string[], answers: rea
   return [...new Set(all)] as [Category, ...Category[]];
 }
 
-const CHAIR_PARTS = /^(?:cushion|cover|mat|pad|leg|arm|armrest|headrest|caster|castor|wheel|glide|part|repair|rental)s?$/;
+const CHAIR_PARTS = /^(?:cushion|cover|mat|pad|leg|armrest|headrest|caster|castor|wheel|glide|repair|rental)s?$/;
 
 /** Whether an item is a chair, not a part for one: chairs are what the furniture price band was drawn from. */
 export function isChair(description: string): boolean {
