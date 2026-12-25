@@ -9,9 +9,16 @@
 //   node deploy.mjs preview --pr <N> --prebuilt <dir>
 //                                             Pages previews (previewProject, branch pr-<N>) + preview workers
 //   node deploy.mjs production --phase workers wrangler deploy each existing worker
+//   node deploy.mjs production --phase pages-projects
+//                                             create missing Pages projects only (so their
+//                                             runtime secrets can be set before the sites deploy)
 //   node deploy.mjs production --phase pages --prebuilt <dir>
 //                                             create missing Pages projects, deploy sites
-//   node deploy.mjs secret-plan                "<worker> <SECRET>" lines for runtime secrets
+//   node deploy.mjs secret-plan                "worker <name> <SECRET>" and "pages <project> <SECRET>"
+//                                             lines for production runtime secrets
+//   node deploy.mjs check-runtime-secrets      refuse a production deploy whose
+//                                             SIM_NETWORK_WEBHOOK_SECRET is missing (for a
+//                                             Worker in simulated mode) or unusable
 //   node deploy.mjs urls --mode preview --pr N | --mode production
 //                                             outputs SPENDWRIT_*_URL and summary
 //   add --dry-run to print the commands instead of running them.
@@ -21,6 +28,8 @@
 // deploy (previews: --env preview, and only databases pinned as previewD1 in
 // targets.json that differ from every production one). Preview workers also get the previewSecrets listed in
 // targets.json (only names in PREVIEW_SECRET_ALLOWLIST), value on stdin.
+// Pages runtimeSecrets (only names in PAGES_SECRET_ALLOWLIST) are production
+// only; Pages previews get no secrets, and no LLM_* name reaches any preview.
 //
 // Needs CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in the environment for
 // preview/production (wrangler reads them). It never prints either. Previews
@@ -46,7 +55,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } 
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
-import { loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, projectFor, resolveTargets } from "./lib/targets.mjs";
+import { loadTargets, neverInPreview, pagesUrl, PREVIEW_SECRET_ALLOWLIST, projectFor, resolveTargets } from "./lib/targets.mjs";
 import { pagesServiceSafetyOfDir, parseWranglerConfig, previewD1Pinned, REDIRECT_CONFIG, redirectsBelow } from "./lib/wrangler-config.mjs";
 
 function parseArgs(argv) {
@@ -67,12 +76,13 @@ function wranglerBin(root) {
 }
 
 /**
- * Every runtimeSecrets and previewSecrets name in targets.json. The runner
- * strips these from every child's environment: a secret reaches wrangler only
- * as stdin `input` to the one `wrangler secret put` that needs it.
+ * Every runtimeSecrets and previewSecrets name in targets.json (workers and
+ * pages). The runner strips these from every child's environment: a secret
+ * reaches wrangler only as stdin `input` to the one `secret put` that needs it.
  */
 export function secretNamesOf(targets) {
   const names = new Set();
+  for (const p of targets?.pages ?? []) for (const s of p.runtimeSecrets ?? []) names.add(s);
   for (const w of targets?.workers ?? []) for (const s of [...(w.runtimeSecrets ?? []), ...(w.previewSecrets ?? [])]) names.add(s);
   return names;
 }
@@ -358,6 +368,7 @@ export function pushPreviewSecrets(runner, root, worker, env) {
   const notes = [];
   if (!worker.preview?.ok) return notes;
   for (const name of worker.previewSecrets ?? []) {
+    if (neverInPreview(name)) throw new Error(`refusing to push ${name} into a preview Worker: no LLM key or router in any preview`);
     if (!PREVIEW_SECRET_ALLOWLIST.includes(name)) throw new Error(`refusing to push ${name} into a preview Worker: not in the preview allowlist`);
     const value = env[name];
     if (typeof value !== "string" || value === "") {
@@ -367,6 +378,45 @@ export function pushPreviewSecrets(runner, root, worker, env) {
     // capture: wrangler's own output stays out of the log too.
     runner.run(wranglerBin(root), ["secret", "put", name, "--config", worker.config, "--env", "preview"], { cwd: path.join(root, worker.dir), input: value, capture: true });
     notes.push(`${name} updated`);
+  }
+  return notes;
+}
+
+/**
+ * The public, preview-only SIM_NETWORK_WEBHOOK_SECRET in services/authority and
+ * services/sim-acquirer wrangler.toml [env.preview.vars] (PREVIEW_SIM_NETWORK_SECRET in their
+ * source). The production deploy refuses it, as both Workers do at run time.
+ */
+export const PREVIEW_SIM_NETWORK_SECRET = "preview-only-preview-only-preview-only";
+export const MIN_SIM_NETWORK_SECRET_LENGTH = 32;
+const SIM_SECRET = "SIM_NETWORK_WEBHOOK_SECRET";
+
+/**
+ * Before any production Worker is deployed: every Worker whose production [vars] sets
+ * CARD_NETWORK_MODE = "simulated" must list SIM_NETWORK_WEBHOOK_SECRET in its runtimeSecrets,
+ * must not carry a committed value in [vars], and the GitHub production secret must be set.
+ * A set value must be at least 32 characters, differ from the public preview value and differ
+ * from STRIPE_WEBHOOK_SECRET (the two networks never share a secret). Names only in errors and
+ * notes, never a value.
+ * @returns {string[]} summary lines
+ */
+export function checkRuntimeSecrets(root, workers, env) {
+  const notes = [];
+  const value = env[SIM_SECRET];
+  const isSet = typeof value === "string" && value !== "";
+  const wanted = workers.filter((w) => (w.runtimeSecrets ?? []).includes(SIM_SECRET));
+  for (const w of workers) {
+    const vars = readWorkerConfig(root, w).vars ?? {};
+    if (Object.hasOwn(vars, SIM_SECRET)) throw new Error(`${w.dir}/${w.config}: ${SIM_SECRET} must not be in production [vars]; it is a Worker secret (targets.json runtimeSecrets)`);
+    if (vars.CARD_NETWORK_MODE !== "simulated") continue;
+    if (!(w.runtimeSecrets ?? []).includes(SIM_SECRET)) throw new Error(`${w.name}: production runs the simulated card network but ${SIM_SECRET} is not in its runtimeSecrets (targets.json)`);
+    if (!isSet) throw new Error(`${w.name}: production runs the simulated card network but ${SIM_SECRET} is not set in the production environment; set it before deploying (gh secret set ${SIM_SECRET} --env production)`);
+    notes.push(`- ${w.name}: simulated card network, ${SIM_SECRET} present`);
+  }
+  if (isSet && wanted.length > 0) {
+    if (value.length < MIN_SIM_NETWORK_SECRET_LENGTH) throw new Error(`${SIM_SECRET} is shorter than ${MIN_SIM_NETWORK_SECRET_LENGTH} characters; refusing to deploy it`);
+    if (value === PREVIEW_SIM_NETWORK_SECRET) throw new Error(`${SIM_SECRET} is the public preview test value; refusing to deploy it to production`);
+    if (typeof env.STRIPE_WEBHOOK_SECRET === "string" && env.STRIPE_WEBHOOK_SECRET !== "" && value === env.STRIPE_WEBHOOK_SECRET) throw new Error(`${SIM_SECRET} equals STRIPE_WEBHOOK_SECRET; the two card networks must not share a secret`);
   }
   return notes;
 }
@@ -413,9 +463,17 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
 
   if (command === "secret-plan") {
     const lines = [];
-    for (const w of resolved.workers) for (const s of w.runtimeSecrets) lines.push(`${w.name} ${s}`);
+    for (const w of resolved.workers) for (const s of w.runtimeSecrets) lines.push(`worker ${w.name} ${s}`);
+    // Production project only (projectFor(p, "production")): previews never get Pages secrets.
+    for (const p of resolved.pages) for (const s of p.runtimeSecrets) lines.push(`pages ${projectFor(p, "production")} ${s}`);
     process.stdout.write(lines.length ? `${lines.join("\n")}\n` : "");
     return { resolved, runner, lines };
+  }
+
+  if (command === "check-runtime-secrets") {
+    const notes = checkRuntimeSecrets(root, resolved.workers, env);
+    summary(["## Runtime secret checks", "", ...(notes.length ? notes : ["No Worker runs the simulated card network in production."])].join("\n"));
+    return { resolved, runner, notes };
   }
 
   if (command === "urls") {
@@ -482,6 +540,9 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
         lines.push(`- Worker ${w.name ?? `from ${w.dir}/${w.config} (not in targets.json)`} deployed${migrated.length ? ` (D1 migrations applied to ${migrated.join(", ")})` : ""}`);
       }
       setOutput("workers", JSON.stringify(resolved.workers.map((w) => w.name)));
+    } else if (args.phase === "pages-projects") {
+      const created = resolved.pages.length > 0 ? ensurePagesProjects(runner, root, resolved.pages, "production") : [];
+      for (const c of created) lines.push(`- Created Pages project ${c}`);
     } else if (args.phase === "pages") {
       const created = resolved.pages.length > 0 ? ensurePagesProjects(runner, root, resolved.pages, "production") : [];
       for (const c of created) lines.push(`- Created Pages project ${c}`);
@@ -490,7 +551,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
         lines.push(`- ${p.id}: ${pagesUrl(projectFor(p, "production"))}`);
       }
     } else {
-      throw new Error("--phase workers|pages is required");
+      throw new Error("--phase workers|pages-projects|pages is required");
     }
     summary([`## Production deploy: ${args.phase}`, "", ...(lines.length ? lines : ["Nothing to deploy in this phase."])].join("\n"));
     return { resolved, runner };

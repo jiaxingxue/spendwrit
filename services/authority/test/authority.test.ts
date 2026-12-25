@@ -93,6 +93,52 @@ describe("create_requisition: pre-check (decision 15: provisional)", () => {
   });
 });
 
+describe("a demo run's own kill switch at award (PR #33 review)", () => {
+  const RUN_A = { ...REQUESTER, demo_run: "run_visitorA" };
+  const engageRun = (h: ReturnType<typeof harness>, run: string) =>
+    h.d1
+      .prepare("INSERT INTO payment_run_kill_switch (org_id, demo_run, active, changed_at, changed_by, frozen_cards, revoked_mandates, elapsed_ms) VALUES (?, ?, 1, ?, ?, 0, 0, 0)")
+      .bind(RUN_A.org_id, run, "2027-01-13T17:00:00Z", "usr_owner_jun")
+      .run();
+
+  /** A's chairs round, with `run`'s switch engaged while the suppliers quote (after the round started). */
+  async function roundWithEngage(run: string) {
+    const h = harness();
+    const created = await h.call("POST", "/api/requisitions", { persona: RUN_A, key: requestId(), body: CHAIRS });
+    expect(created.status).toBe(201);
+    const ack = created.json as Record<string, string>;
+    expect(ack.state).toBe("prechecked");
+    const original = h.fixtures.requestQuote.bind(h.fixtures);
+    let engaged = false;
+    h.fixtures.requestQuote = async (supplier, body, signal) => {
+      if (!engaged) {
+        engaged = true;
+        await engageRun(h, run);
+      }
+      return original(supplier, body, signal);
+    };
+    const key = requestId();
+    const res = await h.call("POST", `/api/requisitions/${ack.requisition_id}/quote-requests`, { persona: RUN_A, key, body: { supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] } });
+    expect(res.status).toBe(202);
+    await h.settle();
+    const decision = await h.call("GET", `/api/requisitions/${ack.requisition_id}/decision`, { persona: RUN_A });
+    return { h, decision };
+  }
+
+  it("blocks the award when the requisition's run engages its switch during the quote round", async () => {
+    const { h, decision } = await roundWithEngage(RUN_A.demo_run);
+    expect(decision.json).toMatchObject({ stage: "award", outcome: "BLOCK" });
+    expect(decision.json!.reason_codes).toContain("KILL_SWITCH_ACTIVE");
+    expect(h.fixtures.calls.length).toBeGreaterThan(0);
+  });
+
+  it("does not block the award when only another run's switch is engaged", async () => {
+    const { decision } = await roundWithEngage("run_visitorB");
+    expect(decision.json).toMatchObject({ stage: "award", outcome: "NEEDS_MANAGER" });
+    expect(decision.json!.reason_codes).not.toContain("KILL_SWITCH_ACTIVE");
+  });
+});
+
 describe("idempotency (request ID = Idempotency-Key)", () => {
   it("replays the same key and body: the original ack with replayed true, and nothing runs twice", async () => {
     const h = harness();

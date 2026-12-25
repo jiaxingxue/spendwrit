@@ -97,7 +97,7 @@
 | 16 | Sat 2 Jan | Merge window | Decision report; ablation toggle; persona switch, guided judge demo and reset polish; WS12 README and standards map | Decision report live |
 | 17 | Sun 3 Jan | **Feature freeze** (evening); WS10 unseals hold-out | Security pass: CSP, secret scan, key-leak scan, `sly_data` audit, headers | Tag `v1.0-rc1` |
 | 18 | Mon 4 Jan | **Small and frontier model test**; approve production deploy | Prompt simplification; uptime jobs (token refresh, budget monitor with judging-week reserve check, health check); hold-out results | Works on a small model; prod deployed |
-| 19 | Tue 5 Jan | **Record video** (real footage with Slack, Stripe and QuickBooks sandbox cutaways; TTS OK; English subtitles; sped-up waits labelled); screenshots | WS12 Devpost text, video captions | Video public on YouTube |
+| 19 | Tue 5 Jan | **Record video** (real footage with Slack and QuickBooks sandbox cutaways, plus the card authorization and decline on the Simulated card network with its label on screen; TTS OK; English subtitles; sped-up waits labelled); screenshots | WS12 Devpost text, video captions | Video public on YouTube |
 | 20 | Wed 6 Jan | **Fill Devpost draft** | Docs fixes only | Draft saved with all fields |
 | 21 | Thu 7 Jan | Buffer | Fix-only; official validator if released | — |
 | 22 | Fri 8 Jan | **Fresh-browser test** of the judge path | Final prod tag `v1.0` | Judge path passes cold |
@@ -138,7 +138,7 @@ If Chris starts early, the coordinator pulls Days 1 to 3 forward (contracts, off
 
 **Later**
 19. Mon 28 Dec: passkey and BYOK tests in Chrome and Safari, with real requests through at least two providers, checking in DevTools that the key goes only to the provider; small-model test. Mon 4 Jan: small and frontier model test, two-provider BYOK recheck; approve the production deploy.
-20. Tue 5 Jan: record the video (real browser footage with Slack, Stripe and QuickBooks sandbox cutaways; TTS narration allowed; English subtitles; narration uses the submission keywords; under 2 minutes); upload public on YouTube.
+20. Tue 5 Jan: record the video (real browser footage with Slack and QuickBooks sandbox cutaways, plus the card authorization and decline on the Simulated card network with its label on screen; TTS narration allowed; English subtitles; narration uses the submission keywords; under 2 minutes); upload public on YouTube.
 21. Wed 6 Jan: fill the Devpost draft (text from `submission/` with keywords, security section, five-sites table, community items under Potential Impact, device statement, synthetic-data label and the key-handling sentence; video link, screenshots, model sizes, "default model is site-funded and rate-limited").
 22. Fri 8 Jan: fresh-browser test of the judge path. **Sat 9 Jan: submit by 5:00 PM.**
 23. 11 to 18 Jan: glance at the health issue daily; approve uptime fixes only, and add each to the "What's changed" note.
