@@ -21,7 +21,7 @@ import { KillSwitch, PendingStepUpVerifier, type StepUpVerifier } from "./kill-s
 import { cardNetworkModeFrom, cardNetworkOf, SimulatedCardIssuer, usableSimNetworkSecret, type CardNetworkMode } from "./network.js";
 import { PaymentsStore } from "./store.js";
 import { HttpStripeIssuingClient, isStripeTestKey, MockStripeIssuingClient, type StripeIssuingClient } from "./stripe.js";
-import { handleIssuingAuthorization, WEBHOOK_PATH } from "./webhook.js";
+import { handleIssuingAuthorization, WEBHOOK_PATH, type WebhookDeps } from "./webhook.js";
 
 export { mintSingleUseCard, spendingControlsFor, MintRefused, type ClosedMandateForCard, type MintedCard } from "./cards.js";
 export { KillSwitch, PendingStepUpVerifier, parseKillSwitchRequest, type StepUpVerifier } from "./kill-switch.js";
@@ -136,8 +136,14 @@ export class Payments {
   webhook(request: Request, schedule: (work: Promise<unknown>) => void): Promise<Response> {
     // Only the configured network's secret: the other network's signature can never verify.
     const secret = this.network === "stripe" ? this.deps.webhookSecret : this.network === "simulated" ? this.deps.simNetworkSecret : undefined;
-    const deps = { store: this.store, network: this.network, secret, now: this.deps.now, ids: this.deps.ids, receipts: this.deps.receipts, versions: this.deps.versions, schedule };
-    return handleIssuingAuthorization(request, this.deps.deadlineMs === undefined ? deps : { ...deps, deadlineMs: this.deps.deadlineMs });
+    const deps: WebhookDeps = { store: this.store, network: this.network, secret, now: this.deps.now, ids: this.deps.ids, receipts: this.deps.receipts, versions: this.deps.versions, schedule };
+    if (this.deps.deadlineMs !== undefined) deps.deadlineMs = this.deps.deadlineMs;
+    // Simulated mode: the simulated issuer applies the card's category and country locks first, as Stripe would.
+    if (this.issuer instanceof SimulatedCardIssuer) {
+      const issuer = this.issuer;
+      deps.networkControls = (authorization) => issuer.spendingControlsDecline(authorization);
+    }
+    return handleIssuingAuthorization(request, deps);
   }
 
   /** Mint the single-use card for a closed mandate (called by checkout once WS2 issues the mandate). */

@@ -330,3 +330,106 @@ describe("simulated card network: WS5 acceptance tests, end to end through the s
     expect(paymentsHarness({ network: null }).payments.networkHeaders()).toEqual({ "spendwrit-card-network": "unset" });
   });
 });
+
+describe("simulated card network: review fixes (#36)", () => {
+  async function decisionCount(h: Harness): Promise<number> {
+    await h.settle();
+    return (await h.d1.prepare("SELECT COUNT(*) AS n FROM payment_webhook_decisions").first<{ n: number }>())?.n ?? -1;
+  }
+
+  it("a reused idempotency key with another charge is refused (409) and never approved; the same charge gets the stored decision", async () => {
+    const { h, card, net } = await simulatedSetup();
+    const first = authorizeRequest(card.card_ref);
+    const ok = await charge(net, first);
+    expect(ok.json).toMatchObject({ status: "approved" });
+    const before = await decisionCount(h);
+    for (const forged of [
+      { ...first, amount: { amount_minor: 99999999, currency: "USD" as const } },
+      { ...first, card_ref: "ic_SIMNET_000000000000000000000000" as const },
+      { ...first, merchant: { ...first.merchant, merchant_id: "spendwrit-supplier-b", network_id: "SYNTHB0001", name: "SUPPLIER B SYNTH" } }
+    ]) {
+      const res = await charge(net, forged);
+      expect(res.status).toBe(409);
+      expect(res.json.status).toBe("error");
+    }
+    expect(await decisionCount(h)).toBe(before);
+    expect((await charge(net, first)).json).toEqual(ok.json);
+    expect(await decisionCount(h)).toBe(before);
+  });
+
+  it("enforces the card's merchant category and country locks before the webhook, as Stripe would", async () => {
+    const { h, card, net } = await simulatedSetup();
+    const cases: Partial<AuthorizeRequest>[] = [
+      { merchant: { ...AUTHORIZE_FIXTURE.merchant, category_code: "5999" } },
+      { merchant: { ...AUTHORIZE_FIXTURE.merchant, country: "RU" } },
+      { merchant: { ...AUTHORIZE_FIXTURE.merchant, category_code: "5999", country: "RU" } }
+    ];
+    for (const overrides of cases) {
+      const res = await charge(net, authorizeRequest(card.card_ref, overrides));
+      expect(res.status).toBe(200);
+      expect(res.json).toMatchObject({ status: "declined", network_decline_reason: "spending_controls", card_network: "simulated" });
+      // Stripe would not have called the webhook: no decision record, nonce untouched.
+      expect(await decisions(h, res.json.authorization_ref as string)).toEqual([]);
+    }
+    expect((await h.payments.store.card(card.card_ref))?.state).toBe("open");
+    // A forged event whose category disagrees with its MCC is declined at the network too.
+    const forged = authEvent({ card: card.card_ref, category_code: "5999", authorization: "iauth_SYNTHETIC_forged_mcc" });
+    expect((await h.deliver(forged)).json).toEqual({ approved: false, network_decline: "spending_controls" });
+    // The right category and country still reach the webhook and are approved.
+    const good = await charge(net, authorizeRequest(card.card_ref));
+    expect(good.json).toMatchObject({ status: "approved" });
+    expect(good.json).not.toHaveProperty("network_decline_reason");
+  });
+
+  it("stripe mode has no network spending-control step: Stripe does that, and the webhook decides as before", async () => {
+    const h = paymentsHarness({ network: "stripe" });
+    const card = await h.payments.mintCard(chairsMandate());
+    const res = await h.deliver(authEvent({ card: card.card_ref, category_code: "5999", authorization: "iauth_SYNTHETIC_stripe_5999" }));
+    expect(res.json).toEqual({ approved: true });
+  });
+
+  it("every card_minted and authorization_decided receipt and every webhook decision carries card_network, in both modes", async () => {
+    for (const mode of ["stripe", "simulated"] as const) {
+      const h = paymentsHarness({ network: mode });
+      const card = await h.payments.mintCard(chairsMandate());
+      const deliveries = [
+        authEvent({ card: card.card_ref, amount: 478180, authorization: "iauth_SYNTHETIC_cn_over" }),
+        authEvent({ card: card.card_ref, network_id: "SYNTHB0001", authorization: "iauth_SYNTHETIC_cn_merchant" }),
+        authEvent({ card: "ic_SYNTHETIC_unknown_card", authorization: "iauth_SYNTHETIC_cn_unknown" }),
+        authEvent({ card: card.card_ref, authorization: "iauth_SYNTHETIC_cn_ok" }),
+        authEvent({ card: card.card_ref, authorization: "iauth_SYNTHETIC_cn_replay" })
+      ];
+      for (const body of deliveries) await h.deliver(body);
+      await h.settle();
+      const expected = mode === "stripe" ? "stripe_issuing_sandbox" : "simulated";
+      const { results } = await h.d1.prepare("SELECT record_json FROM payment_webhook_decisions").all<{ record_json: string }>();
+      expect(results).toHaveLength(deliveries.length);
+      for (const r of results) {
+        const record = JSON.parse(r.record_json) as WebhookDecision;
+        expectSchema("webhook-decision", record);
+        expect(record.card_network).toBe(expected);
+      }
+      const marked = h.receipts.records.filter((r) => r.event === "card_minted" || r.event === "authorization_decided");
+      expect(marked.filter((r) => r.event === "authorization_decided")).toHaveLength(deliveries.length - 1);
+      for (const r of marked) expect(r).toMatchObject({ card_network: expected, card_network_label: CARD_NETWORK_LABELS[expected] });
+    }
+  });
+
+  it("after a mode change the kill switch reports a card it can't freeze on the other network as not frozen", async () => {
+    const h = paymentsHarness({ network: "stripe" });
+    await h.payments.mintCard(chairsMandate());
+    const switched = paymentsHarness({ network: "simulated" });
+    const simulatedPayments = new Payments({ db: h.d1, core: new Store(h.d1), network: "simulated", stripe: null, webhookSecret: h.secret, simNetworkSecret: h.simSecret, cardholder: undefined, now: () => h.clock.now, ids: counterIds(), receipts: switched.receipts, versions: { policy_version: "juniper-bakery-2026.12", model_version: "none", runtime_version: "authority-0.1.0+test", contract_version: "1.0.0" } });
+    await simulatedPayments.mintCard(chairsMandate({ mandate_id: "mdc_desk_0002", nonce: "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtZGVzay0wMDAy", amount: { amount_minor: 12999, currency: "USD" } }));
+    const persona = { actor_id: "usr_SYNTHETIC_owner", org_id: chairsMandate().org_id, role: "owner" } as Parameters<typeof simulatedPayments.killSwitch.set>[0];
+    const res = await simulatedPayments.killSwitch.set(persona, newRequestId(), ENGAGE);
+    expect(res.status).toBe(201);
+    const receipt = switched.receipts.records.find((r) => r.event === "kill_switch_changed");
+    expect(receipt?.checks.filter((c) => c.check === "kill_switch.card_frozen")).toEqual([
+      { check: "kill_switch.card_frozen", result: "pass" },
+      { check: "kill_switch.card_frozen", result: "fail" }
+    ]);
+    expect(receipt?.checks).toContainEqual({ check: "kill_switch.cards_frozen", result: "fail" });
+    expect(h.stripe.calls.filter((c) => c.op !== "createCard")).toEqual([]);
+  });
+});

@@ -12,7 +12,7 @@ import { PREVIEW_SIM_NETWORK_SECRET as AUTHORITY_PREVIEW_SECRET, SIMULATED_CARD_
 import { verifyStripeSignature } from "../../authority/payments/src/signature.js";
 import { WEBHOOK_PATH } from "../../authority/payments/src/webhook.js";
 import { backendFor } from "../src/index.js";
-import { AUTHORITY_WEBHOOK_PATH, PREVIEW_SIM_NETWORK_SECRET, SIMULATED_CARD_NETWORK_LABEL, SimulatedCardNetwork, simulatedAuthorizationEvent, simulatedAuthorizationId, usableSimNetworkSecret } from "../src/simulated.js";
+import { AUTHORITY_WEBHOOK_PATH, chargeFingerprint, MAX_REMEMBERED_KEYS, PREVIEW_SIM_NETWORK_SECRET, SIMULATED_CARD_NETWORK_LABEL, SimulatedCardNetwork, simulatedAuthorizationEvent, simulatedAuthorizationId, usableSimNetworkSecret } from "../src/simulated.js";
 import { MockStripeTestHelpers } from "../src/stripe.js";
 
 const FIXTURE = JSON.parse(readFileSync(join(import.meta.dirname, "../../../packages/contracts/fixtures/valid/authorize-request/chairs-supplier-a.json"), "utf8")) as AuthorizeRequest;
@@ -21,9 +21,11 @@ const NOW = Date.parse("2027-01-12T17:43:00Z");
 
 describe("simulated card network: the event and its signature", () => {
   it("builds a Stripe-shaped issuing_authorization.request from the supplier's request (sandbox, synthetic)", async () => {
-    const id = await simulatedAuthorizationId(FIXTURE.idempotency_key);
+    const fingerprint = await chargeFingerprint(FIXTURE);
+    const id = await simulatedAuthorizationId(FIXTURE.idempotency_key, fingerprint);
     expect(id).toMatch(/^iauth_SIMNET_[0-9a-f]{24}$/);
-    expect(await simulatedAuthorizationId(FIXTURE.idempotency_key)).toBe(id);
+    expect(await simulatedAuthorizationId(FIXTURE.idempotency_key, fingerprint)).toBe(id);
+    expect(await simulatedAuthorizationId(FIXTURE.idempotency_key, await chargeFingerprint({ ...FIXTURE, amount: { amount_minor: 1, currency: "USD" } }))).not.toBe(id);
     const event = simulatedAuthorizationEvent(FIXTURE, id, Math.floor(NOW / 1000)) as { type: string; livemode: boolean; data: { object: Record<string, unknown> } };
     expect(event).toMatchObject({ type: "issuing_authorization.request", livemode: false, api_version: "2026-12-16.endive" });
     expect(event.data.object).toMatchObject({
@@ -70,6 +72,99 @@ describe("simulated card network: the event and its signature", () => {
     expect(SIMULATED_CARD_NETWORK_LABEL).toBe("Simulated card network");
     expect(SIMULATED_CARD_NETWORK_LABEL).toBe(AUTHORITY_LABEL);
     expect(PREVIEW_SIM_NETWORK_SECRET).toBe(AUTHORITY_PREVIEW_SECRET);
+  });
+});
+
+describe("simulated card network: an idempotency key is bound to the exact charge", () => {
+  /** An authority stand-in that counts deliveries and answers with `approved` (or waits for `gate`). */
+  function counting(approved: () => boolean, gate?: Promise<void>) {
+    const calls: string[] = [];
+    const net = new SimulatedCardNetwork(
+      {
+        fetch: async (_url, init) => {
+          calls.push(init.body as string);
+          if (gate) await gate;
+          return new Response(JSON.stringify({ approved: approved() }), { status: 200 });
+        }
+      },
+      SECRET,
+      () => NOW
+    );
+    return { net, calls };
+  }
+
+  it("refuses the same key with another amount, card, currency, merchant or mandate (409), without asking the authority", async () => {
+    const { net, calls } = counting(() => true);
+    const first = await net.authorize(FIXTURE);
+    expect(first.body).toMatchObject({ status: "approved" });
+    const variants: AuthorizeRequest[] = [
+      { ...FIXTURE, amount: { amount_minor: 99999999, currency: "USD" } },
+      { ...FIXTURE, card_ref: "ic_SYNTHETIC_does_not_exist" },
+      { ...FIXTURE, amount: { amount_minor: FIXTURE.amount.amount_minor, currency: "EUR" } },
+      { ...FIXTURE, merchant: { ...FIXTURE.merchant, merchant_id: "spendwrit-supplier-b", network_id: "SYNTHB0001" } },
+      { ...FIXTURE, merchant: { ...FIXTURE.merchant, category_code: "5999" } },
+      { ...FIXTURE, merchant: { ...FIXTURE.merchant, country: "RU" } },
+      { ...FIXTURE, mandate_id: "mdc_some_other_mandate" }
+    ];
+    for (const req of variants) {
+      const res = await net.authorize(req);
+      expect(res.status).toBe(409);
+      expect(res.body).toMatchObject({ status: "error" });
+      expect(res.body.status).not.toBe("approved");
+    }
+    expect(calls).toHaveLength(1);
+    // The original charge still gets its stored answer.
+    expect(await net.authorize(FIXTURE)).toEqual(first);
+  });
+
+  it("the same charge under the same key returns the stored decision, never a fresh approval", async () => {
+    let approve = false;
+    const { net, calls } = counting(() => approve);
+    const declined = await net.authorize(FIXTURE);
+    expect(declined.body).toMatchObject({ status: "declined" });
+    approve = true;
+    // Fields that may differ between retries don't change the charge.
+    const retry = await net.authorize({ ...FIXTURE, authorize_id: "auth_retry_0002", requested_at: "2027-01-12T17:43:05Z" });
+    expect(retry).toEqual(declined);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("concurrent identical requests share one delivery and one answer", async () => {
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    let n = 0;
+    const { net, calls } = counting(() => n++ === 0, gate);
+    const both = Promise.all([net.authorize(FIXTURE), net.authorize(FIXTURE)]);
+    open();
+    const [a, b] = await both;
+    expect(a).toEqual(b);
+    expect(a.body).toMatchObject({ status: "approved" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("does not store errors, so a retry after one is sent again; forgets the oldest key past its bound", async () => {
+    let fail = true;
+    const net = new SimulatedCardNetwork({ fetch: async () => (fail ? Promise.reject(new TypeError("synthetic binding failure")) : new Response(JSON.stringify({ approved: true }))) }, SECRET, () => NOW);
+    expect((await net.authorize(FIXTURE)).status).toBe(502);
+    fail = false;
+    expect((await net.authorize(FIXTURE)).body).toMatchObject({ status: "approved" });
+
+    let delivered = 0;
+    const bounded = new SimulatedCardNetwork({ fetch: async () => (delivered++, new Response(JSON.stringify({ approved: false }))) }, SECRET, () => NOW);
+    const key = (i: number) => `00000000-0000-4000-8000-${i.toString(16).padStart(12, "0")}` as AuthorizeRequest["idempotency_key"];
+    for (let i = 0; i <= MAX_REMEMBERED_KEYS; i++) await bounded.authorize({ ...FIXTURE, idempotency_key: key(i) });
+    expect(delivered).toBe(MAX_REMEMBERED_KEYS + 1);
+    await bounded.authorize({ ...FIXTURE, idempotency_key: key(MAX_REMEMBERED_KEYS) });
+    expect(delivered).toBe(MAX_REMEMBERED_KEYS + 1);
+    await bounded.authorize({ ...FIXTURE, idempotency_key: key(0) });
+    expect(delivered).toBe(MAX_REMEMBERED_KEYS + 2);
+  });
+
+  it("passes on a spending-controls decline from the authority as network_decline_reason", async () => {
+    const net = new SimulatedCardNetwork({ fetch: async () => new Response(JSON.stringify({ approved: false, network_decline: "spending_controls" })) }, SECRET, () => NOW);
+    expect((await net.authorize(FIXTURE)).body).toMatchObject({ status: "declined", network_decline_reason: "spending_controls", card_network: "simulated" });
+    const plain = new SimulatedCardNetwork({ fetch: async () => new Response(JSON.stringify({ approved: false })) }, SECRET, () => NOW);
+    expect((await plain.authorize(FIXTURE)).body).not.toHaveProperty("network_decline_reason");
   });
 });
 

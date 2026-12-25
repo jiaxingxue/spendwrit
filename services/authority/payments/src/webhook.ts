@@ -51,6 +51,14 @@ export interface WebhookDeps {
   versions: VersionTuple;
   deadlineMs?: number;
   schedule: (work: Promise<unknown>) => void;
+  /**
+   * Simulated mode only: the simulated issuer's card spending controls (merchant category and
+   * country locks), applied to a signed authorization before any webhook check, as Stripe applies a
+   * card's controls before it calls the webhook. A "spending_controls" decline answers
+   * {"approved": false, "network_decline": "spending_controls"} and writes no webhook decision
+   * (Stripe would not have called the webhook). Unset in stripe mode, where Stripe does this.
+   */
+  networkControls?: (authorization: Record<string, unknown>) => Promise<"spending_controls" | null>;
 }
 
 type Check = "pass" | "fail" | "not_run";
@@ -80,8 +88,8 @@ function iso(ms: number): string {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 }
 
-function answer(approved: boolean, status = 200): Response {
-  return new Response(JSON.stringify({ approved }), {
+function answer(approved: boolean, status = 200, extra: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify({ approved, ...extra }), {
     status,
     headers: { "content-type": "application/json", "stripe-version": STRIPE_API_VERSION, "cache-control": "no-store" }
   });
@@ -158,6 +166,10 @@ async function handle(request: Request, deps: WebhookDeps): Promise<Response> {
   }
   const auth = ((event.data as Record<string, unknown> | undefined)?.object ?? {}) as Record<string, unknown>;
   const obs = observe(auth);
+  if (deps.networkControls && (await deps.networkControls(auth)) === "spending_controls") {
+    console.info("payments: simulated card network declined the authorization on the card's spending controls (category or country lock)");
+    return answer(false, 200, { network_decline: "spending_controls" });
+  }
 
   const checks: Checks = { amount: "not_run", merchant: "not_run", mandate: "not_run", nonce: "not_run", kill_switch: "not_run" };
   const state: { card: CardWithFlags | null; resolved: string | null; expired: boolean; burnedLate: boolean } = { card: null, resolved: null, expired: false, burnedLate: false };
@@ -251,11 +263,11 @@ async function handle(request: Request, deps: WebhookDeps): Promise<Response> {
         settled.then(() => {
           clearTimeout(wait);
           if (state.burnedLate) record.checks.nonce = "pass";
-          return persist(deps, record, outcome.card);
+          return persist(deps, record, outcome.card, network);
         })
       );
     } else {
-      deps.schedule(persist(deps, record, outcome.card));
+      deps.schedule(persist(deps, record, outcome.card, network));
     }
   } else {
     console.error("payments: authorization declined without a decision record (unreadable authorization)");
@@ -298,7 +310,7 @@ function buildRecord(deps: WebhookDeps, obs: Observed, outcome: Outcome, checks:
   return { ...base, ...bound, decision: "decline", reason_code: reason, default_applied } as WebhookDecision;
 }
 
-async function persist(deps: WebhookDeps, record: WebhookDecision, card: CardWithFlags | null): Promise<void> {
+async function persist(deps: WebhookDeps, record: WebhookDecision, card: CardWithFlags | null, network: ReturnType<typeof cardNetworkOf>): Promise<void> {
   try {
     await deps.store.insertDecision(record).run();
   } catch (error) {
@@ -316,7 +328,8 @@ async function persist(deps: WebhookDeps, record: WebhookDecision, card: CardWit
       amount: record.amount,
       reason_codes: [record.reason_code],
       checks: (Object.keys(record.checks) as (keyof Checks)[]).map((k) => ({ check: `webhook.${k}`, result: toReceipt(record.checks[k]) })),
-      ...(record.card_network ? { card_network: record.card_network, card_network_label: CARD_NETWORK_LABELS[record.card_network] } : {}),
+      card_network: record.card_network ?? network,
+      card_network_label: CARD_NETWORK_LABELS[record.card_network ?? network],
       versions: deps.versions,
       recorded_at: record.decided_at,
       synthetic: true

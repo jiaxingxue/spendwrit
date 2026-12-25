@@ -12,6 +12,7 @@
  */
 import { CARD_NETWORK_LABELS, type CardNetwork, type CardNetworkLabel } from "@spendwrit/contracts";
 import type { D1DatabaseLike } from "../../src/d1.js";
+import { MCC_TO_STRIPE_CATEGORY } from "./mcc.js";
 import type { CreateCardParams, IssuingCard, StripeIssuingClient } from "./stripe.js";
 
 export type CardNetworkMode = "stripe" | "simulated";
@@ -103,6 +104,34 @@ export class SimulatedCardIssuer implements StripeIssuingClient {
     const result = await this.db.prepare("UPDATE payment_simulated_cards SET status = ?, frozen_at = COALESCE(frozen_at, ?), updated_at = ? WHERE card_ref = ?").bind(status, at, at, cardId).run();
     if (result.meta.changes !== 1) throw new Error("payments: unknown simulated card");
     return { id: cardId, status };
+  }
+
+  /**
+   * The card network's spending-control step for one authorization (Stripe runs it before calling
+   * the webhook): "spending_controls" when the card's allowed_categories or
+   * allowed_merchant_countries exclude the merchant, else null. The category is the one Stripe
+   * would derive from the MCC; a category that disagrees with the MCC is declined. A card this
+   * network doesn't know is left to the webhook (WEBHOOK_DECLINE_UNKNOWN_CARD). Spending limits
+   * and single use are not checked here: the webhook enforces the exact mandate amount and the
+   * single-use nonce, and records a decision for each.
+   */
+  async spendingControlsDecline(authorization: Record<string, unknown>): Promise<"spending_controls" | null> {
+    const cardField = authorization.card;
+    const card_ref = typeof cardField === "string" ? cardField : cardField && typeof cardField === "object" ? (cardField as Record<string, unknown>).id : undefined;
+    if (typeof card_ref !== "string" || !SIM_CARD_ID.test(card_ref)) return null;
+    const row = await this.db.prepare("SELECT spending_controls_json FROM payment_simulated_cards WHERE card_ref = ?").bind(card_ref).first<{ spending_controls_json: string }>();
+    if (!row) return null;
+    const controls = JSON.parse(row.spending_controls_json) as CreateCardParams["spending_controls"];
+    const md = (authorization.merchant_data ?? {}) as Record<string, unknown>;
+    const category = typeof md.category === "string" ? md.category : undefined;
+    const mcc = typeof md.category_code === "string" ? md.category_code : undefined;
+    const country = typeof md.country === "string" ? md.country : undefined;
+    if (controls.allowed_categories) {
+      const fromMcc = mcc === undefined ? undefined : MCC_TO_STRIPE_CATEGORY[mcc];
+      if (category === undefined || !controls.allowed_categories.includes(category) || (mcc !== undefined && fromMcc !== category)) return "spending_controls";
+    }
+    if (controls.allowed_merchant_countries && (country === undefined || !controls.allowed_merchant_countries.includes(country))) return "spending_controls";
+    return null;
   }
 
   /** The recorded card (tests and the status page). */
