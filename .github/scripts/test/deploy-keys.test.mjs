@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { checkMustReject } from "../check-must-reject.mjs";
-import { assertPreviewBranch, buildPages, d1MigrationCommands, deployPages, ensurePagesProjects, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
+import { assertPreviewBranch, buildPages, d1MigrationCommands, originFor, deployPages, ensurePagesProjects, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
 import { generateKeys, main as generateMain } from "../generate-keys.mjs";
 import { parseToml, parseWranglerConfig, previewD1Pinned, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
 import { assertPublicJwk, generateJwkPair, mergeJwks, thumbprint, toPublicJwk } from "../lib/jwk.mjs";
@@ -94,9 +94,10 @@ test("preview dry run: build without secrets, then deploy only preview-safe work
   try {
     await withActionsFiles(dir, async () => {
       const out = path.join(dir, "prebuilt");
-      const built = await deployMain(["build", "--mode", "preview", "--out", out, "--dry-run"], { PATH: "/usr/bin", GH_TOKEN: "x", LLM_DEFAULT_KEY: "y" }, dir);
+      const built = await deployMain(["build", "--mode", "preview", "--pr", "42", "--out", out, "--dry-run"], { PATH: "/usr/bin", GH_TOKEN: "x", LLM_DEFAULT_KEY: "y" }, dir);
       assert.deepEqual(built.runner.log.map((l) => `${path.basename(l.cmd)} ${l.args.join(" ")}`), ["npm run build --workspace sites/buyer"]);
-      assert.deepEqual(built.runner.log[0].env.sort(), ["PATH", "SPENDWRIT_DEPLOY"], "build env is replaced, not merged, and has no secrets");
+      assert.deepEqual(built.runner.log[0].env.sort(), ["PATH", "SITE_ORIGIN", "SPENDWRIT_DEPLOY"], "build env is replaced, not merged, and has no secrets");
+      await assert.rejects(() => deployMain(["build", "--mode", "preview", "--out", out, "--dry-run"], { PATH: "/usr/bin" }, dir), /--pr <number> is required for a preview/);
       assert.deepEqual(JSON.parse(readFileSync(path.join(out, "manifest.json"), "utf8")).pages, ["buyer"]);
 
       const { runner } = await deployMain(["preview", "--pr", "42", "--prebuilt", out, "--dry-run"], {}, dir);
@@ -179,6 +180,41 @@ test("targets.json: previewProject is required, validated like project and never
   assert.throws(() => validateTargets(withPage0({ previewProject: "spendwrit-verifier" })), /listed twice/);
   assert.throws(() => validateTargets(withPage0({ previewProject: "spendwrit-pv-verifier" })), /listed twice/);
   assert.throws(() => validateTargets(withPage0({ project: "spendwrit-pv-supplier-a" })), /listed twice/);
+});
+
+test("each site builds with SITE_ORIGIN = its own origin: pr-<N>.<previewProject>.pages.dev on a preview, <project>.pages.dev in production", () => {
+  const t = JSON.parse(REAL_TARGETS);
+  const pages = t.pages.map((p) => ({ id: p.id, project: p.project, previewProject: p.previewProject, urlEnv: p.urlEnv, source: { ...p.sources[0] } }));
+  const build = (mode, pr, env = { PATH: "/bin" }) => {
+    const seen = [];
+    const runner = { dryRun: true, log: [], run: (cmd, args, opts) => { seen.push(opts.cleanEnv); return { status: 0 }; } };
+    const root = mkdtempSync(path.join(os.tmpdir(), "origin-"));
+    try {
+      for (const p of pages) {
+        mkdirSync(path.join(root, p.source.dir), { recursive: true });
+        writeFileSync(path.join(root, p.source.dir, "package.json"), JSON.stringify({ scripts: { build: "x" } }));
+      }
+      buildPages(runner, root, pages, { mode, pr, out: path.join(root, "out"), env });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    return seen.map((e) => e.SITE_ORIGIN);
+  };
+  // Matches urlsFor (what e2e-preview and the deploy report), site by site.
+  const preview = build("preview", "31", { PATH: "/bin", SITE_ORIGIN: "https://spendwrit-buyer.pages.dev" });
+  assert.deepEqual(preview, ["https://pr-31.spendwrit-pv-buyer.pages.dev", "https://pr-31.spendwrit-pv-supplier-a.pages.dev", "https://pr-31.spendwrit-pv-supplier-b.pages.dev", "https://pr-31.spendwrit-pv-supplier-c.pages.dev", "https://pr-31.spendwrit-pv-verifier.pages.dev"], "an inherited SITE_ORIGIN never survives into a preview build");
+  assert.deepEqual(preview, urlsFor({ pages }, { mode: "preview", pr: "31" }).map((u) => u.url));
+  assert.deepEqual(preview, pages.map((p) => pagesUrl(projectFor(p, "preview"), "pr-31")));
+  const production = build("production", undefined, { PATH: "/bin", SITE_ORIGIN: "https://pr-31.spendwrit-pv-buyer.pages.dev" });
+  assert.deepEqual(production, ["https://spendwrit-buyer.pages.dev", "https://spendwrit-supplier-a.pages.dev", "https://spendwrit-supplier-b.pages.dev", "https://spendwrit-supplier-c.pages.dev", "https://spendwrit-verifier.pages.dev"]);
+  assert.deepEqual(production, urlsFor({ pages }, { mode: "production" }).map((u) => u.url));
+  // Production ignores a stray PR number; a preview without a plain number is refused.
+  assert.deepEqual(build("production", "31"), production);
+  for (const bad of [undefined, "", "abc", "31; rm -rf /", "-1", "3.1"]) {
+    assert.throws(() => build("preview", bad), /--pr <number> is required for a preview/, String(bad));
+    assert.throws(() => originFor(pages[0], { mode: "preview", pr: bad }), /--pr <number>/);
+  }
+  assert.equal(originFor(pages[0], { mode: "preview", pr: 7 }), "https://pr-7.spendwrit-pv-buyer.pages.dev");
 });
 
 test("build refuses to run with Cloudflare credentials and strips secret-looking variables", () => {
@@ -726,4 +762,16 @@ test("runner: targets.json secret names never reach a child's env; the secret go
   assert.equal(calls[0].opts.input, "synthetic-hmac");
   assert.equal(calls[0].opts.env, undefined);
   assert.ok(!JSON.stringify(runner.log).includes("synthetic-hmac"));
+});
+
+test("workflows: the preview build gets the PR number through env (never inlined in run:); production builds with no PR", () => {
+  const preview = readFileSync(new URL("../../workflows/preview.yml", import.meta.url), "utf8");
+  const step = preview.slice(preview.indexOf("- name: Build sites (no secrets)"), preview.indexOf("- uses: actions/upload-artifact"));
+  assert.match(step, /env:\n\s+PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \}\}\n/);
+  const run = step.slice(step.indexOf("run:"));
+  assert.match(run, /^run: node \.github\/scripts\/deploy\.mjs build --mode preview --pr "\$PR_NUMBER" --out "\$RUNNER_TEMP\/site-builds"$/m);
+  assert.ok(!run.includes("${{"), "no expression interpolation inside run:");
+  const production = readFileSync(new URL("../../workflows/deploy-production.yml", import.meta.url), "utf8");
+  assert.match(production, /run: node \.github\/scripts\/deploy\.mjs build --mode production --out "\$RUNNER_TEMP\/site-builds"\n/);
+  assert.ok(!/build --mode production[^\n]*--pr/.test(production));
 });
