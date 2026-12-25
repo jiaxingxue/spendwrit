@@ -82,7 +82,8 @@ export function harness(options: HarnessOptions = {}) {
   });
   // Made at test time, never stored: 32 random bytes, base64url.
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const app = createApp(service, hmacSessionResolver(secret, () => Math.floor(clock.now / 1000)));
+  const sessions = hmacSessionResolver(secret, () => Math.floor(clock.now / 1000));
+  const app = createApp(service, sessions);
   const schedule = (work: Promise<unknown>) => {
     background.push(work);
   };
@@ -116,5 +117,5 @@ export function harness(options: HarnessOptions = {}) {
     return ((await d1.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n ?? 0) as number;
   }
 
-  return { d1, store, service, app, receipts, fixtures, clock, call, cookie, settle, count };
+  return { d1, store, service, app, sessions, receipts, fixtures, clock, call, cookie, settle, count };
 }

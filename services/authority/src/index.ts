@@ -6,6 +6,7 @@
 import { CONTRACT_VERSION } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
+import { createMcpServer, originPolicy, UNAVAILABLE_MANDATES, UNAVAILABLE_RECEIPTS } from "../mcp/src/index.js";
 import { deadlineFrom, Payments, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
 import { createApp } from "./app.js";
 import type { D1DatabaseLike } from "./d1.js";
@@ -100,7 +101,10 @@ export default {
       supplierTimeoutMs: Number.isSafeInteger(timeout) && timeout >= 100 && timeout <= 20000 ? timeout : 8000,
       jevDeadlineMs: 1500
     });
-    const app = createApp(service, hmacSessionResolver(env.SESSION_HMAC_KEY, () => Math.floor(Date.now() / 1000)), payments);
+    const sessions = hmacSessionResolver(env.SESSION_HMAC_KEY, () => Math.floor(Date.now() / 1000));
+    // TODO(WS2 mandate store, WS3 signed D1 chain): swap the Unavailable sources for the real ones.
+    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: UNAVAILABLE_RECEIPTS, issuer: env.BUYER_ORIGIN, now: () => Date.now() });
+    const app = createApp(service, sessions, payments, mcp);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };

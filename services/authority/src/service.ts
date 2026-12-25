@@ -93,6 +93,9 @@ export interface WriteResult {
 const REQUESTER_ROLES = new Set(["requester", "manager", "owner", "solo_owner"]);
 const SPLIT_WINDOW_MS = 14 * 86_400_000;
 const DEFAULT_QUOTE_ROUND_STALE_MS = 120_000;
+/** Placeholder IDs for a policy dry run (never stored; the nil-like UUID v4 is never a browser request ID). */
+const DRY_RUN_REQUEST_ID = "00000000-0000-4000-8000-000000000000";
+const DRY_RUN_REQUISITION_ID = "req_dry_run";
 /** J3 codes that exclude a quote; listed on the award decision to explain the exclusion (S15). */
 const J3_EXCLUSION_CODES: ReadonlySet<ReasonCode> = new Set<ReasonCode>(["J3_SUBSTITUTE", "J3_MISMATCH"]);
 
@@ -778,6 +781,58 @@ export class AuthorityService {
       throw new ProblemError("notFound", { detail: "No decision for that requisition." });
     }
     return decision;
+  }
+
+  /**
+   * Policy dry run for MCP `check_purchase_authority` (WS8): the pre-check rules on a proposed
+   * amount and category for the caller's org and demo run, exactly as createRequisition would run
+   * them, but read-only: it creates no requisition, request, decision, spend record or receipt, and
+   * asks no Jev question (no model call). Jev can only raise, so a real decision is the same or
+   * stricter. `merchant_id`, when given, must be in the vendor registry; its checks then apply.
+   */
+  async dryRunPolicy(persona: Persona, proposal: { amount: Money; category: Category; merchant_id?: string; requester_role?: "requester" | "manager" | "owner" | "solo_owner" }): Promise<PolicyOutcome> {
+    if (persona.org_id !== this.deps.config.org_id) {
+      throw new ProblemError("notFound", { detail: "No spending policy for this persona's organisation." });
+    }
+    if (proposal.amount.currency !== this.deps.config.currency) {
+      throw new ProblemError("policyInputRejected", { detail: `Only ${this.deps.config.currency} is supported on this site.` });
+    }
+    const evaluated_at = this.nowIso();
+    const org_id = this.deps.config.org_id;
+    let payee: PolicyInput["payee"];
+    if (proposal.merchant_id !== undefined) {
+      const vendor = await this.store.vendor(proposal.merchant_id);
+      if (!vendor) {
+        throw new ProblemError("notFound", { detail: `${proposal.merchant_id} is not in the vendor registry.` });
+      }
+      payee = { merchant_id: vendor.merchant_id, verified_vendor: vendor.verified, agentfacts_valid: vendor.agentfacts_valid, ofac: vendor.ofac, payout_details_changed: vendor.payout_details_changed };
+    }
+    const ctx = await this.policyContext(org_id, demoRun(persona), proposal.category, evaluated_at, null, proposal.merchant_id);
+    const role = proposal.requester_role ?? (REQUESTER_ROLES.has(persona.role) ? persona.role : "requester");
+    const input: PolicyInput = {
+      request_id: DRY_RUN_REQUEST_ID,
+      requisition_id: DRY_RUN_REQUISITION_ID,
+      org_id,
+      stage: "precheck",
+      requester: { actor_id: persona.actor_id, role },
+      category: proposal.category,
+      amount: proposal.amount,
+      quotes: { required_count: 0, compliant_count: 0 },
+      history: ctx.history,
+      budget: ctx.budget,
+      flags: { kill_switch_active: ctx.flags.kill_switch_active, solo_mode: ctx.flags.solo_mode, strict_owner: ctx.flags.strict_owner },
+      policy_version: this.deps.config.policy_version,
+      evaluated_at
+    };
+    if (payee) input.payee = payee;
+    try {
+      return await this.deps.engine.evaluate(input);
+    } catch (error) {
+      if (error instanceof PolicyInputError) {
+        throw new ProblemError("policyInputRejected", { detail: error.message });
+      }
+      throw error;
+    }
   }
 
   /**
