@@ -79,6 +79,14 @@
         "signed_at": { "$ref": "common.json#/$defs/timestamp" }
       }
     },
+    "card_network": {
+      "description": "Optional (additive, CONTRACT_CHANGES P-WS5-5). The card network behind this step. Producers set it on card_minted, authorization_decided and kill_switch_changed; on authorization_decided it equals the webhook decision record's card_network. Always paired with card_network_label.",
+      "$ref": "common.json#/$defs/card_network"
+    },
+    "card_network_label": {
+      "description": "The fixed label for card_network (\"Simulated card network\" when simulated), so a reader of the raw receipt sees it without a lookup.",
+      "$ref": "common.json#/$defs/card_network_label"
+    },
     "versions": { "$ref": "common.json#/$defs/version_tuple" },
     "recorded_at": { "$ref": "common.json#/$defs/timestamp" },
     "signature": {
@@ -93,7 +101,17 @@
     },
     "synthetic": { "$ref": "common.json#/$defs/synthetic" }
   },
+  "dependentRequired": { "card_network": ["card_network_label"], "card_network_label": ["card_network"] },
   "allOf": [
+    {
+      "$comment": "card_network_label is the fixed text for card_network.",
+      "if": { "required": ["card_network"], "properties": { "card_network": { "const": "simulated" } } },
+      "then": { "properties": { "card_network_label": { "const": "Simulated card network" } } }
+    },
+    {
+      "if": { "required": ["card_network"], "properties": { "card_network": { "const": "stripe_issuing_sandbox" } } },
+      "then": { "properties": { "card_network_label": { "const": "Stripe Issuing sandbox" } } }
+    },
     {
       "if": { "properties": { "event": { "enum": ["approval_decided", "mandate_issued", "card_minted", "authorization_decided"] } } },
       "then": { "properties": { "approved_action_digest": true }, "required": ["approved_action_digest"] }

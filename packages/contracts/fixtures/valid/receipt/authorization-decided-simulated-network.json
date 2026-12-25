@@ -1,0 +1,64 @@
+{
+  "receipt_id": "rcpt_authz_simnet_0001",
+  "request_id": "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d",
+  "event": "authorization_decided",
+  "actor": {
+    "actor_id": "svc_authority",
+    "role": "system"
+  },
+  "subject": {
+    "mandate_id": "mdc_chairs_0001",
+    "card_ref": "ic_SYNTHETIC_single_use_0001",
+    "authorization_ref": "iauth_SIMNET_0001",
+    "webhook_record_id": "whd_chairs_simnet_0001"
+  },
+  "amount": {
+    "amount_minor": 478080,
+    "currency": "USD"
+  },
+  "reason_codes": [
+    "WEBHOOK_APPROVED"
+  ],
+  "checks": [
+    {
+      "check": "webhook.amount",
+      "result": "pass"
+    },
+    {
+      "check": "webhook.merchant",
+      "result": "pass"
+    },
+    {
+      "check": "webhook.mandate",
+      "result": "pass"
+    },
+    {
+      "check": "webhook.nonce",
+      "result": "pass"
+    },
+    {
+      "check": "webhook.kill_switch",
+      "result": "pass"
+    }
+  ],
+  "approved_action_digest": "6omp9Qpo2cP9ryrQqlFLFm2VIOg9VY7ZzdryvHWB-5k",
+  "card_network": "simulated",
+  "card_network_label": "Simulated card network",
+  "versions": {
+    "policy_version": "policy-1.0.0",
+    "model_version": "jev-prompts-1.0.0",
+    "runtime_version": "authority-0.1.0+0000000",
+    "contract_version": "1.0.0"
+  },
+  "recorded_at": "2027-01-12T17:43:01Z",
+  "synthetic": true,
+  "chain_id": "chn_juniper_2027",
+  "seq": 3,
+  "prev_hash": "Btoi2UkiPF92Rs0TXFF1aR6NazGQsRru-GvdEnCI1_0",
+  "hash": "mIrqeAwveaVr768SBnlufjW2oXylKoA5Idl2X21KHYc",
+  "signature": {
+    "kid": "authority-receipts-2027-01",
+    "alg": "ES256",
+    "jws": "eyJhbGciOiJFUzI1NiIsImtpZCI6ImF1dGhvcml0eS1yZWNlaXB0cy0yMDI3LTAxIn0..c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjpyZWNlaXB0Om1JcnFlQXd2ZWFWcjc2OFNCbmx1ZmpXMm9YeWxLb0E1SWRsMlgyMUtIWWM"
+  }
+}
