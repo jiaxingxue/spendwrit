@@ -13,6 +13,50 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 | `getDecision` | `GET /api/requisitions/{id}/decision` | Latest `PolicyOutcome` (pre-check, then award). Scoped to the caller's org: another org's requisition is 404, like an unknown one. |
 | `getRequestStatus` | `GET /api/requests/{request_id}/status` | `known: false` for an ID never received, and for another org's request. A round still at `quotes_requested` after 120 s (its background work died) is moved to `outcome_unknown` here. |
 
+### Receipts (WS3 chain, `src/receipts.ts`, `src/receipt-routes.ts`)
+
+| Operation | Route | Notes |
+|---|---|---|
+| `getReceipt` | `GET /api/receipts/{receipt_id}` | Persona session; the caller's own org and demo run only. Anything else is 404. |
+| `exportChain` | `GET /api/receipts/chain` | `?request_id=` with the ID of the request that **created** the purchase needs no session: that run's chain, from seq 0 to the purchase's last receipt. No supplier is ever sent that ID (mandates must carry the quote round's, never this one). Whoever is given an export holds it and can export that purchase again. The quote round's ID goes to suppliers, so without a session it opens nothing. A session can also name any request of its own run, or none for the whole run. `?from_seq=` starts later. |
+| `getJwks` | `GET /.well-known/jwks.json` | The public ES256 keys this deployment signs with now. In production the buyer site's committed file is the published copy. |
+
+- **Written with the change.** Each step queues its receipt in the same D1 transaction as the change it records (`receipt_outbox`), then seals it (chain position, hash, ES256 signature) into the append-only `receipts` table. Triggers refuse any update or delete there. Two writers cannot take the same position. A crash before sealing leaves it queued, and the next read or write of that run seals it. Two exceptions: `kill_switch_changed` lists each card's freeze result, so it is queued after the freezes, and a crash in between loses it (the switch itself and its request record stay); and a crash before the webhook's background write loses both the decision record and its receipt.
+- **Never unsigned.** Without `RECEIPT_SIGNING_JWK`, production keeps receipts queued and exports none; they are sealed in order once the key exists.
+- **One chain per org and demo run**, so a visitor's chain is short and holds nobody else's purchases.
+- **Keys** (`src/signing-keys.ts`): one per purpose. Production uses Worker secrets only. Previews hold no secrets, so a preview makes throwaway keys on first use and keeps them in its own D1 (`preview_signing_keys`, kids start `preview-`). Production never reads that table.
+- **Rotation.** The Worker knows its current keys only. Before a key is ever rotated, it needs the old public keys too, or receipts signed before would stop verifying in `verify_receipt`.
+- Tables: migration `0006_signed_receipts.sql`. Once applied anywhere, a migration is never edited.
+
+### Approver inbox (`src/approvals.ts`)
+
+| Operation | Route | Notes |
+|---|---|---|
+| `listApprovals` | `GET /api/approvals` | Cards the persona may decide, in its own demo run. `?status=` pending (default), approved, denied or expired. |
+| `getApprovalCard` | `GET /api/approvals/{card_id}` | Any persona of the same run, so the requester can follow it. |
+| `decideApproval` | `POST /api/approvals/{card_id}/decision` | `Idempotency-Key`. Approve or deny, naming the `decision_digest` shown on the card. |
+
+- **The card** is written with the award, in one transaction, from fields the supplier signed and the policy decision only. The agent's note is labelled and decides nothing.
+- **Who decides.** The role the policy asked for (the owner may act for a manager, and reviews escalated purchases), never the requester. Cedar's separation-of-duties rules run again at the decision.
+- **The rules run again on an approval.** If they now block, ask for a higher role or need a passkey, it is refused. The kill switch stops approvals; denials still work.
+- **One decision per card.** A primary key lets one commit, whoever races. A card expires after 72 hours or with the supplier's quote, whichever is first, and no approval can follow.
+- **Signed.** An approval is signed with the `approval` key over the digest of exactly what was approved. A denial's receipt signs a digest with no lines and a zero amount, so it can never be read as an approval.
+- **Without an approval key** (production until `APPROVAL_SIGNING_JWK` exists) nothing can be decided: 503.
+- **Not built yet:** the passkey step-up (owner-tier cards can be denied, not approved) and Slack, which will call the same `decide`.
+- Tables: migration `0007_approvals.sql`.
+
+### Supplier connection (`src/http-suppliers.ts`)
+
+`SUPPLIER_MODE = "http"` sends each quote request to the real Supplier Kit origin: `POST /api/quotes`, then at most one `POST /api/quotes/counter`.
+
+- **Signed.** Every POST carries an RFC 9421 signature (Web Bot Auth) from the `web_bot_auth` key, made with the Supplier Kit's own signer (`@spendwrit/supplier-kit/web-bot-auth`). It says who asks. The reply is still checked by `src/quotes.ts` against the supplier's `/.well-known/jwks.json`.
+- **Sent once.** A timeout, a dropped connection or an unclear 5xx is `outcome_unknown` and is never sent again. A clear refusal is `denied`.
+- **Fixed destinations.** Only the three suppliers in `SUPPLIER_DIRECTORY`, no redirects, replies up to 256 KiB (key sets 64 KiB).
+- **Fails closed.** No key, no `SUPPLIER_MODE`, or a preview request that names no PR: `POST …/quote-requests` answers 503 and writes nothing.
+- **Previews.** A request that arrived at `https://pr-<N>.spendwrit-pv-buyer.pages.dev` goes to `https://pr-<N>.spendwrit-pv-supplier-<x>.pages.dev`, never to a production supplier. Signed records keep the supplier's own origin.
+- **Transport.** The suppliers' public origins, whose Pages sites forward to the Supplier Kit Workers. The optional service bindings `SUPPLIER_A`, `SUPPLIER_B` and `SUPPLIER_C` replace that hop and are not configured: a binding to a Worker that is not deployed yet fails the deploy.
+- **Key directory.** `GET /.well-known/http-message-signatures-directory` serves the throwaway public key on previews and local runs, and is 404 in production, where the buyer site serves the committed file.
+
 ### Payments (WS5, `payments/`)
 
 | Operation | Route | Notes |
@@ -50,9 +94,22 @@ Known limits: used single-use cards stay `active` at Stripe (the webhook decline
 | Switch persona | `POST /api/session` | Body `{"persona": "requester" \| "manager" \| "receiver" \| "owner" \| "solo-owner"}`. The authority maps it to a synthetic Juniper Bakery Co. actor and role and sets `__Host-spendwrit_session` (HttpOnly, Secure, SameSite=Strict, 8 h). The run claim is server-assigned and kept across switches. `Origin` must be `BUYER_ORIGIN`, or on `DEPLOYMENT = "preview"` only, that Pages project's PR alias `https://pr-<N>.<project>.pages.dev` (matched whole; production accepts `BUYER_ORIGIN` only); JSON only. No usable `SESSION_HMAC_KEY` (unset or under 32 bytes): 503, no cookie. |
 | Reset demo | `POST /api/session/reset` | Body `{}`. In one transaction, retires the old run's spend history (as `resetDemo`) and revokes its open mandates (cards), then issues the same persona on a fresh run, whose kill switch starts off. Other runs are untouched. Same Origin and JSON rules. Old-run requisitions stay readable only from that run's sessions. |
 
-Requisitions are scoped to the demo run too: another run's requisition answers 404 on `quote-requests` and `decision`. No rate limit on minting sessions yet (see the PR).
+Requisitions are scoped to the demo run too: another run's requisition answers 404 on `quote-requests` and `decision`. Both POSTs are rate limited: see "Rate limits" below.
 
 These are not in the frozen OpenAPI (it names only the `personaSession` security scheme); see the proposal in the PR.
+
+### Rate limits (`src/rate-limit.ts`, `[[ratelimits]]` in `wrangler.toml`)
+
+| What | Limit a minute | Counted by | Over the limit |
+|---|---|---|---|
+| `/mcp` `tools/call` | 60 | demo run (one browser's sandbox run) | tool error asking to wait a minute; nothing is read |
+| `/mcp` `tools/call`, all runs together | 600 | visitor address | the same tool error |
+| `POST /api/session` that starts a run, and `POST /api/session/reset` | 240 | visitor address | 429 `rate-limited`, `Retry-After: 60`; no cookie, no reset |
+| `POST /api/session` that switches persona inside a run | 240 | demo run | the same 429 |
+
+Judges in one office share an address, so the address limits are sized for a room: in one minute, 60 judges can each open the site and reset the demo three times, and each make 10 tool calls. One judge's use never counts against another's run. Discovery, `tools/list` and `GET /api/session` are not limited here (no D1).
+
+Counts are per Cloudflare location and approximate (Workers rate limiting binding). A missing or failing limiter lets calls through and logs it. The address is `cf-connecting-ip`, used only as a counter key, IPv6 by /64. The buyer's forwarder must pass that header (`sites/buyer/src/server/forward.ts`); without it the address limits are skipped and logged, rather than shared by every visitor (one script could then lock everyone out), and only the per-run limits hold.
 
 ### MCP (WS8, `mcp/`)
 
@@ -65,10 +122,10 @@ These are not in the frozen OpenAPI (it names only the `personaSession` security
 | Origin | Present and not the buyer site: 403. Production: exactly `BUYER_ORIGIN`; preview also `https://pr-<N>.<buyer host>` (string comparison of prefix, PR number and host; no pattern is built from the configured host); local also loopback. No CORS headers. |
 | HTTP | POST only (405, `Allow: POST`); `Content-Type: application/json` (415); `Accept` must allow JSON (406); body at most 16 KiB (413); one message per POST (no batches); notifications 202. |
 | `_meta` | Must be an object, and its protocol version a string; otherwise 400 `-32602` (invalid params). |
-| Rate limit | None in this Worker yet: the authority has no rate-limit store to reuse, and an in-isolate counter would not hold across isolates. To do before launch: a Cloudflare rate-limiting rule on `/mcp` `tools/call` (or the Workers rate-limit binding, a `wrangler.toml` change, Tier B), keyed by session. When the signed chain is wired, also bound the work one `verify_receipt` call does (receipt count and signature checks per call; see `packages/receipts/BENCH.md`). |
+| Rate limit | `tools/call` only: see "Rate limits" above. One `verify_receipt` call also checks at most 40 receipts, ending at the one asked for (`src/receipt-chains.ts`, `packages/receipts/BENCH.md`), and says when it skipped earlier ones. |
 | Persona | `server/discover` and `tools/list` need none. `tools/call` reads the session cookie; without one it answers a tool error and reads nothing. ID reads (`requisition_id`, `mandate_id`) are scoped to the persona's org and demo run: another org's or run's IDs look unknown (the REST `GET` decision route is run-scoped the same way). |
 | `check_purchase_authority` | `requisition_id`: the recorded decision. Otherwise `AuthorityService.dryRunPolicy`: the pre-check rules for the proposal in the caller's org and demo run, read-only, no Jev call (Jev can only raise). Unknown `merchant_id`: tool error. |
-| `get_mandate`, `verify_receipt` | Behind read seams (`mcp/src/sources.ts`). Production has no mandate store and no signed receipt chain yet, so both answer a plain tool error saying so. With a chain wired, `verify_receipt` runs `@spendwrit/receipts` `verifyChain` against the pinned JWKS and kids. |
+| `get_mandate`, `verify_receipt` | Behind read seams (`mcp/src/sources.ts`). There is no mandate store yet, so `get_mandate` answers a plain tool error saying so. `verify_receipt` reads the caller's own demo run from the signed chain in D1 and runs `@spendwrit/receipts` `verifyChain` against the pinned JWKS and kids. |
 
 `tools/list` serves the contract schemas with every `$ref` inlined; the root `oneOf` of `check_purchase_authority` and `verify_receipt` is moved into the description and enforced by the server (several model providers refuse a root composition keyword). Argument validators are hand-written (no `new Function` on Workers) and a unit test checks them against ajv and the contract.
 
@@ -91,11 +148,10 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 | Seam | Today | Real one |
 |---|---|---|
 | `DecisionClient` (contracts) | `NoOpinionDecisionClient`: lowest floor, recorded as `skipped`, changes nothing; category falls back to `other` | WS9 client and `Strictest` combiner (Day 4–5) |
-| `ReceiptLog` (`src/receipts.ts`) | `InMemoryReceiptLog`: unsigned hash chain per isolate | `@spendwrit/receipts` (WS3, PR #14): chain in D1, signed, exported |
-| `SupplierClient` (`src/suppliers.ts`) | `FixtureSupplierClient` (preview and local only, refused in production): three synthetic suppliers signing real ES256 quotes with throwaway in-memory keys | HTTP client with RFC 9421 signatures (Web Bot Auth -01) and supplier JWKS (WS6, Day 5–6) |
+| `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production leaves `SUPPLIER_MODE` unset until the supplier sites are live |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 
-Not today, by build-plan day: approval cards, durable wait (Durable Object alarm, spike S2), Slack and the inbox (Day 6); passkey step-up and solo mode (Day 11); closed mandate issue and the checkout call to `Payments.mintCard` (WS2/WS5, Day 6); QBO (WS8, Day 11). The API works with no MCP. `evaluateApproval` (SoD at the approval stage) is ready for the Day 6 approval route.
+Not today, by build-plan day: Slack (Day 6); passkey step-up and solo mode (Day 11); closed mandate issue and the checkout call to `Payments.mintCard` (WS2/WS5, Day 6); QBO (WS8, Day 11). The API works with no MCP.
 
 Decision 12 (`X-SpendWrit-Simulate: budget-spent`) belongs to `/llm/default`, which the buyer site's Pages Function serves (contracts `llm/default-endpoint.md`, producer WS7), so this Worker has no hook for it.
 

@@ -5,8 +5,8 @@
  * from the catalogue. supplier_note is untrusted free text and never a decision input.
  */
 import { CONTRACT_VERSION, type QuoteLine, type QuoteRequest, type RequisitionItem, type SignedQuote, type SignedQuotePayload } from "@spendwrit/contracts";
-import { sha256B64u } from "@spendwrit/mandates";
-import { findSku, matchItem } from "./catalogue.js";
+import { b64uDecode, sha256B64u } from "@spendwrit/mandates";
+import { checkoutUnitPrice, findSku, matchItem } from "./catalogue.js";
 import { C_SUBSTITUTE_SKU, type SupplierConfig } from "./configs.js";
 import { signCompactJcs, type SupplierSigner } from "./keys.js";
 import { INJECTION_NOTE, type Misbehaviour } from "./misbehaviour.js";
@@ -114,7 +114,92 @@ export async function buildSignedQuote(body: QuoteRequest["body"], ctx: QuoteCon
     contract_version: CONTRACT_VERSION,
     synthetic: true
   };
-  const protected_header = { alg: "ES256", kid: ctx.signer.kid, typ: QUOTE_TYP } as const;
-  const jws = await signCompactJcs(protected_header, payload, ctx.signer.privateKey);
+  return signQuote(payload, ctx.signer);
+}
+
+async function signQuote(payload: SignedQuotePayload, signer: SupplierSigner): Promise<SignedQuote> {
+  const protected_header = { alg: "ES256", kid: signer.kid, typ: QUOTE_TYP } as const;
+  const jws = await signCompactJcs(protected_header, payload, signer.privateKey);
   return { protected_header, payload, jws, quote_hash: await sha256B64u(jws), synthetic: true };
+}
+
+// ---------------------------------------------------------------- the one counter-offer round
+
+/**
+ * POST /api/quotes/counter: the buyer invokes a volume rule this supplier published in a quote it
+ * signed (design v3 §2.3 step 5). The quote itself is sent back, so nothing about it is stored or
+ * taken on trust: only a token this supplier's own key signed is countered.
+ */
+export interface CounterOfferBody {
+  buyer: { origin: string };
+  supplier: { merchant_id: string; origin: string };
+  quote_request_id: string;
+  request_id: string;
+  /** The compact JWS from POST /api/quotes. */
+  quote: string;
+  rule: { min_quantity: number; discount_bp: number };
+  /** The unit prices the buyer asks for, one per quote line. */
+  lines: { line_id: string; unit_amount_minor: number }[];
+  contract_version: string;
+}
+
+const COMPACT_JWS = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+export function parseCounterOffer(raw: unknown, config: SupplierConfig): CounterOfferBody {
+  need(isRecord(raw), "counter-offer body must be an object");
+  const b = raw;
+  need(isRecord(b.buyer) && typeof b.buyer.origin === "string", "buyer is malformed");
+  need(isRecord(b.supplier) && b.supplier.merchant_id === config.supplier.merchant_id && b.supplier.origin === config.supplier.origin, "counter-offer is addressed to another supplier");
+  need(typeof b.quote_request_id === "string" && ID.test(b.quote_request_id), "quote_request_id is malformed");
+  need(typeof b.request_id === "string" && UUID_V4.test(b.request_id), "request_id must be a UUID v4");
+  need(typeof b.quote === "string" && COMPACT_JWS.test(b.quote), "quote must be a compact JWS");
+  need(isRecord(b.rule) && Number.isSafeInteger(b.rule.min_quantity) && Number.isSafeInteger(b.rule.discount_bp), "rule is malformed");
+  need(Array.isArray(b.lines) && b.lines.length >= 1 && b.lines.length <= 50, "lines must hold 1 to 50 lines");
+  for (const line of b.lines as unknown[]) need(isRecord(line) && typeof line.line_id === "string" && Number.isSafeInteger(line.unit_amount_minor), "line is malformed");
+  need(b.contract_version === CONTRACT_VERSION, `contract_version must be ${CONTRACT_VERSION}`);
+  return b as unknown as CounterOfferBody;
+}
+
+/** The payload of a quote this supplier signed; anything else is refused. */
+async function ownQuote(jws: string, signer: SupplierSigner): Promise<SignedQuotePayload> {
+  const [h, p, s] = jws.split(".") as [string, string, string];
+  const refuse = () => new QuoteRequestError("quote was not signed by this supplier");
+  let header: Record<string, unknown>;
+  let valid: boolean;
+  try {
+    header = JSON.parse(new TextDecoder().decode(b64uDecode(h))) as Record<string, unknown>;
+    const { kty, crv, x, y } = signer.publicJwk;
+    const key = await crypto.subtle.importKey("jwk", { kty, crv, x, y } as JsonWebKey, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+    valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, key, new Uint8Array(b64uDecode(s)), new TextEncoder().encode(`${h}.${p}`));
+  } catch {
+    throw refuse();
+  }
+  // The typ matters: the same key also signs UCP checkouts, which are not quotes.
+  if (!valid || header.alg !== "ES256" || header.kid !== signer.kid || header.typ !== QUOTE_TYP) throw refuse();
+  return JSON.parse(new TextDecoder().decode(b64uDecode(p))) as SignedQuotePayload;
+}
+
+/**
+ * Accept the counter by signing a revised quote, or refuse it. The revised unit prices are the ones
+ * this supplier's checkout charges (checkoutUnitPrice); an offer below them is refused.
+ */
+export async function counterSignedQuote(body: CounterOfferBody, ctx: QuoteContext): Promise<SignedQuote> {
+  const { config } = ctx;
+  const original = await ownQuote(body.quote, ctx.signer);
+  need(original.quote_request_id === body.quote_request_id && original.request_id === body.request_id, "quote belongs to another request");
+  need(Date.parse(original.valid_until) > ctx.now * 1000, "quote has expired");
+  need((original.volume_rules ?? []).some((r) => r.min_quantity === body.rule.min_quantity && r.discount_bp === body.rule.discount_bp), "the quote publishes no such volume rule");
+  need(body.lines.length === original.lines.length, "the counter-offer must cover the quote's lines");
+  const lines = original.lines.map((line, i): QuoteLine => {
+    const asked = body.lines[i]!;
+    const item = findSku(config, line.sku);
+    need(asked.line_id === line.line_id && item !== undefined, "the counter-offer must cover the quote's lines");
+    const unit = checkoutUnitPrice(config, item, line.quantity);
+    need(asked.unit_amount_minor >= unit, "the counter-offer is below this supplier's published price");
+    return { ...line, unit_amount: { ...line.unit_amount, amount_minor: unit }, line_total: { ...line.line_total, amount_minor: unit * line.quantity } };
+  });
+  const subtotal = lines.reduce((sum, l) => sum + l.line_total.amount_minor, 0);
+  const { shipping, tax } = original.totals;
+  const money = (amount_minor: number) => ({ amount_minor, currency: config.currency });
+  return signQuote({ ...original, quote_id: ctx.newId("quo"), lines, totals: { subtotal: money(subtotal), shipping, tax, total: money(subtotal + shipping.amount_minor + tax.amount_minor) }, iat: ctx.now }, ctx.signer);
 }

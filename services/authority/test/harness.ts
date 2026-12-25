@@ -6,14 +6,15 @@
 import type { DecisionClient, PolicyEngine } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-node";
+import { Approvals, type ApprovalsDeps } from "../src/approvals.js";
 import { createApp } from "../src/app.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { base64url, type IdPrefix, type IdSource } from "../src/ids.js";
-import { InMemoryReceiptLog } from "../src/receipts.js";
 import { AuthorityService } from "../src/service.js";
 import { hmacSessionResolver, signSession, type Persona } from "../src/session.js";
 import { Store } from "../src/store.js";
 import { FixtureSupplierClient, type SupplierClient } from "../src/suppliers.js";
+import { TestReceiptLog } from "./receipt-log.js";
 import { migratedDb } from "./sqlite-d1.js";
 
 /** Wed 13 Jan 2027, 17:00 UTC (judging-period date; synthetic). */
@@ -59,22 +60,25 @@ export interface HarnessOptions {
   supplierTimeoutMs?: number;
   /** Wraps the real policy engine (for example, to record its inputs). */
   engine?: (engine: PolicyEngine) => PolicyEngine;
+  /** Keys for approvals, when not the harness deployment's own. */
+  approvalKeys?: ApprovalsDeps["keys"];
 }
 
 export function harness(options: HarnessOptions = {}) {
   const d1 = migratedDb();
   const clock = { now: T0 };
-  const receipts = new InMemoryReceiptLog();
+  const receipts = new TestReceiptLog(d1);
   const fixtures = new FixtureSupplierClient(() => clock.now, FixtureSupplierClient.parseFaults(options.faults));
   const store = new Store(d1);
   const background: Promise<unknown>[] = [];
+  const ids = counterIds();
   const service = new AuthorityService({
     store,
     engine: (options.engine ?? ((e) => e))(createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-0.1.0+test" })),
     decisions: options.decisions ?? new NoOpinionDecisionClient(),
     receipts,
     suppliers: options.suppliers === undefined ? fixtures : options.suppliers,
-    ids: counterIds(),
+    ids,
     now: () => clock.now,
     config: JUNIPER_BAKERY_POLICY,
     runtimeVersion: "authority-0.1.0+test",
@@ -85,7 +89,8 @@ export function harness(options: HarnessOptions = {}) {
   // Made at test time, never stored: 32 random bytes, base64url.
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const sessions = hmacSessionResolver(secret, () => Math.floor(clock.now / 1000));
-  const app = createApp(service, sessions);
+  const approvals = new Approvals({ store, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver) => service.evaluateApproval(id, approver) });
+  const app = createApp(service, sessions, null, null, null, null, approvals);
   const schedule = (work: Promise<unknown>) => {
     background.push(work);
   };
@@ -119,5 +124,5 @@ export function harness(options: HarnessOptions = {}) {
     return ((await d1.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n ?? 0) as number;
   }
 
-  return { d1, store, service, app, sessions, receipts, fixtures, clock, call, cookie, settle, count };
+  return { d1, store, service, approvals, app, sessions, receipts, fixtures, clock, call, cookie, settle, count };
 }
