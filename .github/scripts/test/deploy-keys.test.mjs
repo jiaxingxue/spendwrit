@@ -1028,5 +1028,32 @@ test("nonce ledger: its own Worker, deployed before every Worker that binds it, 
       }
     }
   });
-  assert.equal(bound, 5, "the authority twice, and the three preview Supplier Kits");
+  assert.equal(bound, 8, "the authority and the three Supplier Kits, in production and in previews");
+});
+
+/** The file's text, or null if there is no such file. */
+function readFileSyncOrNull(file) {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+test("production Supplier Kits: one pinned public mandate key, the same in all three, and the one the buyer publishes", () => {
+  const vars = ["a", "b", "c"].map((x) => parseToml(readFileSync(path.join(REPO_ROOT, `services/supplier-kit/wrangler.${x}.toml`), "utf8")));
+  const pins = vars.map((cfg) => cfg.vars.AUTHORITY_MANDATE_JWKS);
+  assert.equal(new Set(pins).size, 1);
+  const { keys } = JSON.parse(pins[0]);
+  assert.equal(keys.length, 1);
+  assert.match(keys[0].kid, /^buyer-mandate-/);
+  assert.deepEqual(Object.keys(keys[0]).sort(), ["alg", "crv", "kid", "kty", "use", "x", "y"], "public members only");
+  for (const cfg of vars) {
+    assert.deepEqual(cfg.services, [{ binding: "SIM_ACQUIRER", service: "spendwrit-sim-acquirer" }]);
+    assert.equal(cfg.env.preview.vars.AUTHORITY_MANDATE_JWKS, undefined, "previews read their own PR's key");
+  }
+  // sites/ reaches main with the buyer site; from then on the pin must be the published key.
+  const published = readFileSyncOrNull(path.join(REPO_ROOT, "sites/buyer/public/.well-known/jwks.json"));
+  if (published !== null) assert.deepEqual(JSON.parse(published).keys.filter((k) => k.kid.startsWith("buyer-mandate-")), keys);
 });

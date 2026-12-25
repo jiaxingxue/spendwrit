@@ -26,11 +26,10 @@ DEPLOYMENT = "production"
 RUNTIME_VERSION = "authority-0.1.0"
 BUYER_ORIGIN = "https://spendwrit-buyer.pages.dev"
 SUPPLIER_TIMEOUT_MS = "8000"
-# SUPPLIER_MODE is unset, so quote requests answer 503 and nothing is written. Set "http" once all of
-# these are live in production: the supplier sites with their SUPPLIER_KIT bindings, the three
-# Supplier Kit Workers with their keys, and WEB_BOT_AUTH_SIGNING_JWK with its public key directory
-# on the buyer site.
-# SUPPLIER_MODE = "http"
+# Quotes and checkout go to the three supplier sites, with signed requests. It needs those sites with
+# their SUPPLIER_KIT bindings, the Supplier Kit Workers with their keys, and the buyer site's
+# /.well-known/ key files. Unset, quote requests answer 503 and nothing is written.
+SUPPLIER_MODE = "http"
 # Payments (WS5). STRIPE_SECRET_KEY (sandbox sk_test_/rk_test_) and STRIPE_WEBHOOK_SECRET are Worker
 # secrets from targets.json runtimeSecrets, never here. STRIPE_ISSUING_CARDHOLDER (the sandbox
 # cardholder ich_... cards are issued to; an identifier, not a secret) is added here once Chris
