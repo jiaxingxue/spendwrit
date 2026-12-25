@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@spendwrit/contracts": "1.0.0",
-    "@spendwrit/policy-guard": "0.1.0"
+    "@spendwrit/policy-guard": "0.1.0",
+    "@spendwrit/receipts": "0.1.0"
   }
 }
