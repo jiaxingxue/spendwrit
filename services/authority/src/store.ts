@@ -5,6 +5,7 @@
  */
 import type { Category, CurrencyCode, OutcomeLevel, PolicyOutcome, ReasonCode, Requisition, RequestState, Timestamp, WriteAck, WriteAction } from "@spendwrit/contracts";
 import type { D1DatabaseLike, D1PreparedStatementLike } from "./d1.js";
+import { purchaseCategories } from "./categories.js";
 
 export type Next = "none" | "requester" | "manager" | "owner" | "receiver" | "reviewer" | "supplier" | "system";
 
@@ -33,9 +34,9 @@ export interface RequisitionRow {
 
 type Categories = [Category, ...Category[]];
 
-/** Rows older than migration 0010 have only their one category. */
-function parseCategories(row: { category: Category; categories: string | null }): Categories {
-  return row.categories === null ? [row.category] : (JSON.parse(row.categories) as Categories);
+/** Rows older than migration 0010 were all filed as "other": their description says what they are. */
+function parseCategories(row: { description: string; categories: string | null }): Categories {
+  return row.categories === null ? purchaseCategories([row.description], [undefined]) : (JSON.parse(row.categories) as Categories);
 }
 
 export interface SpendRow {
@@ -263,7 +264,7 @@ export class Store {
 
   /** Every category a requisition is checked under. */
   async categoriesOf(requisition: Requisition): Promise<Categories> {
-    const row = await this.db.prepare("SELECT category, categories FROM spend_records WHERE requisition_id = ?").bind(requisition.requisition_id).first<{ category: Category; categories: string | null }>();
+    const row = await this.db.prepare("SELECT description, categories FROM spend_records WHERE requisition_id = ?").bind(requisition.requisition_id).first<{ description: string; categories: string | null }>();
     return row ? parseCategories(row) : [requisition.category ?? "other"];
   }
 

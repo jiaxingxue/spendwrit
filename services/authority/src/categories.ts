@@ -5,6 +5,7 @@
  *
  *   - Upper and lower case, plurals, hyphens and accents don't matter.
  *   - Side by side, the last keyword counts: "printer paper" is paper, "desk chair" is a chair.
+ *   - Two-word entries win over one: "dishwasher tablets" aren't tablets.
  *   - Otherwise every match counts, and each category is checked: "chairs and laptops" is both.
  *   - Container words ("box", "bag") count only when nothing else matches: "bags of flour" is flour.
  *   - No match gives no category; the purchase is then "other".
@@ -28,8 +29,9 @@ export const CATEGORY_KEYWORDS: Record<Exclude<Category, "other">, readonly stri
   general_supplies: [
     "paper", "pen", "pencil", "marker", "notebook", "notepad", "envelope", "folder", "binder", "stapler", "staple", "scissors", "stationery",
     "ink", "toner", "battery", "light bulb", "lamp", "mat", "tablecloth", "cloth", "towel", "tissue", "napkin", "glove", "apron",
-    "soap", "detergent", "bleach", "disinfectant", "sponge", "mop", "broom", "bin liner", "cleaning supply", "cleaning product",
-    "knife", "knives", "spoon", "fork", "whisk", "spatula", "utensil", "tray", "bowl"
+    "soap", "detergent", "bleach", "disinfectant", "sponge", "mop", "broom", "dishwasher tablet", "cleaning tablet", "bench scraper", "hand cream", "mouse trap", "cake server", "pie server", "measuring cup",
+    "egg timer", "machine oil", "engine oil", "toilet seat", "bin liner", "cleaning supply", "cleaning product",
+    "dining service", "dinner service", "tea service", "knife", "knives", "spoon", "fork", "whisk", "spatula", "utensil", "tray", "bowl"
   ],
   baking_ingredients: [
     "flour", "sugar", "yeast", "butter", "margarine", "egg", "milk", "cream", "salt", "oil", "baking powder", "baking soda", "cornstarch",
@@ -62,7 +64,7 @@ function tokens(text: string): string[] {
     .replace(/\p{M}/gu, "")
     .toLowerCase()
     .replace(/['’]s\b/g, "")
-    .replace(/[,;:/&+.()\n]/g, ` ${BREAK} `)
+    .replace(/[,;:/&+.()[\]!?"|\n]|\s[-–—]+\s|[–—]/g, ` ${BREAK} `)
     .split(/[^a-z0-9|]+/)
     .filter(Boolean);
 }
@@ -113,7 +115,9 @@ export function purchaseCategories(descriptions: readonly string[], answers: rea
   return [...new Set(all)] as [Category, ...Category[]];
 }
 
-/** Whether an item is a chair: the only thing the office-furniture price band was drawn from. */
+const CHAIR_PARTS = /^(?:cushion|cover|mat|pad|leg|arm|armrest|headrest|caster|castor|wheel|glide|part|repair|rental)s?$/;
+
+/** Whether an item is a chair, not a part for one: chairs are what the furniture price band was drawn from. */
 export function isChair(description: string): boolean {
-  return tokens(description).some((t) => t === "chair" || t === "chairs");
+  return tokens(description).some((t, i, all) => (t === "chair" || t === "chairs") && !CHAIR_PARTS.test(all[i + 1] ?? ""));
 }

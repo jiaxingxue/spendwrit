@@ -424,7 +424,7 @@ describe("check_purchase_authority: read-only policy dry run", () => {
     };
     await file(); // some history in the run, so history and budget are not all zero
     inputs.length = 0;
-    // The harness's Jev has no opinion, so the requisition is filed under "other".
+    // The requisition's chairs are filed under office furniture.
     const dry = await m.call("check_purchase_authority", { amount: CHAIRS_2400.budget_cap, category: "office_furniture" }, { persona: RUN });
     expect(dry.json?.result?.isError).toBeUndefined();
     await file();

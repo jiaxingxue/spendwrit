@@ -28,6 +28,22 @@ function scripted(answers: Partial<Record<DecisionRequest["kind"], Partial<Decis
 
 const request = (kind: DecisionRequest["kind"]): DecisionRequest => ({ decision_id: "dec_jevtest01", request_id: "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60", kind, input: { description: "x", quantity: 1 }, deadline_ms: 100, requested_at: "2027-01-13T17:00:00Z", synthetic: true }) as DecisionRequest;
 
+const RULES: PolicyOutcome = {
+  decision_id: "dec_rules0001",
+  request_id: "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60",
+  requisition_id: "req_chairs_0001",
+  stage: "award",
+  outcome: "NEEDS_MANAGER",
+  rules_outcome: "NEEDS_MANAGER",
+  reason_codes: ["DOA_NEEDS_MANAGER"],
+  required_approver_role: "manager",
+  step_up_required: false,
+  quotes_required: 3,
+  versions: { policy_version: "policy-1.0.0", model_version: "none", runtime_version: "authority-0.1.0+test", contract_version: "1.0.0" },
+  evaluated_at: "2027-01-13T17:00:00Z",
+  decision_digest: "A".repeat(43)
+};
+
 describe("askJev", () => {
   it("records the no-opinion stub as skipped and applies nothing", async () => {
     const v = await askJev(new NoOpinionDecisionClient(), request("J2"), false);
@@ -45,6 +61,10 @@ describe("askJev", () => {
       [scripted({ J2: { status: "unavailable" } as never }), "says unavailable"]
     ];
     for (const [client, label] of cases) {
+      for (const [strictOwner, outcome] of [[false, "NEEDS_MANAGER"], [true, "BLOCK"]] as const) {
+        const decided = await applyJev({ ...RULES, outcome: "APPROVE_WITHIN_LIMIT", rules_outcome: "APPROVE_WITHIN_LIMIT" }, [await askJev(client, request("J2"), strictOwner)], { strictOwner });
+        expect(decided.outcome, label).toBe(outcome);
+      }
       expect(await askJev(client, request("J2"), false), label).toMatchObject({ codes: ["JEV_UNAVAILABLE"], check: { result: "fail" } });
       expect(await askJev(client, request("J2"), true), label).toMatchObject({ codes: ["JEV_UNAVAILABLE_STRICT_OWNER"], check: { result: "fail" } });
     }
@@ -52,39 +72,23 @@ describe("askJev", () => {
 });
 
 describe("applyJev: Jev can only raise", () => {
-  const rules: Omit<PolicyOutcome, "decision_digest"> & { decision_digest: string } = {
-    decision_id: "dec_rules0001",
-    request_id: "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60",
-    requisition_id: "req_chairs_0001",
-    stage: "award",
-    outcome: "NEEDS_MANAGER",
-    rules_outcome: "NEEDS_MANAGER",
-    reason_codes: ["DOA_NEEDS_MANAGER"],
-    required_approver_role: "manager",
-    step_up_required: false,
-    quotes_required: 3,
-    versions: { policy_version: "policy-1.0.0", model_version: "none", runtime_version: "authority-0.1.0+test", contract_version: "1.0.0" },
-    evaluated_at: "2027-01-13T17:00:00Z",
-    decision_digest: "A".repeat(43)
-  };
-
   it("never lowers the rules outcome, whatever Jev asks for", async () => {
     const lowering = await askJev(scripted({ J3: { outcome_floor: "APPROVE_WITHIN_LIMIT", reason_code: "J3_MATCH" } }), request("J3"), false);
-    const out = await applyJev(rules as PolicyOutcome, [lowering], { strictOwner: false });
+    const out = await applyJev(RULES, [lowering], { strictOwner: false });
     expectSchema("policy-outcome", out);
     expect(out).toMatchObject({ outcome: "NEEDS_MANAGER", rules_outcome: "NEEDS_MANAGER", jev_outcome: "APPROVE_WITHIN_LIMIT", required_approver_role: "manager" });
-    expect(out.decision_digest).not.toBe(rules.decision_digest);
+    expect(out.decision_digest).not.toBe(RULES.decision_digest);
   });
 
   it("raises to the owner with a passkey step-up after pre-check, and to BLOCK", async () => {
     const owner = await askJev(scripted({ J2: { label: "split_intent", outcome_floor: "NEEDS_OWNER", reason_code: "SPLIT_DISGUISED_J2", linked_request_ids: ["7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d"] } }), request("J2"), false);
-    const out = await applyJev(rules as PolicyOutcome, [owner], { strictOwner: false });
+    const out = await applyJev(RULES, [owner], { strictOwner: false });
     expectSchema("policy-outcome", out);
     expect(out).toMatchObject({ outcome: "NEEDS_OWNER", jev_outcome: "NEEDS_OWNER", required_approver_role: "owner", step_up_required: true, linked_request_ids: ["7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d"] });
     expect(out.reason_codes).toEqual(expect.arrayContaining(["SPLIT_DISGUISED_J2", "STEP_UP_PASSKEY_REQUIRED"]));
     expect(out.versions.model_version).toBe("jev-prompts-test");
     const block = await askJev(scripted({ J3: { label: "mismatch", outcome_floor: "BLOCK", reason_code: "J3_MISMATCH" } }), request("J3"), false);
-    const blocked = await applyJev(rules as PolicyOutcome, [owner, block], { strictOwner: false });
+    const blocked = await applyJev(RULES, [owner, block], { strictOwner: false });
     expectSchema("policy-outcome", blocked);
     expect(blocked).toMatchObject({ outcome: "BLOCK", required_approver_role: "none", step_up_required: false });
   });

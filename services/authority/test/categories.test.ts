@@ -1,6 +1,6 @@
 /** The fixed keyword categories. Synthetic descriptions only. */
 import { describe, expect, it } from "vitest";
-import { CATEGORY_KEYWORDS, CONTAINER_WORDS, keywordCategories, purchaseCategories } from "../src/categories.js";
+import { CATEGORY_KEYWORDS, CONTAINER_WORDS, isChair, keywordCategories, purchaseCategories } from "../src/categories.js";
 
 describe("keywordCategories", () => {
   it.each([
@@ -27,7 +27,14 @@ describe("keywordCategories", () => {
     ["Laptop desk", ["office_furniture"]],
     ["Printer paper", ["general_supplies"]],
     ["Chair repair", ["services"]],
+    ["Dishwasher tablets", ["general_supplies"]],
+    ["Bench scrapers", ["general_supplies"]],
+    ["Hand cream", ["general_supplies"]],
+    ["Mouse traps", ["general_supplies"]],
+    ["Dining service for 8", ["general_supplies"]],
     // Apart, both count.
+    ["Ergonomic chairs – ink black", ["office_furniture", "general_supplies"]],
+    ["Chairs - laptops", ["office_furniture", "it_equipment"]],
     ["Chairs and laptops", ["office_furniture", "it_equipment"]],
     ["Chairs, laptops", ["office_furniture", "it_equipment"]],
     // Nothing matches, including words that only contain a keyword.
@@ -51,6 +58,13 @@ describe("keywordCategories", () => {
   it("lists no keyword in two categories", () => {
     const all = [...Object.values(CATEGORY_KEYWORDS), ...Object.values(CONTAINER_WORDS)].flat();
     expect(new Set(all).size).toBe(all.length);
+  });
+});
+
+describe("isChair", () => {
+  it("is true for chairs, not for things that go with them", () => {
+    for (const d of ["Ergonomic office chairs with lumbar support", "Office chair", "Chairs, black"]) expect(isChair(d), d).toBe(true);
+    for (const d of ["Chair cushions", "Chair covers", "Desk", "Chairman's portrait"]) expect(isChair(d), d).toBe(false);
   });
 });
 

@@ -2,7 +2,7 @@
 -- One statement per block, each ending in ";" at the end of a line (the test harness splits on that).
 
 -- Every category a purchase is checked under (JSON array). The split rule counts a purchase in each.
--- NULL on rows written before this migration: only their `category` counts.
+-- NULL on rows written before this migration: their description gives it.
 ALTER TABLE spend_records ADD COLUMN categories TEXT;
 
 -- What the outside decision service has cost, in billionths of a US dollar, against a fixed cap.

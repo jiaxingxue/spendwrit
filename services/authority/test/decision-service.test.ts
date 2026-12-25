@@ -112,6 +112,14 @@ describe("JEV_MODE", () => {
   });
 });
 
+describe("strict owner", () => {
+  it("blocks when the check is on but can't answer", async () => {
+    const { h } = deployed({ JEV_MODE: "live", JEV_API_KEY: KEY }, service(() => null));
+    await h.d1.prepare("UPDATE org_settings SET strict_owner = 1").run();
+    expect((await create(h, wants("Desk stapler", 3000, 1))).decision).toMatchObject({ outcome: "BLOCK", reason_codes: expect.arrayContaining(["JEV_UNAVAILABLE_STRICT_OWNER"]) });
+  });
+});
+
 describe("the spending cap", () => {
   it("lets calls made together through only while they fit, then refuses", async () => {
     const guard = new D1SpendGuard(migratedDb(), 1000);
@@ -156,6 +164,13 @@ describe("categories and the split rule", () => {
     const { h } = deployed({ JEV_MODE: "live", JEV_API_KEY: KEY }, service((d) => (d.startsWith("Office") ? "services" : "office_furniture")));
     await create(h, wants("Ergonomic office chairs", 240000));
     expect((await create(h, wants("Office stools", 240000))).decision).toMatchObject({ outcome: "BLOCK", reason_codes: expect.arrayContaining(["SPLIT_AGGREGATED"]) });
+  });
+
+  it("a purchase from before migration 0010 still counts, by its description", async () => {
+    const { h } = deployed({});
+    await create(h, wants("Ergonomic office chairs", 240000));
+    await h.d1.prepare("UPDATE spend_records SET category = 'other', categories = NULL").run();
+    expect((await create(h, wants("Office stools", 240000))).decision.reason_codes).toContain("SPLIT_AGGREGATED");
   });
 
   it("looks at every item, not only the first", async () => {
