@@ -99,7 +99,11 @@ describe("sim-acquirer: authorize", () => {
 
 describe("sim-acquirer: key handling", () => {
   it("refuses to run unless the key is a Stripe test key, and never echoes it", async () => {
-    for (const env of [{ DEPLOYMENT: "production" }, { DEPLOYMENT: "production", STRIPE_SIM_ACQUIRER_KEY: FAKE_LIVE_KEY }, { DEPLOYMENT: "production", SIM_ACQUIRER_MODE: "mock" }]) {
+    for (const env of [
+      { DEPLOYMENT: "production", CARD_NETWORK_MODE: "stripe" },
+      { DEPLOYMENT: "production", CARD_NETWORK_MODE: "stripe", STRIPE_SIM_ACQUIRER_KEY: FAKE_LIVE_KEY },
+      { DEPLOYMENT: "production", CARD_NETWORK_MODE: "stripe", SIM_ACQUIRER_MODE: "mock" }
+    ]) {
       const res = await worker.fetch(post(FIXTURE), env);
       expect(res.status).toBe(503);
       const text = await res.text();
@@ -110,7 +114,7 @@ describe("sim-acquirer: key handling", () => {
   });
 
   it("preview runs on the mock with no key", async () => {
-    const res = await worker.fetch(post(FIXTURE), { DEPLOYMENT: "preview", SIM_ACQUIRER_MODE: "mock" });
+    const res = await worker.fetch(post(FIXTURE), { DEPLOYMENT: "preview", CARD_NETWORK_MODE: "stripe", SIM_ACQUIRER_MODE: "mock" });
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ status: "approved", simulated: true });
   });
