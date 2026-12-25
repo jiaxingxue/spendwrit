@@ -4,6 +4,7 @@
  * Synthetic data only.
  */
 import { describe, expect, it } from "vitest";
+import type { PolicyEngine, PolicyInput } from "@spendwrit/contracts";
 import type { ValidateFunction } from "ajv";
 import toolsFile from "@spendwrit/contracts/mcp/tools.json" with { type: "json" };
 import { exportChain } from "@spendwrit/receipts";
@@ -11,7 +12,7 @@ import { createAjv } from "../../../../packages/contracts/test/helpers.js";
 import { honestChain, makeKeys, pins } from "../../../../packages/receipts/src/test-support.js";
 import { CHAIRS, MANAGER, REQUESTER, requestId, T0 } from "../../test/harness.js";
 import type { Persona } from "../../src/session.js";
-import { MAX_BODY_BYTES, TOOL_DEFINITIONS, validateCheckArgs, validateMandateArgs, validateReceiptArgs, type MandateRecord, type ReceiptChainSource } from "../src/index.js";
+import { MAX_BODY_BYTES, originPolicy, TOOL_DEFINITIONS, validateCheckArgs, validateMandateArgs, validateReceiptArgs, type MandateRecord, type ReceiptChainSource } from "../src/index.js";
 import { BUYER, mcpHarness } from "./helpers.js";
 
 type Json = Record<string, unknown>;
@@ -209,6 +210,35 @@ describe("MCP transport: 2026-07-28 (modern era)", () => {
       expect(res.json?.error?.code, method).toBe(-32601);
     }
   });
+  it("initialize framed as 2026-07-28 is 404 -32601 (no handshake in that revision); a legacy initialize still works", async () => {
+    const m = mcpHarness();
+    const modern = await m.modern("initialize", { protocolVersion: "2026-07-28", capabilities: {}, clientInfo: { name: "x", version: "0" } });
+    expect(modern.status).toBe(404);
+    expect(modern.json).toMatchObject({ jsonrpc: "2.0", id: 1, error: { code: -32601 } });
+    // The header alone frames it as 2026-07-28, and the header checks still apply first.
+    const headerOnly = await m.legacy("initialize", { protocolVersion: "2026-07-28" }, { headers: { "mcp-protocol-version": "2026-07-28" } });
+    expect(headerOnly.status).toBe(400);
+    expect(headerOnly.json?.error?.code).toBe(-32020);
+    const unsupported = await m.legacy("initialize", { protocolVersion: "2025-06-18" }, { headers: { "mcp-protocol-version": "1900-01-01" } });
+    expect(unsupported.status).toBe(400);
+    expect(unsupported.json?.error?.code).toBe(-32022);
+    const noHeader = await m.legacy("initialize", { protocolVersion: "2025-06-18" }, { headers: { "mcp-protocol-version": null } });
+    expect(noHeader.status).toBe(200);
+    expect(noHeader.json?.result?.protocolVersion).toBe("2025-06-18");
+  });
+
+  it("a notification with an unsupported MCP-Protocol-Version is 400 (2025-06-18); supported or absent is 202", async () => {
+    const m = mcpHarness();
+    const bad = await m.legacy("notifications/initialized", {}, { id: null, headers: { "mcp-protocol-version": "1900-01-01" } });
+    expect(bad.status).toBe(400);
+    expect(bad.json).toMatchObject({ jsonrpc: "2.0", error: { code: -32022, data: { supported: ["2026-07-28", "2025-11-25", "2025-06-18"], requested: "1900-01-01" } } });
+    expect(bad.json?.id).toBeUndefined();
+    for (const version of ["2025-06-18", "2025-11-25", null]) {
+      const ok = await m.legacy("notifications/initialized", {}, { id: null, headers: { "mcp-protocol-version": version } });
+      expect(ok.status, String(version)).toBe(202);
+    }
+    expect((await m.modern("notifications/cancelled", { requestId: 1 }, { id: null })).status).toBe(202);
+  });
 });
 
 describe("MCP transport: HTTP rules, Origin and size limits", () => {
@@ -229,7 +259,7 @@ describe("MCP transport: HTTP rules, Origin and size limits", () => {
 
   it("403 for a present Origin that is not the buyer site; no Origin (non-browser client) is served", async () => {
     const m = mcpHarness();
-    for (const origin of ["https://evil.example", "https://spendwrit-supplier-a.pages.dev", "https://pr-12.spendwrit-buyer.pages.dev", "http://127.0.0.1:8788", "null", "https://spendwrit-buyer.pages.dev.evil.example"]) {
+    for (const origin of ["https://evil.example", "https://spendwrit-supplier-a.pages.dev", "https://pr-12.spendwrit-buyer.pages.dev", "http://127.0.0.1:8788", "null", "https://spendwrit-buyer.pages.dev.evil.example", "https://spendwrit-buyer\\.pages.dev", "https://spendwrit-buyer.pages.dev\\"]) {
       const res = await m.legacy("tools/list", {}, { origin });
       expect(res.status, origin).toBe(403);
       expect(res.json?.error?.code).toBe(-32600);
@@ -249,6 +279,32 @@ describe("MCP transport: HTTP rules, Origin and size limits", () => {
     expect((await local.legacy("tools/list", {}, { origin: "http://127.0.0.1:8788" })).status).toBe(200);
     expect((await local.legacy("tools/list", {}, { origin: "http://localhost:8788" })).status).toBe(200);
     expect((await local.legacy("tools/list", {}, { origin: "http://evil.example:8788" })).status).toBe(403);
+  });
+
+  it("matches origins exactly: a backslash or any other lookalike of the buyer site is refused", () => {
+    for (const deployment of ["production", "preview", "local"]) {
+      const allowed = originPolicy("https://spendwrit-pv-buyer.pages.dev", deployment);
+      expect(allowed("https://spendwrit-pv-buyer.pages.dev"), deployment).toBe(true);
+      for (const origin of [
+        "https://spendwrit-pv-buyer\\.pages.dev",
+        "https://spendwrit-pv-buyer.pages.dev\\",
+        "https:\\\\spendwrit-pv-buyer.pages.dev",
+        "https://pr-16\\.spendwrit-pv-buyer.pages.dev",
+        "https://pr-16.spendwrit-pv-buyer\\.pages.dev",
+        "https://pr-16.spendwrit-pv-buyer.pages.dev\\",
+        "https://pr-1\\6.spendwrit-pv-buyer.pages.dev",
+        "https://pr-16.spendwrit-pv-buyerXpages.dev",
+        "https://pr-16.spendwrit-pv-buyer.pages.dev/",
+        "https://pr-16.spendwrit-pv-buyer.pages.dev:443",
+        "https://pr-016.spendwrit-pv-buyer.pages.dev",
+        "https://pr-.spendwrit-pv-buyer.pages.dev",
+        "https://pr-1.pr-2.spendwrit-pv-buyer.pages.dev",
+        "http://pr-16.spendwrit-pv-buyer.pages.dev"
+      ]) {
+        expect(allowed(origin), `${deployment} ${origin}`).toBe(false);
+      }
+      expect(allowed("https://pr-16.spendwrit-pv-buyer.pages.dev"), deployment).toBe(deployment !== "production");
+    }
   });
 
   it("refuses bodies over 16 KiB (413), batches, JSON-RPC responses and malformed messages (400)", async () => {
@@ -338,6 +394,46 @@ describe("check_purchase_authority: read-only policy dry run", () => {
     expect(b?.reason_codes).not.toContain("SPLIT_AGGREGATED");
     expect(b).toEqual({ ...before.b, decision_digest: b?.decision_digest });
     expect(a?.outcome).not.toBe(b?.outcome);
+  });
+
+  it("counts only the caller's run's kill switch (PR #33 run scoping)", async () => {
+    const m = mcpHarness();
+    const RUN_A: Persona = { ...REQUESTER, demo_run: "run_a" };
+    const RUN_B: Persona = { ...REQUESTER, demo_run: "run_b" };
+    const proposal = { amount: { amount_minor: 4500, currency: "USD" }, category: "general_supplies" };
+    await m.d1
+      .prepare("INSERT INTO payment_run_kill_switch (org_id, demo_run, active, changed_at, changed_by, frozen_cards, revoked_mandates, elapsed_ms, receipt_id) VALUES (?, ?, 1, ?, ?, 0, 0, 0, NULL)")
+      .bind(REQUESTER.org_id, "run_a", new Date(T0).toISOString().replace(/\.\d{3}Z$/, "Z"), "usr_owner_synthetic")
+      .run();
+    const a = (await m.call("check_purchase_authority", proposal, { persona: RUN_A })).json?.result?.structuredContent;
+    const b = (await m.call("check_purchase_authority", proposal, { persona: RUN_B })).json?.result?.structuredContent;
+    expectOutput("check_purchase_authority", a);
+    expect(a?.outcome).toBe("BLOCK");
+    expect(a?.reason_codes).toContain("KILL_SWITCH_ACTIVE");
+    expect(b?.outcome).toBe("APPROVE_WITHIN_LIMIT");
+  });
+
+  it("builds the same policy input as a real requisition (dry run and createRequisition cannot drift)", async () => {
+    const inputs: PolicyInput[] = [];
+    const m = mcpHarness({ engine: (engine): PolicyEngine => ({ policyVersion: engine.policyVersion, evaluate: (input) => (inputs.push(structuredClone(input)), engine.evaluate(input)) }) });
+    const RUN: Persona = { ...REQUESTER, demo_run: "run_parity" };
+    const CHAIRS_2400 = { items: [{ description: "Ergonomic office chairs", quantity: 8, requirements: ["lumbar support"] }], budget_cap: { amount_minor: 240000, currency: "USD" }, need_by: "2027-01-30" };
+    const file = async () => {
+      const res = await m.app.fetch(new Request(`${BUYER}/api/requisitions`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": requestId(), cookie: await m.cookie(RUN) }, body: JSON.stringify(CHAIRS_2400) }), () => undefined);
+      expect(res.status).toBe(201);
+    };
+    await file(); // some history in the run, so history and budget are not all zero
+    inputs.length = 0;
+    // The harness's Jev has no opinion, so the requisition is filed under "other".
+    const dry = await m.call("check_purchase_authority", { amount: CHAIRS_2400.budget_cap, category: "other" }, { persona: RUN });
+    expect(dry.json?.result?.isError).toBeUndefined();
+    await file();
+    expect(inputs).toHaveLength(2);
+    const [fromDryRun, fromCreate] = inputs as [PolicyInput, PolicyInput];
+    expect(fromCreate.history.related_request_ids).toHaveLength(1);
+    expect(fromCreate.history.aggregated_amount.amount_minor).toBeGreaterThan(0);
+    // Only the IDs differ: the dry run uses placeholders, since it records nothing.
+    expect({ ...fromDryRun, request_id: "", requisition_id: "" }).toEqual({ ...fromCreate, request_id: "", requisition_id: "" });
   });
 
   it("reads a recorded decision only from the caller's demo run (another run gets not found)", async () => {

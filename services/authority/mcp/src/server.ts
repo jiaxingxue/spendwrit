@@ -386,14 +386,31 @@ export function createMcpServer(deps: McpDeps): McpServer {
     const method = message.method;
     const params = (message.params ?? {}) as Params;
     if (!hasId) {
-      // Notifications (legacy notifications/initialized, notifications/cancelled): accepted, nothing to do.
+      // Notifications (legacy notifications/initialized, notifications/cancelled): accepted, nothing
+      // to do. An unsupported MCP-Protocol-Version is still 400 (2025-06-18 transports: "invalid or
+      // unsupported"); a missing one is allowed for legacy clients (they assume 2025-03-26 then).
+      const header = headerValue(request, "mcp-protocol-version");
+      if (header !== null && !SUPPORTED_VERSIONS.includes(header)) {
+        return rpcError(null, ERRORS.UNSUPPORTED_PROTOCOL_VERSION, "Unsupported protocol version", 400, { supported: SUPPORTED_VERSIONS, requested: header.slice(0, 40) });
+      }
       return new Response(null, { status: 202, headers: { "cache-control": "no-store" } });
     }
     const rid = id as Id;
 
     if (method === "initialize") {
-      // Legacy handshake. The answer names a legacy version (2026-07-28 has no initialize); a
-      // client that wants 2026-07-28 sends requests with _meta instead.
+      // Legacy handshake. 2026-07-28 has no initialize: framed as 2026-07-28 (the version header or
+      // a _meta protocol version), it gets the full header checks and then 404 -32601 like any
+      // other unknown 2026-07-28 method. A legacy client (no header, or a legacy one) is answered
+      // with a legacy version.
+      const header = headerValue(request, "mcp-protocol-version");
+      if (header !== null || (isRecord(params._meta) && params._meta[META_VERSION] !== undefined) || (params._meta !== undefined && !isRecord(params._meta))) {
+        try {
+          if (eraOf(request, method, params) === "modern") return rpcError(rid, ERRORS.METHOD_NOT_FOUND, "Method not found: initialize (MCP 2026-07-28 has no handshake; send requests with _meta)", 404);
+        } catch (error) {
+          if (error instanceof RpcFailure) return rpcError(rid, error.code, error.message, error.status, error.data);
+          throw error;
+        }
+      }
       const requested = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
       const version = (LEGACY_VERSIONS as readonly string[]).includes(requested) ? requested : LEGACY_VERSIONS[0];
       return reply({ jsonrpc: "2.0", id: rid, result: { protocolVersion: version, capabilities: { tools: { listChanged: false } }, serverInfo: SERVER_INFO, instructions: INSTRUCTIONS } });

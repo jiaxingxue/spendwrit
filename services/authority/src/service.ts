@@ -224,6 +224,31 @@ export class AuthorityService {
     return { flags, spend, history, budget: { period, remaining: money(remaining, this.deps.config.currency) } };
   }
 
+  /**
+   * The pre-check policy input. createRequisition and the MCP dry run (dryRunPolicy) both build it
+   * here, so the dry run cannot drift from the rules a real requisition is decided by.
+   */
+  private precheckInput(args: { request_id: string; requisition_id: string; org_id: string; requester: PolicyInput["requester"]; category: Category; amount: Money; ctx: Awaited<ReturnType<AuthorityService["policyContext"]>>; evaluated_at: string; payee?: PolicyInput["payee"] }): PolicyInput {
+    const { ctx } = args;
+    const input: PolicyInput = {
+      request_id: args.request_id,
+      requisition_id: args.requisition_id,
+      org_id: args.org_id,
+      stage: "precheck",
+      requester: args.requester,
+      category: args.category,
+      amount: args.amount,
+      quotes: { required_count: 0, compliant_count: 0 },
+      history: ctx.history,
+      budget: ctx.budget,
+      flags: { kill_switch_active: ctx.flags.kill_switch_active, solo_mode: ctx.flags.solo_mode, strict_owner: ctx.flags.strict_owner },
+      policy_version: this.deps.config.policy_version,
+      evaluated_at: args.evaluated_at
+    };
+    if (args.payee) input.payee = args.payee;
+    return input;
+  }
+
   // ================================================================ create_requisition
 
   async createRequisition(persona: Persona, request_id: string, raw: unknown): Promise<WriteResult> {
@@ -264,21 +289,7 @@ export class AuthorityService {
     });
     const j2 = await askJev(this.deps.decisions, this.jevRequest("J2", request_id, { current: { request_id, description: items[0]!.description, category, amount: body.budget_cap, requester_id: persona.actor_id, created_at }, recent }), strictOwner);
 
-    const input: PolicyInput = {
-      request_id,
-      requisition_id,
-      org_id,
-      stage: "precheck",
-      requester: { actor_id: persona.actor_id, role: persona.role },
-      category,
-      amount: body.budget_cap,
-      quotes: { required_count: 0, compliant_count: 0 },
-      history: ctx.history,
-      budget: ctx.budget,
-      flags: { kill_switch_active: ctx.flags.kill_switch_active, solo_mode: ctx.flags.solo_mode, strict_owner: ctx.flags.strict_owner },
-      policy_version: this.deps.config.policy_version,
-      evaluated_at: created_at
-    };
+    const input = this.precheckInput({ request_id, requisition_id, org_id, requester: { actor_id: persona.actor_id, role: persona.role }, category, amount: body.budget_cap, ctx, evaluated_at: created_at });
     let rules: PolicyOutcome;
     try {
       rules = await this.deps.engine.evaluate(input);
@@ -813,22 +824,7 @@ export class AuthorityService {
     }
     const ctx = await this.policyContext(org_id, demoRun(persona), proposal.category, evaluated_at, null, proposal.merchant_id);
     const role = proposal.requester_role ?? (REQUESTER_ROLES.has(persona.role) ? persona.role : "requester");
-    const input: PolicyInput = {
-      request_id: DRY_RUN_REQUEST_ID,
-      requisition_id: DRY_RUN_REQUISITION_ID,
-      org_id,
-      stage: "precheck",
-      requester: { actor_id: persona.actor_id, role },
-      category: proposal.category,
-      amount: proposal.amount,
-      quotes: { required_count: 0, compliant_count: 0 },
-      history: ctx.history,
-      budget: ctx.budget,
-      flags: { kill_switch_active: ctx.flags.kill_switch_active, solo_mode: ctx.flags.solo_mode, strict_owner: ctx.flags.strict_owner },
-      policy_version: this.deps.config.policy_version,
-      evaluated_at
-    };
-    if (payee) input.payee = payee;
+    const input = this.precheckInput({ request_id: DRY_RUN_REQUEST_ID, requisition_id: DRY_RUN_REQUISITION_ID, org_id, requester: { actor_id: persona.actor_id, role }, category: proposal.category, amount: proposal.amount, ctx, evaluated_at, payee });
     try {
       return await this.deps.engine.evaluate(input);
     } catch (error) {

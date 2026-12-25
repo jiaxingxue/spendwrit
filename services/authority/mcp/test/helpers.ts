@@ -5,7 +5,7 @@
  */
 import { createApp } from "../../src/app.js";
 import type { Persona } from "../../src/session.js";
-import { harness, REQUESTER } from "../../test/harness.js";
+import { harness, REQUESTER, type HarnessOptions } from "../../test/harness.js";
 import { createMcpServer, MODERN_VERSION, originPolicy, UNAVAILABLE_MANDATES, UNAVAILABLE_RECEIPTS, type MandateSource, type ReceiptChainSource, type ToolDefinition } from "../src/index.js";
 
 /** A JSON-RPC answer as the tests read it. */
@@ -28,6 +28,7 @@ export interface McpHarnessOptions {
   buyerOrigin?: string;
   mandates?: MandateSource;
   receipts?: ReceiptChainSource;
+  engine?: HarnessOptions["engine"];
 }
 
 export interface CallOptions {
@@ -38,7 +39,7 @@ export interface CallOptions {
 }
 
 export function mcpHarness(options: McpHarnessOptions = {}) {
-  const h = harness();
+  const h = harness(options.engine ? { engine: options.engine } : {});
   const buyerOrigin = options.buyerOrigin ?? BUYER;
   const mcp = createMcpServer({
     service: h.service,

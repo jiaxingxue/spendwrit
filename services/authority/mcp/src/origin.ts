@@ -16,12 +16,19 @@ export type OriginPolicy = (origin: string) => boolean;
 export function originPolicy(buyerOrigin: string, deployment: string): OriginPolicy {
   const buyer = new URL(buyerOrigin);
   const exact = buyer.origin;
-  const host = buyer.host.replace(/[.]/g, "\\.");
-  const preview = new RegExp(`^https://pr-[1-9][0-9]{0,5}\\.${host}$`);
+  // Exact string comparison, no regex built from the configured host: the alias is the literal
+  // prefix `https://pr-` + a PR number + `.` + the buyer host, and nothing else.
+  const previewPrefix = "https://pr-";
+  const previewSuffix = `.${buyer.host}`;
   const local = /^http:\/\/(?:127\.0\.0\.1|localhost):[0-9]{1,5}$/;
+  const isPreviewAlias = (origin: string): boolean => {
+    if (buyer.protocol !== "https:" || !origin.startsWith(previewPrefix) || !origin.endsWith(previewSuffix)) return false;
+    const pr = origin.slice(previewPrefix.length, origin.length - previewSuffix.length);
+    return /^[1-9][0-9]{0,5}$/.test(pr);
+  };
   return (origin) => {
     if (origin === exact) return true;
-    if (deployment !== "production" && preview.test(origin)) return true;
+    if (deployment !== "production" && isPreviewAlias(origin)) return true;
     return deployment === "local" && local.test(origin);
   };
 }
