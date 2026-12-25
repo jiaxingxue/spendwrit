@@ -37,6 +37,9 @@
 // child process (wrangler included) gets an environment with each
 // runtimeSecrets/previewSecrets name from targets.json removed; a secret is
 // passed only on stdin to the one `wrangler secret put` that stores it.
+// Every Worker command passes --config, so wrangler never follows a redirected
+// config (.wrangler/deploy/config.json); Pages can't take --config, so a
+// redirect in a site directory, its parents or the prebuilt output is refused.
 
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -44,7 +47,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
 import { loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, projectFor, resolveTargets } from "./lib/targets.mjs";
-import { pagesServiceSafetyOfDir, parseWranglerConfig, previewD1Pinned } from "./lib/wrangler-config.mjs";
+import { pagesServiceSafetyOfDir, parseWranglerConfig, previewD1Pinned, REDIRECT_CONFIG, redirectsBelow } from "./lib/wrangler-config.mjs";
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -232,11 +235,25 @@ export function assertPagesServices(root, pages, mode, productionWorkers, previe
   }
 }
 
+/**
+ * Refuse if the prebuilt output holds a wrangler redirected config (REDIRECT_CONFIG) at any depth.
+ * Wrangler does not read it from there today, but a build must never be able to plant one.
+ * (Worker deploys always pass an explicit --config, which makes wrangler skip the redirect;
+ * `wrangler pages deploy` refuses --config, so Pages sites rely on pagesServiceSafetyOfDir
+ * refusing any redirect in the site directory or its parents.)
+ */
+export function assertNoRedirectedConfig(prebuilt) {
+  if (!prebuilt) return;
+  const found = redirectsBelow(prebuilt);
+  if (found.length > 0) throw new Error(`refusing to deploy: the prebuilt output contains a wrangler redirected config (${REDIRECT_CONFIG}): ${found.map((f) => path.relative(prebuilt, f)).join(", ")}`);
+}
+
 /** Deploy one Pages target from its prebuilt output (never builds here); previews go to previewProject. */
 export function deployPages(runner, root, page, { branch, mode, prebuilt, productionWorkers = new Set() }) {
   if (mode === "preview") assertPreviewBranch(branch);
   assertPagesServices(root, [page], mode, productionWorkers);
   if (!prebuilt) throw new Error("--prebuilt <dir> is required: sites are built in a job without secrets");
+  assertNoRedirectedConfig(prebuilt);
   const out = path.resolve(prebuilt, page.id);
   if (!runner.dryRun && !(existsSync(out) && statSync(out).isDirectory())) throw new Error(`${page.id}: no prebuilt output at ${out}`);
   // From inside the site dir so its functions/ and wrangler.toml apply.
@@ -419,6 +436,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
     // Workers first, then Pages, so each Pages service binding finds its <name>-preview Worker.
     const previewWorkers = new Set(resolved.workers.filter((w) => w.preview?.ok).map((w) => `${w.name}-preview`));
     assertPagesServices(root, resolved.pages, "preview", productionWorkers, previewWorkers);
+    if (resolved.pages.length > 0) assertNoRedirectedConfig(args.prebuilt);
     const notes = [];
     for (const w of [...resolved.workers, ...resolved.unlisted]) {
       const { skipped, migrated } = deployWorker(runner, root, w, { mode: "preview" });
@@ -445,6 +463,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
     // The workflow runs --phase workers before --phase pages, so a site's service bindings find
     // their Workers; both phases refuse a site whose production bindings are unsafe.
     if (args.phase === "workers" || args.phase === "pages") assertPagesServices(root, resolved.pages, "production", productionWorkers);
+    if (args.phase === "pages") assertNoRedirectedConfig(args.prebuilt);
     if (args.phase === "workers") {
       for (const w of [...resolved.workers, ...resolved.unlisted]) {
         const { migrated } = deployWorker(runner, root, w, { mode: "production" });

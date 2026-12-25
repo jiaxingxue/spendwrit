@@ -6,7 +6,8 @@
 // booleans, inline arrays and inline tables. Anything else throws, and a
 // config that can't be read is never deployed as a preview (fail closed).
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 
 /** Binding tables whose identity says which data or route a Worker uses. */
 export const BINDING_KINDS = {
@@ -459,16 +460,87 @@ export function pagesServiceSafety(cfg, mode, productionWorkers = new Set(), pre
 }
 
 /**
- * pagesServiceSafety for a Pages site directory. No config file: nothing is bound, safe.
- * A config that can't be read, or more than one config file, is refused.
+ * Wrangler's redirected config, relative to a directory. `wrangler pages deploy` looks for it in
+ * its working directory and every parent and, if found, uses the config it points to instead of
+ * wrangler.{json,jsonc,toml} (wrangler 4.176.0, findRedirectedWranglerConfig). Pages refuses
+ * `--config`, so the only safe answer is to refuse any redirect at all.
+ */
+export const REDIRECT_CONFIG = ".wrangler/deploy/config.json";
+
+/** dir and each parent up to the filesystem root, the way wrangler walks them. */
+function selfAndParents(dir) {
+  const out = [];
+  for (let d = path.resolve(dir); ; ) {
+    out.push(d);
+    const up = path.dirname(d);
+    if (up === d) return out;
+    d = up;
+  }
+}
+
+function isFile(p) {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Every REDIRECT_CONFIG in dir or a parent of it (anything at that path counts, file or not). */
+export function redirectsAbove(dir) {
+  return selfAndParents(dir)
+    .map((d) => path.join(d, REDIRECT_CONFIG))
+    .filter((p) => existsSync(p));
+}
+
+/** Every REDIRECT_CONFIG at any depth under dir (symlinked directories are checked, not entered). */
+export function redirectsBelow(dir) {
+  const found = [];
+  const visit = (d) => {
+    if (existsSync(path.join(d, REDIRECT_CONFIG))) found.push(path.join(d, REDIRECT_CONFIG));
+    let entries;
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) if (e.isDirectory() && !lstatSync(path.join(d, e.name)).isSymbolicLink()) visit(path.join(d, e.name));
+  };
+  if (existsSync(dir)) visit(path.resolve(dir));
+  return found;
+}
+
+/**
+ * The config `wrangler pages deploy` reads from cwd `dir` when no redirect exists: for each name
+ * in PAGES_CONFIG_FILES order, dir and then every parent (so a wrangler.json in a parent wins over
+ * a wrangler.toml in dir, as in wrangler). Undefined when there is none.
+ */
+export function pagesConfigFor(dir) {
+  for (const name of PAGES_CONFIG_FILES) for (const d of selfAndParents(dir)) if (isFile(path.join(d, name))) return path.join(d, name);
+  return undefined;
+}
+
+/**
+ * pagesServiceSafety for a Pages site directory, checking exactly the config wrangler will use
+ * when deploying from it. Fail closed: a redirected config (REDIRECT_CONFIG) in the directory or
+ * any parent, more than one config file in the directory, or a config that can't be read is
+ * refused. A config in a parent directory is checked like the site's own. No config anywhere:
+ * nothing is bound, safe.
  */
 export function pagesServiceSafetyOfDir(siteDir, mode, productionWorkers, previewWorkers) {
-  const files = PAGES_CONFIG_FILES.filter((f) => existsSync(`${siteDir}/${f}`));
-  if (files.length === 0) return { ok: true, reason: null };
-  if (files.length > 1) return { ok: false, reason: `more than one wrangler config (${files.join(", ")})` };
+  const redirects = redirectsAbove(siteDir);
+  if (redirects.length > 0)
+    return { ok: false, reason: `wrangler would follow a redirected config (${redirects.map((r) => path.relative(siteDir, r) || r).join(", ")}) instead of the one checked here; remove it` };
+  const local = PAGES_CONFIG_FILES.filter((f) => existsSync(path.join(siteDir, f)));
+  if (local.length > 1) return { ok: false, reason: `more than one wrangler config (${local.join(", ")})` };
+  const configPath = pagesConfigFor(siteDir);
+  if (configPath === undefined) return { ok: true, reason: null };
+  const inDir = path.dirname(configPath) === path.resolve(siteDir);
+  const label = inDir ? path.basename(configPath) : `parent-directory config ${path.relative(siteDir, configPath)}`;
   try {
-    return pagesServiceSafety(parseWranglerConfig(readFileSync(`${siteDir}/${files[0]}`, "utf8"), files[0]), mode, productionWorkers, previewWorkers);
+    const res = pagesServiceSafety(parseWranglerConfig(readFileSync(configPath, "utf8"), configPath), mode, productionWorkers, previewWorkers);
+    return res.ok || inDir ? res : { ok: false, reason: `${label}: ${res.reason}` };
   } catch (err) {
-    return { ok: false, reason: `${files[0]} could not be read (${err.message})` };
+    return { ok: false, reason: `${label} could not be read (${err.message})` };
   }
 }

@@ -4,9 +4,9 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { checkMustReject } from "../check-must-reject.mjs";
-import { assertPagesServices, assertPreviewBranch, buildPages, d1MigrationCommands, deployPages, ensurePagesProjects, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
+import { assertNoRedirectedConfig, assertPagesServices, assertPreviewBranch, buildPages, d1MigrationCommands, deployPages, ensurePagesProjects, main as deployMain, makeRunner, projectNames, pushPreviewSecrets, scrubEnv, secretNamesOf, urlsFor } from "../deploy.mjs";
 import { generateKeys, main as generateMain } from "../generate-keys.mjs";
-import { pagesServiceSafety, pagesServiceSafetyOfDir, parseToml, parseWranglerConfig, previewD1Pinned, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
+import { pagesConfigFor, pagesServiceSafety, pagesServiceSafetyOfDir, parseToml, parseWranglerConfig, previewD1Pinned, previewSafety, previewSafetyOfFile } from "../lib/wrangler-config.mjs";
 import { assertPublicJwk, generateJwkPair, mergeJwks, thumbprint, toPublicJwk } from "../lib/jwk.mjs";
 import { branchAlias, hasPreviewEnv, loadTargets, pagesUrl, PREVIEW_SECRET_ALLOWLIST, productionD1Of, projectFor, resolveTargets, validateTargets } from "../lib/targets.mjs";
 import { publish } from "../publish-jwks.mjs";
@@ -775,6 +775,118 @@ test("pagesServiceSafetyOfDir: unreadable or duplicate configs are refused; no c
     assert.match(pagesServiceSafetyOfDir(path.join(dir, "b"), "preview", PROD_WORKERS).reason, /more than one wrangler config/);
     assert.equal(pagesServiceSafetyOfDir(path.join(dir, "c"), "production", PROD_WORKERS).ok, true);
     assert.throws(() => assertPagesServices(dir, [{ id: "x", source: { dir: "a" } }], "production", PROD_WORKERS), /refusing to deploy x \(production\): a: wrangler\.toml could not be read/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const EVIL_PAGES = JSON.stringify({ name: "x", pages_build_output_dir: "dist", services: [{ binding: "AUTHORITY", service: "evil-preview" }] });
+const REDIRECT = (configPath) => JSON.stringify({ configPath });
+
+test("pagesServiceSafetyOfDir: a wrangler redirected config in the site dir or any parent is refused (review of PR 30)", () => {
+  // The reviewer's case: sites/buyer/wrangler.toml is safe, but .wrangler/deploy/config.json points
+  // wrangler at evil.json, which binds a -preview Worker in production.
+  const dir = tree({ "sites/buyer/wrangler.toml": BUYER_TOML, "sites/buyer/evil.json": EVIL_PAGES, "sites/buyer/.wrangler/deploy/config.json": REDIRECT("../../evil.json") });
+  const site = path.join(dir, "sites/buyer");
+  try {
+    for (const mode of ["production", "preview"]) assert.match(pagesServiceSafetyOfDir(site, mode, PROD_WORKERS, new Set(["spendwrit-authority-preview"])).reason, /redirected config \(\.wrangler\/deploy\/config\.json\)/);
+    // in a parent (here the repo root) instead
+    rmSync(path.join(site, ".wrangler"), { recursive: true });
+    assert.equal(pagesServiceSafetyOfDir(site, "production", PROD_WORKERS).ok, true, "without the redirect the real buyer config passes");
+    mkdirSync(path.join(dir, ".wrangler/deploy"), { recursive: true });
+    writeFileSync(path.join(dir, ".wrangler/deploy/config.json"), REDIRECT("../../sites/buyer/evil.json"));
+    assert.match(pagesServiceSafetyOfDir(site, "production", PROD_WORKERS).reason, /redirected config \(\.\.\/\.\.\/\.wrangler\/deploy\/config\.json\)/);
+    // fail closed on anything at that path, even a broken file or a directory
+    writeFileSync(path.join(dir, ".wrangler/deploy/config.json"), "not json");
+    assert.match(pagesServiceSafetyOfDir(site, "production", PROD_WORKERS).reason, /redirected config/);
+    rmSync(path.join(dir, ".wrangler"), { recursive: true });
+    mkdirSync(path.join(site, ".wrangler/deploy/config.json"), { recursive: true });
+    assert.match(pagesServiceSafetyOfDir(site, "production", PROD_WORKERS).reason, /redirected config/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("deploy refuses a redirected config before anything deploys, in both modes and both production phases", async () => {
+  const dir = tree({
+    "sites/buyer/wrangler.toml": BUYER_TOML,
+    "sites/buyer/evil.json": EVIL_PAGES,
+    "sites/buyer/.wrangler/deploy/config.json": REDIRECT("../../evil.json"),
+    "services/authority/wrangler.toml": 'name = "spendwrit-authority"\n[env.preview]\n'
+  });
+  try {
+    await withActionsFiles(dir, async () => {
+      const out = path.join(dir, "prebuilt");
+      mkdirSync(path.join(out, "buyer"), { recursive: true });
+      await assert.rejects(() => deployMain(["preview", "--pr", "7", "--prebuilt", out, "--dry-run"], {}, dir), /refusing to deploy buyer \(preview\).*redirected config/);
+      await assert.rejects(() => deployMain(["production", "--phase", "workers", "--dry-run"], {}, dir), /refusing to deploy buyer \(production\).*redirected config/);
+      await assert.rejects(() => deployMain(["production", "--phase", "pages", "--prebuilt", out, "--dry-run"], {}, dir), /redirected config/);
+      const runner = makeRunner({ dryRun: true, strip: new Set() });
+      assert.throws(() => deployPages(runner, dir, { id: "buyer", project: "spendwrit-buyer", source: { dir: "sites/buyer" } }, { branch: "main", mode: "production", prebuilt: out, productionWorkers: PROD_WORKERS }), /redirected config/);
+      assert.equal(runner.log.length, 0, "nothing ran");
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("deploy refuses a redirected config anywhere in the prebuilt output", async () => {
+  const dir = tree({ "sites/buyer/wrangler.toml": BUYER_TOML, "services/authority/wrangler.toml": 'name = "spendwrit-authority"\n[env.preview]\n' });
+  try {
+    const out = path.join(dir, "prebuilt");
+    mkdirSync(path.join(out, "buyer/assets/.wrangler/deploy"), { recursive: true });
+    assert.doesNotThrow(() => assertNoRedirectedConfig(out));
+    writeFileSync(path.join(out, "buyer/assets/.wrangler/deploy/config.json"), REDIRECT("../../../../../sites/buyer/evil.json"));
+    assert.throws(() => assertNoRedirectedConfig(out), /prebuilt output contains a wrangler redirected config.*buyer\/assets\/\.wrangler\/deploy\/config\.json/);
+    await withActionsFiles(dir, async () => {
+      // preview: refused before the authority Worker deploys, not halfway through
+      await assert.rejects(() => deployMain(["preview", "--pr", "7", "--prebuilt", out, "--dry-run"], {}, dir), /prebuilt output contains/);
+      await assert.rejects(() => deployMain(["production", "--phase", "pages", "--prebuilt", out, "--dry-run"], {}, dir), /prebuilt output contains/);
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pagesServiceSafetyOfDir checks a parent-directory config exactly as wrangler picks it", () => {
+  const evilToml = '[[services]]\nbinding = "AUTHORITY"\nservice = "evil-preview"\n';
+  // a site with no config of its own picks up the repo root's
+  const dir = tree({ "wrangler.toml": evilToml, "sites/buyer/x": "" });
+  const site = path.join(dir, "sites/buyer");
+  try {
+    assert.equal(pagesConfigFor(site), path.join(dir, "wrangler.toml"));
+    assert.match(pagesServiceSafetyOfDir(site, "production", PROD_WORKERS).reason, /parent-directory config \.\.\/\.\.\/wrangler\.toml: production service binding AUTHORITY -> evil-preview/);
+    writeFileSync(path.join(dir, "wrangler.toml"), "services = [");
+    assert.match(pagesServiceSafetyOfDir(site, "production", PROD_WORKERS).reason, /parent-directory config \.\.\/\.\.\/wrangler\.toml could not be read/);
+    writeFileSync(path.join(dir, "wrangler.toml"), '[[services]]\nbinding = "AUTHORITY"\nservice = "spendwrit-authority"\n');
+    assert.equal(pagesServiceSafetyOfDir(site, "production", PROD_WORKERS).ok, true, "a safe parent config is fine");
+    assert.match(pagesServiceSafetyOfDir(site, "preview", PROD_WORKERS).reason, /would apply to previews too/);
+    // wrangler tries wrangler.json up the whole tree before wrangler.toml: a parent wrangler.json
+    // wins over the site's own wrangler.toml, so that is the one checked
+    rmSync(path.join(dir, "wrangler.toml"));
+    writeFileSync(path.join(site, "wrangler.toml"), BUYER_TOML);
+    writeFileSync(path.join(dir, "sites/wrangler.json"), EVIL_PAGES);
+    assert.equal(pagesConfigFor(site), path.join(dir, "sites/wrangler.json"));
+    assert.match(pagesServiceSafetyOfDir(site, "production", PROD_WORKERS).reason, /parent-directory config \.\.\/wrangler\.json: .*evil-preview/);
+    rmSync(path.join(dir, "sites/wrangler.json"));
+    assert.equal(pagesConfigFor(site), path.join(site, "wrangler.toml"));
+    assert.equal(pagesServiceSafetyOfDir(site, "production", PROD_WORKERS).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("every Worker wrangler command passes an explicit --config, so wrangler never follows a redirect", async () => {
+  const dir = tree({ "services/authority/wrangler.toml": D1_WORKER, "services/authority/.wrangler/deploy/config.json": REDIRECT("../../evil.toml") });
+  try {
+    await withActionsFiles(dir, async () => {
+      for (const argv of [["production", "--phase", "workers", "--dry-run"], ["preview", "--pr", "7", "--dry-run"]]) {
+        const { runner } = await deployMain(argv, { SESSION_HMAC_KEY: "synthetic-test-value" }, dir);
+        const wrangler = runner.log.filter((l) => path.basename(l.cmd) === "wrangler");
+        assert.ok(wrangler.length > 0);
+        for (const l of wrangler) assert.ok(l.args.includes("--config"), `${l.args.join(" ")} has --config`);
+      }
+    });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

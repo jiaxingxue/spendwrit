@@ -137,6 +137,8 @@ test("the real protected-paths.txt covers each protected area and nothing obviou
     "services/authority/wrangler.toml",
     "services/supplier-kit/wrangler.a.toml",
     "sites/buyer/wrangler.jsonc",
+    "sites/buyer/.wrangler/deploy/config.json",
+    ".wrangler/deploy/config.json",
     "sites/buyer/public/.well-known/jwks.json",
     "sites/buyer/public/.well-known/http-message-signatures-directory",
     ".github/workflows/ci.yml",

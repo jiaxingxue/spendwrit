@@ -82,6 +82,8 @@ peer_policy*
 **/wrangler*.toml
 **/wrangler*.json
 **/wrangler*.jsonc
+# Wrangler redirected configs (.wrangler/deploy/config.json points wrangler at another config).
+**/.wrangler/
 
 # Published public signing keys (written by the Generate keys workflow; part of secret handling).
 **/.well-known/jwks.json

@@ -46,6 +46,7 @@ peer_policy*                        @jiaxingxue
 **/wrangler*.toml                   @jiaxingxue
 **/wrangler*.json                   @jiaxingxue
 **/wrangler*.jsonc                  @jiaxingxue
+**/.wrangler/                       @jiaxingxue
 # Published public signing keys
 **/.well-known/jwks.json            @jiaxingxue
 **/.well-known/http-message-signatures-directory @jiaxingxue
