@@ -64,6 +64,11 @@ supplier bridge folders (Chris's choice on the PR #34 review), with no wildcards
 writes them from `SITE_ORIGIN`, `.github/deploy/targets.json` and each supplier manifest's
 `actions.bridge`; the committed `_headers` is the production build and `--check` keeps it so
 (after a local preview build, `git checkout sites/buyer/public/_headers`).
+The same build names the peer sites for its origin: a preview for PR <N> rewrites every supplier
+and Verifier origin in the network (tools, `link_labels`), `allowed_peers`, `links.json` and
+`index.html` to `https://pr-<N>.spendwrit-pv-<site>.pages.dev`, and refuses to build if any of
+those files still names a production host or another PR's host. Production output is
+byte-identical to the committed files (`src/preview-peers.test.ts`).
 
 ## Conformance lab (`/lab`)
 

@@ -36,6 +36,14 @@
 //    manifest's actions.bridge. No wildcards. The committed _headers is the production
 //    build (--check keeps it so); after a local preview build, restore it with
 //    `git checkout sites/buyer/public/_headers`.
+// 6. Names each peer site (supplier-a/b/c and the Verifier) on the origin this build is for
+//    (peerOrigins): production's https://<project>.pages.dev, or on a buyer preview for PR <N>
+//    that PR's https://pr-<N>.<previewProject>.pages.dev, in the network (supplier tools and
+//    link_labels), allowed_peers, links.json and index.html (the Verifier link). Production
+//    output is byte-identical to the committed files; a preview build is refused if any of
+//    them names a production host or another PR's host (foreignHostProblems), or if the
+//    frame-src bridges are not on exactly the supplier origins links.json names. After a local
+//    preview build, `git checkout sites/buyer/public/` restores the committed files.
 // Plain Node 22, no dependencies, no network, no secrets.
 /* global process, console, URL */
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -224,6 +232,103 @@ export function headersForOrigin(origin = DEFAULT_SITE_ORIGIN, deploy = "", text
   return headersWithFrameSources(text, bridgeFrameSources(origin, bridgeInputs(), deploy));
 }
 
+/**
+ * The peer sites the Buyer Desk names (every targets.json page but the buyer: the three
+ * suppliers and the Verifier), as a Map from each production origin to the origin this build
+ * names in its place. Production and local builds map each origin to itself; a buyer preview
+ * built for https://pr-<N>.<buyer previewProject>.pages.dev maps it to the same PR's
+ * https://pr-<N>.<previewProject>.pages.dev, so a preview never calls production suppliers.
+ * `deploy` is SPENDWRIT_DEPLOY: "preview" requires a preview origin.
+ */
+export function peerOrigins(origin = DEFAULT_SITE_ORIGIN, targets = readJson(TARGETS), deploy = "") {
+  const pr = previewNumber(origin, targets);
+  if (deploy === "preview" && !pr) throw new Error(`a preview build needs SITE_ORIGIN https://pr-<N>.${pageTarget(targets, "buyer").previewProject}.pages.dev, not ${origin}`);
+  const peers = (targets.pages || []).filter((p) => p.id !== "buyer").map((p) => pageTarget(targets, p.id));
+  return new Map(peers.map((p) => [`https://${p.project}.pages.dev`, pr ? `https://pr-${pr}.${p.previewProject}.pages.dev` : `https://${p.project}.pages.dev`]));
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * `text` with each production peer origin (a key of `peers`) replaced by the origin this build
+ * names. Only the exact origin is replaced: never one followed by more host characters or a
+ * port (https://spendwrit-supplier-a.pages.dev.evil.test stays as it is). A map of identities
+ * returns `text` unchanged, so production output is byte-identical to the committed files.
+ */
+export function rewritePeerText(text, peers) {
+  let out = text;
+  for (const [from, to] of peers) if (from !== to) out = out.replace(new RegExp(`${escapeRe(from)}(?![A-Za-z0-9.:-])`, "g"), to);
+  return out;
+}
+
+/**
+ * Every SpendWrit Pages host named in `text` that a build for `origin` must not name: on a
+ * buyer preview for PR N, any production project host (https://<project>.pages.dev, the buyer
+ * included) and any preview host but pr-N's; on any other build, any preview host. Comment
+ * lines ("#" first) of _headers are skipped by the caller. [] = good.
+ */
+export function foreignHostProblems(name, text, origin = DEFAULT_SITE_ORIGIN, targets = readJson(TARGETS)) {
+  const pr = previewNumber(origin, targets);
+  const pages = (targets.pages || []).map((p) => pageTarget(targets, p.id));
+  const problems = [];
+  for (const [, host] of text.matchAll(/https?:\/\/([A-Za-z0-9.-]+)/g)) {
+    const h = host.toLowerCase().replace(/\.+$/, "");
+    for (const p of pages) {
+      if (h === `${p.project}.pages.dev` || h.endsWith(`.${p.project}.pages.dev`)) {
+        if (pr) problems.push(`${name} names the production host ${h} on a preview build for ${origin}`);
+      } else if (h === `${p.previewProject}.pages.dev` || h.endsWith(`.${p.previewProject}.pages.dev`)) {
+        if (!pr) problems.push(`${name} names the preview host ${h} on a build for ${origin}`);
+        else if (h !== `pr-${pr}.${p.previewProject}.pages.dev`) problems.push(`${name} names ${h}, not PR ${pr}'s own host, on a preview build for ${origin}`);
+      }
+    }
+  }
+  return [...new Set(problems)];
+}
+
+/** The committed public files the build rewrites for its origin (relative to public/). */
+export const ORIGIN_FILES = [`${NETWORK}.network.json`, "agent-manifest.json", "_headers", "links.json", "index.html"];
+
+/**
+ * The public files as built for `origin` ({ problems, files }: files maps each ORIGIN_FILES
+ * name to its text). The network's /mcp and the manifest's own origin follow SITE_ORIGIN
+ * (compileNetwork, manifestForOrigin); every supplier and Verifier origin in the network
+ * (tools, link_labels), allowed_peers, links.json and index.html becomes peerOrigins'; the
+ * frame-src bridges come from headersForOrigin. All of networkProblems' checks run on the
+ * result, plus: no foreign host (foreignHostProblems) in any of those files, and the frame-src
+ * bridges sit on exactly the origins links.json names.
+ */
+export async function buildOriginFiles(origin = DEFAULT_SITE_ORIGIN, deploy = "", read = (f) => readFileSync(join(PUBLIC, f), "utf8")) {
+  const problems = [];
+  const { targets, bridges } = bridgeInputs();
+  let peers = new Map();
+  try { peers = peerOrigins(origin, targets, deploy); } catch (e) { problems.push(e.message); }
+  const contract = readJson(CONTRACT);
+  const committedManifest = read("agent-manifest.json");
+  const ownManifest = manifestForOrigin(JSON.parse(committedManifest), origin);
+  const manifestText = JSON.stringify(ownManifest) === JSON.stringify(JSON.parse(committedManifest)) ? committedManifest : `${JSON.stringify(ownManifest, null, 2)}\n`;
+  const files = {
+    [`${NETWORK}.network.json`]: rewritePeerText(await compileNetwork(readFileSync(join(SITE, "network", `${NETWORK}.hocon`), "utf8"), origin), peers),
+    "agent-manifest.json": rewritePeerText(manifestText, peers),
+    "links.json": rewritePeerText(read("links.json"), peers),
+    "index.html": rewritePeerText(read("index.html"), peers),
+  };
+  files._headers = read("_headers");
+  let frames = [];
+  try {
+    frames = bridgeFrameSources(origin, { targets, bridges }, deploy);
+    files._headers = headersWithFrameSources(files._headers, frames);
+  } catch (e) { problems.push(e.message); }
+  problems.push(...await networkProblems(JSON.parse(files[`${NETWORK}.network.json`]), JSON.parse(files["agent-manifest.json"]), contract, origin));
+  for (const [name, text] of Object.entries(files)) {
+    const body = name === "_headers" ? text.split("\n").filter((l) => !l.startsWith("#")).join("\n") : text;
+    problems.push(...foreignHostProblems(name, body, origin, targets));
+  }
+  const linked = Object.values(JSON.parse(files["links.json"]).networks?.[NETWORK] || {}).map((u) => new URL(u).origin).sort();
+  const framed = frames.map((u) => new URL(u).origin).sort();
+  if (frames.length && JSON.stringify(linked) !== JSON.stringify(framed)) problems.push(`frame-src bridges are on ${framed.join(", ")}, but links.json names ${linked.join(", ")}`);
+  return { problems: [...new Set(problems)], files };
+}
+
 /** public/site-actions.js: the actions module the manifest names. */
 export function siteActionsModule(contract) {
   return [
@@ -243,18 +348,15 @@ export function siteActionsModule(contract) {
 async function main(argv, env) {
   const check = argv.includes("--check");
   const origin = check ? DEFAULT_SITE_ORIGIN : siteOrigin(env.SITE_ORIGIN || DEFAULT_SITE_ORIGIN);
-  const manifestFile = join(PUBLIC, "agent-manifest.json");
-  const committed = readJson(manifestFile);
-  const manifest = manifestForOrigin(committed, origin);
   const contract = readJson(CONTRACT);
-  const json = await compileNetwork(readFileSync(join(SITE, "network", `${NETWORK}.hocon`), "utf8"), origin);
-  const problems = await networkProblems(JSON.parse(json), manifest, contract, origin);
-  const committedHeaders = readFileSync(HEADERS, "utf8");
-  let headers = committedHeaders;
-  try { headers = headersForOrigin(origin, check ? "" : env.SPENDWRIT_DEPLOY || "", committedHeaders); } catch (e) { problems.push(e.message); }
-  if (check && headers !== committedHeaders) problems.push("public/_headers frame-src is not the production supplier bridges: run npm run build --workspace sites/buyer");
+  const read = (f) => readFileSync(join(PUBLIC, f), "utf8");
+  const { problems, files } = await buildOriginFiles(origin, check ? "" : env.SPENDWRIT_DEPLOY || "", read);
   const out = join(PUBLIC, `${NETWORK}.network.json`);
-  if (check && (!existsSync(out) || readFileSync(out, "utf8") !== json)) problems.push(`public/${NETWORK}.network.json is out of date: run npm run build --workspace sites/buyer`);
+  if (check && files._headers !== read("_headers")) problems.push("public/_headers frame-src is not the production supplier bridges: run npm run build --workspace sites/buyer");
+  if (check && (!existsSync(out) || read(`${NETWORK}.network.json`) !== files[`${NETWORK}.network.json`])) problems.push(`public/${NETWORK}.network.json is out of date: run npm run build --workspace sites/buyer`);
+  for (const f of ["agent-manifest.json", "links.json", "index.html"]) {
+    if (check && files[f] !== read(f)) problems.push(`public/${f} is not the production build`);
+  }
   if (problems.length) {
     for (const p of problems) console.error(`error: ${p}`);
     process.exit(1);
@@ -263,9 +365,8 @@ async function main(argv, env) {
     console.log(`ok: ${NETWORK} network, manifest and actions are consistent`);
     return;
   }
-  writeFileSync(out, json);
-  if (JSON.stringify(manifest) !== JSON.stringify(committed)) writeFileSync(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
-  if (headers !== committedHeaders) writeFileSync(HEADERS, headers);
+  writeFileSync(out, files[`${NETWORK}.network.json`]);
+  for (const f of ["agent-manifest.json", "_headers", "links.json", "index.html"]) if (files[f] !== read(f)) writeFileSync(join(PUBLIC, f), files[f]);
   rmSync(join(PUBLIC, "runtime"), { recursive: true, force: true });
   cpSync(join(SITE, "runtime/vendor"), join(PUBLIC, "runtime"), { recursive: true });
   mkdirSync(join(PUBLIC, "actions"), { recursive: true });
@@ -273,7 +374,8 @@ async function main(argv, env) {
   rmSync(join(PUBLIC, "consent"), { recursive: true, force: true });
   cpSync(join(SITE, "src/consent"), join(PUBLIC, "consent"), { recursive: true });
   writeFileSync(join(PUBLIC, "site-actions.js"), siteActionsModule(contract));
-  console.log(`built (MCP at ${origin}/mcp, own origin in allowed_peers, frame-src ${bridgeFrameSources(origin, bridgeInputs()).join(" ")}): public/${NETWORK}.network.json, public/agent-manifest.json, public/_headers, public/runtime/, public/actions/dispatch.js, public/consent/, public/site-actions.js`);
+  const peers = [...peerOrigins(origin, bridgeInputs().targets).values()];
+  console.log(`built (MCP at ${origin}/mcp, own origin in allowed_peers, peers ${peers.join(" ")}, frame-src ${bridgeFrameSources(origin, bridgeInputs()).join(" ")}): public/${NETWORK}.network.json, public/agent-manifest.json, public/_headers, public/links.json, public/index.html, public/runtime/, public/actions/dispatch.js, public/consent/, public/site-actions.js`);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
