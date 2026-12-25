@@ -91,7 +91,7 @@ describe("MCP server on workerd (preview deployment, PR alias origin)", () => {
     expect(check.status).toBe(200);
     expect(check.json?.result?.structuredContent).toMatchObject({ outcome: "NEEDS_MANAGER", required_approver_role: "manager", quotes_required: 3, dry_run: true });
     for (const [name, args, answer] of [
-      ["get_mandate", { mandate_id: "mdc_chairs_0001" }, /not served on this deployment yet/],
+      ["get_mandate", { mandate_id: "mdc_chairs_0001" }, /^No mandate mdc_chairs_0001 for this organisation\.$/],
       ["verify_receipt", { receipt_id: "rcpt_approval_0001" }, /No receipt chain for this organisation yet/]
     ] as const) {
       const res = await legacy("tools/call", { name, arguments: args });

@@ -6,16 +6,19 @@
 import { CONTRACT_VERSION, type HttpsOrigin } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
-import { createMcpServer, originPolicy, UNAVAILABLE_MANDATES } from "../mcp/src/index.js";
+import { NonceLedgerClient, type DurableObjectStubLike } from "@spendwrit/mandates";
+import { createMcpServer, originPolicy } from "../mcp/src/index.js";
 import { cardNetworkModeFrom, deadlineFrom, Payments, simNetworkSecretFor, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
 import { Approvals } from "./approvals.js";
 import { createApp } from "./app.js";
+import { Checkout } from "./checkout.js";
 import type { D1DatabaseLike } from "./d1.js";
 import { NoOpinionDecisionClient } from "./decisions.js";
 import { problem } from "./http.js";
 import { randomIds } from "./ids.js";
 import { HttpSupplierClient, SupplierKeyCache } from "./http-suppliers.js";
 import { isKeyDirectory, keyDirectory } from "./key-directory.js";
+import { MandateStore } from "./mandates.js";
 import { atPreview, previewPr, supplierTransport } from "./preview-origin.js";
 import { D1ReceiptLog } from "./receipts.js";
 import { signedReceiptChains } from "./receipt-chains.js";
@@ -26,6 +29,12 @@ import { hmacSessionResolver } from "./session.js";
 import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "./suppliers.js";
+
+/** Hosted here, bound by the Supplier Kit Workers (script_name): which mandate nonces are used up. */
+export { NonceLedger } from "@spendwrit/mandates";
+
+/** The one ledger instance; the Supplier Kit reads the same name (services/supplier-kit/src/index.ts). */
+const NONCE_LEDGER_NAME = "closed-mandate-nonces-v1";
 
 export interface Env extends PaymentsEnv, SigningKeyEnv {
   AUTHORITY_DB: D1DatabaseLike;
@@ -43,6 +52,8 @@ export interface Env extends PaymentsEnv, SigningKeyEnv {
   SUPPLIER_A?: Fetcher;
   SUPPLIER_B?: Fetcher;
   SUPPLIER_C?: Fetcher;
+  /** The NonceLedger Durable Object below. Optional: D1 is what refuses a used nonce. */
+  NONCE_LEDGER?: { idFromName(name: string): unknown; get(id: never): DurableObjectStubLike };
   /** Worker secret (never in wrangler config): base64url HMAC key for persona session cookies. */
   SESSION_HMAC_KEY?: string;
 }
@@ -130,19 +141,34 @@ export default {
     const pr = previewPr(request.url, buyerOrigin, env.DEPLOYMENT);
     const issuer = atPreview(buyerOrigin, pr);
     const timeout = Number(env.SUPPLIER_TIMEOUT_MS ?? "8000");
+    const supplierTimeoutMs = Number.isSafeInteger(timeout) && timeout >= 100 && timeout <= 20000 ? timeout : 8000;
+    const suppliers = await supplierClient(env, keys, issuer, pr);
+    const checkout = new Checkout({
+      store,
+      receipts,
+      keys,
+      ids: randomIds,
+      now: () => Date.now(),
+      payments,
+      suppliers: suppliers instanceof HttpSupplierClient ? suppliers : null,
+      issuer,
+      supplierTimeoutMs,
+      ledger: env.NONCE_LEDGER ? new NonceLedgerClient(env.NONCE_LEDGER.get(env.NONCE_LEDGER.idFromName(NONCE_LEDGER_NAME) as never)) : null
+    });
     const service = new AuthorityService({
       store,
       engine: policyEngine(env.RUNTIME_VERSION),
       decisions,
       receipts,
-      suppliers: await supplierClient(env, keys, issuer, pr),
+      suppliers,
       ids: randomIds,
       now: () => Date.now(),
       config: JUNIPER_BAKERY_POLICY,
       runtimeVersion: env.RUNTIME_VERSION,
       buyerOrigin: issuer,
-      supplierTimeoutMs: Number.isSafeInteger(timeout) && timeout >= 100 && timeout <= 20000 ? timeout : 8000,
-      jevDeadlineMs: 1500
+      supplierTimeoutMs,
+      jevDeadlineMs: 1500,
+      recoverCheckout: (row) => checkout.recover(row)
     });
     const nowSeconds = () => Math.floor(Date.now() / 1000);
     const sessions = hmacSessionResolver(env.SESSION_HMAC_KEY, nowSeconds);
@@ -150,10 +176,9 @@ export default {
       endRun: endDemoRun(store, payments.store, () => Date.now())
     });
     const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer });
-    // TODO(WS2 mandate store): swap UNAVAILABLE_MANDATES for the real one.
-    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now() });
+    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: new MandateStore(env.AUTHORITY_DB), receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now() });
     const approvals = new Approvals({ store, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.evaluateApproval(id, approver) });
-    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals);
+    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };

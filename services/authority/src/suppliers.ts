@@ -41,6 +41,23 @@ export interface SupplierClient {
   keys(merchant_id: string): Promise<PublicJwk[]>;
 }
 
+/** `request_id` is the quote round's, the only request ID a supplier ever sees. */
+export interface CheckoutHeaders {
+  request_id: string;
+  idempotency_key?: string;
+}
+
+/** `checkout` is what the supplier sent, not verified. `unknown` = it may have acted; never send again. */
+export type CheckoutReply = { kind: "checkout"; checkout: Record<string, unknown> } | { kind: "denied"; detail: string } | { kind: "unknown"; detail: string };
+
+/** UCP checkout at a supplier. Every call must resolve (never throw) and honour the signal. */
+export interface CheckoutClient {
+  openCheckout(supplier: Supplier, lines: readonly { sku: string; quantity: number }[], headers: Required<CheckoutHeaders>, signal: AbortSignal): Promise<CheckoutReply>;
+  readCheckout(supplier: Supplier, session_id: string, headers: CheckoutHeaders, signal: AbortSignal): Promise<CheckoutReply>;
+  completeCheckout(supplier: Supplier, session_id: string, body: Record<string, unknown>, headers: Required<CheckoutHeaders>, signal: AbortSignal): Promise<CheckoutReply>;
+  keys(merchant_id: string): Promise<PublicJwk[]>;
+}
+
 // ---------------------------------------------------------------- fixture suppliers (local and preview only)
 
 type Fault = "timeout" | "deny" | "bad_signature" | "overcharge_counter";

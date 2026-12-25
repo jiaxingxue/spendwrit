@@ -9,10 +9,13 @@ import { signRequest, type SignOptions } from "./signer.js";
 export { DIRECTORY_MEDIA_TYPE, DIRECTORY_PATH, directoryDocument, readCapped } from "./directory.js";
 export { signRequest, type SignOptions, type WebBotAuthKey } from "./signer.js";
 
-/** A signed JSON POST: the body is `value`'s JCS bytes, the bytes Content-Digest covers. */
-export async function signedJsonPost(url: string, value: unknown, options: SignOptions): Promise<{ method: "POST"; headers: Record<string, string>; body: string }> {
+/**
+ * A signed JSON POST: the body is `value`'s JCS bytes, the bytes Content-Digest covers. `extra` adds
+ * headers; the signature covers those named in `options.extraComponents`.
+ */
+export async function signedJsonPost(url: string, value: unknown, options: SignOptions, extra: Record<string, string> = {}): Promise<{ method: "POST"; headers: Record<string, string>; body: string }> {
   const body = canonicalize(value);
-  const headers = { "content-type": "application/json", accept: "application/json" };
+  const headers = { "content-type": "application/json", accept: "application/json", ...extra };
   const signed = await signRequest(new Request(url, { method: "POST", headers, body }), options);
   return { method: "POST", headers: { ...headers, ...signed }, body };
 }

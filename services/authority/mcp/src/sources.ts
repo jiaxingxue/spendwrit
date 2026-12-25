@@ -2,9 +2,9 @@
  * Read seams for `get_mandate` and `verify_receipt`. Both read only; neither can return a
  * replayable credential.
  *
- * The receipt chain is the signed one in D1 (../../src/receipt-chains.ts). The authority has no
- * mandate store yet (mandate issue lands with checkout), so `UNAVAILABLE_MANDATES` is wired and the
- * tool answers a plain tool error saying so, never invented data.
+ * Both read D1: the signed chain (../../src/receipt-chains.ts) and closed mandates
+ * (../../src/mandates.ts). Where a source is not wired, the UNAVAILABLE_ ones below make the tool
+ * answer a plain error saying so, never invented data.
  */
 import type { ChainExport, MandateId } from "@spendwrit/contracts";
 import type { Jwks, TrustedPoint } from "@spendwrit/receipts";
@@ -38,6 +38,8 @@ export interface MandateRecord {
   consumed: boolean;
   summary: MandateSummary;
   presentation_digest: string;
+  /** What the approver approved (receipt.json approved_action_digest), for verify_receipt's mandate_binding. */
+  approved_action_digest?: string;
 }
 
 export interface MandateSource {

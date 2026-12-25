@@ -84,6 +84,8 @@ export interface AuthorityDeps {
    * so the default (120 s) is well past any live round. Default 120000.
    */
   quoteRoundStaleMs?: number;
+  /** The same recovery for a stopped checkout (Checkout.recover). True if it recorded an outcome. */
+  recoverCheckout?: (row: RequestRow) => Promise<boolean>;
 }
 
 export interface WriteResult {
@@ -118,7 +120,8 @@ function stateFor(outcome: OutcomeLevel): { state: RequestState; next: Next } {
     case "BLOCK":
       return { state: "blocked", next: "none" };
     case "APPROVE_WITHIN_LIMIT":
-      // TODO(Day 5–6, WS2/WS5): checkout, closed mandate and card run from here.
+      // Checkout does not start from here: a mandate must name an approver's signature (contracts
+      // closed-mandate-claims.json approver_signature_ref), and this award needs no approver.
       return { state: "awarded", next: "system" };
     case "NEEDS_MANAGER":
       return { state: "pending_approval", next: "manager" };
@@ -817,6 +820,7 @@ export class AuthorityService {
     if (row.state === "quotes_requested" && row.requisition_id && this.deps.now() - Date.parse(row.updated_at) > (this.deps.quoteRoundStaleMs ?? DEFAULT_QUOTE_ROUND_STALE_MS)) {
       row = (await this.expireStaleRound(row)) ?? row;
     }
+    if (await this.deps.recoverCheckout?.(row)) row = (await this.store.getRequest(request_id)) ?? row;
     if (row.state === "pending_approval" && row.requisition_id) {
       const cards = new ApprovalStore(this.store);
       const card = await cards.forRequisition(row.requisition_id, this.deps.now());

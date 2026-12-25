@@ -78,7 +78,8 @@ Refusals are 401 (503 for `directory_unavailable`). Quotes answer with problem d
 
 - **Trusted buyer.** A request that arrived at `https://pr-<N>.spendwrit-pv-supplier-<x>.pages.dev` trusts `https://pr-<N>.spendwrit-pv-buyer.pages.dev` and nothing else. No PR alias, nobody is trusted.
 - **Quote key.** Previews hold no secret, so the Worker makes a throwaway ES256 key on first use and keeps it in its own `SupplierState`. Its kid starts `preview-supplier-<x>-quote-`.
-- **Production is unchanged.** It never makes a key, and without `QUOTE_SIGNING_JWK` every request gets 503.
+- **Checkout.** `NONCE_LEDGER` is the preview authority's and `SIM_ACQUIRER` the preview sim-acquirer, so both must be deployed first. The mandate key cannot be pinned, because the preview authority makes its own: it is read from the trusted buyer's `/.well-known/jwks.json` when a checkout is completed, keeping only `preview-buyer-mandate-` keys. If that fails, the complete is refused.
+- **Production is unchanged.** It accepts `AUTHORITY_MANDATE_JWKS` only. It never makes a key, and without `QUOTE_SIGNING_JWK` every request gets 503.
 
 The buyer back end imports its signer from `@spendwrit/supplier-kit/web-bot-auth`, which holds only the signer and the key directory helpers.
 
@@ -112,5 +113,5 @@ These are marked as TODOs in the code:
 | Build plan day | Work |
 |---|---|
 | Day 4 | Supplier Pages sites: storefront networks, `agent-manifest.json` and `links.json` |
-| Day 9 | Live sim-acquirer, nonce-ledger and authority bindings |
+| Day 9 | Production sim-acquirer, nonce-ledger and mandate-key bindings (previews have them) |
 | Day 10 | ACP 2026-04-17 binding on B |

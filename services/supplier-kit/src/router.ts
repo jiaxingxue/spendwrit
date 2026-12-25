@@ -87,7 +87,7 @@ export async function route(deps: KitDeps, request: Request): Promise<Response> 
   const path = url.pathname;
   const method = request.method;
 
-  if (path === "/.well-known/ucp") return method === "GET" ? new Response(JSON.stringify(businessProfile(deps.config, publicJwks(deps.signer).keys)), { headers: PUBLIC_FILE_HEADERS }) : methodNotAllowed("GET");
+  if (path === "/.well-known/ucp") return method === "GET" ? new Response(JSON.stringify(businessProfile(deps.config, publicJwks(deps.signer).keys, deps.expectedIssuer)), { headers: PUBLIC_FILE_HEADERS }) : methodNotAllowed("GET");
   if (path === "/.well-known/jwks.json") return method === "GET" ? new Response(JSON.stringify(publicJwks(deps.signer)), { headers: PUBLIC_FILE_HEADERS }) : methodNotAllowed("GET");
   if (path === "/api/catalogue") return method === "GET" ? new Response(JSON.stringify(publicCatalogue(deps.config)), { headers: NO_STORE }) : methodNotAllowed("GET");
   if (path === "/api/supplier") return method === "GET" ? new Response(JSON.stringify(supplierFacts(deps)), { headers: NO_STORE }) : methodNotAllowed("GET");

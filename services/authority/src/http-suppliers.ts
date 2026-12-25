@@ -5,6 +5,10 @@
  *   POST <origin>/api/quotes/counter    the one counter-offer (services/supplier-kit/src/quotes.ts)
  *   GET  <origin>/.well-known/jwks.json the supplier's quote-signing keys
  *
+ *   POST <origin>/ucp/v1/checkout-sessions                UCP 2026-08-25: open a checkout
+ *   GET  <origin>/ucp/v1/checkout-sessions/{id}           read it again
+ *   POST <origin>/ucp/v1/checkout-sessions/{id}/complete  the mandate and the card reference
+ *
  * Every POST is signed (RFC 9421, Web Bot Auth) with the buyer's Ed25519 key. The signature says who
  * asks; it does not make the reply trustworthy: quotes.ts verifies every quote.
  *
@@ -17,7 +21,7 @@
 import type { HttpsOrigin, PublicJwk, Supplier } from "@spendwrit/contracts";
 import { CONTRACT_VERSION } from "@spendwrit/contracts";
 import { readCapped, signedJsonPost, type WebBotAuthKey } from "@spendwrit/supplier-kit/web-bot-auth";
-import type { CounterOffer, QuoteRequestBody, SupplierClient, SupplierReply } from "./suppliers.js";
+import type { CheckoutClient, CheckoutHeaders, CheckoutReply, CounterOffer, QuoteRequestBody, SupplierClient, SupplierReply } from "./suppliers.js";
 
 /** A signed quote holds its payload twice (JSON and JWS), at most 50 lines. */
 export const MAX_REPLY_BYTES = 256 * 1024;
@@ -25,6 +29,9 @@ export const MAX_JWKS_BYTES = 64 * 1024;
 const MAX_KEYS = 16;
 const KEYS_TTL_MS = 5 * 60_000;
 const KEYS_TIMEOUT_MS = 5000;
+/** A UCP session ID is used in a URL path, so only this shape is. */
+const SESSION_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const SESSIONS = "/ucp/v1/checkout-sessions";
 const PROBLEM = "https://spendwrit.dev/problems/";
 
 export interface SupplierRoute {
@@ -57,8 +64,8 @@ export interface HttpSupplierDeps {
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const denied = (detail: string): SupplierReply => ({ kind: "denied", detail });
-const unknown = (detail: string): SupplierReply => ({ kind: "unknown", detail });
+const denied = (detail: string) => ({ kind: "denied" as const, detail });
+const unknown = (detail: string) => ({ kind: "unknown" as const, detail });
 
 function parseObject(bytes: Uint8Array): Record<string, unknown> | null {
   try {
@@ -69,7 +76,7 @@ function parseObject(bytes: Uint8Array): Record<string, unknown> | null {
   }
 }
 
-export class HttpSupplierClient implements SupplierClient {
+export class HttpSupplierClient implements SupplierClient, CheckoutClient {
   constructor(private readonly deps: HttpSupplierDeps) {}
 
   #route(merchant_id: string, origin?: string): SupplierRoute | undefined {
@@ -118,6 +125,52 @@ export class HttpSupplierClient implements SupplierClient {
     const type = read && parseObject(read)?.type;
     if (response.status === 503 && typeof type === "string" && type.startsWith(PROBLEM)) return denied("the supplier is not available");
     return unknown(`the supplier failed with HTTP ${response.status}`);
+  }
+
+  openCheckout(supplier: Supplier, lines: readonly { sku: string; quantity: number }[], headers: Required<CheckoutHeaders>, signal: AbortSignal): Promise<CheckoutReply> {
+    return this.#ucp(supplier, SESSIONS, { line_items: lines.map((l) => ({ item: { id: l.sku }, quantity: l.quantity })) }, headers, signal);
+  }
+
+  async readCheckout(supplier: Supplier, session_id: string, headers: CheckoutHeaders, signal: AbortSignal): Promise<CheckoutReply> {
+    if (!SESSION_ID.test(session_id)) return denied("not a session ID; nothing was sent");
+    return this.#ucp(supplier, `${SESSIONS}/${session_id}`, null, headers, signal);
+  }
+
+  async completeCheckout(supplier: Supplier, session_id: string, body: Record<string, unknown>, headers: Required<CheckoutHeaders>, signal: AbortSignal): Promise<CheckoutReply> {
+    if (!SESSION_ID.test(session_id)) return denied("not a session ID; nothing was sent");
+    return this.#ucp(supplier, `${SESSIONS}/${session_id}/complete`, body, headers, signal);
+  }
+
+  /** One UCP call: a signed POST, or a GET when `body` is null. Sent once. */
+  async #ucp(supplier: Supplier, path: string, body: unknown, ids: CheckoutHeaders, signal: AbortSignal): Promise<CheckoutReply> {
+    const route = this.#route(supplier.merchant_id, supplier.origin);
+    if (!route) return denied("not a supplier this deployment may call; nothing was sent");
+    const url = `${route.origin}${path}`;
+    const headers: Record<string, string> = { "ucp-agent": `profile="${this.deps.agent}/.well-known/ucp"`, "request-id": ids.request_id };
+    if (ids.idempotency_key !== undefined) headers["idempotency-key"] = ids.idempotency_key;
+    const init: RequestInit = body === null
+      ? { method: "GET", headers: { accept: "application/json", ...headers } }
+      // The signature covers the idempotency key, so it cannot be moved to another operation.
+      : await signedJsonPost(url, body, { key: this.deps.key, signatureAgent: this.deps.agent, created: Math.floor(this.deps.now() / 1000), extraComponents: ["idempotency-key"] }, headers);
+    let status: number;
+    let answer: Record<string, unknown> | null;
+    try {
+      signal.throwIfAborted();
+      const response = await route.fetch(url, { ...init, redirect: "manual", signal });
+      status = response.status;
+      const read = await readCapped(response, MAX_REPLY_BYTES);
+      answer = read ? parseObject(read) : null;
+    } catch {
+      return unknown("no answer from the supplier before the connection ended or the deadline passed");
+    }
+    if (status === 200 || status === 201) {
+      if (typeof answer?.id === "string") return { kind: "checkout", checkout: answer };
+      // UCP reports an error it can name with a 200 and messages. Anything else says nothing.
+      return Array.isArray(answer?.messages) ? denied("the supplier answered with an error and no checkout") : unknown("the supplier's answer could not be read");
+    }
+    // 409: this operation may be running at the supplier. 5xx: it may have run.
+    if (status === 409 || status >= 500) return unknown(`the supplier failed with HTTP ${status}`);
+    return denied(`the supplier refused with HTTP ${status}`);
   }
 
   /** Throws when the key set cannot be read; the caller then trusts no key. */

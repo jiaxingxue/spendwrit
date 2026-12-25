@@ -97,7 +97,7 @@ function priceLines(deps: KitDeps, lines: { sku: string; quantity: number }[]): 
 /** The checkout body without ap2 (what gets signed). Shipping and tax are zero in the sandbox. */
 function unsignedCheckout(deps: KitDeps, id: string, status: UcpCheckout["status"], lineItems: UcpLineItem[], subtotal: number, expiresAt: string, extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
-    ucp: responseEnvelope(deps.config),
+    ucp: responseEnvelope(deps.config, deps.expectedIssuer),
     id,
     status,
     currency: deps.config.currency,
