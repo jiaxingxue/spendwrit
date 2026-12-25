@@ -176,9 +176,35 @@ describe("deciding a card", () => {
     expect(await h.count("approval_decisions")).toBe(1);
   });
 
+  it("a card that expires while the rules run is not approved", async () => {
+    let late = () => {};
+    const { h, card, decide } = await pending({ engine: (engine) => ({ ...engine, evaluate: async (input) => { if (input.stage === "approval") late(); return engine.evaluate(input); } }) });
+    late = () => { h.clock.now = Date.parse(card.expires_at); };
+    expect((await decide(MANAGER, "approve")).json).toMatchObject({ status: 409, reason_code: "APPROVAL_EXPIRED" });
+    expect(h.receipts.records.filter((r) => r.event === "approval_decided")).toHaveLength(0);
+  });
+
+  it("an expired purchase stops counting as spend even if nobody opened its card", async () => {
+    const { h, card } = await pending();
+    h.clock.now = Date.parse(card.expires_at) + 1000;
+    const next = await h.call("POST", "/api/requisitions", { key: requestId(), body: { ...CHAIRS, budget_cap: { amount_minor: 300000, currency: "USD" }, need_by: "2027-02-10" } });
+    const decision = await h.call("GET", `/api/requisitions/${next.json!.requisition_id as string}/decision`);
+    expect(decision.json).toMatchObject({ outcome: "NEEDS_MANAGER" });
+    expect(await h.d1.prepare("SELECT COUNT(*) AS n FROM spend_records WHERE active = 1").first()).toEqual({ n: 1 });
+  });
+
+  it("a solo owner can't deny their own purchase while solo mode is off", async () => {
+    const solo: Persona = { actor_id: "usr_owner_june", role: "solo_owner", org_id: "org_juniper_bakery" };
+    const { h, decide } = await pending({}, CHAIRS, solo);
+    expect((await decide(solo, "deny")).json).toMatchObject({ status: 403, reason_code: "SOD_SELF_APPROVAL" });
+    expect((await h.call("GET", "/api/approvals", { persona: solo })).json).toEqual({ items: [] });
+  });
+
   it("the card never outlives the supplier's quote", async () => {
     const { h, card } = await pending();
-    expect(Date.parse(card.expires_at)).toBeLessThanOrEqual(h.clock.now + 2 * 86_400_000);
+    const { jws } = (await h.d1.prepare("SELECT revised_jws AS jws FROM quotes WHERE merchant_id = 'spendwrit-supplier-a'").first<{ jws: string }>())!;
+    const signed = JSON.parse(Buffer.from(jws.split(".")[1]!, "base64url").toString()) as { valid_until: string };
+    expect(card.expires_at).toBe(signed.valid_until);
   });
 
   it("the kill switch stops an approval but not a denial", async () => {
