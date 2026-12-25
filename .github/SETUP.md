@@ -223,6 +223,8 @@ per batch of merges:
    skips every job, and the `production` environment refuses that branch as well.
 2. Approve that one run when it asks for `production`. It deploys `main` as it
    was when the run started, so merges made after that wait for the next run.
+   Only one run goes at a time: cancel or reject an older one that is still
+   waiting for approval, or the new one queues behind it.
 
 After a failure, start a new run once the fix or revert is on `main`. A re-run of
 the old one deploys the old commit again.
