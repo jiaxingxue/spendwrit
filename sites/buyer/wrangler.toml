@@ -4,14 +4,25 @@ name = "spendwrit-buyer"
 pages_build_output_dir = "./public"
 compatibility_date = "2026-12-01"
 
-# Same-origin /api and /mcp reach the authority Worker through a service binding
-# (DECISIONS S3). Left commented out on Day 3: services/authority (WS4) is not deployed
-# yet, so the Functions answer 503 "not connected". Enable both blocks when it is:
+# Same-origin /api, /mcp and /api/stripe/issuing-authorization reach the authority Worker
+# through the AUTHORITY service binding (DECISIONS S3); without it the Functions answer 503.
+# The authority has workers_dev = false: a service binding needs no public URL.
 #
-# [[services]]
-# binding = "AUTHORITY"
-# service = "spendwrit-authority"
+# Pages has two environments. The top level is production (branch main, project
+# spendwrit-buyer, production Cloudflare account). [env.preview] is every other branch
+# (pr-<N> in spendwrit-pv-buyer, in the separate preview account, SETUP.md "Preview account").
+# `services` is not inherited: overriding it under [env.preview] means previews get only the
+# bindings declared there, so a preview never reaches the production authority.
+# deploy.mjs refuses a production binding to a -preview Worker and a preview binding to
+# anything but <production Worker>-preview, and deploys Workers before Pages in both modes.
 #
-# [[env.preview.services]]
-# binding = "AUTHORITY"
-# service = "spendwrit-authority-preview"
+# If you add another non-inheritable key (vars, d1_databases, kv_namespaces, ...) at the
+# top level, declare it again under [env.preview] too, or wrangler refuses the deploy.
+
+[[services]]
+binding = "AUTHORITY"
+service = "spendwrit-authority"
+
+[[env.preview.services]]
+binding = "AUTHORITY"
+service = "spendwrit-authority-preview"
