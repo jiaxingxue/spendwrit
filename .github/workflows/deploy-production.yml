@@ -5,8 +5,9 @@
 #          as an artifact. Builds run code a Tier A PR can change, so they
 #          never run where a secret is present (SETUP.md, "Why builds have no secrets").
 #   deploy (production) npm ci --ignore-scripts, then only wrangler: apply
-#          D1 migrations and deploy each worker, push runtime secrets into the right worker, create
-#          missing Pages projects, deploy each site from the build artifact,
+#          D1 migrations and deploy each worker, create missing Pages projects,
+#          push runtime secrets into the right worker or Pages project (production
+#          environment only), deploy each site from the build artifact,
 #          then top up the Stripe sandbox Issuing balance if it is low
 #          (continue-on-error: never blocks the deploy)
 #   smoke  (no secrets) official checker + conformance against production URLs
@@ -111,7 +112,14 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node .github/scripts/deploy.mjs production --phase workers
-      - name: Push runtime secrets into workers
+      # Before the secrets: `wrangler pages secret put` needs the project to exist, and a
+      # Pages secret only reaches deployments made after it is set.
+      - name: Create missing Pages projects
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: node .github/scripts/deploy.mjs production --phase pages-projects
+      - name: Push runtime secrets into workers and Pages projects
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
@@ -129,26 +137,39 @@ jobs:
           SIM_NETWORK_WEBHOOK_SECRET: ${{ secrets.SIM_NETWORK_WEBHOOK_SECRET }}
         run: |
           set -euo pipefail
-          # Mapping (from .github/deploy/targets.json): the nine integration secrets and
-          # SESSION_HMAC_KEY go to spendwrit-authority; STRIPE_SIM_ACQUIRER_KEY goes to
-          # spendwrit-sim-acquirer only; SIM_NETWORK_WEBHOOK_SECRET (simulated card network)
-          # goes to both, the same value.
-          allowed=" LLM_DEFAULT_KEY LLM_DEFAULT_BASE_URL STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET JEV_API_KEY SESSION_HMAC_KEY STRIPE_SIM_ACQUIRER_KEY SIM_NETWORK_WEBHOOK_SECRET "
+          # Mapping (from .github/deploy/targets.json): the seven integration secrets and
+          # SESSION_HMAC_KEY go to the spendwrit-authority Worker; STRIPE_SIM_ACQUIRER_KEY
+          # goes to spendwrit-sim-acquirer only; SIM_NETWORK_WEBHOOK_SECRET (simulated card
+          # network) goes to both Workers, the same value; LLM_DEFAULT_KEY and
+          # LLM_DEFAULT_BASE_URL go to the spendwrit-buyer Pages project's production
+          # environment only (its /llm/default Function reads them; previews never get them).
+          allowed_worker=" STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET SLACK_BOT_TOKEN SLACK_SIGNING_SECRET QBO_CLIENT_ID QBO_CLIENT_SECRET JEV_API_KEY SESSION_HMAC_KEY STRIPE_SIM_ACQUIRER_KEY SIM_NETWORK_WEBHOOK_SECRET "
+          allowed_pages=" LLM_DEFAULT_KEY LLM_DEFAULT_BASE_URL "
           echo "## Runtime secrets" >> "$GITHUB_STEP_SUMMARY"
           node .github/scripts/deploy.mjs secret-plan > "$RUNNER_TEMP/secret-plan.txt"
           if [ ! -s "$RUNNER_TEMP/secret-plan.txt" ]; then
-            echo "No worker that takes runtime secrets exists yet." >> "$GITHUB_STEP_SUMMARY"
+            echo "No worker or Pages project that takes runtime secrets exists yet." >> "$GITHUB_STEP_SUMMARY"
           fi
-          while read -r worker name; do
-            case "$allowed" in *" $name "*) ;; *) echo "unexpected secret name in targets.json: $name" >&2; exit 1 ;; esac
+          while read -r kind target name; do
+            case "$kind" in
+              worker) allowed="$allowed_worker" ;;
+              pages) allowed="$allowed_pages" ;;
+              *) echo "unexpected secret-plan line kind: $kind" >&2; exit 1 ;;
+            esac
+            case "$allowed" in *" $name "*) ;; *) echo "unexpected $kind secret name in targets.json: $name" >&2; exit 1 ;; esac
             value="${!name:-}"
             if [ -z "$value" ]; then
-              echo "- $worker: $name not set in production, skipped" >> "$GITHUB_STEP_SUMMARY"
+              echo "- $target: $name not set in production, skipped" >> "$GITHUB_STEP_SUMMARY"
               continue
             fi
             # Value goes on stdin only; never echoed, never in argv.
-            printf '%s' "$value" | npx wrangler secret put "$name" --name "$worker" > /dev/null
-            echo "- $worker: $name updated" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$kind" = "worker" ]; then
+              printf '%s' "$value" | npx wrangler secret put "$name" --name "$target" > /dev/null
+            else
+              # Production environment only (also wrangler's default), never the preview one.
+              printf '%s' "$value" | npx wrangler pages secret put "$name" --project-name "$target" --env production > /dev/null
+            fi
+            echo "- $target ($kind): $name updated" >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/secret-plan.txt"
           unset value
       - name: Deploy sites

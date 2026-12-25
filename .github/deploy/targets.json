@@ -6,7 +6,8 @@
     "previewProject: the Pages project previews deploy to (and create), in the separate preview Cloudflare account (SETUP.md, \"Preview account\"). pages.dev names are global, so it must differ from every production project; the preview URL is https://pr-<N>.<previewProject>.pages.dev.",
     "publicDir is where committed static files live (generate-keys writes public JWKS there).",
     "Workers: production runs `wrangler deploy --config <config>` in <dir>. Previews deploy a worker only if its config has an [env.preview] section (`wrangler deploy --env preview`, which wrangler names <name>-preview), so a preview never overwrites a production worker; Pages previews bind to <name>-preview through their own [env.preview] service binding.",
-    "runtimeSecrets: GitHub production-environment secrets pushed into that worker by the production deploy. previewSecrets: GitHub preview-environment secrets pushed into <name>-preview by the preview deploy (`wrangler secret put --env preview`, value on stdin); only names in PREVIEW_SECRET_ALLOWLIST (.github/scripts/lib/targets.mjs) are accepted, never integration keys. productionD1 / previewD1: the D1 databases (database_name + database_id) pinned for that worker. A preview deploys or migrates a worker only if every [env.preview] D1 binding matches one of its previewD1 pairs exactly and none matches any worker's productionD1 name or ID (no pins: no preview D1 at all). Workers whose config has [[d1_databases]] with migrations_dir get `wrangler d1 migrations apply <database_name> --remote` before each deploy (previews: --env preview, preview database only). keys: signing keys generate-keys creates (private part to the worker secret, public JWK to the site file).",
+    "runtimeSecrets (Pages): GitHub production-environment secrets pushed into that Pages project's production environment by the production deploy (`wrangler pages secret put <NAME> --project-name <project> --env production`, value on stdin), after the project exists and before the site deploys; only names in PAGES_SECRET_ALLOWLIST (.github/scripts/lib/targets.mjs). Pages targets never take previewSecrets: Pages previews get no secrets at all (no LLM key in any preview).",
+    "runtimeSecrets (workers): GitHub production-environment secrets pushed into that worker by the production deploy. previewSecrets: GitHub preview-environment secrets pushed into <name>-preview by the preview deploy (`wrangler secret put --env preview`, value on stdin); only names in PREVIEW_SECRET_ALLOWLIST (.github/scripts/lib/targets.mjs) are accepted, never integration keys. productionD1 / previewD1: the D1 databases (database_name + database_id) pinned for that worker. A preview deploys or migrates a worker only if every [env.preview] D1 binding matches one of its previewD1 pairs exactly and none matches any worker's productionD1 name or ID (no pins: no preview D1 at all). Workers whose config has [[d1_databases]] with migrations_dir get `wrangler d1 migrations apply <database_name> --remote` before each deploy (previews: --env preview, preview database only). keys: signing keys generate-keys creates (private part to the worker secret, public JWK to the site file).",
     "Editing this file is Tier B/C (it is under .github/)."
   ],
   "pages": [
@@ -15,7 +16,8 @@
       "project": "spendwrit-buyer",
       "previewProject": "spendwrit-pv-buyer",
       "urlEnv": "SPENDWRIT_BUYER_URL",
-      "sources": [{ "dir": "sites/buyer", "output": "public", "publicDir": "public" }]
+      "sources": [{ "dir": "sites/buyer", "output": "public", "publicDir": "public" }],
+      "runtimeSecrets": ["LLM_DEFAULT_KEY", "LLM_DEFAULT_BASE_URL"]
     },
     {
       "id": "supplier-a",
@@ -60,8 +62,6 @@
       "name": "spendwrit-authority",
       "sources": [{ "dir": "services/authority", "config": "wrangler.toml" }],
       "runtimeSecrets": [
-        "LLM_DEFAULT_KEY",
-        "LLM_DEFAULT_BASE_URL",
         "STRIPE_SECRET_KEY",
         "STRIPE_WEBHOOK_SECRET",
         "SLACK_BOT_TOKEN",
