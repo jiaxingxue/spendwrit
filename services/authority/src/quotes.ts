@@ -10,7 +10,7 @@
  */
 import { CONTRACT_VERSION, CURRENCY_EXPONENTS, type CurrencyCode, type Money, type PublicJwk, type QuoteLine, type ReasonCode, type ReceiptCheck, type Requisition, type SignedQuotePayload, type Totals, type VolumeRule } from "@spendwrit/contracts";
 import { jcs } from "@spendwrit/policy-guard";
-import { base64url, ID_PATTERN, KID_MAX, MERCHANT_ID_PATTERN, REQUEST_ID_PATTERN, SKU_PATTERN } from "./ids.js";
+import { base64url, ID_PATTERN, MERCHANT_ID_PATTERN, REQUEST_ID_PATTERN, SKU_PATTERN } from "./ids.js";
 import { isIsoDate } from "./validate.js";
 
 export interface QuoteExpectation {
@@ -83,10 +83,11 @@ function isMoney(value: unknown, currency: CurrencyCode): value is Money {
  * Supplier text an approver may read: well-formed, with no control, bidirectional or invisible
  * characters that could make it display as something else.
  */
-// eslint-disable-next-line no-control-regex
-const MISLEADING = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]/;
-const LONE_SURROGATE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/;
-const isString = (v: unknown, max: number): v is string => typeof v === "string" && v.length >= 1 && v.length <= max && !MISLEADING.test(v) && !LONE_SURROGATE.test(v);
+const MISLEADING = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\u2800\ufff9-\ufffb]/u;
+const LONE_SURROGATE = /\p{Cs}/u;
+/** A key ID is shown on the approval card too: printable ASCII only. */
+const KID = /^[\x21-\x7e]{1,128}$/;
+const isString = (v: unknown, max: number): v is string => typeof v === "string" && v.length >= 1 && v.length <= max && !MISLEADING.test(v);
 
 /** Structural and arithmetic checks on the payload. Returns a detail string on the first problem. */
 function checkPayload(p: Record<string, unknown>, x: QuoteExpectation): string | null {
@@ -162,7 +163,7 @@ export async function verifySignedQuote(jws: unknown, keys: readonly PublicJwk[]
   const [h, p, s] = jws.split(".") as [string, string, string];
   const headerBytes = decodeSegment(h);
   const header = headerBytes ? parseJsonObject(headerBytes) : null;
-  if (!header || Object.keys(header).sort().join(",") !== "alg,kid,typ" || header.alg !== "ES256" || header.typ !== "spendwrit-quote+jws" || typeof header.kid !== "string" || header.kid.length < 1 || header.kid.length > KID_MAX) {
+  if (!header || Object.keys(header).sort().join(",") !== "alg,kid,typ" || header.alg !== "ES256" || header.typ !== "spendwrit-quote+jws" || typeof header.kid !== "string" || !KID.test(header.kid)) {
     return fail("QUOTE_SIGNATURE_INVALID", "quote.header", "header must be exactly alg ES256, kid, typ spendwrit-quote+jws", quote_hash);
   }
   const jwk = keys.find((k) => k.kid === header.kid && k.kty === "EC" && k.crv === "P-256" && (k.alg === undefined || k.alg === "ES256") && typeof k.x === "string" && typeof k.y === "string");
@@ -217,12 +218,12 @@ export function counteredLines(lines: readonly QuoteLine[], rule: VolumeRule): Q
 
 /**
  * Accept a revised quote only if it is the same offer with lower prices: every unit price at or
- * below the counter, the total no higher, and nothing else changed. Titles, attributes and the
- * delivery date were screened on the original quote and are what the approver reads, so a revision
+ * below the counter, the total no higher, and nothing else changed. Titles, attributes and
+ * dates were screened on the original quote and are what the approver reads, so a revision
  * may not touch them.
  */
 export function revisionHonoursCounter(original: SignedQuotePayload, revised: SignedQuotePayload, expected: readonly QuoteLine[]): boolean {
-  const kept = (q: SignedQuotePayload) => jcs({ delivery_by: q.delivery_by, note: q.supplier_note ?? null, shipping: q.totals.shipping.amount_minor, tax: q.totals.tax.amount_minor, lines: q.lines.map((l) => ({ line_id: l.line_id, requisition_line_id: l.requisition_line_id, sku: l.sku, title: l.title, attributes: l.attributes ?? null, quantity: l.quantity })) });
+  const kept = (q: SignedQuotePayload) => jcs({ valid_until: q.valid_until, delivery_by: q.delivery_by, note: q.supplier_note ?? null, shipping: q.totals.shipping.amount_minor, tax: q.totals.tax.amount_minor, lines: q.lines.map((l) => ({ line_id: l.line_id, requisition_line_id: l.requisition_line_id, sku: l.sku, title: l.title, attributes: l.attributes ?? null, quantity: l.quantity })) });
   if (kept(revised) !== kept(original) || revised.lines.length !== expected.length || revised.totals.total.amount_minor > original.totals.total.amount_minor) {
     return false;
   }

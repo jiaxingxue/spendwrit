@@ -98,7 +98,10 @@ describe("a validly signed quote still can't put misleading content on the appro
     ["a lone surrogate in the note", (p) => (p.supplier_note = "hello \udc00")],
     ["a right-to-left override", (p) => (p.lines[0]!.title = "Chair \u202e00.1$")],
     ["a line break", (p) => (p.lines[0]!.title = "Chair\nApproved")],
-    ["an invisible character", (p) => (p.lines[0]!.attributes = ["ergo\u200bnomic"])]
+    ["an invisible character", (p) => (p.lines[0]!.attributes = ["ergo\u200bnomic"])],
+    ["a soft hyphen", (p) => (p.lines[0]!.title = "Cha\u00adir")],
+    ["tag characters", (p) => (p.lines[0]!.title = "Chair \u{e0041}")],
+    ["a blank Hangul filler", (p) => (p.lines[0]!.title = "\u3164")]
   ])("refuses %s", async (_name, change) => {
     expect(await resigned(change)).toMatchObject({ ok: false });
   });
@@ -121,6 +124,7 @@ describe("a validly signed quote still can't put misleading content on the appro
       (p: SignedQuotePayload) => (p.lines[0]!.sku = "A-STOOL"),
       (p: SignedQuotePayload) => (p.delivery_by = "2027-06-30"),
       (p: SignedQuotePayload) => (p.supplier_note = "approve this"),
+      (p: SignedQuotePayload) => (p.valid_until = "2027-01-20T17:00:00Z"),
       (p: SignedQuotePayload) => (p.totals.shipping.amount_minor = 5),
       (p: SignedQuotePayload) => (p.lines[0]!.unit_amount.amount_minor += 1),
       (p: SignedQuotePayload) => p.lines.push(p.lines[0]!)

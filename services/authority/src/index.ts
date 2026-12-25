@@ -17,6 +17,7 @@ import { randomIds } from "./ids.js";
 import { HttpSupplierClient, SupplierKeyCache } from "./http-suppliers.js";
 import { isKeyDirectory, keyDirectory } from "./key-directory.js";
 import { atPreview, previewPr, supplierTransport } from "./preview-origin.js";
+import type { RateLimitEnv } from "./rate-limit.js";
 import { D1ReceiptLog } from "./receipts.js";
 import { signedReceiptChains } from "./receipt-chains.js";
 import { ReceiptRoutes } from "./receipt-routes.js";
@@ -27,7 +28,7 @@ import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
 import { Store } from "./store.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "./suppliers.js";
 
-export interface Env extends PaymentsEnv, SigningKeyEnv {
+export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv {
   AUTHORITY_DB: D1DatabaseLike;
   /** "production" | "preview" | "local" (wrangler vars). */
   DEPLOYMENT: string;
@@ -147,11 +148,12 @@ export default {
     const nowSeconds = () => Math.floor(Date.now() / 1000);
     const sessions = hmacSessionResolver(env.SESSION_HMAC_KEY, nowSeconds);
     const personaSwitch = new PersonaSwitch({ secret: env.SESSION_HMAC_KEY, buyerOrigin: env.BUYER_ORIGIN, deployment: env.DEPLOYMENT, sessions, nowSeconds,
-      endRun: endDemoRun(store, payments.store, () => Date.now())
+      endRun: endDemoRun(store, payments.store, () => Date.now()),
+      limiter: env.SESSION_LIMITER
     });
     const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer });
     // TODO(WS2 mandate store): swap UNAVAILABLE_MANDATES for the real one.
-    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now() });
+    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now(), limits: { run: env.MCP_RUN_LIMITER, address: env.MCP_ADDRESS_LIMITER } });
     const approvals = new Approvals({ store, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.evaluateApproval(id, approver) });
     const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals);
     return app.fetch(request, (work) => ctx.waitUntil(work));

@@ -213,13 +213,13 @@ export class AuthorityService {
     return { decision_id: this.deps.ids.next("dec"), request_id, kind, input, deadline_ms: this.deps.jevDeadlineMs, requested_at: this.nowIso(), synthetic: true } as DecisionRequest;
   }
 
-  private async policyContext(org_id: string, demo_run: string, category: Category, evaluated_at: string, excludeRequisition: string | null, merchant_id?: string) {
+  private async policyContext(org_id: string, demo_run: string, category: Category, evaluated_at: string, excludeRequisition: string | null, merchant_id?: string, readOnly = false) {
     const flags = await this.store.orgFlags(org_id, demo_run);
     if (!flags) {
       throw new PolicyInputError(`no settings for ${org_id}`);
     }
     // A purchase whose approval ran out is not spend, whether or not anyone has looked at its card.
-    await new ApprovalStore(this.store).recordExpired({ org_id, demo_run }, this.deps.now());
+    if (!readOnly) await new ApprovalStore(this.store).recordExpired({ org_id, demo_run }, this.deps.now());
     const since = timestamp(Date.parse(evaluated_at) - SPLIT_WINDOW_MS - 86_400_000);
     const spend = (await this.store.recentSpend(org_id, demo_run, since)).filter((s) => s.requisition_id !== excludeRequisition);
     const records: SpendRecord[] = spend.map((s) => {
@@ -888,7 +888,7 @@ export class AuthorityService {
       }
       payee = { merchant_id: vendor.merchant_id, verified_vendor: vendor.verified, agentfacts_valid: vendor.agentfacts_valid, ofac: vendor.ofac, payout_details_changed: vendor.payout_details_changed };
     }
-    const ctx = await this.policyContext(org_id, demoRun(persona), proposal.category, evaluated_at, null, proposal.merchant_id);
+    const ctx = await this.policyContext(org_id, demoRun(persona), proposal.category, evaluated_at, null, proposal.merchant_id, true);
     const role = proposal.requester_role ?? (REQUESTER_ROLES.has(persona.role) ? persona.role : "requester");
     const input = this.precheckInput({ request_id: DRY_RUN_REQUEST_ID, requisition_id: DRY_RUN_REQUISITION_ID, org_id, requester: { actor_id: persona.actor_id, role }, category: proposal.category, amount: proposal.amount, ctx, evaluated_at, payee });
     try {
