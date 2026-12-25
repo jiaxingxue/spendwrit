@@ -62,7 +62,7 @@ describe("signed receipts from a real quote round", () => {
     const { h, get, purchase } = rig();
     const { created } = await purchase(RUN_A);
     const records = h.receipts.records;
-    expect(records.map((r) => r.event)).toEqual(["requisition_created", "precheck_decided", "quotes_requested", "quote_received", "quote_received", "quote_received", "award_made"]);
+    expect(records.map((r) => r.event)).toEqual(["requisition_created", "precheck_decided", "quotes_requested", "quote_received", "quote_received", "quote_received", "award_made", "approval_requested"]);
     for (const r of records) expectSchema("receipt", r);
 
     const exported = await get(`/api/receipts/chain?request_id=${created}`);
@@ -81,7 +81,7 @@ describe("signed receipts from a real quote round", () => {
     const a = await purchase(RUN_A);
     const source = signedReceiptChains({ log: h.receipts, keys: h.receipts.signingKeys, issuer: ISSUER, now: () => T0 });
     const loaded = (await source.load(RUN_A, { request_id: a.quotes }))!;
-    expect(loaded.chain.length).toBe(7);
+    expect(loaded.chain.length).toBe(8);
     expect((await verifyChain(loaded.chain, { ...loaded, expectedIssuer: ISSUER })).valid).toBe(true);
     expect(await source.load(RUN_B, { request_id: a.quotes })).toBeNull();
     const keyless = signedReceiptChains({ log: h.receipts, keys: new SigningKeys({ DEPLOYMENT: "production" }, h.d1), issuer: ISSUER, now: () => T0 });
@@ -160,9 +160,9 @@ describe("receipt routes", () => {
     const { created } = await purchase(RUN_A);
     await h.call("POST", "/api/requisitions", { persona: RUN_A, key: requestId(), body: CHAIRS });
     const chain = JSON.parse((await get(`/api/receipts/chain?request_id=${created}`)).text) as ChainExport;
-    expect(chain.receipts).toHaveLength(7);
+    expect(chain.receipts).toHaveLength(8);
     const later = JSON.parse((await get("/api/receipts/chain?from_seq=5", RUN_A)).text) as ChainExport;
-    expect(later).toMatchObject({ from_seq: 5, length: 4 });
+    expect(later).toMatchObject({ from_seq: 5, length: 5 });
   });
 
   it("publishes public keys only, with the contract's headers", async () => {

@@ -3,10 +3,8 @@
  * quote-request.json body) and may make one counter-offer. Replies are compact JWS strings the
  * authority verifies itself (quotes.ts); nothing a supplier says is trusted before that.
  *
- * TODO(Day 5–6, WS6 Supplier Kit + Batch C keys): HttpSupplierClient posting to
- * `<origin>/api/quotes` with an RFC 9421 signature (Web Bot Auth -01, key directory -00) from
- * WEB_BOT_AUTH_SIGNING_JWK, and the supplier key sets read from `<origin>/.well-known/jwks.json`.
- * Until then only the in-process fixture suppliers below exist, and only outside production.
+ * Two clients: HttpSupplierClient (http-suppliers.ts) calls the real Supplier Kit origins;
+ * the in-process fixture suppliers below exist only outside production.
  */
 import { CONTRACT_VERSION, type CurrencyCode, type Id, type PublicJwk, type QuoteLine, type QuoteRequest, type SignedQuotePayload, type Supplier, type VolumeRule } from "@spendwrit/contracts";
 import { base64url } from "./ids.js";
@@ -28,6 +26,8 @@ export interface CounterOffer {
   request_id: string;
   quote_id: Id;
   quote_hash: string;
+  /** The signed quote being countered, as received. */
+  quote_jws: string;
   rule: VolumeRule;
   /** The lines at the countered prices the authority will accept. */
   lines: QuoteLine[];

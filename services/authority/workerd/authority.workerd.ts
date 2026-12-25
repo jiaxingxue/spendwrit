@@ -174,6 +174,25 @@ describe("quote round, award and SoD on workerd (fresh database per test)", () =
     expect(decision.json).toMatchObject({ stage: "award", outcome: "NEEDS_MANAGER", decision_digest: award.policy_decision_digest });
   });
 
+  it("a manager approves in the inbox: one decision under a race, and a signed receipt", async () => {
+    mf = await start({ SUPPLIER_MODE: "fixtures", SUPPLIER_TIMEOUT_MS: "3000" });
+    const created = await call(mf!, "POST", "/api/requisitions", { key: crypto.randomUUID(), body: CHAIRS });
+    const round = crypto.randomUUID();
+    await call(mf!, "POST", `/api/requisitions/${created.json.requisition_id}/quote-requests`, { key: round, body: ALL });
+    await settled(mf!, round);
+    const manager = await cookie("usr_manager_mara", "manager");
+    const inbox = await call(mf!, "GET", "/api/approvals", { cookie: manager });
+    const [card] = inbox.json.items as { card_id: string; gate: { decision_digest: string } }[];
+    const decide = (as: string) => call(mf!, "POST", `/api/approvals/${card!.card_id}/decision`, { key: crypto.randomUUID(), cookie: as, body: { decision: "approve", decision_digest: card!.gate.decision_digest } });
+    expect((await decide(await cookie())).json.reason_code).toBe("SOD_SELF_APPROVAL");
+    const results = await Promise.all([decide(manager), decide(manager), decide(manager)]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expect(await settled(mf!, round)).toMatchObject({ state: "approved", next: "system" });
+    const db = await mf!.getD1Database("AUTHORITY_DB");
+    const sealed = (await db.prepare("SELECT event FROM receipts ORDER BY seq").all()).results.map((r) => r.event);
+    expect(sealed.slice(-3)).toEqual(["award_made", "approval_requested", "approval_decided"]);
+  });
+
   it("enforces separation of duties through Cedar WASM at the approval stage", async () => {
     mf = await start({ SUPPLIER_MODE: "fixtures", SUPPLIER_TIMEOUT_MS: "3000" });
     const created = await call(mf!, "POST", "/api/requisitions", { key: crypto.randomUUID(), body: CHAIRS });

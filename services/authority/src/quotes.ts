@@ -8,14 +8,17 @@
  * refused. The key comes only from that supplier's pinned key set, by kid.
  * quote_hash = SHA-256 (base64url) of the compact token's ASCII bytes.
  */
-import { CONTRACT_VERSION, type CurrencyCode, type Money, type PublicJwk, type QuoteLine, type ReasonCode, type ReceiptCheck, type Requisition, type SignedQuotePayload, type Totals, type VolumeRule } from "@spendwrit/contracts";
-import { base64url, ID_PATTERN, KID_MAX, MERCHANT_ID_PATTERN, REQUEST_ID_PATTERN, SKU_PATTERN } from "./ids.js";
+import { CONTRACT_VERSION, CURRENCY_EXPONENTS, type CurrencyCode, type Money, type PublicJwk, type QuoteLine, type ReasonCode, type ReceiptCheck, type Requisition, type SignedQuotePayload, type Totals, type VolumeRule } from "@spendwrit/contracts";
+import { jcs } from "@spendwrit/policy-guard";
+import { base64url, ID_PATTERN, MERCHANT_ID_PATTERN, REQUEST_ID_PATTERN, SKU_PATTERN } from "./ids.js";
 import { isIsoDate } from "./validate.js";
 
 export interface QuoteExpectation {
   quote_request_id: string;
   request_id: string;
   merchant_id: string;
+  /** The registered name: the approver sees it, so the supplier may not sign another. */
+  name: string;
   origin: string;
   currency: CurrencyCode;
   items: Requisition["items"];
@@ -73,10 +76,18 @@ function isMoney(value: unknown, currency: CurrencyCode): value is Money {
   }
   const m = value as Record<string, unknown>;
   const keys = Object.keys(m);
-  return keys.every((k) => k === "amount_minor" || k === "currency" || k === "exponent") && Number.isSafeInteger(m.amount_minor) && (m.amount_minor as number) >= 0 && m.currency === currency;
+  return keys.every((k) => k === "amount_minor" || k === "currency" || k === "exponent") && Number.isSafeInteger(m.amount_minor) && (m.amount_minor as number) >= 0 && m.currency === currency && (m.exponent === undefined || m.exponent === CURRENCY_EXPONENTS[currency]);
 }
 
-const isString = (v: unknown, max: number): v is string => typeof v === "string" && v.length >= 1 && v.length <= max;
+/**
+ * Supplier text an approver may read: well-formed, with no control, bidirectional or invisible
+ * characters that could make it display as something else.
+ */
+const MISLEADING = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\u2800\ufff9-\ufffb]/u;
+const LONE_SURROGATE = /\p{Cs}/u;
+/** A key ID is shown on the approval card too: printable ASCII only. */
+const KID = /^[\x21-\x7e]{1,128}$/;
+const isString = (v: unknown, max: number): v is string => typeof v === "string" && v.length >= 1 && v.length <= max && !MISLEADING.test(v);
 
 /** Structural and arithmetic checks on the payload. Returns a detail string on the first problem. */
 function checkPayload(p: Record<string, unknown>, x: QuoteExpectation): string | null {
@@ -91,12 +102,12 @@ function checkPayload(p: Record<string, unknown>, x: QuoteExpectation): string |
   const s = p.supplier as Record<string, unknown> | null;
   if (typeof s !== "object" || s === null || Object.keys(s).some((k) => !["merchant_id", "name", "origin"].includes(k))) return "supplier";
   if (typeof s.merchant_id !== "string" || !MERCHANT_ID_PATTERN.test(s.merchant_id) || s.merchant_id !== x.merchant_id) return "supplier.merchant_id is not the supplier asked";
-  if (s.origin !== x.origin || !isString(s.name, 120)) return "supplier origin or name";
+  if (s.origin !== x.origin || s.name !== x.name) return "supplier origin or name is not the registered one";
   if (p.contract_version !== CONTRACT_VERSION || p.synthetic !== true) return "contract_version or synthetic";
   if (!Number.isSafeInteger(p.iat)) return "iat";
   if (!isIsoDate(p.delivery_by)) return "delivery_by";
   if (typeof p.valid_until !== "string" || !/Z$/.test(p.valid_until) || Number.isNaN(Date.parse(p.valid_until))) return "valid_until";
-  if (p.supplier_note !== undefined && (typeof p.supplier_note !== "string" || p.supplier_note.length > 1000)) return "supplier_note";
+  if (p.supplier_note !== undefined && (typeof p.supplier_note !== "string" || p.supplier_note.length > 1000 || LONE_SURROGATE.test(p.supplier_note))) return "supplier_note";
   if (p.volume_rules !== undefined) {
     const rules = p.volume_rules;
     if (!Array.isArray(rules) || rules.length > 5) return "volume_rules";
@@ -152,7 +163,7 @@ export async function verifySignedQuote(jws: unknown, keys: readonly PublicJwk[]
   const [h, p, s] = jws.split(".") as [string, string, string];
   const headerBytes = decodeSegment(h);
   const header = headerBytes ? parseJsonObject(headerBytes) : null;
-  if (!header || Object.keys(header).sort().join(",") !== "alg,kid,typ" || header.alg !== "ES256" || header.typ !== "spendwrit-quote+jws" || typeof header.kid !== "string" || header.kid.length < 1 || header.kid.length > KID_MAX) {
+  if (!header || Object.keys(header).sort().join(",") !== "alg,kid,typ" || header.alg !== "ES256" || header.typ !== "spendwrit-quote+jws" || typeof header.kid !== "string" || !KID.test(header.kid)) {
     return fail("QUOTE_SIGNATURE_INVALID", "quote.header", "header must be exactly alg ES256, kid, typ spendwrit-quote+jws", quote_hash);
   }
   const jwk = keys.find((k) => k.kid === header.kid && k.kty === "EC" && k.crv === "P-256" && (k.alg === undefined || k.alg === "ES256") && typeof k.x === "string" && typeof k.y === "string");
@@ -188,34 +199,35 @@ export async function verifySignedQuote(jws: unknown, keys: readonly PublicJwk[]
   return { ok: true, payload: payload as unknown as SignedQuotePayload, quote_hash, kid: header.kid, checks };
 }
 
-/** The best published volume rule the order qualifies for (highest discount; ties: lower threshold). */
+/** The best published volume rule a line qualifies for by its own quantity, as the supplier's checkout prices it (highest discount; ties: lower threshold). */
 export function applicableVolumeRule(rules: readonly VolumeRule[] | undefined, lines: readonly QuoteLine[]): VolumeRule | null {
-  const quantity = lines.reduce((sum, l) => sum + l.quantity, 0);
+  const quantity = Math.max(0, ...lines.map((l) => l.quantity));
   const eligible = (rules ?? []).filter((r) => quantity >= r.min_quantity);
   eligible.sort((a, b) => b.discount_bp - a.discount_bp || a.min_quantity - b.min_quantity);
   return eligible[0] ?? null;
 }
 
-/** The counter-offer the rule implies: each unit price × (10000 − bp) / 10000, rounded down. */
+/** The counter-offer the rule implies: on each line that qualifies, unit price × (10000 − bp) / 10000, rounded down. */
 export function counteredLines(lines: readonly QuoteLine[], rule: VolumeRule): QuoteLine[] {
   return lines.map((l) => {
+    if (l.quantity < rule.min_quantity) return l;
     const unit = Math.floor((l.unit_amount.amount_minor * (10000 - rule.discount_bp)) / 10000);
     return { ...l, unit_amount: { ...l.unit_amount, amount_minor: unit }, line_total: { ...l.line_total, amount_minor: unit * l.quantity } };
   });
 }
 
 /**
- * Accept a revised quote only if it is the same offer (lines, SKUs, quantities, supplier) with
- * every unit price at or below the counter and a total no higher than the original.
+ * Accept a revised quote only if it is the same offer with lower prices: every unit price at or
+ * below the counter, the total no higher, and nothing else changed. Titles, attributes and
+ * dates were screened on the original quote and are what the approver reads, so a revision
+ * may not touch them.
  */
 export function revisionHonoursCounter(original: SignedQuotePayload, revised: SignedQuotePayload, expected: readonly QuoteLine[]): boolean {
-  if (revised.quote_id === undefined || revised.lines.length !== expected.length || revised.totals.total.amount_minor > original.totals.total.amount_minor) {
+  const kept = (q: SignedQuotePayload) => jcs({ valid_until: q.valid_until, delivery_by: q.delivery_by, note: q.supplier_note ?? null, shipping: q.totals.shipping.amount_minor, tax: q.totals.tax.amount_minor, lines: q.lines.map((l) => ({ line_id: l.line_id, requisition_line_id: l.requisition_line_id, sku: l.sku, title: l.title, attributes: l.attributes ?? null, quantity: l.quantity })) });
+  if (kept(revised) !== kept(original) || revised.lines.length !== expected.length || revised.totals.total.amount_minor > original.totals.total.amount_minor) {
     return false;
   }
-  return expected.every((e, i) => {
-    const r = revised.lines[i]!;
-    return r.line_id === e.line_id && r.requisition_line_id === e.requisition_line_id && r.sku === e.sku && r.quantity === e.quantity && r.unit_amount.amount_minor <= e.unit_amount.amount_minor;
-  });
+  return expected.every((e, i) => revised.lines[i]!.unit_amount.amount_minor <= e.unit_amount.amount_minor);
 }
 
 export type { Totals };
