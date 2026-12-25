@@ -125,13 +125,16 @@ the site's own gets 403, so another site cannot spend the budget from a visitor'
 address); `LLM_VISITOR_DAILY_MICROS` (default 1,000,000 = $1 per visitor hash per UTC day, counted
 at settled cost: a call is refused when the visitor's settled spend plus their in-flight
 reservations plus its own reservation would pass it, and gets the same quota-out reply);
-`LLM_GLOBAL_CALLS_PER_MINUTE` (default 60). Each call reserves
-`LLM_CALL_RESERVE_MICROS` (default $0.005) and is settled with the router's reported
+`LLM_GLOBAL_CALLS_PER_MINUTE` (default 60). Each call reserves its worst case, never less than
+`LLM_CALL_RESERVE_MICROS` (default $0.005), and is settled with the router's reported
 `usage.cost`, or token prices (`LLM_PRICE_INPUT_MICROS_PER_MTOK`, `..._OUTPUT_...`) if set. A
 stream the visitor aborts, a call that times out or loses its connection after it may have been
 sent, an upstream timeout status (408, 504, 524) and an answer that breaks while read are all
-settled at the request's worst case (body bytes as input tokens, `max_tokens` as output) when
-prices are set, else at the reservation: a call the upstream may have billed is never refunded. Backstop for operators:
+settled at the request's worst case (the bytes of the exact body sent upstream as input tokens,
+`max_tokens` as output) when prices are set, else at the reservation: a call the upstream may have billed is never refunded.
+The 256 KiB cap applies both to the bytes received and to the body as re-serialised for the
+upstream (a literal such as `1e20` is sent as 21 bytes, invalid UTF-8 as U+FFFD); a sent body over
+it is a 413 before anything is reserved. Backstop for operators:
 also set a hard credit limit on the `LLM_DEFAULT_KEY` key at the router (OpenRouter key limit),
 so the budget ledger is never the only cap.
 
