@@ -45,7 +45,7 @@
 | 15 | Evaluation: independent blind evaluator subagent; claims scoped "in our harness"; pass^k, Wilson bounds, catch rate at a stated false-escalation rate, adaptive injection; headline = residual loss per $100. 30 scenarios, one number everywhere. |
 | 16 | Repo: **public**, Chris's personal account, `jiaxingxue/spendwrit`. No organisation, no merge queue: auto-merge + "require branches up to date". |
 | 17 | Merges: Tier A auto-merges after checks + a separate reviewer subagent; Tier B (protected paths) waits for Chris's click on the `tier-b-approval` gate; Tier C (CI, rules, deploy, secrets) Chris only. No bot account needed. |
-| 18 | Video **shows the Slack approval, Stripe sandbox authorization and decline, and QuickBooks Bill** as labelled sandbox cutaways (organisers asked for it, 17 Dec); real working site; narration uses the submission keywords. |
+| 18 | Video **shows the Slack approval and QuickBooks Bill** as labelled sandbox cutaways (organisers asked for it, 17 Dec), and **the card authorization and decline on the Simulated card network** with the "Simulated card network" label on screen (not presented as Stripe); real working site; narration uses the submission keywords. |
 | 19 | Labelled requester/approver persona switch (confirmed welcome) plus a **guided judge demo**: six numbered steps through the judge path, sandbox only, about 5 minutes. |
 | 20 | **Submission text:** plain keywords (procurement, purchase approval, spending authority, UCP checkout, AP2 mandates, prompt-injection defence, agentic commerce, audit receipts); a Security section; a table of the five sites and what each connects to; community items (Supplier Kit, MCP authority server, Verifier, evaluation suite, upstream conformance fixes) under Potential Impact. |
 
@@ -94,7 +94,7 @@ Spec MVP Profile 0.3 (`c664b0f`) · UCP 2026-08-25 + AP2 Mandates extension · A
 | 9 | Decisions (Jev) | `packages/decisions`, `services/authority/decisions` | Client, mock, J1/J2/J3/J5, combiner, θ, replay; J4/J6 Should | Combiner never lowers (property tests) |
 | 10 | Evaluation and red team (blind) | `eval/` | 30 scenarios, labelled sets, sealed hold-out (hash Day 2), adaptive injection, wrong-item suite, statistics, eval gate, Decision report data | Gate in CI; reproducible from a seed |
 | 11 | Conformance and E2E (test writer) | `tests/` | Spec checklist × 5 origins, §6 lab tests, E2E on previews, timeout injection, small-model script, two-provider BYOK request script (Chris runs it with his keys), guided-demo E2E, official `check_site.mjs` on every preview, network test that no visitor key reaches our origins | Red first, green as features land |
-| 12 | Standards wording and submission | `docs/`, `submission/` | Version guard in CI, README + standards map + runtime-patch diff, governance pack, Devpost text per design §10, video script with Slack/Stripe/QBO cutaways | Claim check passes; all keywords present |
+| 12 | Standards wording and submission | `docs/`, `submission/` | Version guard in CI, README + standards map + runtime-patch diff, governance pack, Devpost text per design §10, video script with Slack/QBO cutaways and the Simulated card network authorization and decline | Claim check passes; all keywords present |
 
 Frozen interfaces: authority OpenAPI (WS7↔WS4), policy input/outcome (WS4↔WS1), `DecisionClient` (WS4↔WS9), award + signed checkout → mandate (WS4↔WS2), mandate claims + JWKS (WS2↔WS6), signed quote request/JWS (WS4↔WS6), authorize request (WS6↔WS5), webhook decision record and receipt record (→WS3), chain export (WS3→Verifier, MCP), scenario format (WS10→CI).
 
@@ -119,7 +119,7 @@ Cut order if late (never a baseline item or spec MUST): AuthZEN → dispute pack
 - **Batch B, Sat 19 Dec:** merge the Tier C setup PR; GitHub settings (auto-merge, delete branches, squash only; Actions read-only and no PR approval by Actions; environments `tier-b`, `preview`, `production`, `keys`; ruleset `main` with required checks incl. `tier-b-approval` and "require branches up to date"; secret scanning, Dependabot, CodeQL); identity check on the first agent PR; approve contracts.
 - **Batch C, Mon 21 and Wed 23 Dec:** Stripe sandbox + Issuing + webhook secret + restricted sim-acquirer key; Slack workspace + app from WS4's manifest; Intuit sandbox app + one-time connect; Jev sign-up, $20 cap, terms, a key-free sample request/response; run and approve the Generate keys workflow.
 - **Daily:** 30-minute merge window; approve Tier B gates and production deploys.
-- **Later:** passkey, two-provider BYOK and small-model tests (28 Dec, 4 Jan); video with Slack/Stripe/QBO cutaways and English subtitles (5 Jan); Devpost draft (6 Jan); fresh-browser test (8 Jan); submit (9 Jan); uptime glance (11 to 18 Jan).
+- **Later:** passkey, two-provider BYOK and small-model tests (28 Dec, 4 Jan); video with Slack/QBO cutaways, the Simulated card network authorization and decline, and English subtitles (5 Jan); Devpost draft (6 Jan); fresh-browser test (8 Jan); submit (9 Jan); uptime glance (11 to 18 Jan).
 - Commands for Chris always go one per line (his terminal takes one command at a time).
 
 ## 10. Merge protection in brief

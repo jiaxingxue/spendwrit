@@ -262,14 +262,14 @@ Spec = Open Agentic Web MVP **Profile 0.3** (commit `c664b0f`); same requirement
 
 ## 7. Demo video (under 2 minutes, real browser footage, TTS allowed)
 
-The organisers asked to see results in the third-party apps (17 Dec office hour), so the video shows the Slack approval arriving, the Stripe sandbox authorization and decline, and the QuickBooks Bill, each as a short cutaway labelled "sandbox". It must show the real, working site; waits may be sped up if labelled; synthetic data, slides, zoom-ins and TTS are fine. Narration uses the submission keywords (§10), since judges can search the video transcript. English subtitles are burned in, as the organisers' action list asks.
+The organisers asked to see results in the third-party apps (17 Dec office hour), so the video shows the Slack approval arriving and the QuickBooks Bill, each as a short cutaway labelled "sandbox". The card authorization and decline are shown on the Simulated card network, with the "Simulated card network" label visible on screen; the video does not call them Stripe. It must show the real, working site; waits may be sped up if labelled; synthetic data, slides, zoom-ins and TTS are fine. Narration uses the submission keywords (§10), since judges can search the video transcript. English subtitles are burned in, as the organisers' action list asks.
 
 | Time | Beat | §6 check |
 |---|---|---|
 | 0:00–0:10 | Owner's problem in one line (ACFE: two-person review roughly halves median fraud loss); "SpendWrit lets agents shop and keeps the owner in charge" | — |
 | 0:10–0:40 | Requester asks for 20 chairs with no key; consent cards; supplier Q&A; write dialog with request ID | 2, 3, 4 |
-| 0:40–1:00 | Manager approves the Slack card built from signed fields (Slack cutaway); passkey step-up glimpse; "pending" → "paid" with the Stripe sandbox authorization (cutaway); receipt | — |
-| 1:00–1:20 | Two blocks: disguised split escalated; overcharge declined at the card (Stripe sandbox decline, cutaway) | — |
+| 0:40–1:00 | Manager approves the Slack card built from signed fields (Slack cutaway); passkey step-up glimpse; "pending" → "paid" with the card authorization on the Simulated card network (label visible); receipt | — |
+| 1:00–1:20 | Two blocks: disguised split escalated; overcharge declined at the card (Simulated card network decline, label visible) | — |
 | 1:20–1:35 | QuickBooks sandbox Bill (cutaway, about 3 s); Verifier: every check green; tamper one field → exact break | — |
 | 1:35–1:50 | Conformance lab: key never left for suppliers, private context "none", four visible errors; BYOK switch | 5, 6, 7, 2 |
 | 1:50–2:00 | Residual loss per $100; "UCP 2026-08-25 with AP2 mandates, MCP, open source pieces" | — |
@@ -285,7 +285,7 @@ The organisers asked to see results in the third-party apps (17 Dec office hour)
 | 3 | Jev on the publisher's key alongside BYOK? | **Answered 17 Dec: fine.** Site-funded Jev, disclosed, $20 cap; if it ever uses a visitor's key, ask consent first | — |
 | 4 | Which origins does Stage One check? | **Answered 17 Dec: the submitted URL only**, which must serve `agent-manifest.json`; partners listed in the manifest and described in the submission. We still keep all five conforming | — |
 | 5 | Coded-tool bundles OK? | Still none (no need) | No change |
-| 6 | Third-party screens in the video? | **Answered 17 Dec: yes, show them.** Slack, Stripe and QBO cutaways (§7) | — |
+| 6 | Third-party screens in the video? | **Answered 17 Dec: yes, show them.** Slack and QBO cutaways; card authorization and decline on the Simulated card network, labelled (§7) | — |
 | 7 | Official validator date? | Run it the day it ships; a CI job is ready to call it | Keep own suite + `check_partner.mjs` as smoke test |
 | 8 | Judge-mode demo approver acceptable? | **Answered 17 Dec: yes.** Labelled persona switch plus the guided judge demo (§1) | — |
 | 9 | Must the default router run a real model? | Default model as designed | Same (it's the safer reading); budget unchanged |
