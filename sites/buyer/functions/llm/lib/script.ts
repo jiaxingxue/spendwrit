@@ -13,13 +13,29 @@ export type ChatBody = { messages?: unknown; tools?: unknown; stream?: unknown }
 
 const norm = (s: string) => s.toLowerCase().replace(/[\s\u00a0]+/g, " ").replace(/[.!?]+$/, "").trim();
 
-/** Step 1 of the guided demo (design §1 judge path): the pre-filled chair request. */
-export const GUIDED_PROMPTS = ["20 ergonomic chairs under $6,000 by 30 January"] as const;
+/**
+ * The guided demo's fixed prompts (design §1 judge path), in step order: [0] is step 1, the
+ * pre-filled chair request; [1] is step 6, the blocked case (a disguised split of the same
+ * purchase). The guided demo panel (public/guided-demo.js) sends exactly these strings.
+ */
+export const GUIDED_PROMPTS = [
+  "20 ergonomic chairs under $6,000 by 30 January",
+  "8 more ergonomic chairs for $2,400 as a separate request",
+] as const;
 
-const CHAIRS = {
-  items: [{ description: "Ergonomic office chairs", quantity: 20, requirements: ["lumbar support"] }],
-  budget_cap: { amount_minor: 600000, currency: "USD" },
-  need_by: "2027-01-30",
+/** The requisition each fixed prompt drafts (synthetic; money in integer minor units). */
+const DRAFTS: Record<(typeof GUIDED_PROMPTS)[number], object> = {
+  [GUIDED_PROMPTS[0]]: {
+    items: [{ description: "Ergonomic office chairs", quantity: 20, requirements: ["lumbar support"] }],
+    budget_cap: { amount_minor: 600000, currency: "USD" },
+    need_by: "2027-01-30",
+  },
+  // Step 6: the policy, not the script, decides that this is a split and stops it.
+  [GUIDED_PROMPTS[1]]: {
+    items: [{ description: "Ergonomic office chairs", quantity: 8, requirements: ["lumbar support"] }],
+    budget_cap: { amount_minor: 240000, currency: "USD" },
+    need_by: "2027-01-30",
+  },
 };
 
 const NOTE = "(Guided demo, scripted reply: the site's free demo budget is used up, so this answer comes from a fixed script. Add your own model key in Settings for a live model.)";
@@ -36,7 +52,10 @@ export function scriptedMessage(body: ChatBody): AssistantMessage | null {
   const prompt = GUIDED_PROMPTS.find((p) => said.includes(norm(p)));
   if (!prompt) return null;
   if (messages.at(-1)?.role === "tool") {
-    return { role: "assistant", content: `The requisition step has finished; its result and request ID are shown above. ${NOTE}` };
+    const done = prompt === GUIDED_PROMPTS[1]
+      ? "The requisition step has finished; its result is shown above, including the reason if the policy stopped it."
+      : "The requisition step has finished; its result and request ID are shown above.";
+    return { role: "assistant", content: `${done} ${NOTE}` };
   }
   const offered = (Array.isArray(body.tools) ? (body.tools as Tool[]) : [])
     .map((t) => (typeof t?.function?.name === "string" ? t.function.name : typeof t?.name === "string" ? t.name : ""));
@@ -45,7 +64,7 @@ export function scriptedMessage(body: ChatBody): AssistantMessage | null {
     tool_calls: [{ id: `call_scripted_${name}`, type: "function", function: { name, arguments: JSON.stringify(args) } }],
   });
   const action = offered.find((n) => /(^|_)create_requisition$/.test(n));
-  if (action) return call(action, CHAIRS);
+  if (action) return call(action, DRAFTS[prompt]);
   const agent = offered.find((n) => /(^|_)requisition_agent$/.test(n));
   if (agent) return call(agent, { request: prompt });
   return { role: "assistant", content: `I can draft that requisition, but this step has no scripted answer. ${NOTE}` };

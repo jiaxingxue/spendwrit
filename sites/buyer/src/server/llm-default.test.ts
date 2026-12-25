@@ -360,6 +360,25 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
     expect(chunks.at(-1).choices[0].finish_reason).toBe("tool_calls");
     expect(router.sent).toHaveLength(0);
   });
+
+  it("guided demo step 6: with the budget spent the blocked-case prompt gets its own labelled scripted answer", async () => {
+    const router = mockRouter();
+    const headers = { [SIMULATE_HEADER]: SIMULATE_BUDGET_SPENT };
+    const env = { ...ENV, LLM_BUDGET: namespace().ns };
+    const tool = (name: string) => ({ type: "function", function: { name, parameters: { type: "object" } } });
+    const ask = async (body: object) => (await (await handleDefault({ request: chatRequest(body, headers), env }, { fetch: router.fetch })).json()).choices[0];
+    expect(GUIDED_PROMPTS[1]).toBe("8 more ergonomic chairs for $2,400 as a separate request");
+    const front = await ask({ messages: [{ role: "user", content: GUIDED_PROMPTS[1] }], tools: [tool("requisition_agent")] });
+    expect(front.message.tool_calls[0].function.name).toBe("requisition_agent");
+    expect(JSON.parse(front.message.tool_calls[0].function.arguments)).toEqual({ request: GUIDED_PROMPTS[1] });
+    const agent = await ask({ messages: [{ role: "user", content: `Please handle: ${GUIDED_PROMPTS[1]}.` }], tools: [tool("website_create_requisition")] });
+    expect(JSON.parse(agent.message.tool_calls[0].function.arguments)).toEqual({ items: [{ description: "Ergonomic office chairs", quantity: 8, requirements: ["lumbar support"] }], budget_cap: { amount_minor: 240000, currency: "USD" }, need_by: "2027-01-30" });
+    const after = await ask({ messages: [{ role: "user", content: GUIDED_PROMPTS[1] }, { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "website_create_requisition", arguments: "{}" } }] }, { role: "tool", tool_call_id: "c1", content: "{}" }], tools: [tool("website_create_requisition")] });
+    expect(after.finish_reason).toBe("stop");
+    expect(after.message.content).toMatch(/Guided demo, scripted reply/);
+    expect(after.message.content).toMatch(/reason if the policy stopped it/);
+    expect(router.sent).toHaveLength(0);
+  });
 });
 
 describe("budget ledger (Durable Object)", () => {
