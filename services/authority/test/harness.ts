@@ -14,6 +14,7 @@ import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { base64url, type IdPrefix, type IdSource } from "../src/ids.js";
 import { AuthorityService } from "../src/service.js";
 import { hmacSessionResolver, signSession, type Persona } from "../src/session.js";
+import { SlackApprovals, type SlackDeps } from "../src/slack.js";
 import { Store } from "../src/store.js";
 import { FixtureSupplierClient, type CheckoutClient, type SupplierClient } from "../src/suppliers.js";
 import { Payments } from "../payments/src/index.js";
@@ -67,6 +68,8 @@ export interface HarnessOptions {
   approvalKeys?: ApprovalsDeps["keys"];
   /** Suppliers with a checkout. Without them an approved purchase stays approved. */
   checkout?: CheckoutClient;
+  /** Slack on, with these settings and this stand-in for Slack's API. */
+  slack?: Required<Pick<SlackDeps, "config" | "fetch">>;
 }
 
 /** The simulated card network's signing secret in these tests; it guards nothing. */
@@ -95,7 +98,7 @@ export function harness(options: HarnessOptions = {}) {
   });
   const ledger = new InMemoryNonceStore(() => Math.floor(clock.now / 1000));
   const checkout = new Checkout({ store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger });
-  const service = new AuthorityService({
+  const service: AuthorityService = new AuthorityService({
     store,
     engine: (options.engine ?? ((e) => e))(createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-0.1.0+test" })),
     decisions: options.decisions ?? new NoOpinionDecisionClient(),
@@ -108,13 +111,15 @@ export function harness(options: HarnessOptions = {}) {
     buyerOrigin: "https://spendwrit-buyer.pages.dev",
     supplierTimeoutMs: options.supplierTimeoutMs ?? 200,
     jevDeadlineMs: 200,
-    recoverCheckout: (row) => checkout.recover(row)
+    recoverCheckout: (row) => checkout.recover(row),
+    onCard: async (card, scope) => slack?.post(card, scope)
   });
   // Made at test time, never stored: 32 random bytes, base64url.
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const sessions = hmacSessionResolver(secret, () => Math.floor(clock.now / 1000));
-  const approvals = new Approvals({ store, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver) => service.evaluateApproval(id, approver) });
-  const app = createApp(service, sessions, null, null, null, null, approvals, checkout);
+  const approvals: Approvals = new Approvals({ store, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver) => service.evaluateApproval(id, approver) });
+  const slack: SlackApprovals | null = options.slack ? new SlackApprovals({ ...options.slack, db: d1, cards: approvals.cards, approvals, checkout, now: () => clock.now }) : null;
+  const app = createApp(service, sessions, null, null, null, null, approvals, checkout, slack);
   const schedule = (work: Promise<unknown>) => {
     background.push(work);
   };
@@ -148,5 +153,5 @@ export function harness(options: HarnessOptions = {}) {
     return ((await d1.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n ?? 0) as number;
   }
 
-  return { d1, store, service, approvals, payments, checkout, ledger, app, sessions, receipts, fixtures, clock, call, cookie, settle, count };
+  return { d1, store, service, approvals, payments, checkout, ledger, app, schedule, sessions, receipts, fixtures, clock, call, cookie, settle, count };
 }
