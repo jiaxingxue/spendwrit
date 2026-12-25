@@ -61,7 +61,7 @@ beforeAll(async () => {
           compatibilityDate: "2026-12-01",
           manifest: { mainModule: "worker.mjs", modulesRoot: "/", modules: { "worker.mjs": { type: "esm", contents: out.outputFiles[0]!.text }, "cedar_wasm_bg.wasm": { type: "wasm", contents: WASM } } },
           // The real rate limiting binding, with small, different limits so the tests reach each one.
-          env: { ...Object.fromEntries(Object.entries({ MCP_RUN_LIMITER: 6, MCP_ADDRESS_LIMITER: 30, SESSION_LIMITER: 3 }).map(([name, limit], i) => [name, { type: "rate-limit" as const, namespace: String(i + 1), simple: { limit, period: 60 as const } }])), AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` }, ...Object.fromEntries(Object.entries(vars).map(([k, value]) => [k, { type: "text" as const, value }])) }
+          env: { ...Object.fromEntries(Object.entries({ MCP_RUN_LIMITER: 6, MCP_ADDRESS_LIMITER: 30, SESSION_LIMITER: 12 }).map(([name, limit], i) => [name, { type: "rate-limit" as const, namespace: String(i + 1), simple: { limit, period: 60 as const } }])), AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` }, ...Object.fromEntries(Object.entries(vars).map(([k, value]) => [k, { type: "text" as const, value }])) }
         }
       }
     ]
@@ -130,7 +130,7 @@ describe("MCP server on workerd (preview deployment, PR alias origin)", () => {
   it("wires each limiter to its own call: session starts, and tool calls per address", async () => {
     const office = { "cf-connecting-ip": "203.0.113.7" };
     const start = async (address: string) => (await mf.dispatchFetch(`${PR_ALIAS}/api/session`, { method: "POST", headers: { origin: PR_ALIAS, "content-type": "application/json", "cf-connecting-ip": address }, body: JSON.stringify({ persona: "requester" }) })).status;
-    expect(await until(3, async () => (await start("203.0.113.7")) === 429)).toBeGreaterThan(3);
+    expect(await until(12, async () => (await start("203.0.113.7")) === 429)).toBeGreaterThan(12);
     expect(await start("198.51.100.20")).toBe(200);
     // No session, so only the address limit can answer "too many".
     const call = async (headers: Record<string, string>) => (await legacy("tools/call", { name: "check_purchase_authority", arguments: PROPOSAL }, false, { cookie: "", ...headers })).json?.result?.content[0]?.text ?? "";
