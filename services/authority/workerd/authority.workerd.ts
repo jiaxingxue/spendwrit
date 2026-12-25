@@ -27,7 +27,8 @@ import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-gua
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
 import { NoOpinionDecisionClient } from "./src/decisions.ts";
 import { randomIds } from "./src/ids.ts";
-import { InMemoryReceiptLog } from "./src/receipts.ts";
+import { D1ReceiptLog } from "./src/receipts.ts";
+import { SigningKeys } from "./src/signing-keys.ts";
 import { AuthorityService } from "./src/service.ts";
 import { Store } from "./src/store.ts";
 export default {
@@ -35,7 +36,7 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/__test/sod") {
       const { requisition_id, approver, receiver } = await request.json();
-      const service = new AuthorityService({ store: new Store(env.AUTHORITY_DB), engine: createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-test" }), decisions: new NoOpinionDecisionClient(), receipts: new InMemoryReceiptLog(), suppliers: null, ids: randomIds, now: () => Date.now(), config: JUNIPER_BAKERY_POLICY, runtimeVersion: "authority-test", buyerOrigin: env.BUYER_ORIGIN, supplierTimeoutMs: 1000, jevDeadlineMs: 500 });
+      const service = new AuthorityService({ store: new Store(env.AUTHORITY_DB), engine: createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-test" }), decisions: new NoOpinionDecisionClient(), receipts: new D1ReceiptLog(env.AUTHORITY_DB, new SigningKeys(env, env.AUTHORITY_DB)), suppliers: null, ids: randomIds, now: () => Date.now(), config: JUNIPER_BAKERY_POLICY, runtimeVersion: "authority-test", buyerOrigin: env.BUYER_ORIGIN, supplierTimeoutMs: 1000, jevDeadlineMs: 500 });
       return Response.json(await service.evaluateApproval(requisition_id, approver, receiver));
     }
     return worker.fetch(request, env, ctx);
@@ -171,6 +172,25 @@ describe("quote round, award and SoD on workerd (fresh database per test)", () =
     expect(award).toMatchObject({ total: { amount_minor: 478080, currency: "USD" }, supplier: { merchant_id: "spendwrit-supplier-a" }, negotiation: { counter_applied: true } });
     const decision = await call(mf!, "GET", `/api/requisitions/${created.json.requisition_id}/decision`);
     expect(decision.json).toMatchObject({ stage: "award", outcome: "NEEDS_MANAGER", decision_digest: award.policy_decision_digest });
+  });
+
+  it("a manager approves in the inbox: one decision under a race, and a signed receipt", async () => {
+    mf = await start({ SUPPLIER_MODE: "fixtures", SUPPLIER_TIMEOUT_MS: "3000" });
+    const created = await call(mf!, "POST", "/api/requisitions", { key: crypto.randomUUID(), body: CHAIRS });
+    const round = crypto.randomUUID();
+    await call(mf!, "POST", `/api/requisitions/${created.json.requisition_id}/quote-requests`, { key: round, body: ALL });
+    await settled(mf!, round);
+    const manager = await cookie("usr_manager_mara", "manager");
+    const inbox = await call(mf!, "GET", "/api/approvals", { cookie: manager });
+    const [card] = inbox.json.items as { card_id: string; gate: { decision_digest: string } }[];
+    const decide = (as: string) => call(mf!, "POST", `/api/approvals/${card!.card_id}/decision`, { key: crypto.randomUUID(), cookie: as, body: { decision: "approve", decision_digest: card!.gate.decision_digest } });
+    expect((await decide(await cookie())).json.reason_code).toBe("SOD_SELF_APPROVAL");
+    const results = await Promise.all([decide(manager), decide(manager), decide(manager)]);
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expect(await settled(mf!, round)).toMatchObject({ state: "approved", next: "system" });
+    const db = await mf!.getD1Database("AUTHORITY_DB");
+    const sealed = (await db.prepare("SELECT event FROM receipts ORDER BY seq").all()).results.map((r) => r.event);
+    expect(sealed.slice(-3)).toEqual(["award_made", "approval_requested", "approval_decided"]);
   });
 
   it("enforces separation of duties through Cedar WASM at the approval stage", async () => {

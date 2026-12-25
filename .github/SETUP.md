@@ -43,7 +43,8 @@ you couldn't approve your own gate.
   `SESSION_HMAC_KEY`, `LLM_DEFAULT_KEY`, `LLM_DEFAULT_BASE_URL` (a secret or an environment
   variable, either works), and from Batch C: `STRIPE_SECRET_KEY`,
   `STRIPE_WEBHOOK_SECRET`, `STRIPE_SIM_ACQUIRER_KEY`, `SLACK_BOT_TOKEN`,
-  `SLACK_SIGNING_SECRET`, `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `JEV_API_KEY`.
+  `SLACK_SIGNING_SECRET`, `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `QBO_TOKEN_KEY` (32 random bytes in base64url;
+  encrypts the stored QuickBooks refresh token), `JEV_API_KEY`.
   The production deploy pushes each one into its Worker or Pages project only
   when it is set, so missing Batch C secrets don't break a deploy. One exception:
   `SIM_NETWORK_WEBHOOK_SECRET` (a random value of at least 32 characters; goes to
@@ -283,11 +284,12 @@ you seeing it. So nothing like that ever runs in a job that holds a secret:
 |---|---|---|---|
 | `spendwrit-authority` | `MANDATE_SIGNING_JWK` | ES256 | `sites/buyer/public/.well-known/jwks.json` |
 | `spendwrit-authority` | `RECEIPT_SIGNING_JWK` | ES256 | `sites/buyer/public/.well-known/jwks.json` |
+| `spendwrit-authority` | `APPROVAL_SIGNING_JWK` | ES256 | `sites/buyer/public/.well-known/jwks.json` |
 | `spendwrit-authority` | `WEB_BOT_AUTH_SIGNING_JWK` | Ed25519 (RFC 9421, Web Bot Auth) | `sites/buyer/public/.well-known/http-message-signatures-directory` |
 | `spendwrit-supplier-kit-a` / `-b` / `-c` | `QUOTE_SIGNING_JWK` | ES256 | each supplier site's `public/.well-known/jwks.json` |
 
-Mandates and receipts use separate keys (separate `kid`s, one buyer JWKS), so
-a receipt key can never mint a mandate. The verifier signs nothing and has no
+Mandates, receipts and approvals use separate keys (separate `kid`s, one buyer
+JWKS), so a receipt key can never mint a mandate or sign an approval. The verifier signs nothing and has no
 key. Each secret holds a private JWK (with `kid`); ES256 `kid`s look like
 `buyer-mandate-20261219-ab12cd34`; the Ed25519 `kid` is its RFC 7638 thumbprint,
 as Web Bot Auth expects.
@@ -328,8 +330,8 @@ first key.
 
 ## Terminal alternative (one command per line)
 
-Each `gh secret set` prompts for the value, except `SIM_NETWORK_WEBHOOK_SECRET`,
-which is generated and piped straight in so it is never printed or pasted. Run
+Each `gh secret set` prompts for the value, except `SIM_NETWORK_WEBHOOK_SECRET` and
+`QBO_TOKEN_KEY`, which are generated and piped straight in so they are never printed or pasted. Run
 from any directory.
 
 ```
@@ -352,6 +354,7 @@ gh secret set SLACK_BOT_TOKEN --env production --repo jiaxingxue/spendwrit
 gh secret set SLACK_SIGNING_SECRET --env production --repo jiaxingxue/spendwrit
 gh secret set QBO_CLIENT_ID --env production --repo jiaxingxue/spendwrit
 gh secret set QBO_CLIENT_SECRET --env production --repo jiaxingxue/spendwrit
+openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' | gh secret set QBO_TOKEN_KEY --env production --repo jiaxingxue/spendwrit
 gh secret set JEV_API_KEY --env production --repo jiaxingxue/spendwrit
 ```
 

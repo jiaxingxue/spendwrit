@@ -37,7 +37,7 @@ import type { IdSource } from "../../src/ids.js";
 import { sha256b64uOf } from "../../src/quotes.js";
 import type { ReceiptLog } from "../../src/receipts.js";
 import type { Persona } from "../../src/session.js";
-import type { RequestRow, Store } from "../../src/store.js";
+import { DEFAULT_DEMO_RUN, type RequestRow, type Store } from "../../src/store.js";
 import { cardNetworkOf, networkMarker, type CardNetworkMode } from "./network.js";
 import type { KillScope, PaymentsStore } from "./store.js";
 import type { StripeIssuingClient } from "./stripe.js";
@@ -187,7 +187,7 @@ export class KillSwitch {
     const elapsed_ms = Math.max(0, this.deps.now() - startMs);
     await this.deps.payments.recordKillSwitchResult(persona.org_id, freeze.frozen, revoked, elapsed_ms, receipt_id, scope);
     try {
-      await this.deps.receipts.append({
+      await this.deps.receipts.append({ org_id: persona.org_id, demo_run: scope ?? DEFAULT_DEMO_RUN }, {
         receipt_id,
         request_id,
         event: "kill_switch_changed",

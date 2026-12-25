@@ -361,7 +361,7 @@ describe("quote intake and award (decision 15: final at award)", () => {
     expect(award.policy_decision_digest).toBe(decision.json!.decision_digest);
     expect(award.quote_hash).toBe((award.negotiation as Record<string, unknown>).revised_quote_hash);
     expect((award.considered as unknown[]).length).toBe(3);
-    expect(h.receipts.forRequest(key).map((r) => r.event)).toEqual(["quotes_requested", "quote_received", "quote_received", "quote_received", "award_made"]);
+    expect(h.receipts.forRequest(key).map((r) => r.event)).toEqual(["quotes_requested", "quote_received", "quote_received", "quote_received", "award_made", "approval_requested"]);
     // Only supplier A published a volume rule, so only A got a counter-offer.
     expect(h.fixtures.calls.filter((c) => c.kind === "counter")).toEqual([{ merchant_id: "spendwrit-supplier-a", kind: "counter" }]);
   });
@@ -567,7 +567,7 @@ describe("org and role scoping on reads and replays", () => {
 describe("routing", () => {
   it("answers 404 for routes that are not built yet and sends no CORS headers on the API", async () => {
     const h = harness();
-    for (const path of ["/api/approvals", "/api/kill-switch", "/api/receipts/chain", "/.well-known/jwks.json", "/mcp"]) {
+    for (const path of ["/api/approvals/apc_unknown/step-up-challenge", "/api/kill-switch", "/api/receipts/chain", "/.well-known/jwks.json", "/mcp"]) {
       const res = await h.call("GET", path);
       expect(res.status, path).toBe(404);
       expect(res.headers.get("access-control-allow-origin")).toBeNull();

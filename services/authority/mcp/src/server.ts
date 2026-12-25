@@ -24,6 +24,7 @@ import { verifyChain, toVerifyReceiptOutput } from "@spendwrit/receipts";
 import type { PolicyOutcome, Receipt } from "@spendwrit/contracts";
 import { ProblemError, PROBLEMS } from "../../src/http.js";
 import { demoRun, type AuthorityService } from "../../src/service.js";
+import { addressKey, runKey, withinLimit, type RateLimiter } from "../../src/rate-limit.js";
 import type { Persona, PersonaResolver } from "../../src/session.js";
 import type { OriginPolicy } from "./origin.js";
 import type { MandateRecord, MandateSource, MandateSummary, ReceiptChainSource } from "./sources.js";
@@ -67,6 +68,8 @@ export interface McpDeps {
   issuer: string;
   /** Milliseconds since the epoch. */
   now: () => number;
+  /** tools/call limits, per demo run and per visitor address (src/rate-limit.ts). */
+  limits?: { run?: RateLimiter | undefined; address?: RateLimiter | undefined };
 }
 
 export interface McpServer {
@@ -230,6 +233,9 @@ interface ToolResult {
   isError?: boolean;
 }
 
+/** A tool error, not an HTTP 429: the calling agent reads it and can say so (MCP tool execution errors). */
+const TOO_MANY_CALLS = "Too many tool calls in the last minute. Nothing was read or changed; wait a minute and try again.";
+
 function toolError(text: string): ToolResult {
   return { content: [{ type: "text", text: text.slice(0, 1000) }], isError: true };
 }
@@ -302,9 +308,9 @@ export function createMcpServer(deps: McpDeps): McpServer {
 
   async function verifyReceipt(persona: Persona, query: ReceiptQuery): Promise<ToolResult> {
     if (!deps.receipts.available) return toolError("The signed receipt chain is not served on this deployment yet, so receipts cannot be verified here. Nothing was changed.");
-    const loaded = await deps.receipts.load(persona);
+    const loaded = await deps.receipts.load(persona, query);
     if (!loaded) return toolError("No receipt chain for this organisation yet.");
-    const report = await verifyChain(loaded.chain, { jwks: loaded.jwks, receiptKids: loaded.receiptKids, approverKids: loaded.approverKids, expectedIssuer: deps.issuer });
+    const report = await verifyChain(loaded.chain, { jwks: loaded.jwks, receiptKids: loaded.receiptKids, approverKids: loaded.approverKids, expectedIssuer: deps.issuer, ...(loaded.anchor ? { expectGenesis: false, trustedPoints: [loaded.anchor] } : {}) });
     const out = toVerifyReceiptOutput(report, loaded.chain, query);
     // mandate_binding is the caller's (WS3 toVerifyReceiptOutput): it needs the mandate store.
     const byId = new Map<string, Receipt>((loaded.chain.receipts ?? []).map((r) => [r.receipt_id, r]));
@@ -315,7 +321,8 @@ export function createMcpServer(deps: McpDeps): McpServer {
     }
     const structured: Record<string, unknown> = { ...out };
     const note = out.receipt_ids.length === 0 ? "No receipt matched." : out.valid ? "Every check that ran passed." : `Verification failed${out.first_break ? `; first break at ${out.first_break}` : ""}.`;
-    return toolOk(structured, `${note} Anyone can check the same chain independently on the SpendWrit Verifier site.`);
+    const scope = loaded.anchor ? ` Checked the ${loaded.chain.length} receipts up to this one; earlier ones were not re-checked here.` : "";
+    return toolOk(structured, `${note}${scope} Anyone can check the same chain independently on the SpendWrit Verifier site.`);
   }
 
   async function callTool(request: Request, params: Params): Promise<ToolResult> {
@@ -325,7 +332,10 @@ export function createMcpServer(deps: McpDeps): McpServer {
     }
     const args = params.arguments === undefined ? {} : params.arguments;
     if (!isRecord(args)) throw new RpcFailure(ERRORS.INVALID_PARAMS, "Invalid params: arguments must be an object", 200);
+    // The address first: it also bounds calls with no session, or with many sessions.
+    if (!(await withinLimit("MCP_ADDRESS_LIMITER", deps.limits?.address, addressKey(request)))) return toolError(TOO_MANY_CALLS);
     const persona = await deps.sessions.resolve(request);
+    if (persona && !(await withinLimit("MCP_RUN_LIMITER", deps.limits?.run, runKey(persona.org_id, demoRun(persona))))) return toolError(TOO_MANY_CALLS);
     if (!persona) {
       return toolError("A persona session is required: choose a persona on the SpendWrit buyer site (judge mode) first. Nothing was read.");
     }

@@ -6,6 +6,10 @@
   "license": "Apache-2.0",
   "type": "module",
   "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./web-bot-auth": "./src/web-bot-auth/index.ts"
+  },
   "scripts": {
     "test": "vitest run --root ../.. --project unit services/supplier-kit",
     "test:workerd": "vitest run --config vitest.workerd.config.ts"

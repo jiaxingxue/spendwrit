@@ -2,7 +2,7 @@
  * The supplier's ES256 signing key (quotes and UCP checkout merchant_authorization; design v3 §5,
  * one JWKS per origin). The private JWK lives only in the Worker secret QUOTE_SIGNING_JWK, which
  * the Generate keys workflow writes (.github/deploy/targets.json); nothing here holds key
- * material. Tests generate throwaway keys in memory.
+ * material. Previews make their own throwaway key (preview.ts). Tests generate throwaway keys in memory.
  */
 import type { PublicJwk } from "@spendwrit/contracts";
 import { b64uEncode, canonicalize, type Jwks } from "@spendwrit/mandates";
