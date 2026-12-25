@@ -3,7 +3,7 @@
  * policy-guard engine with Cedar WASM (Node build), fixture suppliers that sign real ES256 quotes,
  * a settable clock and predictable IDs. Synthetic data only.
  */
-import type { DecisionClient } from "@spendwrit/contracts";
+import type { DecisionClient, PolicyEngine } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-node";
 import { createApp } from "../src/app.js";
@@ -57,6 +57,8 @@ export interface HarnessOptions {
   suppliers?: SupplierClient | null;
   faults?: string;
   supplierTimeoutMs?: number;
+  /** Wraps the real policy engine (for example, to record its inputs). */
+  engine?: (engine: PolicyEngine) => PolicyEngine;
 }
 
 export function harness(options: HarnessOptions = {}) {
@@ -68,7 +70,7 @@ export function harness(options: HarnessOptions = {}) {
   const background: Promise<unknown>[] = [];
   const service = new AuthorityService({
     store,
-    engine: createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-0.1.0+test" }),
+    engine: (options.engine ?? ((e) => e))(createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-0.1.0+test" })),
     decisions: options.decisions ?? new NoOpinionDecisionClient(),
     receipts,
     suppliers: options.suppliers === undefined ? fixtures : options.suppliers,
@@ -82,7 +84,8 @@ export function harness(options: HarnessOptions = {}) {
   });
   // Made at test time, never stored: 32 random bytes, base64url.
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
-  const app = createApp(service, hmacSessionResolver(secret, () => Math.floor(clock.now / 1000)));
+  const sessions = hmacSessionResolver(secret, () => Math.floor(clock.now / 1000));
+  const app = createApp(service, sessions);
   const schedule = (work: Promise<unknown>) => {
     background.push(work);
   };
@@ -116,5 +119,5 @@ export function harness(options: HarnessOptions = {}) {
     return ((await d1.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n ?? 0) as number;
   }
 
-  return { d1, store, service, app, receipts, fixtures, clock, call, cookie, settle, count };
+  return { d1, store, service, app, sessions, receipts, fixtures, clock, call, cookie, settle, count };
 }

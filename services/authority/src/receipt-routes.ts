@@ -28,7 +28,7 @@ export interface ReceiptRoutesDeps {
   keys: SigningKeys;
   sessions: PersonaResolver;
   /** The buyer origin the export names as issuer (its /.well-known/jwks.json holds the keys). */
-  issuer: (request: Request) => HttpsOrigin;
+  issuer: HttpsOrigin;
   now: () => number;
 }
 
@@ -80,7 +80,7 @@ export class ReceiptRoutes {
       if (!scope) throw new ProblemError("notFound", { detail: "Name a request with ?request_id= to export its receipts." });
     }
     const exported_at = new Date(this.deps.now()).toISOString().replace(/\.\d{3}Z$/, "Z");
-    const chain = scope && (await this.deps.log.export(scope, { issuer: this.deps.issuer(request), exported_at, ...(from !== null ? { from_seq: Number(from) } : {}), ...(to_seq !== undefined ? { to_seq } : {}) }));
+    const chain = scope && (await this.deps.log.export(scope, { issuer: this.deps.issuer, exported_at, ...(from !== null ? { from_seq: Number(from) } : {}), ...(to_seq !== undefined ? { to_seq } : {}) }));
     if (!chain) throw new ProblemError("notFound", { detail: "No signed receipts for that request." });
     return json(chain);
   }

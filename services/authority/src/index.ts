@@ -6,6 +6,7 @@
 import { CONTRACT_VERSION, type HttpsOrigin } from "@spendwrit/contracts";
 import { createPolicyEngine, JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-worker";
+import { createMcpServer, originPolicy, UNAVAILABLE_MANDATES } from "../mcp/src/index.js";
 import { cardNetworkModeFrom, deadlineFrom, Payments, simNetworkSecretFor, stripeClientFor, type PaymentsEnv } from "../payments/src/index.js";
 import { createApp } from "./app.js";
 import type { D1DatabaseLike } from "./d1.js";
@@ -14,6 +15,7 @@ import { problem } from "./http.js";
 import { randomIds } from "./ids.js";
 import { atPreview, previewPr } from "./preview-origin.js";
 import { D1ReceiptLog } from "./receipts.js";
+import { signedReceiptChains } from "./receipt-chains.js";
 import { ReceiptRoutes } from "./receipt-routes.js";
 import { AuthorityService } from "./service.js";
 import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
@@ -119,8 +121,11 @@ export default {
       endRun: endDemoRun(store, payments.store, () => Date.now())
     });
     const buyerOrigin = env.BUYER_ORIGIN as HttpsOrigin;
-    const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer: (r) => atPreview(buyerOrigin, previewPr(r.url, buyerOrigin, env.DEPLOYMENT)) });
-    const app = createApp(service, sessions, payments, personaSwitch, receiptRoutes);
+    const issuer = atPreview(buyerOrigin, previewPr(request.url, buyerOrigin, env.DEPLOYMENT));
+    const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer });
+    // TODO(WS2 mandate store): swap UNAVAILABLE_MANDATES for the real one.
+    const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: UNAVAILABLE_MANDATES, receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now() });
+    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };

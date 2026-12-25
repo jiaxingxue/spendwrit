@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { createApp } from "../src/app.js";
 import { atPreview, previewPr } from "../src/preview-origin.js";
 import { ReceiptRoutes } from "../src/receipt-routes.js";
+import { signedReceiptChains } from "../src/receipt-chains.js";
 import { D1ReceiptLog, type ReceiptDraft } from "../src/receipts.js";
 import { SigningKeys } from "../src/signing-keys.js";
 import { CHAIRS, harness, REQUESTER, requestId, T0 } from "./harness.js";
@@ -33,10 +34,10 @@ function draft(n: number, request_id = "9b8a7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d"): 
 /** The harness app with the receipt routes added, as the Worker entry wires them. */
 function rig() {
   const h = harness();
-  const routes = (sessions: ConstructorParameters<typeof ReceiptRoutes>[0]["sessions"]) => new ReceiptRoutes({ log: h.receipts, keys: h.receipts.signingKeys, sessions, issuer: () => ISSUER, now: () => T0 });
+  const routes = (sessions: ConstructorParameters<typeof ReceiptRoutes>[0]["sessions"]) => new ReceiptRoutes({ log: h.receipts, keys: h.receipts.signingKeys, sessions, issuer: ISSUER, now: () => T0 });
   // The harness app resolves sessions itself; the routes get the same answer through its cookie.
   const get = async (path: string, persona: typeof RUN_A | null = null) => {
-    const app = createApp(h.service, { resolve: async () => persona }, null, null, routes({ resolve: async () => persona }));
+    const app = createApp(h.service, { resolve: async () => persona }, null, null, null, routes({ resolve: async () => persona }));
     const response = await app.fetch(new Request(`${ISSUER}${path}`), () => undefined);
     return { status: response.status, headers: response.headers, text: await response.text() };
   };
@@ -73,6 +74,18 @@ describe("signed receipts from a real quote round", () => {
     expect(report.breaks).toEqual([]);
     expect(report.valid).toBe(true);
     expect(await h.count("receipt_outbox")).toBe(0);
+  });
+
+  it("feeds the MCP verify_receipt tool the caller's own run", async () => {
+    const { h, purchase } = rig();
+    await purchase(RUN_A);
+    const source = signedReceiptChains({ log: h.receipts, keys: h.receipts.signingKeys, issuer: ISSUER, now: () => T0 });
+    const loaded = (await source.load(RUN_A))!;
+    expect(loaded.chain.length).toBe(7);
+    expect((await verifyChain(loaded.chain, { ...loaded, expectedIssuer: ISSUER })).valid).toBe(true);
+    expect(await source.load(RUN_B)).toBeNull();
+    const keyless = signedReceiptChains({ log: h.receipts, keys: new SigningKeys({ DEPLOYMENT: "production" }, h.d1), issuer: ISSUER, now: () => T0 });
+    expect(await keyless.load(RUN_A)).toBeNull();
   });
 
   it("an edited receipt fails verification at the edited place", async () => {
