@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "name": "spendwrit_supplier_c"
+    }
+  ],
+  "actions": {
+    "version": 1
+  }
+}

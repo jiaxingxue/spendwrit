@@ -10,7 +10,11 @@
  *   NONCE_LEDGER             the authority's NonceLedger Durable Object (script_name binding)
  *   SIM_ACQUIRER             service binding to spendwrit-sim-acquirer
  *   MISBEHAVIOUR             Supplier C only: comma-separated modes (misbehaviour.ts)
- *   ADMISSION                tests only: "mock-allow-unsigned"
+ *   ADMISSION                tests only: "mock-allow-unsigned" (turns RFC 9421 admission off)
+ *
+ * RFC 9421 admission (Web Bot Auth) trusts one Signature-Agent: AUTHORITY_ISSUER (the buyer
+ * origin). Its key directory is fetched with the global fetch and cached per isolate; nonces are
+ * kept in SUPPLIER_STATE.
  *
  * Missing mandate or payment bindings never fail open: complete is rejected and nothing is
  * charged. Missing identity bindings (config, key, state) make every request a 503.
@@ -20,6 +24,7 @@
 import { NonceLedgerClient, type Jwks } from "@spendwrit/mandates";
 import { ServiceBindingSimAcquirer, type FetcherLike } from "./acquirer.js";
 import { admissionFor } from "./admission.js";
+import { KeyDirectoryCache } from "./web-bot-auth/directory.js";
 import { BUYER, configFor } from "./configs.js";
 import { randomId, type KitDeps } from "./deps.js";
 import { signerFromJwk, type SupplierSigner } from "./keys.js";
@@ -44,6 +49,15 @@ export interface Env {
 
 /** One named ledger for every closed-mandate nonce (mandates README, "Bindings"). */
 export const NONCE_LEDGER_NAME = "closed-mandate-nonces-v1";
+
+const nowSeconds = () => Math.floor(Date.now() / 1000);
+
+/** One key directory cache per isolate, shared by requests. */
+let directoryCache: KeyDirectoryCache | undefined;
+function directory(): KeyDirectoryCache {
+  directoryCache ??= new KeyDirectoryCache((input, init) => fetch(input, init), nowSeconds);
+  return directoryCache;
+}
 
 let cachedSigner: { raw: string; signer: Promise<SupplierSigner> } | undefined;
 
@@ -75,17 +89,19 @@ export async function depsFromEnv(env: Env): Promise<KitDeps> {
   const issuerJwks = parsePinnedJwks(env.AUTHORITY_MANDATE_JWKS);
   const ledger = env.NONCE_LEDGER;
   const timeout = Number(env.MISBEHAVIOUR_TIMEOUT_MS);
+  const store = new DurableSessionStore(state.get(state.idFromName(`supplier-${config.letter}`)));
+  const expectedIssuer = env.AUTHORITY_ISSUER ?? BUYER.origin;
   return {
     config,
     misbehaviour: parseMisbehaviour(env.MISBEHAVIOUR, config),
     signer: await signerFor(env.QUOTE_SIGNING_JWK),
-    store: new DurableSessionStore(state.get(state.idFromName(`supplier-${config.letter}`))),
+    store,
     ...(env.SIM_ACQUIRER ? { acquirer: new ServiceBindingSimAcquirer(env.SIM_ACQUIRER) } : {}),
     ...(ledger ? { nonceLedger: new NonceLedgerClient(ledger.get(ledger.idFromName(NONCE_LEDGER_NAME))) } : {}),
     ...(issuerJwks ? { issuerJwks } : {}),
-    expectedIssuer: env.AUTHORITY_ISSUER ?? BUYER.origin,
-    admission: admissionFor(env.ADMISSION),
-    now: () => Math.floor(Date.now() / 1000),
+    expectedIssuer,
+    admission: admissionFor(env.ADMISSION, { trustedAgents: [expectedIssuer], directory: directory(), nonces: store, now: nowSeconds }),
+    now: nowSeconds,
     newId: randomId,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     timeoutMs: Number.isSafeInteger(timeout) && timeout > 0 ? timeout : DEFAULT_TIMEOUT_MS

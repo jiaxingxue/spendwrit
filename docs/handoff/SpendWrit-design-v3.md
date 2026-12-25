@@ -202,7 +202,7 @@ Spec = Open Agentic Web MVP **Profile 0.3** (commit `c664b0f`); same requirement
 
 **Sessions and personas.** Judge mode, no sign-up: a clearly labelled persona switch (welcomed by the organisers on 17 Dec, and the backbone of the guided judge demo in §1) issues an HttpOnly, SameSite=Strict signed session cookie. Demo approver passkeys use a labelled demo authenticator in judge mode; real WebAuthn elsewhere. "Reset demo" restores fixtures.
 
-**Browser hardening.** Strict CSP, no third-party scripts or analytics (`connect-src` must reach the visitor's chosen router, so it allows `'self'` plus `https:`; script, frame and worker sources stay strict), sandbox worker CSP as the skill requires, keys only in `localStorage` profile the visitor can delete, activity panel redaction.
+**Browser hardening.** Strict CSP, no third-party scripts or analytics (`connect-src` must reach the visitor's chosen router, so it allows `'self'` plus `https:`; script, frame and worker sources stay strict), sandbox worker CSP as the skill requires, keys only in `sessionStorage` for this tab, which the visitor can delete (changed 25 Dec, approved by Chris; was a `localStorage` profile), activity panel redaction.
 
 **Money controls.** Caps live in both places (authority authoritative, Issuing backstop); webhook default = decline, nothing slow (no Jev) in the 2-second authorization path; **kill switch** freezes open cards and revokes mandates (target < 5 s, drilled); daily reconciliation mandate → authorization → QBO Bill (three-way, Should).
 

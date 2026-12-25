@@ -6,9 +6,10 @@ static files in `public/` plus same-origin Pages Functions (DECISIONS S3).
 
 Day 3 skeleton: shell, pinned runtime with the write-confirm patch, network, manifest and
 public files, plus the judge-path surfaces: synthetic-data banner, labelled persona switch on
-the authority's signed session, and the six-step guided demo with "Reset demo". Not here yet:
-BYOK settings panel and `/llm/default` (Day 5), activity panel (Day 6), Conformance lab,
-approver inbox, zero-key replay.
+the authority's signed session, and the six-step guided demo with "Reset demo". Day 5: BYOK
+straight from the browser (AI model settings), `/llm/default` (site-funded default model with
+budget, reserve and limits) and the `/api/*` header allowlist. Not here yet: the full activity
+panel (Day 6; only model-call lines today), Conformance lab, approver inbox, zero-key replay.
 
 ## Layout
 
@@ -19,8 +20,9 @@ approver inbox, zero-key replay.
 | `src/actions/dispatch.js` | Site-action dispatch for the frozen contract `packages/contracts/site-actions/buyer-actions.json`. Protected |
 | `public/persona.js` | Labelled persona switch. `POST /api/session {persona}` makes the authority sign the HttpOnly session cookie; `GET /api/session` reads it back; only a persona the authority confirmed is shown as acting; a failed switch re-reads the session and shows an error; without the authority (503) the persona shows as "unsigned" |
 | `public/guided-demo.js` | Guided judge demo (design §1): six steps, step buttons that use the persona switch and the chat, "Reset demo" (`POST /api/session/reset`, a fresh sandbox run, then reload). Steps 1 and 6's prompts match the scripted no-key fallback's `GUIDED_PROMPTS` (PR #27, `functions/llm/lib/script.ts`). A step stops if its persona switch fails |
-| `src/server/forward.ts` | Pages Functions helper: forwards to the authority Worker binding; answers 503 until WS4 binds it |
-| `functions/` | `/api/*` and `/mcp` only. No `/llm` route yet, and never a BYOK proxy |
+| `src/server/forward.ts` | Pages Functions helper: forwards to the authority Worker binding with an explicit request-header allowlist (with MCP 2026-07-28's `Origin`, `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*`) and the raw body (Stripe-Signature and Stripe-Version, and no cookie, only on `POST /api/stripe/issuing-authorization`); answers 503 until WS4 binds it |
+| `functions/` | `/api/*`, `/mcp` and `/llm/default/*` (`functions/llm/`, protected). Never a BYOK proxy |
+| `public/settings.js` | AI model settings (BYOK) and the activity panel's model-call lines; network guard |
 | `scripts/build.mjs` | HOCON → `public/spendwrit_buyer.network.json` with the runtime's parser and validator; assembles `public/` |
 | `public/` | Pages output: `index.html`, `site.js`, `styles.css`, `agent-manifest.json`, `spendwrit_buyer.network.json` (generated, committed), `links.json`, `bridge/`, `404.html` (no script, strict CSP; Pages serves it for unknown paths instead of `index.html`), `_headers` |
 
@@ -49,3 +51,56 @@ the network JSON, `links.json` and `.well-known/*`; Pages adds it to every stati
 default, so the HTML pages detach it. Strict CSP on HTML (`script-src 'self'`, Trusted
 Types with the runtime's `agentify-website` policy, `connect-src 'self' https:` so a
 visitor's own router is reached straight from the browser). `bridge/` stays framable.
+
+## BYOK: a visitor's own key
+
+The AI model settings panel (`public/settings.js`) takes any OpenAI-compatible router base URL
+(presets: Otari, OpenRouter, OpenAI, Anthropic's OpenAI-compatible endpoint), a model and a key.
+The browser sends the key straight to that router as `Authorization: Bearer`; no SpendWrit
+origin ever receives it (spec MVP Profile 0.3 §4; organisers' FAQ 18 Dec). The key is kept in
+memory and this tab's `sessionStorage` only (the runtime's tab slots, so a reload keeps it),
+never in `localStorage`, cookies or the URL; "Delete saved settings" removes every copy,
+including anything the stock runtime panel saved earlier. A router on any SpendWrit origin is
+refused after host normalisation (lowercase, IDNA as the URL parser maps it, trailing dots
+removed, any port), and a fetch/sendBeacon/XMLHttpRequest guard refuses any request to a
+SpendWrit host that carries a credential header or the key (in the URL, a header value or the body). After saving, the panel asks the router's `/models` once and says
+plainly if the router blocks browser calls (DECISIONS S6); it never proxies.
+`tests/e2e/byok.spec.ts` and `src/byok.test.ts` check all of this.
+
+The runtime's own settings panel stays mounted but hidden (its slot sits in a `hidden` wrapper):
+it would save profiles to `localStorage` (and, on loopback hosts, a cookie).
+
+## `/llm/default`
+
+`functions/llm/lib/handler.ts`: `POST /llm/default/chat/completions`, OpenAI wire format,
+streamed or not. It forwards to `LLM_DEFAULT_BASE_URL` with `LLM_DEFAULT_KEY` and the model
+`LLM_DEFAULT_MODEL` (server-side environment; nothing the visitor sends picks the upstream,
+model or provider options; `max_tokens` is capped by `LLM_MAX_TOKENS`, default 1024). No request
+header is forwarded. The body is rebuilt from an allowlist: text messages (system, developer,
+user, assistant with function tool calls, tool), `type: "function"` tools, `tool_choice`,
+`temperature`, `top_p` and `parallel_tool_calls`. Provider server tools (web search and the
+like) and image, audio or file parts get a 400; every other field is dropped. Only
+`Content-Type: application/json` is accepted (415 otherwise), and a browser `Origin` other than
+the site's own gets 403, so another site cannot spend the budget from a visitor's browser. Budget (`functions/llm/lib/budget.ts`, a Durable Object, DECISIONS S7):
+`LLM_BUDGET_TOTAL_MICROS` (default 25,000,000 = $25), of which `LLM_BUDGET_RESERVE_MICROS`
+(default $10) is spendable only from Sun 10 Jan 2027 00:00 PT; `LLM_VISITOR_DAILY_CALLS`
+(default 40 per visitor hash per UTC day; the hash is an HMAC of the address and day, never the
+address); `LLM_GLOBAL_CALLS_PER_MINUTE` (default 30). Each call reserves
+`LLM_CALL_RESERVE_MICROS` (default $0.005) and is settled with the router's reported
+`usage.cost`, or token prices (`LLM_PRICE_INPUT_MICROS_PER_MTOK`, `..._OUTPUT_...`) if set. A
+stream the visitor aborts is settled at the request's worst case (body bytes as input tokens,
+`max_tokens` as output) when prices are set, else at the reservation. Backstop for operators:
+also set a hard credit limit on the `LLM_DEFAULT_KEY` key at the router (OpenRouter key limit),
+so the budget ledger is never the only cap.
+
+At any limit, with `X-SpendWrit-Simulate: budget-spent` (DECISIONS #12), or when the key, base
+URL, model or the `LLM_BUDGET` binding is missing, it fails closed with HTTP 200 and an ordinary
+assistant message: the guided demo's scripted step (`lib/script.ts`) or the exact quota-out text
+(contracts `llm/default-endpoint.md`), never an `error` member. An upstream 402 or 429 (the key is out of
+credit or rate limited) is the same 200 quota-out reply. Any other upstream failure is a 502
+plain-text message, refunded. It logs nothing.
+
+Not deployed yet: the `LlmBudget` Durable Object needs a Worker that exports it and an
+`LLM_BUDGET` binding on this Pages project (Tier B, `wrangler.toml`); until then `/llm/default`
+answers only the no-cost replies.
+

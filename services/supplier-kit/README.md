@@ -5,6 +5,7 @@ One Cloudflare Worker, three configurations: `wrangler.a.toml`, `wrangler.b.toml
 - a synthetic catalogue and price rules
 - ES256-signed quotes
 - a UCP 2026-08-25 checkout server with the AP2 Mandates extension
+- RFC 9421 admission (Web Bot Auth) on quote requests and checkout writes
 - Supplier C's misbehaving test mode
 
 **All data is synthetic.** The suppliers, catalogues, prices, merchant data and payout references are fictional, and no real money moves. The acquiring leg is simulated.
@@ -26,7 +27,7 @@ Amounts are integer minor units (USD cents). Suppliers A and B reproduce the con
 | `GET /.well-known/ucp` | UCP business profile. Lists REST checkout, `dev.ucp.common.payment.ap2_mandate`, the `com.spendwrit.issuing_card` handler and the signing key. |
 | `GET /.well-known/jwks.json` | The supplier's public ES256 key. |
 | `GET /api/catalogue`, `GET /api/supplier` | Read-only public facts that the storefront uses to answer questions. |
-| `POST /api/quotes` | Returns a quote as a compact JWS (ES256, JCS payload) plus `quote_hash` (`schemas/signed-quote.json`). |
+| `POST /api/quotes` | RFC 9421 admission, then a quote as a compact JWS (ES256, JCS payload) plus `quote_hash` (`schemas/signed-quote.json`). |
 | `POST /ucp/v1/checkout-sessions` | Create a checkout session. |
 | `GET` / `PUT /ucp/v1/checkout-sessions/{id}` | Read or update a checkout session. |
 | `POST /ucp/v1/checkout-sessions/{id}/complete` | Complete a checkout: the AP2 mandate check, then the authorize request. |
@@ -36,17 +37,39 @@ How checkout works:
 
 - **Pricing.** Prices and totals come only from the catalogue.
 - **Signing.** Every checkout response is signed in `ap2.merchant_authorization`.
-- **Required headers.** Every UCP request needs `UCP-Agent` and `Request-Id`. Writes also need an `Idempotency-Key` UUID. A repeated request with the same key and body gets the first answer; the same key with a different body gets 409.
+- **Required headers.** Every UCP request needs `UCP-Agent` and `Request-Id`. Writes also need an `Idempotency-Key` UUID and an RFC 9421 signature that covers it. A repeated request with the same key and body gets the first answer; the same key with a different body gets 409.
 - **Complete.** `verifyCompleteRequest` from `@spendwrit/mandates` runs against the checkout this supplier holds, using the nonce ledger with `consumeNonce: false`. The WS5 webhook is the single place a nonce is consumed, so this read-only check still refuses one that has been used. Only then does the sim-acquirer receive an `AuthorizeRequest` for the signed total.
 - **Errors.** Mandate failures map to the AP2 error codes and carry the SpendWrit `reason_code`.
 
 ## Fail-closed defaults
 
-| Missing or unset | Effect |
+| Missing, unset or failing | Effect |
 |---|---|
 | `NONCE_LEDGER`, `AUTHORITY_MANDATE_JWKS` or `SIM_ACQUIRER` | Every complete is rejected and nothing is charged. |
-| `ADMISSION` set to `mock-allow-unsigned` (set only by tests) | Every quote and checkout write is denied. RFC 9421 admission lands on Day 5. |
+| A valid RFC 9421 signature from the buyer | The quote request or checkout write is refused (see "RFC 9421 admission"). Only the tests set `ADMISSION = "mock-allow-unsigned"`, which turns the check off. |
+| The buyer's key directory can't be read | Every signed request gets 503 `directory_unavailable`. |
 | `SUPPLIER_CONFIG`, `QUOTE_SIGNING_JWK` or `SUPPLIER_STATE`, or a `MISBEHAVIOUR` value on A or B | Every request gets 503. |
+
+## RFC 9421 admission
+
+Pinned version: RFC 9421 HTTP Message Signatures with the Web Bot Auth profile in **draft-ietf-webbotauth-httpsig-protocol-01** (webbotauth working group draft, 29 Oct 2026, expires 2 May 2027; checked on datatracker.ietf.org on 24 Dec 2026). That draft replaces the two individual drafts the hand-off pack names: the architecture draft (whose `-01` the pack pins) and the key directory draft (pinned at `-00`). The wire format here follows the WG draft -01. RFC 9421 proves which agent sent a request. It is identity only: the mandate check and the authority's gates still decide.
+
+`POST /api/quotes` and every UCP checkout write (create, update, complete, cancel) run admission first (`src/admission.ts`, `src/web-bot-auth/`). A request is admitted only if:
+
+- **Signature.** `Signature-Input` and `Signature` hold exactly one signature with `tag="web-bot-auth"`. It is Ed25519, and `alg` must be `ed25519` if present.
+- **Signature-Agent.** `Signature-Agent` is a Dictionary (`sig1="https://spendwrit-buyer.pages.dev"`, the form the draft requires; the legacy bare string, and a member with parameters, are refused). It names the trusted buyer, which is `AUTHORITY_ISSUER`. The value may be the origin or its `/.well-known/http-message-signatures-directory` URL.
+- **Covered components.** These must be covered: `@method`, `@authority`, `@path`, `content-digest`, `signature-agent;key="sig1"`, and `idempotency-key` on checkout writes. `Content-Digest` (RFC 9530, sha-256) must match the body bytes. The authority sends the quote body as its JCS bytes, which is the digest the golden fixture records.
+- **Time window.** `created` and `expires` are both required. `expires - created` is 1 to 300 s, `created` is no more than 30 s ahead of the clock, and `expires` has not passed. The 30 s skew applies to `created` only; `expires` is checked strictly.
+- **Key lookup.** `keyid` is the RFC 8037 / RFC 7638 thumbprint of a public Ed25519 key in the buyer's key directory, within the key's `nbf`/`exp`. The directory is fetched without following redirects, must answer 200 with `application/http-message-signatures-directory+json` (or `application/json`), and is cached per isolate for its `max-age` clamped to 60 s–1 h. A failure is cached for 60 s, but a failed refetch never evicts keys from a good copy that is still within its `max-age` (draft -01 §6.10): they keep verifying until then. An unknown keyid triggers a refetch, at most every 30 s, so a rotated key is picked up. Each fetch has a 5 s timeout, and no request waits on a shared fetch longer than that: an unknown key then fails closed with `directory_unavailable`. A directory is at most 64 KiB and 32 keys.
+- **Body.** The body is read only after the signature verifies, and at most 64 KiB of it (`body_too_large` beyond that), then checked against `Content-Digest`.
+- **Nonce.** The signature verifies over the RFC 9421 signature base. The `(keyid, nonce)` pair is then claimed in `SupplierState`, and a second use is refused. The nonce is claimed last, so a forged request cannot burn a real one.
+- **Quote buyer.** For quotes, `body.buyer.origin` must equal the Signature-Agent origin.
+
+Refusals are 401 (503 for `directory_unavailable`). Quotes answer with problem details: `reason_code` `QUOTE_REQUEST_DENIED`, `type` `https://spendwrit.dev/problems/admission-<code>`, and a `detail` that starts with the code. Checkout writes answer with a UCP error, code `unauthorized`, whose content starts with the code. The codes, in check order:
+
+`signature_missing`, `signature_malformed`, `signature_agent_missing`, `signature_agent_malformed`, `signature_agent_untrusted`, `signature_params_invalid`, `alg_not_allowed`, `nonce_missing`, `components_missing`, `validity_too_long`, `signature_not_yet_valid`, `signature_expired`, `content_digest_mismatch` (no header), `key_unknown`, `directory_unavailable`, `signature_invalid`, `body_too_large`, `content_digest_mismatch` (body does not match), `nonce_replayed`.
+
+**Buyer-side signer.** `signRequest` in `src/web-bot-auth/signer.ts` is the helper the authority (WS4) calls before each supplier request. It uses the buyer's `WEB_BOT_AUTH_SIGNING_JWK` secret, and its default lifetime is 60 s. `directoryDocument` in `directory.ts` builds the JWK Set that the Generate keys workflow publishes at the buyer's `/.well-known/http-message-signatures-directory`. Tests generate their keys in memory. The only fixed key material is the draft's public Appendix E.2.1 test vector, and `web-bot-auth.test.ts` checks that our signature base reproduces it.
 
 ## Supplier C misbehaving mode
 
@@ -69,7 +92,7 @@ Storefront peers are Q&A only. `src/peer.ts` has no actions and calls no further
 | Command | What it runs |
 |---|---|
 | `npx vitest run --project unit services/supplier-kit` | Node unit tests, including UCP round trips against the contracts golden fixtures. |
-| `npm run test:workerd -w @spendwrit/supplier-kit` | The bundled Worker in workerd (Miniflare): configs a, b and c, a stand-in authority hosting the real `NonceLedger` Durable Object, and a mock sim-acquirer. It is not yet a required CI check, the same as `packages/mandates`. |
+| `npm run test:workerd -w @spendwrit/supplier-kit` | The bundled Worker in workerd (Miniflare): configs a, b and c, a stand-in authority hosting the real `NonceLedger` Durable Object, a mock sim-acquirer, and config a with admission on and a stand-in buyer key directory. It is not yet a required CI check, the same as `packages/mandates`. |
 
 ## Not built yet
 
@@ -78,6 +101,5 @@ These are marked as TODOs in the code:
 | Build plan day | Work |
 |---|---|
 | Day 4 | Supplier Pages sites: storefront networks, `agent-manifest.json` and `links.json` |
-| Day 5 | RFC 9421 admission |
 | Day 9 | Live sim-acquirer, nonce-ledger and authority bindings |
 | Day 10 | ACP 2026-04-17 binding on B |

@@ -1,0 +1,12 @@
+{
+  "name": "@spendwrit/supplier-a-site",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit Supplier A Office Furniture (synthetic) storefront (WS7 skeleton): Cloudflare Pages site with a Q&A-only storefront network on the Buyer Desk's pinned runtime, and Pages Functions that forward to the Supplier Kit Worker. Sandbox only; all sample data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node ../shared/origin-build.mjs",
+    "check": "node ../shared/origin-build.mjs --check"
+  }
+}

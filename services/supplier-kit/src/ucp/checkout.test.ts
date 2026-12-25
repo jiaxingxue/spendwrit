@@ -216,10 +216,23 @@ describe("protocol plumbing", () => {
     expect((await h.fetch("/ucp/v1/checkout-sessions", { method: "POST", body, headers: { "request-id": "nope" } })).status).toBe(400);
   });
 
-  it("denies checkout writes by default until RFC 9421 admission lands", async () => {
+  it("denies unsigned checkout writes and admits signed ones (RFC 9421 admission)", async () => {
     const h = await harness("a", { admission: "" });
-    const response = await h.fetch("/ucp/v1/checkout-sessions", { method: "POST", body: JSON.stringify({ line_items: [{ item: { id: "A-CHAIR-ERGO-220" }, quantity: 1 }] }) });
+    const body = JSON.stringify({ line_items: [{ item: { id: "A-CHAIR-ERGO-220" }, quantity: 1 }] });
+    const unsigned = await h.fetch("/ucp/v1/checkout-sessions", { method: "POST", body });
+    expect(unsigned.status).toBe(401);
+    const error = (await unsigned.json()) as { messages: { code: string; content: string }[] };
+    expect(error.messages[0]).toMatchObject({ code: "unauthorized" });
+    expect(error.messages[0]!.content).toMatch(/^signature_missing: /);
+    expect((await h.fetch("/ucp/v1/checkout-sessions", { method: "POST", body, sign: true })).status).toBe(201);
+  });
+
+  it("requires checkout writes to cover idempotency-key in the signature", async () => {
+    const h = await harness("a", { admission: "" });
+    const body = JSON.stringify({ line_items: [{ item: { id: "A-CHAIR-ERGO-220" }, quantity: 1 }] });
+    const response = await h.fetch("/ucp/v1/checkout-sessions", { method: "POST", body, sign: { extraComponents: [] } });
     expect(response.status).toBe(401);
+    expect(((await response.json()) as { messages: { content: string }[] }).messages[0]!.content).toMatch(/^components_missing: .*idempotency-key/);
   });
 
   it("prices only from the catalogue: caller prices, titles and totals are ignored", async () => {
