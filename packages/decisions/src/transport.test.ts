@@ -76,11 +76,42 @@ describe("the live call", () => {
     expect(broken.send).not.toHaveBeenCalled();
   });
 
-  it("doesn't connect J2, J3 or J5", async () => {
+  it("doesn't connect J5", async () => {
     const { client, send, spend } = setup(() => Response.json(answer()));
     const j5 = { ...j1(), kind: "J5", input: { text: "hello", source: "supplier_note" } } as DecisionRequest;
     expect((await client.decide(j5)).status).toBe("unavailable");
     expect(send).not.toHaveBeenCalled();
     expect(spend.reserve).not.toHaveBeenCalled();
+  });
+});
+
+describe("J2 and J3 answers", () => {
+  const ids = ["11111111-2222-4333-8444-555555555555", "66666666-7777-4888-9999-aaaaaaaaaaaa"];
+  const past = (request_id: string, description: string) => ({ request_id, description, category: "other", amount: { amount_minor: 100, currency: "USD" }, requester_id: "usr_requester_rowan", created_at: "2027-01-12T17:05:00Z" });
+  const j2 = (current = "Stools") => ({ ...j1(), kind: "J2", input: { current: past("7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d", current), recent: [past(ids[0]!, "Office chairs"), past(ids[1]!, "Flour")] } }) as DecisionRequest;
+  const j3 = { ...j1(), kind: "J3", input: { requested: { description: "Ergonomic chair", requirements: ["lumbar support"] }, quoted: { sku: "A-1", title: "Basic chair", attributes: [] } } } as DecisionRequest;
+  const reply = (answers: Record<string, [string, number]>) => () => Response.json({ model: PROVIDER_MODEL, answers: Object.fromEntries(Object.entries(answers).map(([k, [choice, p]]) => [k, { type: "choice", choice, probabilities: { [choice]: p } }])), usage: { input_tokens: 500 } });
+
+  it.each<[string, Record<string, [string, number]>, object]>([
+    ["one link", { p1: ["same_need", 0.9], p2: ["different_need", 0.99] }, { status: "ok", label: "split_intent", linked_request_ids: [ids[0]], outcome_floor: "NEEDS_OWNER" }],
+    ["no link", { p1: ["different_need", 0.9], p2: ["different_need", 0.99] }, { status: "ok", label: "no_split_intent", confidence: 0.9, outcome_floor: "APPROVE_WITHIN_LIMIT" }],
+    ["one unsure no", { p1: ["different_need", 0.55], p2: ["different_need", 0.99] }, { status: "ok", outcome_floor: "ESCALATE_REVIEW" }],
+    ["a missing answer", { p1: ["different_need", 0.9] }, { status: "unavailable" }],
+    ["another label", { p1: ["approve", 0.9], p2: ["different_need", 0.9] }, { status: "unavailable" }]
+  ])("J2, %s", async (_name, answers, expected) => {
+    const response = await setup(reply(answers)).client.decide(j2());
+    expect(schemaErrors("response", response)).toBeNull();
+    expect(response).toMatchObject(expected);
+  });
+
+  it.each<[string, number, object]>([
+    ["match", 0.95, { status: "ok", outcome_floor: "APPROVE_WITHIN_LIMIT" }],
+    ["match", 0.6, { status: "ok", outcome_floor: "ESCALATE_REVIEW" }],
+    ["substitute", 0.95, { status: "ok", reason_code: "J3_SUBSTITUTE" }],
+    ["fine", 0.95, { status: "unavailable" }]
+  ])("J3, %s at %d", async (label, p, expected) => {
+    const { client, send } = setup(reply({ item: [label, p] }));
+    expect(await client.decide(j3)).toMatchObject(expected);
+    expect((JSON.parse(send.mock.calls[0]![1].body as string) as { state: unknown }).state).toEqual({ requested: { description: "Ergonomic chair", requirements: ["lumbar support"] }, quoted: { title: "Basic chair", attributes: [] } });
   });
 });

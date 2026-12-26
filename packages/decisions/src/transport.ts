@@ -8,6 +8,8 @@
  */
 import type { Category, DecisionRequest } from "@spendwrit/contracts";
 import { j1Body } from "../prompts/j1.js";
+import { j2Body } from "../prompts/j2.js";
+import { j3Body } from "../prompts/j3.js";
 import type { JevRawAnswer } from "./interpret.js";
 import type { JevTransport } from "./jev-client.js";
 import { NANOS_PER_INPUT_TOKEN, PROVIDER_MODEL, PROVIDER_URL } from "./provider.js";
@@ -42,8 +44,7 @@ const LEDGER_ACCOUNTS: Record<Category, string> = {
 
 export function createProviderTransport(options: ProviderTransportOptions): JevTransport {
   return async (request: DecisionRequest, signal: AbortSignal) => {
-    if (request.kind !== "J1") throw new Error(`decision service: ${request.kind} is not connected`);
-    const body = JSON.stringify({ model: PROVIDER_MODEL, ...j1Body(request.input) });
+    const body = JSON.stringify({ model: PROVIDER_MODEL, ...question(request) });
     const reserved = (new TextEncoder().encode(body).length + OVERHEAD_TOKENS) * NANOS_PER_INPUT_TOKEN;
     if (!(await options.spend.reserve(reserved))) throw new Error("decision service: spending cap reached");
     // The deadline may have passed while reserving: don't start a call nobody is waiting for.
@@ -63,13 +64,47 @@ export function createProviderTransport(options: ProviderTransportOptions): JevT
     // Unreported usage keeps the reservation. So does a failed write: it only leaves the count high.
     if (Number.isSafeInteger(tokens) && (tokens as number) > 0) await options.spend.settle(reserved, (tokens as number) * NANOS_PER_INPUT_TOKEN).catch(() => undefined);
     if (reply?.model !== PROVIDER_MODEL) throw new Error("decision service: answered by another model");
-    return category(reply.answers?.category);
+    return read(request, reply.answers ?? {});
   };
 }
 
-/** The chosen category and its probability. Anything unexpected is left for interpret() to refuse. */
-function category(answer: unknown): JevRawAnswer {
+function question(request: DecisionRequest): { state: unknown; questions: Record<string, unknown> } {
+  switch (request.kind) {
+    case "J1":
+      return j1Body(request.input);
+    case "J2":
+      return j2Body(request.input);
+    case "J3":
+      return j3Body(request.input);
+    default:
+      throw new Error(`decision service: ${request.kind} is not connected`);
+  }
+}
+
+/** The answers as interpret() takes them. It refuses an unknown label or a bad probability. */
+function read(request: DecisionRequest, answers: Record<string, unknown>): JevRawAnswer {
+  if (request.kind === "J1") {
+    const { choice, probability } = chosen(answers.category);
+    if (!Object.hasOwn(LEDGER_ACCOUNTS, choice)) throw new Error("decision service: unusable answer");
+    return { label: "categorized", confidence: probability, category: choice, ledger_account: LEDGER_ACCOUNTS[choice as Category] };
+  }
+  if (request.kind === "J3") {
+    const { choice, probability } = chosen(answers.item);
+    return { label: choice, confidence: probability };
+  }
+  // J2: a split if any earlier purchase is for the same need, as sure as the surest link. Not a split
+  // only if none is, as sure as the least sure of them.
+  const each = (request.kind === "J2" ? request.input.recent : []).map((r, i) => ({ id: r.request_id, ...chosen(answers[`p${i + 1}`]) }));
+  if (each.length === 0 || each.some((a) => a.choice !== "same_need" && a.choice !== "different_need")) throw new Error("decision service: unusable answer");
+  const same = each.filter((a) => a.choice === "same_need");
+  return same.length > 0
+    ? { label: "split_intent", confidence: Math.max(...same.map((a) => a.probability)), linked_request_ids: same.map((a) => a.id) }
+    : { label: "no_split_intent", confidence: Math.min(...each.map((a) => a.probability)) };
+}
+
+function chosen(answer: unknown): { choice: string; probability: number } {
   const { choice, probabilities } = (answer ?? {}) as { choice?: unknown; probabilities?: Record<string, unknown> };
-  if (typeof choice !== "string" || !Object.hasOwn(LEDGER_ACCOUNTS, choice)) throw new Error("decision service: unusable answer");
-  return { label: "categorized", confidence: probabilities?.[choice] as number, category: choice, ledger_account: LEDGER_ACCOUNTS[choice as Category] };
+  const probability = typeof choice === "string" ? probabilities?.[choice] : undefined;
+  if (typeof probability !== "number" || !(probability >= 0 && probability <= 1)) throw new Error("decision service: unusable answer");
+  return { choice: choice as string, probability };
 }

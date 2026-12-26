@@ -9,6 +9,6 @@ export const PROVIDER_MODEL = "jev-1.16.0";
 export const NANOS_PER_INPUT_TOKEN = 42;
 export const NANOS_PER_USD = 1_000_000_000;
 /** Version of the questions in ../prompts. Change it with any wording change. */
-export const QUESTIONS_VERSION = "1.0.0";
+export const QUESTIONS_VERSION = "1.1.0";
 /** What decisions and receipts record. */
 export const MODEL_VERSION = `${PROVIDER_MODEL}+q${QUESTIONS_VERSION}`;

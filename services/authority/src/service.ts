@@ -54,7 +54,7 @@ import {
 import { aggregateHistory, jcs, PolicyInputError, quotesForTotal, type PolicyConfig, type SpendRecord } from "@spendwrit/policy-guard";
 import { isUniqueViolation, type D1PreparedStatementLike } from "./d1.js";
 import { isChair, purchaseCategories } from "./categories.js";
-import { applyJev, askJev, mergeRules, type JevAnswer } from "./decisions.js";
+import { applyJev, askJev, mergeRules, NoOpinionDecisionClient, type JevAnswer } from "./decisions.js";
 import { ProblemError } from "./http.js";
 import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
@@ -106,6 +106,43 @@ const DRY_RUN_REQUEST_ID = "00000000-0000-4000-8000-000000000000";
 const DRY_RUN_REQUISITION_ID = "req_dry_run";
 /** J3 codes that exclude a quote; listed on the award decision to explain the exclusion (S15). */
 const J3_EXCLUSION_CODES: ReadonlySet<ReasonCode> = new Set<ReasonCode>(["J3_SUBSTITUTE", "J3_MISMATCH"]);
+
+/** decision-request.json caps J2's recent requests at 50 and a description at 200 characters. */
+const MAX_RECENT = 50;
+/** The contract's limit for one description. One item's always fits. */
+const MAX_DESCRIPTION = 200;
+/** Questions sent at once. The Workers runtime makes more wait, and each question's clock would run meanwhile. */
+const ASK_AT_ONCE = 6;
+
+/** A purchase's items ("a; b; c") in as few pieces as fit the contract. Nothing is cut off. */
+function pieces(items: string): string[] {
+  const out: string[] = [];
+  for (const item of items.split("; ")) {
+    const last = out.at(-1);
+    if (last !== undefined && last.length + 2 + item.length <= MAX_DESCRIPTION) out[out.length - 1] = `${last}; ${item}`;
+    else out.push(item);
+  }
+  const full = out.filter((p) => p.trim() !== "");
+  return full.length > 0 ? full : [items];
+}
+
+/** Promise.all over `items`, with at most `limit` running at a time. Keeps the order. */
+async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await run(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+/** The check to put on the receipt when a question was asked several times: a failed one if there is one. */
+const worst = (answers: readonly JevAnswer[]) => (answers.find((a) => a.check.result === "fail") ?? answers[0]!).check;
+const NOT_ASKED = new NoOpinionDecisionClient();
 
 /** The persona's sandbox demo run (DEFAULT_DEMO_RUN when the session names none). */
 export function demoRun(persona: Persona): string {
@@ -306,17 +343,29 @@ export class AuthorityService {
     // Jev J1 (category, ledger account) and J2 (split intent across sessions and agents).
     const flagsForJev = await this.store.orgFlags(org_id);
     const strictOwner = flagsForJev?.strict_owner ?? false;
-    const j1 = await Promise.all(items.map((item) => askJev(this.deps.decisions, this.jevRequest("J1", request_id, { description: item.description, quantity: item.quantity }), strictOwner)));
+    const j1 = await mapLimit(items, ASK_AT_ONCE, (item) => askJev(this.deps.decisions, this.jevRequest("J1", request_id, { description: item.description, quantity: item.quantity }), strictOwner));
     const categories = purchaseCategories(items.map((i) => i.description), j1.map((answer) => answer.category));
     const [category] = categories;
     const run = demoRun(persona);
     const ctx = await this.policyContext(org_id, run, category, created_at, null);
-    const recent: J2Request[] = ctx.spend.slice(-20).map((s: SpendRow) => {
-      const r: J2Request = { request_id: s.request_id, description: s.description, category: s.category, amount: money(s.amount_minor, s.currency), requester_id: s.requester_id as J2Request["requester_id"], created_at: s.created_at };
-      if (s.merchant_id) r.merchant_id = s.merchant_id;
-      return r;
-    });
-    const j2 = await askJev(this.deps.decisions, this.jevRequest("J2", request_id, { current: { request_id, description: items[0]!.description, category, amount: body.budget_cap, requester_id: persona.actor_id, created_at }, recent }), strictOwner);
+    const recent: J2Request[] = ctx.spend.flatMap((s: SpendRow) =>
+      pieces(s.description).map((description) => {
+        const r: J2Request = { request_id: s.request_id, description, category: s.category, amount: money(s.amount_minor, s.currency), requester_id: s.requester_id as J2Request["requester_id"], created_at: s.created_at };
+        if (s.merchant_id) r.merchant_id = s.merchant_id;
+        return r;
+      })
+    );
+    // Not asked when there is nothing to link to, or when this and every recent purchase together stay
+    // within the staff limit. Compared with that limit, not this cap's tier: the award may come out lower.
+    const together = ctx.spend.reduce((sum, s) => sum + s.amount_minor, body.budget_cap.amount_minor);
+    const matters = ctx.spend.length > 0 && together > this.deps.config.doa.staff_max_minor;
+    const wanted = items.map((i) => i.description).join("; ");
+    // Every piece of this purchase against every recent one, in as many questions as that takes.
+    const batches = Array.from({ length: Math.max(1, Math.ceil(recent.length / MAX_RECENT)) }, (_, i) => recent.slice(i * MAX_RECENT, (i + 1) * MAX_RECENT));
+    const compare = pieces(wanted).flatMap((description) => batches.map((batch) => ({ description, batch })));
+    const j2 = await mapLimit(compare, ASK_AT_ONCE, ({ description, batch }) =>
+      askJev(matters ? this.deps.decisions : NOT_ASKED, this.jevRequest("J2", request_id, { current: { request_id, description, category, amount: body.budget_cap, requester_id: persona.actor_id, created_at }, recent: batch }), strictOwner)
+    );
 
     let rules: PolicyOutcome;
     try {
@@ -329,7 +378,7 @@ export class AuthorityService {
       }
       throw error;
     }
-    const decision = await applyJev(rules, [...j1, j2], { strictOwner });
+    const decision = await applyJev(rules, [...j1, ...j2], { strictOwner });
     const { state, next } = decision.outcome === "BLOCK" ? { state: "blocked" as const, next: "none" as const } : { state: "prechecked" as const, next: "requester" as const };
 
     const requisition: Requisition = { requisition_id, request_id, receipt_id, org_id, requester: { actor_id: persona.actor_id, role: persona.role }, source: "assisted", items, budget_cap: body.budget_cap, need_by: body.need_by, category, created_at, contract_version: CONTRACT_VERSION, synthetic: true };
@@ -343,7 +392,7 @@ export class AuthorityService {
         this.store.insertRequest({ request_id, action: "create_requisition", org_id, body_hash: hash, actor_id: persona.actor_id, requisition_id, receipt_id, state, outcome: decision.outcome, reason_codes: decision.reason_codes, next, ack, created_at }),
         this.store.insertRequisition(requisition, state),
         this.store.insertDecision(decision, 0),
-        this.store.insertSpend({ requisition_id, request_id, org_id, category, categories, merchant_id: null, amount_minor: body.budget_cap.amount_minor, currency: body.budget_cap.currency, requester_id: persona.actor_id, description: items[0]!.description, created_at, demo_run: run }, state !== "blocked"),
+        this.store.insertSpend({ requisition_id, request_id, org_id, category, categories, merchant_id: null, amount_minor: body.budget_cap.amount_minor, currency: body.budget_cap.currency, requester_id: persona.actor_id, description: wanted, created_at, demo_run: run }, state !== "blocked"),
         this.receipt(scope, { receipt_id, request_id, event: "requisition_created", actor, subject: { requisition_id }, amount: body.budget_cap, checks: [], versions: decision.versions, recorded_at: created_at }),
         this.receipt(scope, {
           receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
@@ -354,7 +403,7 @@ export class AuthorityService {
           amount: body.budget_cap,
           outcome: decision.outcome,
           reason_codes: decision.reason_codes,
-          checks: [{ check: "policy.precheck", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, (j1.find((a) => a.check.result === "fail") ?? j1[0]!).check, j2.check],
+          checks: [{ check: "policy.precheck", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, worst(j1), worst(j2)],
           versions: decision.versions,
           recorded_at: created_at
         })
@@ -545,9 +594,12 @@ export class AuthorityService {
     a.checks.push({ check: "vendor.verified", result: vendor?.verified && vendor.agentfacts_valid ? "pass" : "fail" });
 
     // J3 per line: does the quoted item meet the requirements? J5 on the supplier's free text.
-    for (const line of payload.lines) {
+    // Up to three suppliers are assessed at the same time, so each gets a share of the limit.
+    const matches = await mapLimit(payload.lines, ASK_AT_ONCE / 3, (line) => {
       const item = requisition.items.find((i) => i.line_id === line.requisition_line_id)!;
-      const j3 = await askJev(this.deps.decisions, this.jevRequest("J3", request_id, { requested: { description: item.description, requirements: item.requirements }, quoted: { sku: line.sku, title: line.title, attributes: line.attributes ?? [] } }), strictOwner);
+      return askJev(this.deps.decisions, this.jevRequest("J3", request_id, { requested: { description: item.description, requirements: item.requirements }, quoted: { sku: line.sku, title: line.title, attributes: line.attributes ?? [] } }), strictOwner);
+    });
+    for (const j3 of matches) {
       a.answers.push(j3);
       a.checks.push(j3.check);
       if (j3.label === "substitute" || j3.label === "mismatch") {
@@ -622,10 +674,7 @@ export class AuthorityService {
         return this.call((signal) => suppliers.requestQuote(qr.supplier, body, signal));
       })
     );
-    const assessed: QuoteAssessment[] = [];
-    for (const [index, qr] of sent.entries()) {
-      assessed.push(await this.assess(request_id, requisition, qr, replies[index]!, strictOwner));
-    }
+    const assessed = await Promise.all(sent.map((qr, index) => this.assess(request_id, requisition, qr, replies[index]!, strictOwner)));
     // At the same time: one after another, slow suppliers could outlast the Worker's background time.
     await Promise.all(assessed.filter((x) => x.compliant).map((a) => this.counter(request_id, requisition, a)));
 
@@ -705,11 +754,16 @@ export class AuthorityService {
         return input;
       });
       const awardCodes: ReasonCode[] = ["AWARD_BEST_COMPLIANT", ...(best.counter_applied ? (["NEGOTIATION_COUNTER_APPLIED"] as const) : [])];
-      // J3 applies per quote (WS10 S15): a substitute or mismatch excludes that quote only. Only the
-      // awarded quote's own Jev answers reach the request-level decision; excluded quotes add their
-      // J3 code as an explanation (it raises nothing). The pre-check's Jev result still counts.
+      // J3 applies per quote (WS10 S15): a substitute or mismatch excludes that quote only, and adds
+      // its J3 code as an explanation (it raises nothing). The awarded quote's own Jev answers reach
+      // the request-level decision. So do a losing quote's unsure or missing J3 answers, but only
+      // when the purchase needs that quote to reach its number of quotes. The pre-check's Jev result
+      // still counts.
+      const doubts = compliant.filter((a) => a !== best).map((a) => a.answers.filter((j) => j.kind === "J3" && j.check.result === "fail"));
+      const certain = 1 + doubts.filter((d) => d.length === 0).length;
+      const relied = certain < quotesNeeded ? doubts.flat() : [];
       const excludedJ3 = [...new Set(assessed.filter((a) => a !== best && !a.compliant).flatMap((a) => a.codes.filter((c) => J3_EXCLUSION_CODES.has(c))))].sort();
-      decision = await applyJev(rules, best.answers, { strictOwner, extraCodes: [...awardCodes, ...excludedJ3], precheck });
+      decision = await applyJev(rules, [...best.answers, ...relied], { strictOwner, extraCodes: [...awardCodes, ...excludedJ3], precheck });
       ({ state: finalState, next } = stateFor(decision.outcome));
       const award_id = this.deps.ids.next("awd");
       const currency = requisition.budget_cap.currency;

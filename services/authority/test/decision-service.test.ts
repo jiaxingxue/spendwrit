@@ -16,13 +16,27 @@ type Harness = ReturnType<typeof harness>;
 
 const wants = (description: string, amount_minor: number, quantity = 8) => ({ items: [{ description, quantity, requirements: [] }], budget_cap: { amount_minor, currency: "USD" }, need_by: "2027-01-30" });
 
-/** The service, answering each description with `choose`. */
-function service(choose: (description: string) => Category | null) {
+interface Asked {
+  state: { item_description?: string; earlier_purchases?: Record<string, string>; quoted?: { title: string } };
+  questions: Record<string, unknown>;
+}
+
+/** The service: `choose` answers J1. By default nothing is a split (J2) and every quote matches (J3). */
+function service(choose: (description: string) => Category | null, more: { same?: (earlier: string) => boolean; item?: (title: string) => string | null } = {}) {
   return vi.fn(async (_url: string, init: RequestInit) => {
-    const { state } = JSON.parse(init.body as string) as { state: { item_description: string } };
-    const choice = choose(state.item_description);
-    if (choice === null) return new Response("{}", { status: 503 });
-    return Response.json({ model: PROVIDER_MODEL, answers: { category: { type: "choice", choice, confidence: 1, probabilities: { [choice]: 0.98 } } }, usage: { input_tokens: 400, output_tokens: 5 } });
+    const { state, questions } = JSON.parse(init.body as string) as Asked;
+    const pick = (name: string): string | null => {
+      if (state.item_description !== undefined) return choose(state.item_description);
+      if (state.earlier_purchases) return more.same?.(state.earlier_purchases[name]!) ? "same_need" : "different_need";
+      return more.item ? more.item(state.quoted!.title) : "match";
+    };
+    const answers: Record<string, unknown> = {};
+    for (const name of Object.keys(questions)) {
+      const choice = pick(name);
+      if (choice === null) return new Response("{}", { status: 503 });
+      answers[name] = { type: "choice", choice, confidence: 1, probabilities: { [choice]: 0.98 } };
+    }
+    return Response.json({ model: PROVIDER_MODEL, answers, usage: { input_tokens: 400, output_tokens: 5 } });
   });
 }
 
@@ -67,10 +81,10 @@ describe("JEV_MODE", () => {
     const { id } = await create(h, CHAIRS);
     const final = await award(h, id);
     expect(final).toMatchObject({ outcome: "NEEDS_MANAGER", jev_outcome: "APPROVE_WITHIN_LIMIT", versions: { model_version: MODEL_VERSION } });
-    expect(final.reason_codes).toEqual(expect.arrayContaining(["J1_CATEGORY_ASSIGNED", "PRICE_REASONABLE"]));
-    // Only J1 is connected: one item, one call.
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(await new D1SpendGuard(h.d1).spent()).toBe(400 * 42);
+    expect(final.reason_codes).toEqual(expect.arrayContaining(["J1_CATEGORY_ASSIGNED", "J3_MATCH", "PRICE_REASONABLE"]));
+    // J1 for the item and J3 for each of three quotes. A first purchase has nothing for J2 to link to.
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(await new D1SpendGuard(h.d1).spent()).toBe(4 * 400 * 42);
   });
 
   it("recorded: answers from recordings on a preview, and never in production", async () => {
@@ -200,7 +214,8 @@ describe("categories and the split rule", () => {
     await create(h, wants("Ergonomic office chairs", 240000));
     const body = { ...wants("Desk stapler", 240000, 1), items: [...wants("Desk stapler", 1, 1).items, ...wants("Office stools", 1).items] };
     expect((await create(h, body)).decision).toMatchObject({ outcome: "BLOCK", reason_codes: expect.arrayContaining(["SPLIT_AGGREGATED"]) });
-    expect(send).toHaveBeenCalledTimes(3);
+    // J1 for three items, and J2 once for the second purchase.
+    expect(send).toHaveBeenCalledTimes(4);
   });
 
   it("checks the price band for chairs, which it was drawn from, and for nothing else", async () => {
@@ -221,9 +236,129 @@ describe("the pre-check's result at the award", () => {
       decide: async (r: DecisionRequest) => (r.kind === "J2" ? ({ ...(await stub.decide(r)), model_version: "jev-test", label: "split_intent", outcome_floor: "NEEDS_OWNER", reason_code: "SPLIT_DISGUISED_J2" } as DecisionResponse) : stub.decide(r))
     };
     const h = harness({ decisions: client });
+    await create(h, wants("Laptops", 100000, 1));
     const { id } = await create(h, CHAIRS);
     const final = await award(h, id);
     expect(final).toMatchObject({ stage: "award", rules_outcome: "NEEDS_MANAGER", jev_outcome: "NEEDS_OWNER", outcome: "NEEDS_OWNER", required_approver_role: "owner", step_up_required: true, versions: { model_version: "jev-test" } });
     expect(final.reason_codes).toEqual(expect.arrayContaining(["SPLIT_DISGUISED_J2", "STEP_UP_PASSKEY_REQUIRED"]));
+  });
+});
+
+describe("J2: a disguised split", () => {
+  const live = (same: (earlier: string) => boolean, choose: (d: string) => Category | null = (d) => (d.includes("Posture") ? "general_supplies" : d.includes("Laptops") ? "it_equipment" : "office_furniture")) => deployed({ JEV_MODE: "live", JEV_API_KEY: KEY }, service(choose, { same }));
+
+  it("different wording and category: the owner must decide, also after a supplier is chosen, and the earlier request is named", async () => {
+    const { h } = live((earlier) => earlier.includes("chairs"));
+    await create(h, wants("Laptops for the office", 100000, 1));
+    const first = await create(h, wants("Ergonomic office chairs", 240000));
+    const { id, decision } = await create(h, wants("Posture kits for the counter team", 240000));
+    expect(decision.reason_codes).not.toContain("SPLIT_AGGREGATED");
+    const linked = [(await h.store.getRequisition(first.id))!.requisition.request_id];
+    expect(decision).toMatchObject({ rules_outcome: "NEEDS_MANAGER", outcome: "NEEDS_OWNER", linked_request_ids: linked, reason_codes: expect.arrayContaining(["SPLIT_DISGUISED_J2"]) });
+    expect(await award(h, id)).toMatchObject({ outcome: "NEEDS_OWNER", required_approver_role: "owner", step_up_required: true, linked_request_ids: linked });
+  });
+
+  it("sends descriptions only: no IDs, people, suppliers or amounts", async () => {
+    const { h, send } = live(() => false);
+    await create(h, wants("Ergonomic office chairs", 240000));
+    await create(h, wants("Posture kits for the counter team", 240000));
+    const body = send.mock.calls.map(([, init]) => init.body as string).find((b) => b.includes("earlier_purchases"))!;
+    expect((JSON.parse(body) as Asked).state).toEqual({ current_purchase: "Posture kits for the counter team", earlier_purchases: { p1: "Ergonomic office chairs" } });
+    expect(body).not.toMatch(/usr_|240000|[0-9a-f]{8}-[0-9a-f]{4}/);
+  });
+
+  it("is asked even when the cap is already the owner's tier, since the award may come out lower", async () => {
+    const { h } = live(() => true);
+    await create(h, wants("Laptops for the office", 240000, 1));
+    expect((await create(h, CHAIRS)).decision.reason_codes).toContain("SPLIT_DISGUISED_J2");
+  });
+
+  it("isn't asked when everything together stays within the staff limit", async () => {
+    const { h } = live(() => true);
+    await create(h, wants("Copy paper", 10000, 1));
+    expect((await create(h, wants("Whisks", 10000, 1))).decision).toMatchObject({ outcome: "APPROVE_WITHIN_LIMIT" });
+  });
+
+  it("compares every item, however long the purchases are", async () => {
+    const { h, send } = live((earlier) => earlier.includes("Office chair"));
+    await create(h, { ...wants("", 100000), items: [...wants("Copy paper", 1).items, ...wants("Office chair", 1).items] });
+    await create(h, wants("Posture kits", 20000));
+    expect(send.mock.calls.some(([, init]) => (init.body as string).includes("Copy paper; Office chair"))).toBe(true);
+    const long = { ...wants("", 20000), items: [...wants(`Whisks ${"and more ".repeat(20)}`, 1).items, ...wants("Posture kits for the counter team", 1).items] };
+    send.mockClear();
+    const { decision } = await create(h, long);
+    expect(decision.reason_codes).toContain("SPLIT_DISGUISED_J2");
+    expect(decision.reason_codes).not.toContain("JEV_UNAVAILABLE");
+    const compared = send.mock.calls.map(([, init]) => JSON.parse(init.body as string) as Asked).filter((b) => b.state.earlier_purchases);
+    expect(compared.map((b) => (b.state as { current_purchase: string }).current_purchase)).toEqual(long.items.map((i) => i.description));
+    // The long one is history now, and an unrelated purchase still gets its answers.
+    expect((await create(h, wants("Laptops for the office", 60000, 1))).decision.reason_codes).not.toContain("JEV_UNAVAILABLE");
+  });
+
+  it("compares with every recent purchase, also when there are more than one call can hold", async () => {
+    const { h } = live((earlier) => earlier.includes("chairs"));
+    await create(h, wants("Ergonomic office chairs", 40000));
+    for (let i = 0; i < 50; i += 1) await create(h, wants("Laptops for the office", 1, 1));
+    expect((await create(h, wants("Posture kits for the counter team", 40000))).decision).toMatchObject({ outcome: "NEEDS_OWNER", reason_codes: expect.arrayContaining(["SPLIT_DISGUISED_J2"]) });
+  });
+});
+
+describe("J3: the wrong item in a quote", () => {
+  const live = (item: (title: string) => string | null) => deployed({ JEV_MODE: "live", JEV_API_KEY: KEY }, service(() => "office_furniture", { item }));
+  const fromA = (title: string) => title.includes("Supplier A");
+
+  it("a substitute is left out and named; with one quote needed, the next best supplier wins", async () => {
+    const { h } = live((title) => (fromA(title) ? "substitute" : "match"));
+    const { id } = await create(h, wants("Ergonomic office chairs", 240000));
+    expect(await award(h, id)).toMatchObject({ outcome: "NEEDS_MANAGER" });
+    const made = (await h.store.getAward(id)) as { supplier: { merchant_id: string }; considered: { merchant_id: string; compliant: boolean; reason_codes: string[] }[] };
+    expect(made.supplier.merchant_id).toBe("spendwrit-supplier-b");
+    expect(made.considered.find((c) => c.merchant_id === "spendwrit-supplier-a")).toMatchObject({ compliant: false, reason_codes: expect.arrayContaining(["J3_SUBSTITUTE"]) });
+  });
+
+  it("with three quotes needed, leaving one out stops the purchase, and the record says which and why", async () => {
+    const { h } = live((title) => (fromA(title) ? "mismatch" : "match"));
+    const { id } = await create(h, CHAIRS);
+    const final = await award(h, id);
+    expect(final).toMatchObject({ outcome: "BLOCK", reason_codes: expect.arrayContaining(["QUOTES_INSUFFICIENT", "J3_MISMATCH"]) });
+    const made = (await h.store.getAward(id)) as { considered: { merchant_id: string; reason_codes: string[] }[] };
+    expect(made.considered.filter((c) => c.reason_codes.includes("J3_MISMATCH")).map((c) => c.merchant_id)).toEqual(["spendwrit-supplier-a"]);
+  });
+
+  it("no answer leaves no quote out, and a person approves", async () => {
+    const { h } = live(() => null);
+    const { id } = await create(h, wants("Desk stapler", 30000, 1));
+    expect(await award(h, id)).toMatchObject({ rules_outcome: "APPROVE_WITHIN_LIMIT", outcome: "NEEDS_MANAGER", reason_codes: expect.arrayContaining(["JEV_UNAVAILABLE"]) });
+    expect(await h.store.compliantQuoteCount(id)).toBe(3);
+  });
+
+  it("an unchecked losing quote counts against the purchase only when its quote is needed", async () => {
+    const chosen = live(() => "match");
+    const { id } = await create(chosen.h, CHAIRS);
+    await award(chosen.h, id);
+    const { supplier } = (await chosen.h.store.getAward(id)) as { supplier: { name: string } };
+    const loser = ["Supplier A", "Supplier B", "Supplier C"].find((s) => !supplier.name.includes(s))!;
+    const { h } = live((title) => (title.includes(loser) ? null : "match"));
+    const three = await award(h, (await create(h, CHAIRS)).id);
+    expect(three).toMatchObject({ jev_outcome: "NEEDS_MANAGER", reason_codes: expect.arrayContaining(["JEV_UNAVAILABLE"]) });
+    const one = await award(h, (await create(h, wants("Laptops for the office", 30000, 1))).id);
+    expect(one.reason_codes).not.toContain("JEV_UNAVAILABLE");
+  });
+
+  it("asks at most six questions at once", async () => {
+    let open = 0;
+    let most = 0;
+    const answer = service(() => "office_furniture");
+    const slow = vi.fn(async (url: string, init: RequestInit) => {
+      most = Math.max(most, ++open);
+      await new Promise((r) => setTimeout(r, 2));
+      open -= 1;
+      return answer(url, init);
+    });
+    const { h } = deployed({ JEV_MODE: "live", JEV_API_KEY: KEY }, slow);
+    const { id } = await create(h, { ...wants("", 100000), items: Array.from({ length: 10 }, (_, i) => wants(`Office chair ${i}`, 1, 1).items[0]!) });
+    await award(h, id);
+    expect(slow).toHaveBeenCalledTimes(10 + 30);
+    expect(most).toBe(6);
   });
 });
