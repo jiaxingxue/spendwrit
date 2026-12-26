@@ -21,8 +21,7 @@
  *
  * Missing mandate or payment bindings never fail open: complete is rejected and nothing is
  * charged. Missing identity bindings (config, key, state) make every request a 503.
- * Previews bind all of them. TODO(production): the commented blocks in the configs, once
- * spendwrit-nonce-ledger and spendwrit-sim-acquirer are deployed and the mandate key exists.
+ * Production and previews bind all of them.
  */
 import { NonceLedgerClient, type Jwks } from "@spendwrit/mandates";
 import { ServiceBindingSimAcquirer, type FetcherLike } from "./acquirer.js";
