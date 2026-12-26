@@ -229,7 +229,7 @@ const report = () => [
   `# Guided demo with ${KEY ? `a live model (${arg.model})` : "the scripted demo (dry run, no key)"}`, "",
   `${BUYER}: ${results.filter((r) => r.passed).length} of ${results.length} runs passed. All data is synthetic.`, "",
   `| Step | Check | ${results.map((r) => `Run ${r.run}`).join(" | ")} |`, `|---|---|${results.map(() => "---").join("|")}|`,
-  ...[...new Set(results.flatMap((r) => r.checks.map((c) => `${c.step}|${c.name}`)))].sort((a, b) => (Number(a[0]) || 9) - (Number(b[0]) || 9)).map((k) => `| ${k.split("|").join(" | ")} | ${results.map((r) => { const c = r.checks.find((x) => `${x.step}|${x.name}` === k); return c ? (c.ok ? "ok" : "**no**") : "not reached"; }).join(" | ")} |`), "",
+  ...[...new Set(results.flatMap((r) => r.checks.map((c) => `${c.step}|${c.name}`)))].sort((a, b) => Number(a[0].replace("a", 9)) - Number(b[0].replace("a", 9))).map((k) => `| ${k.split("|").join(" | ")} | ${results.map((r) => { const c = r.checks.find((x) => `${x.step}|${x.name}` === k); return c ? (c.ok ? "ok" : "**no**") : "not reached"; }).join(" | ")} |`), "",
   ...results.flatMap((r) => [
     `## Run ${r.run}: ${r.passed ? "passed" : "failed"}`, "",
     ...(r.error ? [`Stopped: ${cell(r.error)}`, ""] : []),
