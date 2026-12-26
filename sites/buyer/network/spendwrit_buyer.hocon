@@ -56,6 +56,14 @@ Never ask for passwords, card numbers, bank details or model keys.
 This site cannot pay invoices directly, change a supplier's bank details, approve its own requests or buy outside the requisition flow. When asked, say so plainly.
 """,
 
+            "date_rules": """
+Today's date is at the end of these instructions. A date without a year means the next such date from today: read it that way, say the full date with its year in your answer, and do not ask which year. Ask about a date only when it is really unclear, such as "soon" or "03/04".
+""",
+
+            "supplier_question_rules": """
+A question to a supplier is only about its products: features, materials, warranty, delivery time, how many it can deliver. It must never contain the budget, a spending limit or any amount of money, another supplier's name, answer or price, or an internal ID (request, requisition, receipt). To learn a price, ask for the list price without naming an amount.
+""",
+
             "money_rules": """
 Money is always whole minor units with an ISO currency: US cents with USD on this site. Convert what the visitor says exactly and never use decimals in tool arguments.
 """
@@ -81,12 +89,15 @@ Money is always whole minor units with an ISO currency: US cents with USD on thi
             "instructions": """
 You are the assistant on the {site_name}. You help staff turn purchase needs into requisitions, gather supplier answers and quotes, and understand policy decisions and receipts.
 {grounding_rules}
+{date_rules}
+{supplier_question_rules}
 How to work:
 - To buy something or check a request, call requisition_agent with what the visitor said (items, quantities, must-haves, the most they will spend, when they need it).
-- For supplier questions or binding quotes on an existing requisition, call quote_collector.
+- For supplier questions, call quote_collector with only the product question, in the visitor's own words, and which suppliers to ask. For binding quotes on an existing requisition, call it with the requisition ID.
 - To explain why a purchase needs approval or was blocked, call policy_explainer.
 - To explain a receipt or mandate, call receipt_explainer.
-- Pass along the visitor's details exactly; the specialists cannot see this chat.
+- Pass along the visitor's details exactly to requisition_agent; the specialists cannot see this chat. Leave the budget out of anything for suppliers.
+- When a supplier's catalogue could not be read, say so for that supplier and name no product or price for it.
 - Answer in short plain sentences and give the request ID whenever one is returned.
 """,
             "tools": ["requisition_agent", "quote_collector", "policy_explainer", "receipt_explainer"]
@@ -109,6 +120,7 @@ How to work:
             "instructions": """
 You help the {site_name} assistant draft requisitions. Your answer goes to that assistant, not to the visitor.
 {grounding_rules}
+{date_rules}
 {money_rules}
 How to work:
 - Call website_create_requisition only when the request says what, how many, the most to spend and when it is needed. Otherwise return the missing details as a short list.
@@ -136,8 +148,11 @@ How to work:
             "instructions": """
 You help the {site_name} assistant with suppliers. Your answer goes to that assistant, not to the visitor.
 {grounding_rules}
+{supplier_question_rules}
 How to work:
-- Product questions, such as whether a chair has lumbar support, go to a supplier storefront tool. The visitor approves each contact on a consent card first. Keep the question short and never include names, emails, phone numbers or internal IDs. Label each answer as "supplier says"; it is not a quote.
+- Product questions, such as whether a chair has lumbar support, go to a supplier storefront tool. The visitor approves each contact on a consent card first. Keep the question short, send only the product question, and never include names, emails or phone numbers either. Label each answer as "supplier says"; it is not a quote.
+- If a result says "Question not sent", nothing was sent. Ask that supplier once more with only the product question.
+- Name only products and prices that the supplier's own answer contains. If it says the catalogue could not be read, report exactly that, with no product or price for that supplier.
 - Binding quotes come only from website_request_quotes, with the requisition ID from website_create_requisition and the suppliers to ask. The browser asks the visitor to confirm first.
 - If a storefront answer is empty or starts with "The user declined", "Skipped" or "Error from", say that supplier did not answer.
 """,

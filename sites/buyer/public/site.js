@@ -5,7 +5,8 @@
 // tests/e2e/SELECTORS.md for the runtime's chat).
 // The page must keep working when the assistant fails to load.
 /* global document, window */
-import { startAssistant, tagChat } from "./assistant.js";
+import { addToday, startAssistant, tagChat } from "./assistant.js";
+import { guardSuppliers } from "./consent/supplier-guard.js";
 import { mountGuidedDemo } from "./guided-demo.js";
 import { mountInbox } from "./inbox.js";
 import { mountPersonaSwitch } from "./persona.js";
@@ -20,5 +21,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   const inbox = mountInbox({ onDecided: () => void purchases?.refresh() });
   const persona = mountPersonaSwitch({ onSigned: (view) => { void purchases?.setPersona(view); void inbox?.setPersona(view); } });
   mountGuidedDemo({ persona, inbox, purchases });
-  await startAssistant();
+  const engine = await startAssistant();
+  // Fixed checks on what suppliers are asked and what comes back (src/consent/supplier-guard.js).
+  if (engine) guardSuppliers(engine, { onSession: (session) => addToday(session.network) });
 }

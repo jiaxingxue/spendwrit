@@ -133,6 +133,56 @@ describe("Supplier B foreign router (design v3 §3 BYOK row, §6 check 5)", () =
   });
 });
 
+describe("reads shared with the Buyer Desk (bridge/bridge-actions.js)", () => {
+  const SUPPLIERS = ["supplier-a", "supplier-b", "supplier-c"] as const;
+  const BUYER = "https://spendwrit-buyer.pages.dev";
+  /** What the bridge registers, by running the generated module's registration with a stub dispatch. */
+  const registered = (text: string): Any[] => JSON.parse(/^const ACTIONS = (.*);$/m.exec(text)![1]!).definitions.map((d: Any) => d.register);
+
+  it.each(SUPPLIERS)("%s shares exactly its two reads, with production's Buyer Desk only", (site) => {
+    expect(json(site, "public/bridge/agent-manifest.json").actions).toEqual({ version: 1, module: "./bridge-actions.js" });
+    const shared = registered(read(site, "public/bridge/bridge-actions.js"));
+    expect(shared.map((r) => [r.name, r.effect, r.availability, r.callerOrigins])).toEqual([
+      ["get_catalogue", "read", "bridge", [BUYER]], ["get_supplier_facts", "read", "bridge", [BUYER]]]);
+    // The site's own chat gets only local-only actions, so its own registrations stay unshared.
+    for (const d of json(site, "src/actions/read-actions.json").definitions) expect(Object.keys(d.register)).not.toEqual(expect.arrayContaining(["availability"]));
+  });
+
+  it("the Verifier shares nothing", () => {
+    expect(json("verifier", "public/bridge/agent-manifest.json").actions).toEqual({ version: 1 });
+  });
+
+  it.each(SUPPLIERS)("%s: a preview build names only the same PR's Buyer Desk", async (site) => {
+    const { checkSite } = await kit();
+    const { problems, files } = await checkSite(join(SITES, site), { origin: `https://pr-72.spendwrit-pv-${site}.pages.dev`, deploy: "preview" });
+    expect(problems).toEqual([]);
+    const text = new Map<string, string>(files).get("bridge/bridge-actions.js")!;
+    for (const r of registered(text)) expect(r.callerOrigins).toEqual(["https://pr-72.spendwrit-pv-buyer.pages.dev"]);
+    expect(text).not.toContain(BUYER);
+    expect(text).not.toContain("*\"");
+  });
+
+  it("refuses any other origin instead of guessing", async () => {
+    const { buyerOriginFor } = await kit();
+    expect(buyerOriginFor("supplier-a")).toBe(BUYER);
+    expect(buyerOriginFor("supplier-a", "https://spendwrit-supplier-a.pages.dev", "production")).toBe(BUYER);
+    for (const [origin, deploy] of [["https://evil.example", ""], ["https://pr-7.spendwrit-pv-supplier-b.pages.dev", "preview"], ["https://pr-7.spendwrit-supplier-a.pages.dev", ""], ["https://spendwrit-supplier-a.pages.dev", "preview"], ["", "preview"]]) {
+      expect(() => buyerOriginFor("supplier-a", origin, deploy), origin).toThrow(/SITE_ORIGIN/);
+    }
+  });
+
+  it("flags sharing a write, an unlisted action or a hand-set caller", async () => {
+    const { originProblems } = await kit();
+    const manifest = json("supplier-a", "public/agent-manifest.json");
+    const spec = json("supplier-a", "src/actions/read-actions.json");
+    spec.shared_with_buyer.push("change_payee");
+    spec.definitions[0].register.callerOrigins = ["*"];
+    expect(originProblems(NETWORK("supplier-a"), manifest, spec)).toEqual([
+      "shared_with_buyer change_payee: not a read action this origin lists",
+      "get_catalogue: sharing is set by shared_with_buyer, not availability or callerOrigins"]);
+  });
+});
+
 describe("origin checks (sites/shared/origin-build.mjs)", () => {
   it("copies every module the page script imports", async () => {
     const copied = ["assistant.js", "settings.js"];
