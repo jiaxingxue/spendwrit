@@ -580,7 +580,7 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
     const env = { ...ENV, LLM_BUDGET: namespace().ns };
     const tool = (name: string) => ({ type: "function", function: { name, parameters: { type: "object" } } });
     const ask = async (body: object) => (await (await handleDefault({ request: chatRequest(body, headers), env }, { fetch: router.fetch })).json()).choices[0];
-    expect(GUIDED_PROMPTS[1]).toBe("8 more ergonomic chairs for $2,400 as a separate request");
+    expect(GUIDED_PROMPTS[1]).toBe("8 more ergonomic chairs for $2,400 by 30 January as a separate request");
     const front = await ask({ messages: [{ role: "user", content: GUIDED_PROMPTS[1] }], tools: [tool("requisition_agent")] });
     expect(front.message.tool_calls[0].function.name).toBe("requisition_agent");
     expect(JSON.parse(front.message.tool_calls[0].function.arguments)).toEqual({ request: GUIDED_PROMPTS[1] });

@@ -18,6 +18,7 @@
 # Default-model LLM proxy
 /sites/buyer/functions/llm/         @jiaxingxue
 # Site-action dispatch and write confirmation
+/sites/shared/origin-build.mjs      @jiaxingxue
 /sites/*/src/actions/               @jiaxingxue
 /sites/*/src/actions.*              @jiaxingxue
 # Mandates
