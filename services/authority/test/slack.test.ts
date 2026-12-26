@@ -1,4 +1,5 @@
 /** Approvals in Slack: what is posted, whose click counts, and that the inbox's rules still decide. Synthetic data only. */
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ApprovalCard } from "@spendwrit/contracts";
 import { cardMessage, MAX_POSTS_PER_DAY, MAX_POSTS_PER_RUN, SlackApprovals, slackConfigFrom, verifySlackSignature } from "../src/slack.js";
@@ -274,6 +275,17 @@ describe("settings", () => {
     expect(error).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(error.mock.calls)).not.toMatch(/xoxb|synthetic/i);
     expect((await sendSlack(harness(), "payload=%7B%7D")).status).toBe(503);
+  });
+
+  it("the deployed config turns Slack on in production only, and a preview stays off even with every setting", () => {
+    const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+    const at = toml.indexOf("[env.preview]");
+    const value = (name: string) => new RegExp(`^${name} = "([^"]+)"$`, "m").exec(toml.slice(0, at))?.[1];
+    const production = { ...env, DEPLOYMENT: value("DEPLOYMENT"), SLACK_APPROVALS_CHANNEL: value("SLACK_APPROVALS_CHANNEL"), SLACK_APPROVER_USER_ID: value("SLACK_APPROVER_USER_ID") };
+    expect(production.DEPLOYMENT).toBe("production");
+    expect(slackConfigFrom(production)).toMatchObject({ channel: production.SLACK_APPROVALS_CHANNEL, approver: production.SLACK_APPROVER_USER_ID });
+    expect(toml.slice(at)).not.toContain("SLACK_");
+    expect(slackConfigFrom({ ...production, DEPLOYMENT: "preview" })).toBeNull();
   });
 
   it("matches the example in Slack's documentation", async () => {

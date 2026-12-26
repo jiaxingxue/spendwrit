@@ -47,7 +47,7 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 
 ### Approvals in Slack (`src/slack.ts`)
 
-A card that needs a manager is also posted to one private channel in a sandbox Slack workspace, where one named person can approve or deny it. Production only; off unless `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` (Worker secrets), `SLACK_APPROVALS_CHANNEL` and `SLACK_APPROVER_USER_ID` (`wrangler.toml`) are all set.
+A card that needs a manager is also posted to one private channel in a sandbox Slack workspace, where one named person can approve or deny it. Production only, never on a preview; off unless `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` (Worker secrets), `SLACK_APPROVALS_CHANNEL` and `SLACK_APPROVER_USER_ID` (`wrangler.toml`) are all set.
 
 - **`POST /api/slack/interactions`** has no session: Slack's `X-Slack-Signature` authenticates it (HMAC-SHA256 over the raw body, five-minute window; anything else answers 401). A click is acknowledged first and decided after, because Slack waits three seconds.
 - **Who.** Only `SLACK_APPROVER_USER_ID`'s clicks count. They act as the manager persona of the card's own demo run and go through the inbox's `decide`, so every rule above holds. The receipt's approver signature says `"method": "slack"`.
