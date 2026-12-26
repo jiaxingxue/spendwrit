@@ -36,6 +36,7 @@ import type {
   QuoteLine,
   QuoteRequest,
   Receipt,
+  PurchaseSummary,
   RequestStatus,
   Requisition,
   Scenario,
@@ -923,6 +924,22 @@ export const statusNotFound = {
   updated_at: "2027-01-12T17:04:30Z"
 } satisfies RequestStatus;
 
+export const purchaseSummaryPendingApproval = {
+  request_id: REQUEST_IDS.quotes,
+  requisition_id: requisitionChairs.requisition_id,
+  items: [{ description: "Ergonomic office chairs", quantity: 20, requirements: ["ergonomic", "lumbar support"] }],
+  budget_cap: { amount_minor: 600000, currency: "USD" },
+  need_by: "2027-01-30",
+  quotes: [
+    { supplier: { merchant_id: "spendwrit-supplier-a", name: "Supplier A Office Furniture (synthetic)", origin: "https://spendwrit-supplier-a.pages.dev" }, status: "chosen", total: { amount_minor: 478080, currency: "USD" }, delivery_by: "2027-01-26", reason_codes: ["VENDOR_VERIFIED"] },
+    { supplier: { merchant_id: "spendwrit-supplier-c", name: "Supplier C General Supplies (synthetic)", origin: "https://spendwrit-supplier-c.pages.dev" }, status: "not_chosen", total: { amount_minor: 540000, currency: "USD" }, delivery_by: "2027-01-22", reason_codes: ["VENDOR_VERIFIED"] },
+    { supplier: { merchant_id: "spendwrit-supplier-b", name: "Supplier B IT Equipment (synthetic)", origin: "https://spendwrit-supplier-b.pages.dev" }, status: "no_answer", reason_codes: ["OUTCOME_UNKNOWN"] }
+  ],
+  newest_receipt: { receipt_id: "rcpt_approval_0001", event: "approval_requested", recorded_at: T.awarded },
+  contract_version: "1.0.0",
+  synthetic: true
+} satisfies PurchaseSummary;
+
 export const approvalActionManager = {
   decision: "approve",
   decision_digest: policyOutcomeChairsAward.decision_digest
@@ -1133,6 +1150,7 @@ export const VALID_FIXTURES = {
   scenario: { "S01-judge-path": scenarioJudgePath, "S20-disguised-split": scenarioDisguisedSplit, "S21-mandate-replay": scenarioMandateReplay, "S24-default-budget-spent": scenarioDefaultBudgetSpent, "faults--injection-and-ofac": scenarioFaultsExample },
   "llm-quota-out-reply": { "budget-spent": llmQuotaOutReply },
   "request-status": { "pending-approval": statusPendingApproval, "outcome-unknown": statusOutcomeUnknown, "not-found": statusNotFound },
+  "purchase-summary": { "pending-approval": purchaseSummaryPendingApproval },
   "write-ack": { "create-requisition": writeAckCreateRequisition },
   "approval-action": { "manager-approve": approvalActionManager, "owner-approve-passkey": approvalActionOwnerPasskey },
   "kill-switch": { engaged: killSwitchEngaged, "request--engage-drill": { action: "engage", step_up: STEP_UP, drill: true } satisfies KillSwitchRequest },

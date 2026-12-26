@@ -37,6 +37,7 @@ import {
   type PolicyEngine,
   type PolicyInput,
   type PolicyOutcome,
+  type PurchaseSummary,
   type QuoteLine,
   type ReasonCode,
   type ReceiptCheck,
@@ -56,6 +57,7 @@ import { askJev, combineWithJev, type JevVerdict } from "./decisions.js";
 import { ProblemError } from "./http.js";
 import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
+import { purchaseSummary } from "./purchase-summary.js";
 import type { ReceiptDraft, ReceiptLog, ReceiptScope, StageCondition } from "./receipts.js";
 import { ApprovalStore, buildCard, cardDigest, type StoredCard } from "./approvals.js";
 import type { Persona } from "./session.js";
@@ -853,6 +855,11 @@ export class AuthorityService {
     await this.store.db.batch([receipt, ...this.store.expireQuoteRound(row.request_id, row.requisition_id!, at)]);
     await this.deps.receipts.flush(scope);
     return this.store.getRequest(row.request_id);
+  }
+
+  /** GET /api/requests/{id}/purchase: the purchase in words, for people (purchase-summary.ts). */
+  getPurchase(persona: Persona, request_id: string): Promise<PurchaseSummary> {
+    return purchaseSummary(this.store, this.deps.receipts, persona, request_id);
   }
 
   /**

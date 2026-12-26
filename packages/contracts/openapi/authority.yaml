@@ -126,6 +126,27 @@ paths:
             application/json:
               schema:
                 $ref: "../schemas/request-status.json"
+  /api/requests/{request_id}/purchase:
+    get:
+      tags: [status]
+      operationId: getPurchaseSummary
+      summary: What the purchase behind a request is, for people to read next to its status (items, date needed, quotes, newest receipt).
+      description: Display only; it decides nothing. Any request ID of the purchase works. Needs a persona session of the same demo run; any other request ID is 404, like an unknown one.
+      parameters:
+        - name: request_id
+          in: path
+          required: true
+          schema:
+            $ref: "../schemas/common.json#/$defs/request_id"
+      responses:
+        "200":
+          description: The purchase.
+          content:
+            application/json:
+              schema:
+                $ref: "../schemas/purchase-summary.json"
+        "404":
+          $ref: "#/components/responses/Problem"
   /api/approvals:
     get:
       tags: [approvals]

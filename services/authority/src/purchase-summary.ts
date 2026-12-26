@@ -1,0 +1,88 @@
+/**
+ * GET /api/requests/{request_id}/purchase (contracts purchase-summary.json): what a purchase is, for
+ * the purchase status and the approval card to show in words. Display only: nothing here decides,
+ * is signed or is read by a decision.
+ *
+ * Any request ID of the purchase works. The caller needs a session of the same org and demo run;
+ * anything else answers 404, like an unknown ID.
+ */
+import { CONTRACT_VERSION, type Award, type CurrencyCode, type PurchaseQuote, type PurchaseSummary, type ReasonCode, type ReceiptEvent, type ReceiptId } from "@spendwrit/contracts";
+import { ProblemError } from "./http.js";
+import { REQUEST_ID_PATTERN } from "./ids.js";
+import { signedDeliveryDate } from "./quotes.js";
+import type { ReceiptLog } from "./receipts.js";
+import type { Persona } from "./session.js";
+import { DEFAULT_DEMO_RUN, type Store } from "./store.js";
+import { SUPPLIER_DIRECTORY } from "./suppliers.js";
+
+interface QuoteRow {
+  request_id: string;
+  merchant_id: string;
+  state: "sent" | "received" | "denied" | "outcome_unknown";
+  jws: string | null;
+  revised_jws: string | null;
+  final_total_minor: number | null;
+  currency: CurrencyCode | null;
+  compliant: number | null;
+  reason_codes: string | null;
+}
+
+function toQuote(row: QuoteRow, chosen: string | null): PurchaseQuote | null {
+  const supplier = Object.values(SUPPLIER_DIRECTORY).find((s) => s.merchant_id === row.merchant_id);
+  if (!supplier) return null;
+  const reason_codes = JSON.parse(row.reason_codes ?? "[]") as ReasonCode[];
+  if (row.state === "sent") return { supplier, status: "waiting", reason_codes };
+  if (row.state === "denied") return { supplier, status: "refused", reason_codes: ["QUOTE_REQUEST_DENIED"] };
+  if (row.state === "outcome_unknown") return { supplier, status: "no_answer", reason_codes: ["OUTCOME_UNKNOWN"] };
+  const quote: PurchaseQuote = { supplier, status: row.compliant !== 1 ? "excluded" : row.merchant_id === chosen ? "chosen" : "not_chosen", reason_codes };
+  // The total is stored only for a quote whose signature was verified, so the date is read only then too.
+  if (row.final_total_minor !== null && row.currency !== null) {
+    quote.total = { amount_minor: row.final_total_minor, currency: row.currency };
+    const delivery_by = signedDeliveryDate(row.revised_jws ?? row.jws ?? "");
+    if (delivery_by) quote.delivery_by = delivery_by;
+  }
+  return quote;
+}
+
+/** Chosen first, then usable quotes, then the rest; the cheapest first within each. */
+const ORDER: Record<PurchaseQuote["status"], number> = { chosen: 0, not_chosen: 1, waiting: 2, excluded: 3, refused: 4, no_answer: 5 };
+const byRank = (a: PurchaseQuote, b: PurchaseQuote) => ORDER[a.status] - ORDER[b.status] || (a.total?.amount_minor ?? Infinity) - (b.total?.amount_minor ?? Infinity) || a.supplier.merchant_id.localeCompare(b.supplier.merchant_id);
+
+export async function purchaseSummary(store: Store, receipts: ReceiptLog, persona: Persona, request_id: string): Promise<PurchaseSummary> {
+  const missing = () => new ProblemError("notFound", { detail: "No purchase for that request." });
+  const request = REQUEST_ID_PATTERN.test(request_id) ? await store.getRequest(request_id) : null;
+  const found = request?.requisition_id ? await store.getRequisition(request.requisition_id) : null;
+  if (!found) throw missing();
+  const { requisition } = found;
+  const { requisition_id, org_id } = requisition;
+  const demo_run = persona.demo_run ?? DEFAULT_DEMO_RUN;
+  if (org_id !== persona.org_id || (await store.demoRunOf(requisition_id)) !== demo_run) throw missing();
+
+  const rows = (
+    await store.db
+      .prepare("SELECT r.request_id, r.merchant_id, r.state, q.jws, q.revised_jws, q.final_total_minor, q.currency, q.compliant, q.reason_codes FROM quote_requests r LEFT JOIN quotes q ON q.quote_request_id = r.quote_request_id WHERE r.request_id = (SELECT request_id FROM quote_requests WHERE requisition_id = ? ORDER BY sent_at DESC, rowid DESC LIMIT 1)")
+      .bind(requisition_id)
+      .all<QuoteRow>()
+  ).results;
+  const award = (await store.getAward(requisition_id)) as Award | null;
+  const chosen = award && award.request_id === rows[0]?.request_id ? award.supplier.merchant_id : null;
+
+  // Seal what is queued first, so that the newest receipt named here is the one the Verifier shows.
+  await receipts.flush({ org_id, demo_run });
+  const latest = await store.db
+    .prepare("SELECT r.receipt_id, r.event, r.recorded_at FROM requests q JOIN receipts r ON r.request_id = q.request_id WHERE q.requisition_id = ? AND r.org_id = ? AND r.demo_run = ? ORDER BY r.seq DESC LIMIT 1")
+    .bind(requisition_id, org_id, demo_run)
+    .first<{ receipt_id: ReceiptId; event: ReceiptEvent; recorded_at: string }>();
+
+  return {
+    request_id,
+    requisition_id,
+    items: requisition.items.map(({ description, quantity, requirements }) => ({ description, quantity, requirements })),
+    budget_cap: requisition.budget_cap,
+    need_by: requisition.need_by,
+    quotes: rows.map((r) => toQuote(r, chosen)).filter((q) => q !== null).sort(byRank),
+    ...(latest ? { newest_receipt: { receipt_id: latest.receipt_id, event: latest.event, recorded_at: latest.recorded_at } } : {}),
+    contract_version: CONTRACT_VERSION,
+    synthetic: true
+  };
+}
