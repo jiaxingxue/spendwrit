@@ -174,11 +174,32 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 - **Jev can only raise.** `final = strictest(rules, Jev floors)`. Unavailable, timed out or malformed → at least `NEEDS_MANAGER` (`strict_owner`: `BLOCK`). Jev never sees the policy input; the policy input never sees free text.
 - **Quotes.** ES256 compact JWS, header exactly `{alg: ES256, kid, typ}`, key only from that supplier's pinned set; payload checked against what was asked (IDs, supplier, lines, quantities, integer arithmetic, currency, expiry). `supplier_note` goes only to J5. One counter-offer per quote with a published volume rule (unit × (10000 − bp) / 10000, rounded down); a revision above the counter is refused and the original kept.
 
+## Categories and the outside decision check
+
+**Categories** (`src/categories.ts`) come first from a fixed keyword list, with no model, whether or not the outside check is on. Every item counts, and a purchase can have several categories. The rules run once for each and the strictest result holds; the split rule counts the purchase in all of them (migration 0010, `spend_records.categories`).
+
+Known limit: while the outside check is off, unusual wording can slip past the plain split rule. "Perches for the front counter" matches no keyword, so it is filed under `other` and isn't linked to an earlier chair purchase. The limits on amount and the three-quote rule still apply to it.
+
+**The outside decision check** (Jev) is an outside AI decision service that can only make a decision stricter. **It is off.** One switch, `JEV_MODE` in `wrangler.toml`, with a deploy to change it:
+
+| `JEV_MODE` | What happens |
+|---|---|
+| `off` or unset | Nothing is asked. Its checks are recorded as `skipped` |
+| `recorded` | Recorded answers, no network. Refused in production |
+| `live` | Real calls, with the Worker secret `JEV_API_KEY` |
+| anything else, or `live` without the key | Unavailable: a person must approve |
+
+- **J1 (category)** gets the item's description and nothing else. Its category is only ever added. An item that no keyword matches is checked as `other` and under J1's category, which is the one shown. So purchases that the plain rule links as a split stay linked, whatever J1 answers.
+- **Slow, down or unsure** (1.5 seconds; a probability under 0.6): `JEV_UNAVAILABLE`, and a person must approve. That still holds after a supplier is chosen.
+- **Spending** is counted in D1 (`decision_service_spend`) and stops at $19 in total; the other $1 of the $20 is for the live tests. Each call is reserved at the most it could cost before it is made. After the cap, the check is unavailable.
+- **Version.** Decisions and receipts carry the reason code and the exact model and question version.
+- **Live test:** `live/`, started by hand from the "Jev live test" workflow. It has never run in CI or on a preview.
+
 ## Seams (and their TODOs)
 
 | Seam | Today | Real one |
 |---|---|---|
-| `DecisionClient` (contracts) | `NoOpinionDecisionClient`: lowest floor, recorded as `skipped`, changes nothing; category falls back to `other` | WS9 client and `Strictest` combiner (Day 4–5) |
+| `DecisionClient` (contracts) | `JEV_MODE` picks it (`src/decision-service.ts`): `off` (now), `recorded`, or `live` | Only J1 is connected. J2, J3 and J5 are recorded as `skipped` |
 | `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production leaves `SUPPLIER_MODE` unset until the supplier sites are live |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 

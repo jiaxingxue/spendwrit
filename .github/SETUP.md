@@ -25,7 +25,7 @@ doesn't have it yet). That's expected.
 
 ## 4. Settings > Environments
 
-Create four environments. In every one with a reviewer, leave **Prevent
+Create five environments. In every one with a reviewer, leave **Prevent
 self-review** unticked: agent pushes run under your identity, so with it ticked
 you couldn't approve your own gate.
 
@@ -35,6 +35,7 @@ you couldn't approve your own gate.
 | `preview` | none | No restriction | `CLOUDFLARE_API_TOKEN` (the narrow **preview** token, from the preview account), `CLOUDFLARE_ACCOUNT_ID` (the preview account's), `SESSION_HMAC_KEY` (preview value, not production's) |
 | `production` | you | Selected branches: `main` only | every secret in build plan section 4 (list below) |
 | `keys` | you | Selected branches: `main` only | `CLOUDFLARE_API_TOKEN` (the production token), `CLOUDFLARE_ACCOUNT_ID` |
+| `jev-test` | you | Selected branches: `main` only | `JEV_TEST_KEY`: a test key of its own for the outside decision service, never the production `JEV_API_KEY` |
 
 - **`tier-a` (no action needed):** `tier-b-approval` uses an environment named
   `tier-a` for Tier A PRs so the job passes at once. GitHub creates it
@@ -54,6 +55,8 @@ you couldn't approve your own gate.
   printing it, by piping a random value straight in (bash):
   `openssl rand -hex 32 | gh secret set SIM_NETWORK_WEBHOOK_SECRET --env production --repo jiaxingxue/spendwrit`.
   The deploy pushes it into both Workers; don't run `wrangler secret put` for it.
+- **`JEV_API_KEY`** goes into `production` only after the live tests pass (Actions > Jev live
+  test > Run workflow, from `main`). `JEV_TEST_KEY` is only for those tests.
 - **Where the LLM site key goes:** `LLM_DEFAULT_KEY` and `LLM_DEFAULT_BASE_URL`
   go only into the **`spendwrit-buyer` Pages project, production environment**
   (`runtimeSecrets` of the buyer page in `.github/deploy/targets.json`), because
@@ -355,6 +358,7 @@ gh secret set SLACK_SIGNING_SECRET --env production --repo jiaxingxue/spendwrit
 gh secret set QBO_CLIENT_ID --env production --repo jiaxingxue/spendwrit
 gh secret set QBO_CLIENT_SECRET --env production --repo jiaxingxue/spendwrit
 openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n' | gh secret set QBO_TOKEN_KEY --env production --repo jiaxingxue/spendwrit
+gh secret set JEV_TEST_KEY --env jev-test --repo jiaxingxue/spendwrit
 gh secret set JEV_API_KEY --env production --repo jiaxingxue/spendwrit
 ```
 

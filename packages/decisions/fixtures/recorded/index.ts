@@ -1,6 +1,7 @@
 /** Recorded decisions for replay: every one is hand-written synthetic data (no live Jev before Batch C). Generated list; one file per recording. */
 import type { RecordedDecision } from "../../src/replay-client.js";
 import rec_j1_chairs_office_furniture from "./j1-chairs-office-furniture.json" with { type: "json" };
+import rec_j1_demo_chairs from "./j1-demo-chairs.json" with { type: "json" };
 import rec_j1_flour_baking_ingredients from "./j1-flour-baking-ingredients.json" with { type: "json" };
 import rec_j1_low_confidence_not_safety from "./j1-low-confidence-not-safety.json" with { type: "json" };
 import rec_j1_unknown_category from "./j1-unknown-category.json" with { type: "json" };
@@ -20,6 +21,7 @@ import rec_j5_recorded_outage from "./j5-recorded-outage.json" with { type: "jso
 
 export const RECORDED_DECISIONS = [
   rec_j1_chairs_office_furniture,
+  rec_j1_demo_chairs,
   rec_j1_flour_baking_ingredients,
   rec_j1_low_confidence_not_safety,
   rec_j1_unknown_category,

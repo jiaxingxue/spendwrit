@@ -99,6 +99,10 @@ export function interpret(request: DecisionRequest, raw: unknown, ctx: Interpret
     if (category === undefined || !CATEGORIES.includes(category) || typeof account !== "string" || account.length < 1 || account.length > 100) {
       return down();
     }
+    // An unsure category is no answer: a person approves, and the category isn't used.
+    if (answer.confidence < theta.theta) {
+      return down();
+    }
     return { ...base, category, ledger_account: account } as DecisionResponse;
   }
 

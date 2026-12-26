@@ -5,6 +5,7 @@
  */
 import type { Category, CurrencyCode, OutcomeLevel, PolicyOutcome, ReasonCode, Requisition, RequestState, Timestamp, WriteAck, WriteAction } from "@spendwrit/contracts";
 import type { D1DatabaseLike, D1PreparedStatementLike } from "./d1.js";
+import { purchaseCategories } from "./categories.js";
 
 export type Next = "none" | "requester" | "manager" | "owner" | "receiver" | "reviewer" | "supplier" | "system";
 
@@ -31,11 +32,20 @@ export interface RequisitionRow {
   state: RequestState;
 }
 
+type Categories = [Category, ...Category[]];
+
+/** Rows older than migration 0010 were all filed as "other": their description says what they are. */
+function parseCategories(row: { description: string; categories: string | null }): Categories {
+  return row.categories === null ? purchaseCategories([row.description], [undefined]) : (JSON.parse(row.categories) as Categories);
+}
+
 export interface SpendRow {
   requisition_id: string;
   request_id: string;
   org_id: string;
   category: Category;
+  /** Every category the purchase is checked under. */
+  categories: Categories;
   merchant_id: string | null;
   amount_minor: number;
   currency: CurrencyCode;
@@ -239,8 +249,8 @@ export class Store {
 
   insertSpend(s: SpendRow, active: boolean): D1PreparedStatementLike {
     return this.db
-      .prepare("INSERT INTO spend_records (requisition_id, request_id, org_id, category, merchant_id, amount_minor, currency, requester_id, description, created_at, demo_run, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(s.requisition_id, s.request_id, s.org_id, s.category, s.merchant_id, s.amount_minor, s.currency, s.requester_id, s.description, s.created_at, s.demo_run, active ? 1 : 0);
+      .prepare("INSERT INTO spend_records (requisition_id, request_id, org_id, category, merchant_id, amount_minor, currency, requester_id, description, created_at, demo_run, active, categories) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(s.requisition_id, s.request_id, s.org_id, s.category, s.merchant_id, s.amount_minor, s.currency, s.requester_id, s.description, s.created_at, s.demo_run, active ? 1 : 0, JSON.stringify(s.categories));
   }
 
   updateSpend(requisition_id: string, merchant_id: string | null, amount_minor: number, active: boolean): D1PreparedStatementLike {
@@ -249,7 +259,14 @@ export class Store {
 
   /** Active spend for an org's demo run created at or after `since` (the aggregator applies the exact window). */
   async recentSpend(org_id: string, demo_run: string, since: Timestamp): Promise<SpendRow[]> {
-    return (await this.db.prepare("SELECT * FROM spend_records WHERE org_id = ? AND demo_run = ? AND active = 1 AND created_at >= ? ORDER BY created_at, requisition_id LIMIT 500").bind(org_id, demo_run, since).all<SpendRow>()).results;
+    return (await this.db.prepare("SELECT * FROM spend_records WHERE org_id = ? AND demo_run = ? AND active = 1 AND created_at >= ? ORDER BY created_at, requisition_id LIMIT 500").bind(org_id, demo_run, since).all<Omit<SpendRow, "categories"> & { categories: string | null }>()).results.map((row) => ({ ...row, categories: parseCategories(row) }));
+  }
+
+  /** Every category a requisition is checked under. */
+  async categoriesOf(requisition: Requisition): Promise<Categories> {
+    const row = await this.db.prepare("SELECT categories FROM spend_records WHERE requisition_id = ?").bind(requisition.requisition_id).first<{ categories: string | null }>();
+    if (row?.categories) return JSON.parse(row.categories) as Categories;
+    return purchaseCategories(requisition.items.map((i) => i.description), []);
   }
 
   /** The demo run a requisition was created in (its spend record's run). */

@@ -1,11 +1,7 @@
 /**
- * Jev DecisionClient: the implementation shell.
- *
- * TODO(WS9, after Batch C on Wed 23 Dec): add the live transport (HTTP call to Jev with
- * JEV_API_KEY from the Worker's `production` secrets, the prompts in ../prompts/, the $20 cap) once
- * Chris has signed up and saved a key-free sample request/response. Until then there is no live
- * transport: `createJevClient()` without one answers every decision "unavailable", which routes the
- * purchase to a human (at least NEEDS_MANAGER; strict-owner: BLOCK).
+ * The live DecisionClient. The call itself is an injected transport (transport.ts); without one, every
+ * decision is "unavailable", which routes the purchase to a human (at least NEEDS_MANAGER;
+ * strict-owner: BLOCK).
  *
  * The client never approves and never lowers an outcome; its outcome_floor only feeds the combiner.
  * It is called from the authority's pre-check and quote checks, never from the payment
@@ -13,6 +9,7 @@
  */
 import type { DecisionClient, DecisionRequest, DecisionResponse } from "@spendwrit/contracts";
 import { interpret, unavailable, type JevRawAnswer } from "./interpret.js";
+import { MODEL_VERSION } from "./provider.js";
 import { isSupportedKind } from "./option-sets.js";
 import { DEFAULT_THETA, validateTheta, type ThetaConfig } from "./theta.js";
 
@@ -20,12 +17,12 @@ import { DEFAULT_THETA, validateTheta, type ThetaConfig } from "./theta.js";
 export type JevTransport = (request: DecisionRequest, signal: AbortSignal) => Promise<JevRawAnswer | unknown>;
 
 export interface JevClientOptions {
-  /** Absent today (no live Jev until Batch C): every decision is unavailable. */
+  /** Absent: every decision is unavailable. */
   transport?: JevTransport;
   theta?: ThetaConfig;
   /** PolicyInput.flags.strict_owner. */
   strictOwner?: boolean;
-  /** Prompt set version, recorded on every response and receipt. */
+  /** Model and question version, recorded on every response and receipt. */
   modelVersion?: string;
   /** Injected for tests; defaults to Date.now. */
   now?: () => number;
@@ -33,13 +30,10 @@ export interface JevClientOptions {
 
 const TIMED_OUT: unique symbol = Symbol("timed out");
 
-/** Prompts are TODO (see prompts/README.md); nothing is released yet. */
-export const PROMPTS_VERSION = "jev-prompts-0.0.0-unreleased";
-
 export function createJevClient(options: JevClientOptions = {}): DecisionClient {
   const theta = validateTheta(options.theta ?? DEFAULT_THETA);
   const strictOwner = options.strictOwner ?? false;
-  const model_version = options.modelVersion ?? PROMPTS_VERSION;
+  const model_version = options.modelVersion ?? MODEL_VERSION;
   const now = options.now ?? Date.now;
   const transport = options.transport;
 
