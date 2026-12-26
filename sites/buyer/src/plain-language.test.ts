@@ -41,6 +41,9 @@ describe("reason codes in words", () => {
     expect(split.passed).toEqual(["The supplier is verified."]);
     expect(split.next).toMatch(/one request/);
     expect(explain(["NEW_RULE", "constructor"]).why).toEqual(["Another rule applied. Its code is under Details."]);
+    // Once a purchase is stopped, who would have approved it is no reason any more.
+    expect(explain(["SPLIT_AGGREGATED", "DOA_NEEDS_MANAGER"]).why).toHaveLength(1);
+    expect(explain(["DOA_NEEDS_MANAGER"]).why).toHaveLength(1);
     // A losing quote's fault must never read as one of the supplier being approved.
     expect(explain(["DOA_NEEDS_OWNER", "J3_SUBSTITUTE", "J3_MISMATCH"]).why.slice(1)).toEqual([expect.stringMatching(/^At least one supplier .* not used/), expect.stringMatching(/^At least one quote .* not used/)]);
     expect(explain(undefined)).toEqual({ why: [], passed: [], next: null });

@@ -16,7 +16,7 @@
 // - A network failure, timeout or 5xx after a write starts throws, so the runtime reports
 //   "outcome unknown" and never repeats the write. A 4xx is a refusal: nothing was done.
 // - Only same-origin requests, with no Authorization header: no model key ever goes here.
-/* global fetch */
+/* global fetch, setTimeout, clearTimeout */
 
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -147,20 +147,44 @@ export async function send(definition, args, context, fetchImpl = fetch) {
 }
 
 /**
+ * The answer with its reason codes also in words, so the assistant repeats the page's own sentence
+ * instead of guessing from a code's name. A new request that policy blocked comes back without its
+ * reason, so that is read once from the request's status. That read is short and optional: the write has
+ * already happened, so a slow or failed read leaves its answer as it was.
+ */
+const REASON_MS = 4000;
+export async function inWords(data, explain, readStatus) {
+  if (!data || typeof data !== "object") return data;
+  let codes = data.reason_codes ?? (data.reason_code ? [data.reason_code] : []);
+  if (data.state === "blocked" && !codes.length) {
+    let timer;
+    const late = new Promise((resolve) => { timer = setTimeout(resolve, REASON_MS, null); });
+    try { codes = (await Promise.race([readStatus(data.request_id), late]))?.reason_codes ?? []; } catch { /* the status can still be asked for */ } finally { clearTimeout(timer); }
+  }
+  const { why, next } = explain(codes);
+  return { ...data, ...(why.length ? { why_in_plain_words: why.join(" ") } : {}), ...(next ? { what_the_visitor_can_do: next } : {}) };
+}
+
+/**
  * Register every action in the contract with the runtime.
  *
  * :param actions: The runtime's registrar ({register(definition)}).
  * :param contract: packages/contracts/site-actions/buyer-actions.json.
+ * :param explain: public/reasons.js explain, which puts reason codes in words.
  */
-export function registerContractActions(actions, contract, fetchImpl = fetch) {
+export function registerContractActions(actions, contract, fetchImpl = fetch, explain = null) {
   const listed = contract.actions.agentTools;
+  const status = contract.definitions.find((d) => d.register.name === "get_request_status");
   for (const definition of contract.definitions) {
     if (!listed.includes(definition.register.name)) continue;
     actions.register({
       ...definition.register,
       destination: destinationOf(definition),
       ...(SUMMARIES[definition.register.name] ? { summarize: SUMMARIES[definition.register.name] } : {}),
-      execute: (args, context) => send(definition, args, context, fetchImpl),
+      execute: async (args, context) => {
+        const data = await send(definition, args, context, fetchImpl);
+        return explain ? inWords(data, explain, (request_id) => send(status, { request_id }, { signal: context?.signal }, fetchImpl)) : data;
+      },
     });
   }
 }

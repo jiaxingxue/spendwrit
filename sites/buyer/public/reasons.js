@@ -114,12 +114,17 @@ const NEXT = {
   OUTCOME_UNKNOWN: "Check its receipts in the Verifier before you order again.",
 };
 
+/** Codes that end a purchase, and those that only say who would have had to approve it: moot once it is stopped. */
+const STOPS = new Set(["QUOTES_INSUFFICIENT", "VENDOR_UNVERIFIED", "VENDOR_AGENTFACTS_INVALID", "OFAC_MATCH", "SPLIT_AGGREGATED", "BUDGET_EXCEEDED", "JEV_UNAVAILABLE_STRICT_OWNER", "KILL_SWITCH_ACTIVE", "APPROVAL_DENIED", "APPROVAL_EXPIRED"]);
+const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "BUDGET_STEP_UP"]);
+
 const known = (table, code) => (Object.hasOwn(table, code) ? table[code] : null);
 
 /** Reason codes in words: { why, passed, next }, for a whole "purchase" or one "quote". A code without words is never dropped silently. */
 export function explain(codes, about = "purchase") {
   const list = Array.isArray(codes) ? codes.map(String) : [];
-  const why = list.filter((c) => !known(PASSED, c)).map((c) => known(WHERE[about], c) ?? known(WHY, c) ?? "Another rule applied. Its code is under Details.");
+  const stopped = list.some((c) => STOPS.has(c));
+  const why = list.filter((c) => !known(PASSED, c) && !(stopped && APPROVER.has(c))).map((c) => known(WHERE[about], c) ?? known(WHY, c) ?? "Another rule applied. Its code is under Details.");
   return {
     why: [...new Set(why)],
     passed: list.flatMap((c) => known(PASSED, c) ?? []),

@@ -92,6 +92,49 @@ describe("site-action dispatch", () => {
     await expect(send(def("create_requisition"), create, { requestId: ID }, fetchImpl)).rejects.toThrow(/another request ID/);
   });
 
+  describe("reasons in words, for the assistant to repeat", () => {
+    const run = async (name: string, args: Any, fetchImpl: Any) => {
+      const { registerContractActions } = await load();
+      const { explain } = await import(new URL("../../public/reasons.js", import.meta.url).href);
+      const runs: Record<string, (args: Any, context: Any) => Promise<Any>> = {};
+      registerContractActions({ register: (d: Any) => { runs[d.name] = d.execute; } }, contract, fetchImpl, explain);
+      return runs[name]!(args, { requestId: ID });
+    };
+    const blocked = { request_id: ID, receipt_id: "rcpt_1", action: "create_requisition", state: "blocked", requisition_id: "req_2" };
+
+    it("a blocked request brings its reason, read once from its status, in words that name no approver", async () => {
+      const fetchImpl = vi.fn(async (path: string) => json(200, path === "/api/requisitions" ? blocked : { request_id: ID, known: true, state: "blocked", reason_codes: ["SPLIT_AGGREGATED", "DOA_NEEDS_MANAGER", "QUOTES_THREE_REQUIRED", "BUDGET_WITHIN"] }));
+      const result = await run("create_requisition", create, fetchImpl);
+      expect(fetchImpl.mock.calls.map(([path]) => path)).toEqual(["/api/requisitions", `/api/requests/${ID}/status`]);
+      expect(result).toMatchObject(blocked);
+      expect(result.why_in_plain_words).toBe("Together with other recent requests for the same kind of item, this goes over a spending limit, so it counts as a split purchase.");
+      expect(result.what_the_visitor_can_do).toMatch(/one request/);
+    });
+
+    it("the write's own answer stands when the reason can't be read, or not in time", async () => {
+      const answers = (status: () => Promise<Response>) => (path: string) => (path === "/api/requisitions" ? Promise.resolve(json(200, blocked)) : status());
+      expect(await run("create_requisition", create, answers(async () => json(503, {})))).toEqual(blocked);
+      vi.useFakeTimers();
+      try {
+        let asked = () => {};
+        const reading = new Promise<void>((resolve) => { asked = resolve; });
+        const slow = run("create_requisition", create, answers(() => { asked(); return new Promise(() => {}); }));
+        await reading;
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(await slow).toEqual(blocked);
+      } finally { vi.useRealTimers(); }
+    });
+
+    it("a request that went through asks nothing more and gets no reason; a refusal gets one", async () => {
+      const ok = { ...blocked, state: "prechecked" };
+      const fetchImpl = vi.fn(async () => json(200, ok));
+      expect(await run("create_requisition", create, fetchImpl)).toEqual(ok);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      const refused = await run("create_requisition", create, async () => json(423, { title: "Stopped", reason_code: "KILL_SWITCH_ACTIVE" }));
+      expect(refused).toMatchObject({ ok: false, reason_code: "KILL_SWITCH_ACTIVE", why_in_plain_words: "The kill switch is on, so nothing can be bought." });
+    });
+  });
+
   it("5xx after a write starts throws (the runtime reports unknown); 4xx is a refusal", async () => {
     const { send } = await load();
     await expect(send(def("create_requisition"), create, { requestId: ID }, async () => json(503, {}))).rejects.toThrow(/Outcome unknown/);
