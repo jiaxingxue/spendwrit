@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "networks": {
+    "spendwrit_buyer": {
+      "supplier_a": "https://spendwrit-supplier-a.pages.dev/spendwrit_supplier_a",
+      "supplier_b": "https://spendwrit-supplier-b.pages.dev/spendwrit_supplier_b",
+      "supplier_c": "https://spendwrit-supplier-c.pages.dev/spendwrit_supplier_c"
+    }
+  }
+}

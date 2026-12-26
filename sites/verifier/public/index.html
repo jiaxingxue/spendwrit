@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SpendWrit Verifier · receipt checker (sandbox, synthetic data)</title>
+    <meta name="description" content="SpendWrit Verifier: an independent checker for SpendWrit sandbox receipts. Holds no keys, decides nothing. Synthetic data, no real money.">
+    <link rel="agent-manifest" href="./agent-manifest.json">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./site.js"></script>
+  </head>
+  <body>
+    <div class="synthetic-banner" data-testid="synthetic-data-banner" role="note">SANDBOX, no real money · Synthetic data</div>
+    <header class="shell-header" data-testid="app-shell">
+      <div class="brand">
+        <h1>SpendWrit Verifier</h1>
+        <p class="tagline">Checks SpendWrit receipts independently: hashes are recomputed and signatures checked with public keys, not taken on the buyer's word.</p>
+      </div>
+    </header>
+
+    <main>
+      <section aria-labelledby="verify-heading">
+        <h2 id="verify-heading">Verify a receipt chain</h2>
+        <p>Your browser fetches one purchase's signed receipts, then recomputes every hash and checks every signature with the buyer's published public keys. It detects edits to any recorded receipt.</p>
+        <div id="verify" class="verify" data-testid="verify"><p class="note">Loading the checker… If this message stays, the checker could not load and nothing has been verified.</p></div>
+      </section>
+      <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+        <h2 id="assistant-heading">Ask about a receipt</h2>
+        <p>The assistant explains receipts and what each check means, from the synthetic receipt chain. Give it the request ID that created the purchase. It never says a receipt is valid on its own word.</p>
+        <p class="assistant-note">Your messages go to the model router you choose in the AI model settings, called straight from this browser. A key you add is never sent to SpendWrit.</p>
+        <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load.</p>
+        <div id="agent-app">
+          <div data-ns-slot="header"></div>
+          <div class="assistant-panels">
+            <div data-ns-slot="chat"></div>
+            <div data-ns-slot="agents"></div>
+          </div>
+          <!-- The runtime's own settings panel stays unused: the page script draws AI model settings that keep the key in this tab only. -->
+          <div hidden><div data-ns-slot="settings"></div></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="shell-footer">
+      <p class="synthetic-label" data-testid="synthetic-data-footer">Synthetic data only: every receipt, purchase, supplier and amount here is fictional. Sandbox: no real money, goods or orders.</p>
+      <nav aria-label="Agent files">
+        <span>Agent files:</span>
+        <a data-testid="agent-files-manifest" href="./agent-manifest.json">agent-manifest.json</a>
+        <a data-testid="agent-files-network" href="./spendwrit_verifier.network.json">spendwrit_verifier.network.json</a>
+        <a href="./links.json">links.json</a>
+      </nav>
+      <p class="note">Open Agentic Web MVP Profile 0.3 (c664b0f) site. Runtime: agentic-web skill runtime at c664b0f with the SpendWrit write-confirm patch (shared with the Buyer Desk).</p>
+    </footer>
+  </body>
+</html>

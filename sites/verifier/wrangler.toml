@@ -1,0 +1,17 @@
+# Cloudflare Pages project for the SpendWrit Verifier (deployed by .github/scripts/deploy.mjs
+# from the prebuilt public/ output; never by hand). Holds no secrets and no keys (DECISIONS #10).
+name = "spendwrit-verifier"
+pages_build_output_dir = "./public"
+compatibility_date = "2026-12-01"
+
+# GET /api/receipts/* (the authority's read-only receipt export) is reached through a service
+# binding (DECISIONS S3, sites/shared/forward.ts). `services` is not inherited, so a preview only
+# ever reaches the -preview Worker.
+
+[[services]]
+binding = "RECEIPTS"
+service = "spendwrit-authority"
+
+[[env.preview.services]]
+binding = "RECEIPTS"
+service = "spendwrit-authority-preview"

@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SpendWrit Buyer Desk · Juniper Bakery Co. (sandbox, synthetic data)</title>
+    <meta name="description" content="SpendWrit Buyer Desk: an open agentic purchasing site for the fictional Juniper Bakery Co. Sandbox only, no real money, synthetic data.">
+    <link rel="agent-manifest" href="./agent-manifest.json">
+    <link rel="stylesheet" href="./styles.css">
+    <script type="module" src="./site.js"></script>
+  </head>
+  <body>
+    <div class="synthetic-banner" data-testid="synthetic-data-banner" role="note">SANDBOX, no real money · Synthetic data</div>
+    <header class="shell-header" data-testid="app-shell">
+      <div class="brand">
+        <h1>SpendWrit Buyer Desk</h1>
+        <p class="tagline">Juniper Bakery Co. (fictional, 14 staff) · Agents shop; nothing is bought without a signed, human-approved writ.</p>
+      </div>
+      <div class="persona">
+        <label for="persona-switch">Acting as (demo persona)</label>
+        <select id="persona-switch" data-testid="persona-switch" aria-describedby="persona-note">
+          <option value="requester">requester</option>
+          <option value="manager">manager</option>
+          <option value="receiver">receiver</option>
+          <option value="owner">owner</option>
+          <option value="solo-owner">solo-owner</option>
+        </select>
+        <p class="persona-line">Current persona: <strong data-testid="persona-current">requester</strong></p>
+        <p class="note" data-testid="persona-session" role="status">Session: not checked yet.</p>
+        <p id="persona-note" class="note">Labelled judge-mode switch: the authority issues a signed session for the persona you pick. Every persona is a synthetic member of the fictional Juniper Bakery Co.</p>
+      </div>
+      <div class="demo-controls">
+        <button type="button" class="demo-open" data-testid="guided-demo-open" aria-controls="guided-demo" aria-expanded="false">Guided demo</button>
+        <p class="note">Six steps, about 5 minutes. Sandbox only.</p>
+      </div>
+    </header>
+
+    <aside id="guided-demo" class="guided-demo" data-testid="guided-demo" aria-labelledby="guided-demo-heading" hidden>
+      <div class="guided-demo-head">
+        <h2 id="guided-demo-heading">Guided judge demo</h2>
+        <button type="button" class="demo-close" data-testid="guided-demo-close" aria-label="Close the guided demo">Close</button>
+      </div>
+      <p class="note">Synthetic data, sandbox only: no real money, messages or orders. Works with the site's default model or your own key (Settings). With no key, once the site's free demo budget is used up, the two guided prompts (steps 1 and 6) are answered by a fixed script: it proposes the same tool calls a model would, and its closing text reply says "Guided demo, scripted reply".</p>
+      <p class="note" data-testid="guided-demo-progress" role="status">0 of 6 steps done.</p>
+      <ol class="guided-steps">
+        <li data-testid="guided-demo-step-1" data-step="1">
+          <h3>Ask as the requester</h3>
+          <p>Send the pre-filled request: <q data-testid="guided-demo-prompt-1">20 ergonomic chairs under $6,000 by 30 January</q>.</p>
+          <p class="look-for"><strong>Look for:</strong> the reply in the chat and, in the activity panel, which model router answered. <strong>Control:</strong> the site's default model or your own key, never both.</p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-1" data-run="1">Switch to requester and send it</button> <label><input type="checkbox" data-testid="guided-demo-done-1" data-done="1"> Done</label></p>
+        </li>
+        <li data-testid="guided-demo-step-2" data-step="2">
+          <h3>Approve the consent cards</h3>
+          <p>The buyer agent asks before it loads each supplier's agents: one consent card per supplier.</p>
+          <p class="look-for"><strong>Look for:</strong> the exact supplier origin on each card; nothing is fetched from a supplier before you approve. <strong>Control:</strong> peer-load consent.</p>
+          <p class="step-actions"><label><input type="checkbox" data-testid="guided-demo-done-2" data-done="2"> Done</label></p>
+        </li>
+        <li data-testid="guided-demo-step-3" data-step="3">
+          <h3>Check the write dialog</h3>
+          <p>Before <em>Submit requisition</em> is sent, the runtime shows a write dialog.</p>
+          <p class="look-for"><strong>Look for:</strong> the destination, the arguments and the request ID; the same request ID appears later on the receipt. <strong>Control:</strong> write confirmation.</p>
+          <p class="step-actions"><label><input type="checkbox" data-testid="guided-demo-done-3" data-done="3"> Done</label></p>
+        </li>
+        <li data-testid="guided-demo-step-4" data-step="4">
+          <h3>Switch to manager and approve</h3>
+          <p>Use the labelled persona switch to act as the <em>manager</em>, then approve the card in the approver inbox (Slack shows the same card).</p>
+          <p class="look-for"><strong>Look for:</strong> the requester cannot approve their own request; the card shows only signed fields. <strong>Control:</strong> separation of duties and human approval.</p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-4" data-run="4">Switch to manager and open the inbox</button> <label><input type="checkbox" data-testid="guided-demo-done-4" data-done="4"> Done</label></p>
+        </li>
+        <li data-testid="guided-demo-step-5" data-step="5">
+          <h3>See "paid", the receipt and the Verifier</h3>
+          <p>The purchase status moves from "Checkout pending" to "Paid" and links to its receipts. The single-use card is authorized on the <strong data-testid="guided-demo-card-network">Simulated card network</strong>: the mandate and webhook checks are real, the card network is simulated.</p>
+          <p class="look-for"><strong>Look for:</strong> every check passes in the independent Verifier. <strong>Control:</strong> signed mandate, single-use card, verifiable receipt chain.</p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-5" data-run="5">Show the purchase status</button> <a data-testid="guided-demo-verifier" href="https://spendwrit-verifier.pages.dev/" target="_blank" rel="noopener noreferrer">Open the Verifier</a> <label><input type="checkbox" data-testid="guided-demo-done-5" data-done="5"> Done</label></p>
+        </li>
+        <li data-testid="guided-demo-step-6" data-step="6">
+          <h3>Try a blocked case and the Conformance lab</h3>
+          <p>As the requester, try a disguised split: <q data-testid="guided-demo-prompt-6">8 more ergonomic chairs for $2,400 as a separate request</q>. Then run the §6 checks in the Conformance lab.</p>
+          <p class="look-for"><strong>Look for:</strong> the specific reason the request is stopped; each lab check passes or fails visibly. <strong>Control:</strong> policy rules that look across requests.</p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-6" data-run="6">Switch to requester and send it</button> <a data-testid="guided-demo-lab" href="./lab">Open the Conformance lab</a> <label><input type="checkbox" data-testid="guided-demo-done-6" data-done="6"> Done</label></p>
+        </li>
+      </ol>
+      <div class="guided-demo-foot">
+        <button type="button" data-testid="guided-demo-reset">Reset demo</button>
+        <p class="note" data-testid="guided-demo-reset-status" role="status">Reset starts a fresh sandbox run as the requester and clears these steps. Your model settings are kept.</p>
+      </div>
+    </aside>
+
+    <main>
+      <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
+        <h2 id="assistant-heading">Ask the Buyer Desk</h2>
+        <p>Describe what you need, for example "20 ergonomic chairs by 30 January". The assistant drafts a requisition, asks suppliers and explains policy decisions and receipts. All people, suppliers, prices and orders here are synthetic.</p>
+        <p class="assistant-note">Your messages go to the model router in use: the site's default model, or your own router if you add one in the AI model settings, called straight from this browser. A key you add is never sent to SpendWrit. Every action that changes something shows its destination, arguments and request ID before it is sent.</p>
+        <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load.</p>
+        <section class="byok" aria-labelledby="byok-heading">
+          <button type="button" class="settings-open" data-testid="settings-open" aria-expanded="false" aria-controls="byok-panel">⚙ AI model settings</button>
+          <div id="byok-panel" class="byok-panel" hidden>
+            <h3 id="byok-heading">AI model settings: use your own key</h3>
+            <p>Any OpenAI-compatible router, or Anthropic. Your browser sends your key <strong>straight to the router you enter</strong>; it is never sent to SpendWrit. It is kept only in this tab (until you close it or select Delete saved settings), never in cookies or permanent storage.</p>
+            <div id="byok-presets" class="byok-presets" role="group" aria-label="Presets"></div>
+            <label for="byok-router-url">Router base URL</label>
+            <input id="byok-router-url" data-testid="byok-router-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://openrouter.ai/api/v1">
+            <label for="byok-model">Model</label>
+            <input id="byok-model" data-testid="byok-model" type="text" autocomplete="off" spellcheck="false" placeholder="A model your router supports">
+            <label for="byok-key">API key</label>
+            <input id="byok-key" data-testid="byok-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key">
+            <div class="byok-buttons">
+              <button type="button" data-testid="byok-save">Save and use my key</button>
+              <button type="button" class="ghost" data-testid="byok-delete">Delete saved settings</button>
+            </div>
+            <p id="byok-status" class="note" role="status" aria-live="polite"></p>
+          </div>
+        </section>
+        <div id="agent-app">
+          <div data-ns-slot="header"></div>
+          <div class="assistant-panels">
+            <div data-ns-slot="chat"></div>
+            <div data-ns-slot="agents"></div>
+          </div>
+          <!-- The runtime's own settings panel stays unused: the panel above keeps the key in this tab only. -->
+          <div hidden><div data-ns-slot="settings"></div></div>
+        </div>
+      </section>
+      <section class="inbox" data-testid="approver-inbox" aria-labelledby="inbox-heading">
+        <h2 id="inbox-heading" tabindex="-1">Approver inbox</h2>
+        <p class="note">Purchases waiting for a manager or owner. Each card shows what the supplier signed and what the policy decided. Synthetic data; no real money.</p>
+        <div class="inbox-controls">
+          <label for="inbox-filter">Show</label>
+          <select id="inbox-filter" data-testid="inbox-filter">
+            <option value="pending">waiting</option>
+            <option value="approved">approved</option>
+            <option value="denied">denied</option>
+            <option value="expired">expired</option>
+          </select>
+          <button type="button" data-testid="inbox-refresh">Refresh</button>
+        </div>
+        <p role="status" data-testid="inbox-status">Loading…</p>
+        <ul class="card-list" data-testid="inbox-cards"></ul>
+      </section>
+      <section class="purchases" data-testid="purchase-status" aria-labelledby="purchase-heading">
+        <h2 id="purchase-heading" tabindex="-1">Purchase status</h2>
+        <p class="note" data-testid="purchase-empty">Purchases you start in this tab appear here. Synthetic data; no real money.</p>
+        <ul class="card-list" data-testid="purchase-list" aria-live="polite"></ul>
+        <button type="button" data-testid="purchase-refresh">Refresh</button>
+      </section>
+      <section class="activity" data-testid="activity-panel" aria-labelledby="activity-heading">
+        <h2 id="activity-heading">Activity</h2>
+        <p class="note">Each model call and the router it went to. Keys are never shown.</p>
+        <ol id="activity-list"></ol>
+      </section>
+    </main>
+
+    <footer class="shell-footer">
+      <p class="synthetic-label" data-testid="synthetic-data-footer">Synthetic data only: Juniper Bakery Co., its staff, suppliers, prices and orders are fictional. Sandbox: no real money, messages or orders.</p>
+      <nav aria-label="Agent files">
+        <span>Agent files:</span>
+        <a data-testid="agent-files-manifest" href="./agent-manifest.json">agent-manifest.json</a>
+        <a data-testid="agent-files-network" href="./spendwrit_buyer.network.json">spendwrit_buyer.network.json</a>
+        <a href="./links.json">links.json</a>
+      </nav>
+      <p><a href="./lab">Conformance lab</a>: the seven MVP Profile 0.3 §6 checks, run live in this browser.</p>
+      <p class="note">Open Agentic Web MVP Profile 0.3 (c664b0f) site. Runtime: agentic-web skill runtime at c664b0f with the SpendWrit write-confirm patch.</p>
+    </footer>
+  </body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "@spendwrit/buyer-site",
+  "version": "0.1.0",
+  "private": true,
+  "description": "SpendWrit Buyer Desk (WS7): Cloudflare Pages site with the pinned agentic-web runtime plus the write-confirm patch, the spendwrit_buyer network and same-origin Pages Functions. Sandbox only; all sample data is synthetic.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "check": "node scripts/build.mjs --check"
+  }
+}

@@ -60,6 +60,9 @@ services/*/migrations/
 # Sim-acquirer Worker (holds the restricted Stripe key).
 services/sim-acquirer/
 
+# LLM budget Worker (hosts the /llm/default budget counter: $25 total, judging-week reserve, per-visitor limit).
+services/llm-budget/
+
 # Nonce ledger Worker (which mandates are used up).
 services/nonce-ledger/
 
@@ -85,6 +88,8 @@ peer_policy*
 **/wrangler*.toml
 **/wrangler*.json
 **/wrangler*.jsonc
+# Wrangler redirected configs (.wrangler/deploy/config.json points wrangler at another config).
+**/.wrangler/
 
 # Published public signing keys (written by the Generate keys workflow; part of secret handling).
 **/.well-known/jwks.json

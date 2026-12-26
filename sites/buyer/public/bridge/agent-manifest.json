@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "name": "spendwrit_buyer"
+    }
+  ],
+  "actions": {
+    "version": 1
+  }
+}

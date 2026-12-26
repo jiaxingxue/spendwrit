@@ -1,0 +1,5 @@
+# Build output (scripts/build.mjs): copies of protected sources, never committed.
+public/runtime/
+public/actions/
+public/site-actions.js
+public/consent/
