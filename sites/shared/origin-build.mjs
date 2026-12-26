@@ -129,7 +129,7 @@ export function buyerOriginFor(site, origin = "", deploy = "", targets = readJso
   const production = `https://${own.project}.pages.dev`;
   const from = siteOrigin(origin || production);
   const pr = /^https:\/\/pr-(\d+)\.([a-z0-9-]+)\.pages\.dev$/.exec(from);
-  if (pr && pr[2] === own.previewProject) return `https://pr-${pr[1]}.${buyer.previewProject}.pages.dev`;
+  if (pr && pr[2] === own.previewProject && deploy !== "production") return `https://pr-${pr[1]}.${buyer.previewProject}.pages.dev`;
   if (from !== production || deploy === "preview") throw new Error(`SITE_ORIGIN ${from} is neither ${production} nor a PR preview of ${site}`);
   return DEFAULT_SITE_ORIGIN;
 }

@@ -40,6 +40,9 @@ sites/*/src/consent.*
 # Default-model LLM proxy (site key, budget, per-visitor limit, scripted fallback).
 sites/buyer/functions/llm/
 
+# The suppliers' build: decides which Buyer Desk origin their shared read actions name.
+sites/shared/origin-build.mjs
+
 # Site-action dispatch and write confirmation. Concrete location chosen: sites/<origin>/src/actions/
 # (or a single file sites/<origin>/src/actions.<ext>).
 sites/*/src/actions/

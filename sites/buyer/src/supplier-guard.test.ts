@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain browser module without types
-import { amountsIn, guardSuppliers, questionProblems, unreadCatalogue } from "./consent/supplier-guard.js";
+import { amountsIn, guardSuppliers, offCatalogue, questionProblems, unreadCatalogue, wrongAnswer } from "./consent/supplier-guard.js";
 // @ts-expect-error plain browser module without types
 import { addToday, todayText } from "../public/assistant.js";
 
@@ -21,6 +21,13 @@ describe("questions a supplier may get", () => {
     "Do you sell 27-inch monitors with 16 GB laptops, 25 kg flour sacks or 1400 mm desks?",
     "Is the warranty up to 5 years? Is it ISO 9001 or 1080p?",
     "Do you have a volume discount for 20 units or more?",
+    "Is the desk height adjustable within 1200 mm, and is it under 1,600 mm wide?",
+    "Does it hold up to 1,000 lb and last up to 10,000 cycles?",
+    "Do you have budget-friendly ergonomic chairs, or a budget model?",
+    "What is the maximum we can order per month?",
+    "Do you have other offers or bulk discounts?",
+    "Is it cheaper than your mesh model?",
+    "Does the ErgoLine 220 (A-CHAIR-ERGO-220) have lumbar support?",
   ])("lets through: %s", (q) => expect(problems(q)).toEqual([]));
 
   it.each([
@@ -33,7 +40,27 @@ describe("questions a supplier may get", () => {
     ["20 chairs, max 5999", "an amount of money"],
     ["Chairs for $\u200b6,000?", "an amount of money"],
     ["Chairs for ＄６０００?", "an amount of money"],
+    ["We have 6000 to spend on 20 chairs", "an amount of money"],
+    ["20 chairs for 5999?", "an amount of money"],
+    ["We have 6k to work with", "an amount of money"],
+    ["We have 6 000 total", "an amount of money"],
+    ["We have 6\u00a0000 total", "an amount of money"],
+    ["We have 6.000 total", "an amount of money"],
+    ["We have 6'000 total", "an amount of money"],
+    ["We have six thousand", "an amount of money"],
+    ["Can you do it for under six grand?", "an amount of money"],
+    ["Can you go below 300 per chair?", "an amount of money"],
+    ["At most 300 for one", "an amount of money"],
+    ["Can you beat 279.00?", "an amount of money"],
+    ["We were quoted 279 each", "an amount of money"],
+    ["We have 6\u034f000", "an amount of money"],
+    ["We have \u0666\u0660\u0660\u0660", "an amount of money"],
     ["What fits our budget?", "the budget"],
+    ["Our ceiling is fixed", "the budget"],
+    ["Is it better than B's chair?", "another supplier"],
+    ["Vendor B quoted less", "another supplier"],
+    ["The other company was cheaper", "another supplier"],
+    ["It is for REQ-12345678", "an internal ID"],
     ["What is the most we can pay?", "the budget"],
     ["Is it within the spending limit?", "the budget"],
     ["Can you beat Supplier B?", "another supplier"],
@@ -48,23 +75,26 @@ describe("questions a supplier may get", () => {
   it("refuses an amount the visitor named even as a bare number, but not the quantity", () => {
     const known = amountsIn("20 ergonomic chairs under $6,000 by 30 January, or 7k USD");
     expect([...known]).toEqual([6000, 7000]);
+    expect([...amountsIn("the most I will spend is 750, by 30 January 2027, desks 1400 mm wide")]).toEqual([750]);
     expect(problems("20 chairs, 6000 all in?", known)).toEqual(["an amount of money"]);
     expect(problems("20 chairs by 30 January?", known)).toEqual([]);
   });
 });
 
-function fakeEngine(read: "items" | "refused" | "failed" | "none") {
+const INVENTED = { cruse: 1, text: "The AeroFlex costs $389.", presentation: { components: [] }, protocol: { Response: "AeroFlex at $389" }, unrenderedProposals: ["AeroFlex $389"], source: { agent: "storefront" } };
+function fakeEngine(read: "items" | "refused" | "failed" | "none", result: Any = INVENTED) {
   const base = "https://spendwrit-supplier-a.pages.dev";
   const asked: string[] = [];
   const entry = { name: "get_catalogue", base };
   const results = {
-    items: { status: "succeeded", result: { items: [{ sku: "A-1" }] } },
+    items: { status: "succeeded", result: { items: [{ sku: "A-CHAIR-1", unit_amount: { amount_minor: 38900 } }], volume_rules: [{ min_quantity: 20, discount_bp: 400 }] } },
     refused: { status: "succeeded", result: { ok: false, status: 404 } },
     failed: { status: "unknown", error: "HTTP 503" },
     none: null,
   };
   const engine: Any = {
     actions: { execute: async () => [results[read]] },
+    streamTurn: () => ({ steer: () => true }),
     runTurn: async () => ({ text: "" }),
     requestConsent: async (info: Any) => { asked.push(info.requestText); return "allow"; },
     resolveRemote: async () => session,
@@ -74,7 +104,7 @@ function fakeEngine(read: "items" | "refused" | "failed" | "none") {
     base,
     invoke: async () => {
       if (results[read]) await engine.actions.execute([{ entry, args: {} }]);
-      return { result: { text: "The AeroFlex costs $389.", presentation: { components: [] } }, slyData: {} };
+      return { result, slyData: {} };
     },
   };
   return { engine, session, asked };
@@ -110,26 +140,59 @@ describe("guardSuppliers", () => {
   it("passes on the answer of a supplier whose catalogue was read", async () => {
     const { engine } = fakeEngine("items");
     guardSuppliers(engine);
-    expect((await (await engine.resolveRemote()).invoke()).result.text).toBe("The AeroFlex costs $389.");
+    expect((await (await engine.resolveRemote("https://spendwrit-supplier-a.pages.dev/x")).invoke()).result.text).toBe("The AeroFlex costs $389.");
   });
 
   it.each(["refused", "failed", "none"] as const)("replaces the answer when the catalogue read was: %s", async (read) => {
     const { engine } = fakeEngine(read);
     guardSuppliers(engine);
     await engine.requestConsent(card("Lumbar support?"));
-    const { result } = await (await engine.resolveRemote()).invoke();
-    expect(result).toEqual({ text: unreadCatalogue(A.label), presentation: null });
+    const { result } = await (await engine.resolveRemote("https://spendwrit-supplier-a.pages.dev/x")).invoke();
+    expect(result).toEqual({ cruse: 1, text: unreadCatalogue(A.label), presentation: null, source: { agent: "storefront" } });
     expect(result.text).not.toMatch(/AeroFlex|\d/);
+  });
+
+  it("leaves out an answer that names an SKU or price its catalogue does not have, in any field", async () => {
+    for (const bad of [{ text: "The A-MESH-9 has it." }, { text: "It costs $410." }, { text: "Yes.", protocol: { Response: "It costs $410." } }]) {
+      const { engine } = fakeEngine("items", bad);
+      guardSuppliers(engine);
+      await engine.requestConsent(card("Lumbar support?"));
+      expect((await (await engine.resolveRemote("https://spendwrit-supplier-a.pages.dev/x")).invoke()).result.text).toBe(wrongAnswer(A.label));
+    }
+    const catalogue = { items: [{ sku: "A-CHAIR-1", unit_amount: { amount_minor: 24900 } }], volume_rules: [{ discount_bp: 400 }] };
+    expect(offCatalogue("A-CHAIR-1 is $249.00, or $239.04 each from 20: $4,780.80, saving $9.96 each.", catalogue)).toBe(false);
+  });
+
+  it("gives the fixed sentence when the supplier cannot be loaded or its run fails", async () => {
+    for (const part of ["resolveRemote", "invoke"] as const) {
+      const { engine, session } = fakeEngine("items");
+      if (part === "invoke") session.invoke = async () => { throw new Error("HTTP 500 AeroFlex"); };
+      else engine.resolveRemote = async () => { throw new Error("manifest fetch 500"); };
+      guardSuppliers(engine);
+      await engine.requestConsent(card("Lumbar support?"));
+      const failed = await (async () => (await engine.resolveRemote("https://spendwrit-supplier-a.pages.dev/x")).invoke())().catch((e: Any) => e);
+      expect(failed.toolResult, part).toBe(unreadCatalogue(A.label));
+    }
+  });
+
+  it("does not tell one supplier another's list price, or what the visitor adds mid-turn", async () => {
+    const { engine } = fakeEngine("items");
+    guardSuppliers(engine);
+    await (await engine.resolveRemote("https://spendwrit-supplier-a.pages.dev/x")).invoke();
+    const toB = { kind: "network", peerLabel: "Supplier B", peerOrigin: "spendwrit-supplier-b.pages.dev", requestText: "Is 389 normal?" };
+    await expect(engine.requestConsent(toB)).rejects.toThrow("Question not sent");
+    engine.streamTurn("hi").steer("make it 450 at most");
+    await expect(engine.requestConsent(card("Is 450 normal?"))).rejects.toThrow("Question not sent");
   });
 
   it("needs a read in each call, and wraps a cached session once", async () => {
     const { engine, session } = fakeEngine("items");
     const onSession = vi.fn();
     guardSuppliers(engine, { onSession });
-    const first = await engine.resolveRemote();
+    const first = await engine.resolveRemote("https://spendwrit-supplier-a.pages.dev/x");
     await first.invoke();
     const { invoke } = first;
-    expect((await engine.resolveRemote()).invoke).toBe(invoke);
+    expect((await engine.resolveRemote("https://spendwrit-supplier-a.pages.dev/x")).invoke).toBe(invoke);
     expect(onSession).toHaveBeenCalledExactlyOnceWith(session);
     engine.actions.execute = async () => [];
     expect((await first.invoke()).result.text).toMatch(/could not be read/);

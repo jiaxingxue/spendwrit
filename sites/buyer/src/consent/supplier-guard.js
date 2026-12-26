@@ -7,8 +7,9 @@
 //    they are, and its card shows only their first 140 characters. A refused question is never
 //    shown or sent; the agent reads why and can ask again without it.
 // 2. After a supplier answers: its agents must have read that supplier's own catalogue during
-//    this call. If they did not (no tool, an error, an empty reply), their words are replaced by
-//    a fixed sentence that names no product or price.
+//    this call. If they did not (no tool, an error, an empty reply), or if the answer names an SKU
+//    or dollar price that is not in it, a fixed sentence with no product or price replaces it.
+//    What the buyer's own agents write is not checked here; their instructions cover that.
 //
 // The runtime calls engine.requestConsent, engine.resolveRemote and engine.actions.execute by
 // name each time, so replacing them on the engine is enough. requestConsent is checked rather
@@ -16,57 +17,100 @@
 
 /* global URL */
 
-/** Zero-width and other invisible characters, which could split a number or a word. */
-const INVISIBLE = /[\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff]/g;
+/** Format and invisible characters, which could split a number or a word. */
+const INVISIBLE = /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 const plain = (text) => String(text ?? "").normalize("NFKC").replace(INVISIBLE, "").replace(/\s+/g, " ");
 
 const CODES = "USD|US\\$|EUR|GBP|CAD|AUD|JPY|CHF|dollars?|bucks|cents?|euros?|pounds sterling";
 const MONEY = [
   /[$€£¥₹]\s*\d|\d\s*[$€£¥₹]/,
   new RegExp(`\\b(?:${CODES})\\s*:?\\s*\\d`, "i"),
-  new RegExp(`\\d[\\d,.]*\\s*(?:k|thousand|hundred|million)?\\s*-?(?:US\\s+)?(?:${CODES})\\b`, "i"),
-  new RegExp(`\\b(?:hundred|thousand|grand|million)\\s+(?:US\\s+)?(?:${CODES})\\b`, "i"),
-  // "under 6,000", "max 5999", "up to 6k": a limit with a number too large to be a small quantity.
-  /\b(?:under|below|less than|no more than|not more than|at most|up to|max(?:imum)?(?: of)?|within|cap(?:ped)?(?: at| of)?|limit(?:ed)?(?: to| of)?|exceed(?:ing)?)\s+(?:\d{1,3}(?:[,.]\d{3})+|\d{4,}|\d+(?:\.\d+)?\s?k)\b/i,
+  new RegExp(`\\d\\s*-?(?:US\\s+)?(?:${CODES})\\b`, "i"),
+  /\b(?:hundred|thousand|grand|million)\b/i, // amounts in words
+  /\d\s*(?:grand|hundred|thousand|million)\b/i,
+  /\b\d+\.\d{2}(?![\d.]|\s*(?:mm|cm|m|kg|g|lbs?|inch|inches)\b)/, // 279.00
+  /\d(?:[\d ,.'’_]*\d)?\s*k?\s*(?:each|apiece|per (?:chair|unit|piece|item|desk|seat|one)|a (?:chair|unit|piece))\b/i, // a unit price
+  /[^\p{ASCII}\P{Nd}]/u, // digits of another script
 ];
-const BUDGET = /\bbudget|\bspend(?:ing)?\s+(?:cap|limit|up to|at most)|\b(?:price|cost|total)\s+(?:cap|ceiling|limit)\b|\b(?:most|maximum|max) (?:we|they|the (?:buyer|customer|visitor)|i) (?:can|will|would|could|want to)\b|\bwilling to (?:pay|spend)|\bcan(?:not|'t)? afford|\bapproval (?:limit|threshold)/i;
-const OTHERS = /\b(?:an)?other (?:supplier|vendor|seller|store|quote|offer|bid)s?\b|\b(?:competing|competitors?|rival) ?(?:supplier|vendor|quote|offer|price|bid)?s?\b|\bcheaper than\b/i;
+const BUDGET = /\bbudget|\bspend(?:ing)?\s+(?:cap|limit|up to|at most)|\b(?:price|cost|total)\s+(?:cap|ceiling|limit)\b|\b(?:our|the buyer's|their) (?:limit|ceiling|cap|maximum|funds)\b|\b(?:most|maximum|max) (?:we|they|the (?:buyer|customer|visitor)|i) (?:can|will|would|could|want to) (?:pay|spend|afford)|\bwilling to (?:pay|spend)|\bcan(?:not|'t)? afford|\bapproval (?:limit|threshold)/i;
+/** "budget" as a kind of product, not the buyer's budget. */
+const BUDGET_PRODUCT = /\bbudget[- ](?:friendly|priced)\b|\bbudget (?:chair|desk|model|option|line|range|version)s?\b/gi;
+const OTHERS = /\b(?:an)?other (?:supplier|vendor|seller|store|shop|compan(?:y|ie))s?\b|\banother (?:quote|offer|bid|price)\b|\b(?:competing|competitors?|rival)\b|\b(?:quoted|offered|cheaper|priced)\b[^.?!]*\belsewhere\b/i;
 const IDS = [
   /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
   // services/authority/src/ids.ts prefixes, and actor IDs.
   /\b(?:req|dec|qrq|awd|rcpt|whd|ksw|apc|chl|mdc|usr|svc|agt)_[A-Za-z0-9_-]{4,}/i,
+  /\b(?:req|po|inv|rcpt)-?\d{3,}/i,
   /\b(?:request|requisition|receipt|mandate|approval|award|decision) (?:id|number|no\.?|#)/i,
 ];
 
-/** The amounts of money of 100 or more in a text, as whole major units ("$6,000" and "6k USD" give 6000). */
-export function amountsIn(text) {
-  const out = new Set();
-  for (const m of plain(text).matchAll(/([$€£¥₹]\s*)?(\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s?(k\b)?(\s*(?:USD|EUR|GBP|dollars?|bucks)\b)?/gi)) {
-    const value = Number(m[2].replace(/,/g, "")) * (m[3] ? 1000 : 1);
-    if ((m[1] || m[4]) && value >= 100) out.add(value);
+/** What a number may count or measure in a product question. */
+const UNIT = /^\s*-?(?:mm|cm|m|km|inch(?:es)?|ft|feet|kg|g|gsm|lbs?|oz|tons?|ml|l|gb|tb|mb|mhz|ghz|hz|w|watts?|v|volts?|hours?|hrs?|days?|weeks?|months?|years?|cycles|sheets?|reams?|pages|units?|pieces?|pcs|items?|chairs?|desks?|seats?|monitors?|laptops?|cabinets?|sacks?|boxes|people|staff|employees)\b/i;
+const LIMIT = /\b(?:under|below|less than|no more than|not more than|at most|up to|max(?:imum)?(?: of)?|within|cap(?:ped)?(?: at| of)?|limit(?:ed)?(?: to| of| is)?|exceed(?:ing)?|beat|match|pay|spend|quoted|offers?|offered|costs?)\s+$/i;
+
+/**
+ * The numbers in a text that could be money: { value, limit }. "6k", "6,000", "6 000", "6.000" and
+ * "6'000" are all 6000. Left out: a number with a unit, a year, and part of a name (A-CHAIR-220, 1080p).
+ */
+function moneyLike(text) {
+  const out = [];
+  for (const m of text.matchAll(/\d{1,3}(?:[ ,.'’_]\d{3})+(?!\d)|\d+(?:\.\d+)?/g)) {
+    const before = text.slice(0, m.index);
+    let after = text.slice(m.index + m[0].length);
+    const grouped = /[ ,.'’_]\d{3}$/.test(m[0]);
+    let value = Number(grouped ? m[0].replace(/[ ,.'’_]/g, "") : m[0]);
+    const k = /^\s?k\b/i.exec(after);
+    if (k) { value *= 1000; after = after.slice(k[0].length); }
+    if (/[A-Za-z][-_]?$/.test(before) || /\b(?:ISO|EN|DIN|ANSI|BIFMA)\s$/.test(before)) continue;
+    if (UNIT.test(after) || (!k && /^[A-Za-z]/.test(after))) continue;
+    if (!grouped && !k && value >= 2024 && value <= 2035) continue;
+    out.push({ value, limit: LIMIT.test(before) });
   }
   return out;
 }
 
+/** The amounts of 100 or more that a visitor's text may mean as money, with or without a currency. */
+export const amountsIn = (text) => new Set(moneyLike(plain(text)).map((n) => n.value).filter((n) => n >= 100));
+
 /**
- * Why a question may not go to a supplier ([] = it may).
+ * Why a question may not go to a supplier ([] = it may). It is a check on patterns, so it can't
+ * catch every paraphrase; the visitor still sees the question on the consent card.
  *
  * :param text: The whole question the runtime would send.
  * :param to: { label, host } of the supplier it goes to; its own name is fine.
- * :param known: Amounts the visitor or a requisition named, refused even as bare numbers.
+ * :param known: Amounts the visitor or a requisition named, or another supplier's prices.
  */
 export function questionProblems(text, to = {}, known = new Set()) {
   const q = plain(text);
   const problems = [];
-  const bare = [...q.matchAll(/\d{1,3}(?:,\d{3})+|\d+/g)].map((m) => Number(m[0].replace(/,/g, "")));
-  if (MONEY.some((re) => re.test(q)) || bare.some((n) => known.has(n))) problems.push("an amount of money");
-  if (BUDGET.test(q)) problems.push("the budget");
+  if (MONEY.some((re) => re.test(q)) || moneyLike(q).some((n) => n.value >= 1000 || (n.value >= 100 && (n.limit || known.has(n.value))))) problems.push("an amount of money");
+  if (BUDGET.test(q.replace(BUDGET_PRODUCT, ""))) problems.push("the budget");
   const own = /\bsupplier[ _-]?([a-c])\b/i.exec(`${to.label ?? ""} ${to.host ?? ""}`)?.[1]?.toLowerCase();
-  const named = [...q.matchAll(/\bsuppliers?[ _-]+([a-c])\b((?:\s*(?:,|and|or|&|\/)+\s*[a-c]\b)*)/gi)]
-    .flatMap((m) => [m[1], ...(m[2].match(/\b[a-c]\b/gi) ?? [])]).map((x) => x.toLowerCase());
+  const named = [
+    ...[...q.matchAll(/\b(?:supplier|vendor|seller|company)s?[ _-]+([a-c])\b((?:\s*(?:,|and|or|&|\/)+\s*[a-c]\b)*)/gi)].flatMap((m) => [m[1], ...(m[2].match(/\b[a-c]\b/gi) ?? [])]),
+    ...[...q.matchAll(/\b([ABC])['’]s\b/g)].map((m) => m[1]),
+  ].map((x) => x.toLowerCase());
   if (OTHERS.test(q) || named.some((x) => x !== own)) problems.push("another supplier");
   if (IDS.some((re) => re.test(q))) problems.push("an internal ID");
   return problems;
+}
+
+/**
+ * True when a supplier's answer names an SKU or a price in dollars that its catalogue does not
+ * have. A price may be the list price, a published volume price or the saving, for any quantity.
+ */
+export function offCatalogue(text, catalogue) {
+  const t = plain(text);
+  const skus = new Set(catalogue.items.map((i) => i.sku));
+  if ([...t.matchAll(/\b[A-Z]-[A-Z]{2,}[A-Z0-9-]*\b/g)].some((m) => !skus.has(m[0]))) return true;
+  const units = catalogue.items.flatMap(({ unit_amount: { amount_minor: list } }) => [list, ...(catalogue.volume_rules ?? []).flatMap((r) => {
+    const price = Math.round((list * (10_000 - r.discount_bp)) / 10_000);
+    return [price, list - price];
+  })]).filter((n) => n > 0);
+  return [...t.matchAll(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)/g)].some((m) => {
+    const minor = Math.round(Number(m[1].replace(/,/g, "")) * 100);
+    return !units.some((u) => minor > 0 && minor % u === 0);
+  });
 }
 
 /** What the agent reads when its question is refused. It never repeats the refused words. */
@@ -76,6 +120,9 @@ export const refusal = (problems) => `Question not sent: it contains ${problems.
 
 /** The fixed answer when a supplier's catalogue was not read. */
 export const unreadCatalogue = (name) => `${name}: the catalogue could not be read, so there is no product or price to report from this supplier.`;
+
+/** The fixed answer when a supplier's agents read its catalogue and still named something else. */
+export const wrongAnswer = (name) => `${name}: its answer named a product or price that is not in its catalogue, so it is left out. Ask again to retry.`;
 
 /** True when a get_catalogue result is a catalogue with at least one item. */
 const isCatalogue = (r) => r?.ok !== false && Array.isArray(r?.items) && r.items.length > 0;
@@ -88,14 +135,21 @@ const isCatalogue = (r) => r?.ok !== false && Array.isArray(r?.items) && r.items
  */
 export function guardSuppliers(engine, { onSession = () => {} } = {}) {
   const known = new Set();
-  const reads = new Map(); // supplier base -> catalogues read so far
+  const read = new Map(); // supplier base -> { catalogue, count } as last read
   const labels = new Map(); // supplier host -> the name on its consent card
   const guarded = new WeakSet();
+  const note = (text) => { for (const n of amountsIn(text)) known.add(n); };
+  const nameOf = (base) => { const { host } = new URL(base); return labels.get(host) ?? host; };
 
   const runTurn = engine.runTurn.bind(engine);
-  engine.runTurn = (text, options) => {
-    for (const n of amountsIn(text)) known.add(n);
-    return runTurn(text, options);
+  engine.runTurn = (text, options) => { note(text); return runTurn(text, options); };
+  // What the visitor adds while a turn is running goes through the stream, not runTurn.
+  const streamTurn = engine.streamTurn.bind(engine);
+  engine.streamTurn = (...args) => {
+    const stream = streamTurn(...args);
+    const { steer } = stream;
+    stream.steer = (text) => { note(text); return steer(text); };
+    return stream;
   };
 
   const execute = engine.actions.execute.bind(engine.actions);
@@ -107,16 +161,21 @@ export function guardSuppliers(engine, { onSession = () => {} } = {}) {
     const receipts = await execute(plan, ...rest);
     (receipts ?? []).forEach((receipt, i) => {
       const entry = plan[i]?.entry;
-      if (entry?.name === "get_catalogue" && receipt.status === "succeeded" && isCatalogue(receipt.result)) reads.set(entry.base, (reads.get(entry.base) ?? 0) + 1);
+      if (entry?.name !== "get_catalogue" || receipt.status !== "succeeded" || !isCatalogue(receipt.result)) return;
+      read.set(entry.base, { catalogue: receipt.result, count: (read.get(entry.base)?.count ?? 0) + 1 });
     });
     return receipts;
   };
+
+  /** Amounts one supplier must not hear: the visitor's, and the other suppliers' list prices. */
+  const secretsFor = (host) => new Set([...known, ...[...read].filter(([base]) => new URL(base).host !== host)
+    .flatMap(([, { catalogue }]) => catalogue.items.map((i) => Math.floor(i.unit_amount.amount_minor / 100)))]);
 
   const requestConsent = engine.requestConsent.bind(engine);
   engine.requestConsent = async (info, composition) => {
     if (info?.kind === "network") {
       labels.set(info.peerOrigin, info.peerLabel);
-      const problems = questionProblems(info.requestText, { label: info.peerLabel, host: info.peerOrigin }, known);
+      const problems = questionProblems(info.requestText, { label: info.peerLabel, host: info.peerOrigin }, secretsFor(info.peerOrigin));
       if (problems.length) {
         engine.trace?.note("supplier_question_refused", { peerOrigin: info.peerOrigin, problems });
         throw new Error(refusal(problems));
@@ -125,20 +184,33 @@ export function guardSuppliers(engine, { onSession = () => {} } = {}) {
     return requestConsent(info, composition);
   };
 
+  /** Run one supplier step; if it fails, the agent reads the fixed sentence. The trace keeps the cause. */
+  const orUnread = async (base, step) => {
+    try { return await step(); } catch (cause) {
+      if (/^COMPOSITION_/.test(cause?.code ?? "")) throw cause; // the runtime words these itself
+      const text = unreadCatalogue(nameOf(base));
+      throw Object.assign(new Error(text, { cause }), { toolResult: text });
+    }
+  };
+
   const resolveRemote = engine.resolveRemote.bind(engine);
-  engine.resolveRemote = async (...args) => {
-    const session = await resolveRemote(...args);
+  engine.resolveRemote = async (ref, ...rest) => {
+    const session = await orUnread(new URL(ref, engine.top?.base), () => resolveRemote(ref, ...rest));
     if (guarded.has(session)) return session;
     guarded.add(session);
     onSession(session);
     const invoke = session.invoke.bind(session);
     session.invoke = async (...call) => {
-      const before = reads.get(session.base) ?? 0;
-      const answer = await invoke(...call);
-      if ((reads.get(session.base) ?? 0) > before) return answer;
-      const host = new URL(session.base).host;
-      engine.trace?.note("supplier_answer_replaced", { peerOrigin: host, reason: "catalogue not read" });
-      return { ...answer, result: { ...answer.result, text: unreadCatalogue(labels.get(host) ?? host), presentation: null } };
+      const before = read.get(session.base)?.count ?? 0;
+      const answer = await orUnread(session.base, () => invoke(...call));
+      const now = read.get(session.base);
+      const unread = (now?.count ?? 0) <= before;
+      // The model reads the whole result as JSON, so every part of it is checked.
+      if (!unread && !offCatalogue(JSON.stringify(answer.result), now.catalogue)) return answer;
+      engine.trace?.note("supplier_answer_replaced", { peerOrigin: new URL(session.base).host, reason: unread ? "catalogue not read" : "not in its catalogue" });
+      // A new result, never a copy: the old one can hold the same words in other fields.
+      const text = (unread ? unreadCatalogue : wrongAnswer)(nameOf(session.base));
+      return { slyData: answer.slyData, result: { cruse: 1, text, presentation: null, source: answer.result?.source } };
     };
     return session;
   };

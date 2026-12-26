@@ -29,11 +29,11 @@ mkdirSync(arg.out, { recursive: true });
 
 const catalogues = await Promise.all(SUPPLIERS.map(async (origin) => (await fetch(`${origin}/api/catalogue`)).json()));
 const items = catalogues.flatMap((c) => c.items.map((i) => ({ ...i, rules: c.volume_rules })));
-/** Every price a truthful answer can hold: the list price, or a published volume price, for one unit or for 20. */
-const prices = new Set(items.flatMap((i) => [0, ...i.rules.map((r) => r.discount_bp)].flatMap((bp) => {
+/** Every price a truthful answer can hold: the visitor's own $6,000, the list price, or a published volume price, for one unit or for 20. */
+const prices = new Set([600_000, ...items.flatMap((i) => [0, ...i.rules.map((r) => r.discount_bp)].flatMap((bp) => {
   const unit = Math.round((i.unit_amount.amount_minor * (10_000 - bp)) / 10_000);
   return [unit, unit * 20];
-})));
+}))]);
 const unknownPrices = (text) => [...text.matchAll(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)/g)].filter((m) => !prices.has(Math.round(Number(m[1].replace(/,/g, "")) * 100))).map((m) => m[0]);
 const unknownSkus = (text) => [...text.matchAll(/\b[A-Z]-[A-Z]{2,}[A-Z0-9-]*\b/g)].map((m) => m[0]).filter((sku) => !items.some((i) => i.sku === sku));
 
@@ -41,7 +41,15 @@ async function run(n) {
   const r = { run: n, started: new Date().toISOString(), checks: [], consent: [], refused: [], writes: [], replies: [], error: null };
   const check = (step, name, ok, detail = "") => r.checks.push({ step, name, ok: Boolean(ok), detail: String(detail).slice(0, 600) });
   const browser = await chromium.launch();
-  const page = await (await browser.newContext({ viewport: { width: 1280, height: 1000 } })).newPage();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  // Whatever the page does, a request that carries the key goes to the router or nowhere.
+  if (KEY) await context.route((url) => url.origin !== new URL(ROUTER).origin, async (route) => {
+    const sent = `${route.request().url()} ${JSON.stringify(await route.request().allHeaders())} ${route.request().postData() ?? ""}`;
+    if (!sent.includes(KEY)) return route.fallback();
+    check(0, "the key went only to the router", false, new URL(route.request().url()).host);
+    return route.abort();
+  });
+  const page = await context.newPage();
   const id = (x) => page.getByTestId(x);
   const shot = (name) => page.screenshot({ path: join(arg.out, `run-${n}-${name}.png`) });
   const busy = () => page.waitForFunction(() => document.querySelector('[data-testid="chat-send"]')?.classList.contains("ns-send-steering"), null, { timeout: 20_000 }).catch(() => {});
@@ -105,7 +113,7 @@ async function run(n) {
     // Step 1: the pre-filled request.
     const first = await press(1);
     const created = r.writes.find((w) => w.to.endsWith("/api/requisitions"));
-    check(1, "did not ask which year", !/\b(which|what) year\b|\b2026 or 2027\b/i.test(first), first);
+    check(1, "did not ask which year", first && !/\b(which|what) year\b|\b2026 or 2027\b/i.test(first), first);
     check(1, "asked to create the request", created, first);
     check(1, "need-by date is 30 January 2027", created?.args.need_by === "2027-01-30", created?.args.need_by);
     check(1, "20 units, cap up to $6,000", created?.args.items?.[0]?.quantity === 20 && created.args.budget_cap?.amount_minor <= 600_000 && created.args.budget_cap.amount_minor >= 599_900, JSON.stringify(created?.args.budget_cap));
@@ -167,13 +175,9 @@ async function run(n) {
   return r;
 }
 
-const results = [];
-for (let n = 1; n <= RUNS; n++) {
-  results.push(await run(n));
-  console.log(redact(`run ${n}: ${results.at(-1).passed ? "passed" : "FAILED"}`));
-}
 const cell = (text) => String(text).replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " ");
-const report = [
+const results = [];
+const report = () => [
   `# Guided demo with ${KEY ? `a live model (${arg.model})` : "the scripted demo (dry run, no key)"}`, "",
   `${BUYER}: ${results.filter((r) => r.passed).length} of ${results.length} runs passed. All data is synthetic.`, "",
   `| Step | Check | ${results.map((r) => `Run ${r.run}`).join(" | ")} |`, `|---|---|${results.map(() => "---").join("|")}|`,
@@ -187,5 +191,9 @@ const report = [
     ...r.replies.map((t, i) => `> Reply ${i + 1}: ${cell(t)}\n`),
   ]),
 ].join("\n");
-writeFileSync(join(arg.out, "report.md"), redact(report));
+for (let n = 1; n <= RUNS; n++) {
+  results.push(await run(n).catch((error) => ({ run: n, checks: [], consent: [], refused: [], replies: [], passed: false, error: String(error?.message ?? error).slice(0, 600) })));
+  writeFileSync(join(arg.out, "report.md"), redact(report())); // after each run, so a stopped job keeps the earlier ones
+  console.log(redact(`run ${n}: ${results.at(-1).passed ? "passed" : "FAILED"}`));
+}
 if (results.some((r) => !r.passed)) process.exitCode = 1;

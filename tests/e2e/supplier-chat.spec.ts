@@ -43,7 +43,7 @@ async function script(page: Page, { question = () => QUESTION, invent = false }:
       else text = after.map((t) => (t.startsWith("{") ? (JSON.parse(t) as { text: string }).text : t)).join("\n");
       if (calls.length) tries++;
     } else if (invent) {
-      text = INVENTED; // a storefront model that never looks anything up
+      text = JSON.stringify({ Mode: "Fulfill", Name: "storefront", Response: INVENTED }); // never looks anything up
     } else if (offered.includes("catalogue_agent")) {
       if (!after.length) calls = [{ name: "catalogue_agent", args: { request: QUESTION } }];
       else text = `Supplier says: ${(JSON.parse(after[0]!) as { text: string }).text}`;

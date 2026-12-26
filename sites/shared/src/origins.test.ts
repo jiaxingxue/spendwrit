@@ -166,7 +166,7 @@ describe("reads shared with the Buyer Desk (bridge/bridge-actions.js)", () => {
     const { buyerOriginFor } = await kit();
     expect(buyerOriginFor("supplier-a")).toBe(BUYER);
     expect(buyerOriginFor("supplier-a", "https://spendwrit-supplier-a.pages.dev", "production")).toBe(BUYER);
-    for (const [origin, deploy] of [["https://evil.example", ""], ["https://pr-7.spendwrit-pv-supplier-b.pages.dev", "preview"], ["https://pr-7.spendwrit-supplier-a.pages.dev", ""], ["https://spendwrit-supplier-a.pages.dev", "preview"], ["", "preview"]]) {
+    for (const [origin, deploy] of [["https://evil.example", ""], ["https://pr-7.spendwrit-pv-supplier-b.pages.dev", "preview"], ["https://pr-7.spendwrit-supplier-a.pages.dev", ""], ["https://spendwrit-supplier-a.pages.dev", "preview"], ["", "preview"], ["https://pr-7.spendwrit-pv-supplier-a.pages.dev", "production"]]) {
       expect(() => buyerOriginFor("supplier-a", origin, deploy), origin).toThrow(/SITE_ORIGIN/);
     }
   });

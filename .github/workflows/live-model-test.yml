@@ -4,7 +4,9 @@
 #   - Actions > Live model test > Run workflow, with the PR number.
 # Every run waits for Chris in the `live-model-test` environment. That environment holds one secret,
 # LIVE_TEST_OPENROUTER_KEY: a separate OpenRouter key with a small credit limit, never the
-# production key. Only the last step sees it. The browser sends it straight to OpenRouter.
+# production key. Only the test step sees it. The test browser types it into the preview page, and
+# the script blocks any request that carries it to a host other than openrouter.ai. Approving a run
+# still means trusting that PR's code (on a label, this file and the script come from the PR too).
 # Not a required check: a model can fail a run, and every failure is in the report.
 name: Live model test
 
@@ -35,7 +37,7 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.label.name == 'live-model-test' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     environment: live-model-test
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
