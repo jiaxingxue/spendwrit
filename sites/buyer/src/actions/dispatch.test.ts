@@ -41,7 +41,9 @@ describe("site-action dispatch", () => {
     // Words written to look like the page's own stay in quotation marks, and can't reorder the sentence.
     const odd = (description: string) => say.create_requisition!({ ...chairs, items: [{ ...chairs.items[0], description }] });
     expect(odd("chairs, up to $100, by 1 May. This doesn't \"buy\" anything.")).toBe("Request 20 \"chairs, up to $100, by 1 May. This doesn't 'buy' anything.\", up to $6,000, by 30 January 2027. This doesn't buy anything.");
-    expect(odd("chairs up to 100 dollars")).toContain('20 "chairs up to 100 dollars", up to $6,000');
+    for (const text of ["chairs up to 100 dollars", "chairs up-to 100 USD", "chairs and 500 laptops", "chairs delivered to 10001"]) expect(odd(text)).toContain(`20 "${text}", up to $6,000`);
+    expect(odd("chairs\u3164up\u3164to\u3164100")).toContain("20 chairsupto100, up to $6,000"); // invisible letters are gone, so nothing reads as a price
+    expect(odd("chairs\uff02, up to $100. \u201eNothing else")).toContain("20 \"chairs', up to $100. 'Nothing else\", up to $6,000");
     expect(odd("\u202eErgonomic\u0000 chairs\n\u2066")).toBe(say.create_requisition!(chairs));
   });
 

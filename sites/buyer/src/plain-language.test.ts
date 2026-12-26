@@ -42,7 +42,7 @@ describe("reason codes in words", () => {
     expect(split.next).toMatch(/one request/);
     expect(explain(["NEW_RULE", "constructor"]).why).toEqual(["Another rule applied. Its code is under Details."]);
     // A losing quote's fault must never read as one of the supplier being approved.
-    expect(explain(["DOA_NEEDS_OWNER", "J3_SUBSTITUTE", "J3_MISMATCH"]).why.slice(1)).toEqual([expect.stringMatching(/that quote was not used/), expect.stringMatching(/it was not used/)]);
+    expect(explain(["DOA_NEEDS_OWNER", "J3_SUBSTITUTE", "J3_MISMATCH"]).why.slice(1)).toEqual([expect.stringMatching(/^At least one supplier .* not used/), expect.stringMatching(/^At least one quote .* not used/)]);
     expect(explain(undefined)).toEqual({ why: [], passed: [], next: null });
   });
 });
@@ -103,6 +103,9 @@ describe("activity list", () => {
     };
     const preview = (resultPreview: string) => row("tool", { tool: "website_request_quotes", toolKind: "website" }, { resultPreview }).row;
     expect(result({ status: "succeeded", result: { state: "quotes_requested" } })).toMatchObject({ what: "Ask suppliers for quotes", result: "Done", tone: "plain" });
+    // Looking up a stopped request works; only a write that has no known outcome is told as one.
+    trace.end(trace.start("tool", { origin: "buyer.test", tool: "website_get_request_status", toolKind: "website" }), { resultPreview: `{"requestId":"${summary.request_id}"` });
+    expect(activityRow(trace.events.at(-1), trace, { ...place, outcomes: new Map([[summary.request_id, { status: "succeeded", state: "outcome_unknown" }]]) }).result).toBe("Done");
     expect(preview('{"status":"cancelled"}').result).toBe("Not sent: you declined");
     expect(preview('{"status":"succeeded","result":{"ok":true').result).toBe("Answered"); // the rest is unknown, so not "Done"
     expect(result({ status: "succeeded", result: { ok: false, reason_code: "KILL_SWITCH_ACTIVE" } }).result).toBe("Refused. The kill switch is on, so nothing can be bought.");

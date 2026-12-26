@@ -28,14 +28,18 @@ export function destinationOf(definition) {
 
 const listed = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
+/** Words that could continue our own sentence: another item, a price, a date, an address or a promise. */
+const JOINS = /\b(?:and|or|plus|to|by|up|at|from|for|on|in|until|before|after|not|no|this|usd|dollars?|cents?|total|free|buy\w*|pay\w*|cost\w*|order\w*|deliver\w*)\b/i;
+
 /**
- * Words a model or a visitor wrote, for use inside our own sentence. Control and direction marks go, and
- * anything that is more than a plain name is put in quotation marks, so it can't pass for the page's words.
+ * Words a model or a visitor wrote, for use inside our own sentence. Invisible and direction marks go. Only
+ * a short plain name stands bare; anything else is put in quotation marks (and isolated, if its letters
+ * could run the other way), so it can't pass for the page's words.
  */
 function theirs(text) {
-  const clean = text.replace(/[\p{C}\p{Z}\s]+/gu, (m) => (/[\p{Z}\s]/u.test(m) ? " " : "")).trim().replace(/["\u201c\u201d]/g, "'");
-  const plain = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} &'/-]*$/u.test(clean) && clean.split(" ").length <= 6 && !/\b(?:up to|by \d|buy|pay|order)\b/i.test(clean);
-  return plain ? inSentence(clean) : `"${clean}"`;
+  const clean = text.replace(/[\p{Z}\s]+/gu, " ").replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "").trim().replace(/(?!['\u2019])\p{Quotation_Mark}/gu, "'");
+  if (/^[A-Za-z0-9][A-Za-z0-9 '/-]*$/.test(clean) && clean.split(" ").length <= 5 && !JOINS.test(clean)) return inSentence(clean);
+  return /^[ -~]*$/.test(clean) ? `"${clean}"` : `"\u2068${clean}\u2069"`;
 }
 
 /** "Ergonomic chairs" reads "ergonomic chairs" inside a sentence; "USB hubs" stays as it is. */

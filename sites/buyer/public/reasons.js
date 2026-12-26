@@ -97,8 +97,8 @@ export const PASSED = {
  */
 const WHERE = {
   purchase: {
-    J3_SUBSTITUTE: "One supplier offered a different item from the one requested, so that quote was not used.",
-    J3_MISMATCH: "One quote didn't match the request, so it was not used.",
+    J3_SUBSTITUTE: "At least one supplier offered a different item from the one requested. Such a quote is not used.",
+    J3_MISMATCH: "At least one quote didn't match the request. Such a quote is not used.",
   },
   quote: { BUDGET_EXCEEDED: "The total is over the limit set for this purchase." },
 };

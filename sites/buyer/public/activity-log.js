@@ -41,7 +41,7 @@ function agentOf(trace, id, home) {
  * What came of a site action. The trace keeps only the start of a result, which is too short to hold its
  * state, so `outcomes` has the state of each whole receipt by request ID. Without it, "Done" is not claimed.
  */
-function actionResult(preview, outcomes) {
+function actionResult(tool, preview, outcomes) {
   const text = String(preview ?? "");
   const receipt = outcomes?.get(/"requestId"\s*:\s*"([\w-]+)"/.exec(text)?.[1]);
   const status = receipt?.status ?? /"status"\s*:\s*"(\w+)"/.exec(text)?.[1];
@@ -49,6 +49,7 @@ function actionResult(preview, outcomes) {
   if (status === "unknown") return ["Outcome unknown. It is not sent again", "warn"];
   if (!receipt) return ["Answered"];
   if (receipt.ok === false) return [`Refused. ${explain(receipt.reason_code ? [receipt.reason_code] : []).why.join(" ")}`.trim(), "bad"];
+  if (!/(?:create_requisition|request_quotes)$/.test(String(tool))) return ["Done"]; // a read: its own answer arrived
   if (receipt.state === "blocked") return ["Blocked by policy", "bad"];
   if (receipt.state === "outcome_unknown") return ["Outcome unknown. It is not sent again", "warn"];
   return ["Done"];
@@ -78,7 +79,7 @@ export function activityRow(ev, trace, { home = "", siteOrigin = "https://site.i
     case "tool": {
       const who = agentOf(trace, ev.parent, home);
       if (ev.toolKind === "agent") return row(who, `Handed over to ${words(ev.tool)}`, ["Finished"]);
-      if (ev.toolKind === "website") return row(who, toolLabel(ev.tool), actionResult(ev.resultPreview, outcomes));
+      if (ev.toolKind === "website") return row(who, toolLabel(ev.tool), actionResult(ev.tool, ev.resultPreview, outcomes));
       // Contact with another site has its own rows; only a contact that never started is told here.
       if (/network/.test(ev.toolKind ?? "")) return ending && (failed || /^Skipped/.test(ev.resultPreview ?? "")) ? row(who, "Ask another site", ["Skipped", "warn"]) : null;
       return row(who, toolLabel(ev.tool), /^Error/.test(ev.resultPreview ?? "") ? ["Failed", "bad"] : ["Done"]);
