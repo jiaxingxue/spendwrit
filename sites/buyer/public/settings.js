@@ -214,19 +214,6 @@ export function routerLabel(endpoint, siteOrigin) {
   return `${u.host} (your own router)`;
 }
 
-/** Show each model call's router in the activity panel. */
-export function mountActivity(doc, trace, siteOrigin) {
-  const list = doc.querySelector("#activity-list");
-  if (!list || !trace) return;
-  trace.addEventListener("event", (e) => {
-    const ev = e.detail;
-    if (ev?.kind !== "model_call" || ev.phase !== "start") return;
-    const li = doc.createElement("li");
-    li.textContent = `Model call via ${routerLabel(ev.endpoint || "", siteOrigin)}`;
-    list.append(li);
-  });
-}
-
 /**
  * The router a BYOK-only site's manifest names (llm_router.byok_router) and the runtime's
  * suggested model for it, or null when the router is missing or on a SpendWrit origin.

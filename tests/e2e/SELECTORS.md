@@ -16,11 +16,12 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 | `consent-card` | Consent card before a third-party contact; its text names the destination host (e.g. Supplier A's configured host) and purpose |
 | `consent-approve`, `consent-deny` | Buttons on the consent card |
 | `write-confirm-dialog` | The runtime's write dialog, shown before every `write` action |
+| `write-confirm-summary` | What the write does, in plain words, written by the page from the arguments |
 | `write-confirm-destination` | Method and path, e.g. `POST /api/requisitions` (and the origin) |
 | `write-confirm-args` | The arguments as JSON |
 | `write-confirm-request-id` | Only the request ID (UUID v4); it is sent as `Idempotency-Key` |
 | `write-confirm-approve`, `write-confirm-deny` | Dialog buttons; deny sends nothing |
-| `activity-panel` | Activity panel: router per model call (`/llm/default` or the BYOK router host), contacted origins, tool calls, consent decisions, errors, receipts; keys redacted |
+| `activity-panel` | Activity panel: router per model call (`/llm/default` or the BYOK router host), contacted origins, tool calls, consent decisions, errors, receipts; keys redacted. On the Buyer Desk each row has a time, who, what, model and result, and the visitor's own answers |
 | `agent-files-manifest`, `agent-files-network` | Footer "Agent files" links (`href` to `agent-manifest.json` and `spendwrit_buyer.network.json`) |
 | `lab-check-1` … `lab-check-7` | Conformance lab (`/lab`) buttons for the §6 checks |
 | `lab-result-1` … `lab-result-7` | Result for each; `data-status="pass"` or `"fail"` when settled. The specs never trust the badge alone: #3 must POST to the buyer's `/mcp`; #4 fetches Supplier A's `agent-manifest.json` and `spendwrit_supplier_a.network.json`, runs it on the visitor's router and shows the peer's reply text; #5 loads Supplier B and never contacts B's own router; #6 says "none" when no private context reached the peer |
@@ -31,13 +32,13 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 | `persona-current` | Shows the active persona |
 | `guided-demo-open`, `guided-demo-step-1` … `guided-demo-step-6`, `guided-demo-reset` | Guided judge demo panel |
 | `approver-inbox`, `inbox-filter`, `inbox-refresh`, `inbox-status`, `inbox-cards` | Approver inbox: which cards to show, reload, a line on what is shown, the list |
-| `approval-card` | One card; `data-status` is `pending`, `approved`, `denied` or `expired`. Inside it: `approval-amount`, `approval-payee`, `approval-lines`, `approval-outcome`, `approval-reasons`, `approval-quote-hash` (signed fields and policy result only) and `approval-note` (closed, labelled "agent's note, not verified") |
+| `approval-card` | One card; `data-status` is `pending`, `approved`, `denied` or `expired`. Inside it: `approval-amount`, `approval-payee`, `approval-lines`, `approval-outcome`, `approval-reasons` (in words), `approval-need-by`, `approval-delivery`, `quotes` with one `quote` per supplier asked (`approval-no-quotes` if they could not be loaded, else `approval-scope`: what the approval covers), `approval-note` (closed, labelled "agent's note, not verified") and `approval-details` (closed: `approval-quote-hash`, signing key, `approval-codes`) |
 | `approval-approve`, `approval-deny`, `approval-why-not` | Open the confirmation; disabled, with the reason, where the authority would refuse |
 | `approval-request-id`, `approval-digest`, `approval-confirm`, `approval-cancel` | Confirmation: the `Idempotency-Key` and decision digest that will be sent; one press sends one decision |
 | `approval-result`, `approval-check-status` | What the authority answered. With no clear answer the status is read; the decision is never sent again |
-| `purchase-status`, `purchase-list`, `purchase-empty`, `purchase-refresh` | Purchases started in this tab |
-| `purchase`, `purchase-state`, `purchase-text`, `purchase-network`, `purchase-verifier` | One purchase; `data-state` is the authority's state and `data-tone="good"` only once paid. The network label is the authority's response header. The link opens the Verifier with the request ID in the fragment |
-| `verify-request-id`, `verify-run`, `verify-status` | Verifier: the request ID that created the purchase |
+| `purchase-status`, `purchase-list`, `purchase-empty`, `purchase-refresh`, `purchase-checked` | Purchases started in this tab, and when they were last read |
+| `purchase`, `purchase-state`, `purchase-text`, `purchase-network`, `purchase-what`, `purchase-reasons`, `purchase-next`, `purchase-verifier`, `purchase-details`, `purchase-codes` | One purchase; `data-state` is the authority's state and `data-tone="good"` only once paid. The network label is the authority's response header. The link opens the Verifier with the request ID in the fragment |
+| `verify-request-id`, `verify-run`, `verify-status`, `verify-again` | Verifier: the request ID that created the purchase, what the check found and when, and a new check |
 | `verify-verdict`, `verify-outcome`, `verify-receipt` | `data-result="pass"` only if every check passed and the chain holds that request; what the receipts record (`data-outcome` `paid`, `not_paid`, `unknown`); one per receipt |
 | `tamper-run`, `tamper-result` | Edits one amount on a copy in the browser and shows the break |
 | `synthetic-data-banner` | "SANDBOX, no real money · Synthetic data" banner |

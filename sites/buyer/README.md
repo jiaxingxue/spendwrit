@@ -9,7 +9,7 @@ public files, plus the judge-path surfaces: synthetic-data banner, labelled pers
 the authority's signed session, the six-step guided demo with "Reset demo", and the Conformance
 lab (`/lab`, below). Day 5: BYOK straight from the browser (AI model settings), `/llm/default`
 (site-funded default model with budget, reserve and limits) and the `/api/*` header allowlist.
-Not here yet: the chat's full activity panel (Day 6; only model-call lines today), approver
+Not here yet: approver
 inbox, zero-key replay.
 
 ## Layout
@@ -24,12 +24,14 @@ inbox, zero-key replay.
 | `src/server/forward.ts` | Pages Functions helper: forwards to the authority Worker binding with an explicit request-header allowlist (with MCP 2026-07-28's `Origin`, `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*`) and the raw body (Stripe-Signature and Stripe-Version, and no cookie, only on `POST /api/stripe/issuing-authorization`; X-Slack-Signature and X-Slack-Request-Timestamp, and no cookie, only on `POST /api/slack/interactions`); answers 503 until WS4 binds it |
 | `public/lab.html`, `lab.js`, `lab-checks.js` | Conformance lab (`/lab`, design §3.1): buttons for the seven MVP Profile 0.3 §6 checks and the four §6.7 errors, an activity panel and an exportable network log. Each check runs the runtime's own code (validator, peer gate, cycle check, call limits, consent, routing); see "Conformance lab" below |
 | `public/lab-fixtures/` | Synthetic, deliberately invalid network for the "invalid network" case. Listed in no manifest |
-| `public/activity.js` | Activity panel: router per model call, origins contacted, consent, limits, errors; never a key |
+| `public/activity-log.js` | The Buyer Desk's activity list: time, agent, action, model and result from the runtime's trace, plus the visitor's own answers (consent, write dialog, approval), which the trace does not hold. Never a key, message or argument; the signed receipts stay the audit record |
+| `public/reasons.js`, `public/quotes.js` | Reason codes in plain words, and a purchase's items and quotes (`GET /api/requests/{id}/purchase`) as the purchase status and the approval card show them. Display only |
+| `public/activity.js` | The lab's activity panel: router per model call, origins contacted, consent, limits, errors; never a key |
 | `src/consent/consent-card.js` | Consent card the runtime asks before each peer contact (`engine.onConsent`). Protected |
 | `public/inbox.js`, `public/purchase.js` | Approver inbox and purchase status. A decision or status is never guessed: with no clear answer the page reads the request's status and sends nothing again |
 | `functions/` | `/api/*`, `/mcp`, `/llm/default/*` (`functions/llm/`, protected) and the two public key files (`../shared/keys.ts`). Never a BYOK proxy |
 | `public/site.js`, `public/assistant.js` | Page script: the buyer-only persona switch and guided demo (`site.js`) on the page core shared with the other origins (`assistant.js`: runtime boot, settings, chat test IDs; `sites/shared/origin-build.mjs` copies it) |
-| `public/settings.js` | AI model settings (BYOK) and the activity panel's model-call lines; network guard. Also copied to the other origins, which use its `siteRouter` mode (no default model) |
+| `public/settings.js` | AI model settings (BYOK), router names for the activity list; network guard. Also copied to the other origins, which use its `siteRouter` mode (no default model) |
 | `scripts/build.mjs` | HOCON → `public/spendwrit_buyer.network.json` with the runtime's parser and validator; assembles `public/` |
 | `public/` | Pages output: `index.html`, `site.js`, `styles.css`, `agent-manifest.json`, `spendwrit_buyer.network.json` (generated, committed), `links.json`, `bridge/`, `404.html` (no script, strict CSP; Pages serves it for unknown paths instead of `index.html`), `_headers` |
 

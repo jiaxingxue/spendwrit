@@ -151,6 +151,9 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
           if (checkout && status.state === "approved" && status.requisition_id) schedule(checkout.start(status.requisition_id, demoRun(persona)));
           return json(status);
         }
+        if ((m = path.match(/^\/api\/requests\/([^/]+)\/purchase$/)) && request.method === "GET") {
+          return json(await service.getPurchase(persona, decodeURIComponent(m[1]!)));
+        }
         throw new ProblemError("notFound");
       } catch (error) {
         if (error instanceof ProblemError) {

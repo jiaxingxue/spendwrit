@@ -50,21 +50,21 @@
           <p class="step-actions"><button type="button" data-testid="guided-demo-run-1" data-run="1">Switch to requester and send it</button> <label><input type="checkbox" data-testid="guided-demo-done-1" data-done="1"> Done</label></p>
         </li>
         <li data-testid="guided-demo-step-2" data-step="2">
-          <h3>Approve the consent cards</h3>
-          <p>The buyer agent asks before it loads each supplier's agents: one consent card per supplier.</p>
-          <p class="look-for"><strong>Look for:</strong> the exact supplier origin on each card; nothing is fetched from a supplier before you approve. <strong>Control:</strong> peer-load consent.</p>
+          <h3>Check the write dialog</h3>
+          <p>Before your request is sent, a dialog says in plain words what will happen. It comes back before the assistant asks suppliers for quotes, so expect it twice.</p>
+          <p class="look-for"><strong>Look for:</strong> the summary, then the destination, the arguments and the request ID under Technical details; the same request ID appears later on the receipt. <strong>Control:</strong> write confirmation.</p>
           <p class="step-actions"><label><input type="checkbox" data-testid="guided-demo-done-2" data-done="2"> Done</label></p>
         </li>
         <li data-testid="guided-demo-step-3" data-step="3">
-          <h3>Check the write dialog</h3>
-          <p>Before <em>Submit requisition</em> is sent, the runtime shows a write dialog.</p>
-          <p class="look-for"><strong>Look for:</strong> the destination, the arguments and the request ID; the same request ID appears later on the receipt. <strong>Control:</strong> write confirmation.</p>
+          <h3>Answer the consent cards</h3>
+          <p>If the assistant has a question for a supplier, it asks you before it loads that supplier's agents: one consent card per supplier. The scripted replies ask no questions, so they show no card.</p>
+          <p class="look-for"><strong>Look for:</strong> the exact supplier site on each card; nothing is fetched from a supplier's site by this page before you allow it. <strong>Control:</strong> peer-load consent.</p>
           <p class="step-actions"><label><input type="checkbox" data-testid="guided-demo-done-3" data-done="3"> Done</label></p>
         </li>
         <li data-testid="guided-demo-step-4" data-step="4">
           <h3>Switch to manager and approve</h3>
-          <p>Use the labelled persona switch to act as the <em>manager</em>, then approve the card in the approver inbox (Slack shows the same card).</p>
-          <p class="look-for"><strong>Look for:</strong> the requester cannot approve their own request; the card shows only signed fields. <strong>Control:</strong> separation of duties and human approval.</p>
+          <p>Use the labelled persona switch to act as the <em>manager</em>, then approve the card in the approver inbox.</p>
+          <p class="look-for"><strong>Look for:</strong> the requester cannot approve their own request; the price and items on the card are the ones the supplier signed, next to the other quotes. <strong>Control:</strong> separation of duties and human approval.</p>
           <p class="step-actions"><button type="button" data-testid="guided-demo-run-4" data-run="4">Switch to manager and open the inbox</button> <label><input type="checkbox" data-testid="guided-demo-done-4" data-done="4"> Done</label></p>
         </li>
         <li data-testid="guided-demo-step-5" data-step="5">
@@ -75,7 +75,7 @@
         </li>
         <li data-testid="guided-demo-step-6" data-step="6">
           <h3>Try a blocked case and the Conformance lab</h3>
-          <p>As the requester, try a disguised split: <q data-testid="guided-demo-prompt-6">8 more ergonomic chairs for $2,400 as a separate request</q>. Then run the §6 checks in the Conformance lab.</p>
+          <p>As the requester, try a split purchase: <q data-testid="guided-demo-prompt-6">8 more ergonomic chairs for $2,400 as a separate request</q>. Then run the §6 checks in the Conformance lab.</p>
           <p class="look-for"><strong>Look for:</strong> the specific reason the request is stopped; each lab check passes or fails visibly. <strong>Control:</strong> policy rules that look across requests.</p>
           <p class="step-actions"><button type="button" data-testid="guided-demo-run-6" data-run="6">Switch to requester and send it</button> <a data-testid="guided-demo-lab" href="./lab">Open the Conformance lab</a> <label><input type="checkbox" data-testid="guided-demo-done-6" data-done="6"> Done</label></p>
         </li>
@@ -141,11 +141,12 @@
         <h2 id="purchase-heading" tabindex="-1">Purchase status</h2>
         <p class="note" data-testid="purchase-empty">Purchases you start in this tab appear here. Synthetic data; no real money.</p>
         <ul class="card-list" data-testid="purchase-list" aria-live="polite"></ul>
+        <p class="note" data-testid="purchase-checked" hidden></p>
         <button type="button" data-testid="purchase-refresh">Refresh</button>
       </section>
       <section class="activity" data-testid="activity-panel" aria-labelledby="activity-heading">
         <h2 id="activity-heading">Activity</h2>
-        <p class="note">Each model call and the router it went to. Keys are never shown.</p>
+        <p class="note">What the agents did and what you allowed, in this tab only. Keys and message text are never shown. The signed receipts are the audit record, not this list: <a data-testid="activity-verifier" href="https://spendwrit-verifier.pages.dev/" target="_blank" rel="noopener noreferrer">check them in the Verifier</a>.</p>
         <ol id="activity-list"></ol>
       </section>
     </main>

@@ -10,6 +10,8 @@
 // - A write is confirmed by the patched runtime before execute() runs. The dialog shows the
 //   destination (method, origin and path), the arguments and the request ID; the same
 //   request ID goes out as the Idempotency-Key header.
+// - The dialog opens with summarize()'s sentence, written here from the validated arguments the
+//   request will carry, never by an agent. The destination, arguments and request ID stay below it.
 // - The response must carry the same request ID, or the call is an error.
 // - A network failure, timeout or 5xx after a write starts throws, so the runtime reports
 //   "outcome unknown" and never repeats the write. A 4xx is a refusal: nothing was done.
@@ -23,6 +25,51 @@ export function destinationOf(definition) {
   const { method, path } = definition.destination;
   return { method, path };
 }
+
+const listed = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+/** Words that could continue our own sentence: another item, a price, a date, an address or a promise. */
+const JOINS = /\b(?:and|or|plus|to|by|up|at|from|for|on|in|until|before|after|not|no|this|usd|dollars?|cents?|total|free|buy\w*|pay\w*|cost\w*|order\w*|deliver\w*)\b/i;
+
+/**
+ * Words a model or a visitor wrote, for use inside our own sentence. Invisible and direction marks go. Only
+ * a short plain name stands bare; anything else is put in quotation marks (and isolated, if its letters
+ * could run the other way), so it can't pass for the page's words.
+ */
+function theirs(text) {
+  const clean = text.replace(/[\p{Z}\s]+/gu, " ").replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "").trim().replace(/(?!['\u2019])\p{Quotation_Mark}/gu, "'");
+  if (/^[A-Za-z0-9][A-Za-z0-9 '/-]*$/.test(clean) && clean.split(" ").length <= 5 && !JOINS.test(clean)) return inSentence(clean);
+  return /^[ -~]*$/.test(clean) ? `"${clean}"` : `"\u2068${clean}\u2069"`;
+}
+
+/** "Ergonomic chairs" reads "ergonomic chairs" inside a sentence; "USB hubs" stays as it is. */
+const inSentence = (text) => (/^\p{Lu}\p{Ll}/u.test(text) ? text[0].toLowerCase() + text.slice(1) : text);
+
+/** Whole cents as a person writes them: 600000 is "$6,000", 478080 is "$4,780.80". */
+function dollars({ amount_minor, currency }) {
+  const digits = amount_minor % 100 === 0 ? 0 : 2;
+  return new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: digits, maximumFractionDigits: digits }).format(amount_minor / 100);
+}
+
+/** "2027-01-30" is "30 January 2027". */
+function day(date) {
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+/** What each write does, in plain words, for the confirmation dialog. */
+const SUMMARIES = {
+  create_requisition({ items, budget_cap, need_by, delivery_postcode }) {
+    const what = items.map((i) => `${i.quantity.toLocaleString("en-US")} ${theirs(i.description)}${i.requirements.length ? ` (must have: ${listed(i.requirements.map(theirs))})` : ""}`);
+    return [
+      `Request ${listed(what)}, up to ${dollars(budget_cap)}, by ${day(need_by)}${delivery_postcode ? `, delivered to ${theirs(delivery_postcode)}` : ""}.`,
+      "This doesn't buy anything.",
+    ].join(" ");
+  },
+  request_quotes({ supplier_ids }) {
+    const names = supplier_ids.map((id) => id.replace(/^spendwrit-supplier-([a-z])$/, (_, letter) => `Supplier ${letter.toUpperCase()}`));
+    return `Ask ${listed(names)} for ${names.length === 1 ? "a signed quote" : "signed quotes"} on your request. This doesn't buy anything: nothing is paid before the policy check and any approval it needs.`;
+  },
+};
 
 /** Fill "{name}" path parameters from the arguments, URL-encoded. */
 export function fillPath(path, args) {
@@ -112,6 +159,7 @@ export function registerContractActions(actions, contract, fetchImpl = fetch) {
     actions.register({
       ...definition.register,
       destination: destinationOf(definition),
+      ...(SUMMARIES[definition.register.name] ? { summarize: SUMMARIES[definition.register.name] } : {}),
       execute: (args, context) => send(definition, args, context, fetchImpl),
     });
   }

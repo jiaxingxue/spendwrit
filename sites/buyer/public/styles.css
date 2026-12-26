@@ -91,7 +91,13 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 .byok-presets, .byok-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 #byok-status[data-warn="true"] { color: #9a3412; }
 .activity { margin-top: 16px; }
-.activity ol { font-size: 0.875rem; padding-left: 1.5rem; }
+.activity ol { max-width: 60rem; max-height: 28rem; margin: 8px 0; padding: 0; overflow-y: auto; list-style: none; font-size: 0.875rem; }
+.activity li { display: grid; grid-template-columns: 6.5rem minmax(0, 3fr) minmax(0, 2fr); gap: 0 12px; padding: 6px 0; border-top: 1px solid #eaeef2; overflow-wrap: anywhere; }
+.activity time, .activity-model { color: var(--sw-muted); }
+.activity-result { color: var(--tone, inherit); }
+.activity-model { grid-column: 2; grid-row: 2; font-size: 0.8rem; }
+.activity-result { grid-column: 3; grid-row: 1; }
+.activity a { color: var(--sw-green); }
 
 /* Approver inbox, purchase status and the Verifier's checks */
 .inbox, .purchases { margin-top: 24px; }
@@ -112,6 +118,15 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 .card-table th, .card-table td { padding: 6px 8px 6px 0; text-align: left; vertical-align: top; border-top: 1px solid #eaeef2; }
 .card-table :is(th, td):not(:first-child) { text-align: right; white-space: nowrap; }
 .card-sku { display: block; color: var(--sw-muted); font-size: 0.8rem; }
+.quotes td, .quotes th[scope="row"] { font-weight: 400; }
+.card-table .quotes :is(th, td):last-child { text-align: left; white-space: normal; }
+.quotes [data-status="chosen"] :is(th, td) { font-weight: 600; }
+.reasons ul { margin: 0; padding-left: 1.1rem; }
+.reasons .note { margin: 4px 0 0; }
+.purchase-what { font-size: 1.0625rem; }
+.purchase-details { margin-top: 8px; font-size: 0.9rem; }
+.purchase-details summary { color: var(--sw-muted); cursor: pointer; }
+[data-testid="purchase-checked"][data-tone="warn"], .card-facts [data-tone] { color: var(--tone); }
 .card-facts { display: grid; gap: 8px; margin: 12px 0; font-size: 0.9rem; }
 .card-facts > div { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 8px; }
 .card-facts dt { color: var(--sw-muted); }
@@ -161,4 +176,13 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 @media (max-width: 480px) {
   .card-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .verify-row input { flex-basis: 100%; font-size: 0.8rem; }
+}
+/* On a phone each quote reads as a block: supplier, then labelled values. */
+@media (max-width: 480px) {
+  .activity li { grid-template-columns: minmax(0, 1fr); }
+  .activity-model, .activity-result { grid-column: 1; grid-row: auto; }
+  .quotes thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .quotes tr { display: block; padding: 6px 0; border-top: 1px solid #eaeef2; }
+  .card-table .quotes :is(th, td) { display: block; padding: 1px 0; text-align: left; white-space: normal; border: 0; }
+  .quotes td::before { content: attr(data-label) ": "; color: var(--sw-muted); font-weight: 400; }
 }

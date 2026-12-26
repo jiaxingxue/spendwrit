@@ -1,0 +1,138 @@
+// The buyer pages in plain words: reason codes, quotes and the activity list (public/reasons.js,
+// quotes.js, activity-log.js). The pages themselves: tests/e2e/purchase.spec.ts. Synthetic data only.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+// @ts-expect-error plain browser module without types
+import { activityRow, redactor, siteLabel, toolLabel } from "../public/activity-log.js";
+// @ts-expect-error plain browser module without types
+import { day, itemsText, quoteResult, readPurchase } from "../public/quotes.js";
+// @ts-expect-error plain browser module without types
+import { explain, PASSED, WHY } from "../public/reasons.js";
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type Any = any;
+const contracts = resolve(import.meta.dirname, "../../../packages/contracts");
+const json = (file: string) => JSON.parse(readFileSync(resolve(contracts, file), "utf8"));
+const summary = json("fixtures/valid/purchase-summary/pending-approval.json");
+const trace: Any = await (async () => {
+  const { TraceBus } = await import(new URL("../runtime/vendor/trace.js", import.meta.url).href);
+  return new TraceBus();
+})();
+
+describe("reason codes in words", () => {
+  const codes: { code: string; outcome: string | null }[] = json("catalogue/reason-codes.json").codes;
+
+  it("every code of the contract has words, once, and no word is a code", () => {
+    expect([...Object.keys(WHY), ...Object.keys(PASSED)].sort()).toEqual(codes.map((c) => c.code).sort());
+    for (const text of [...Object.values(WHY), ...Object.values(PASSED)] as string[]) {
+      expect(text).toMatch(/^[A-Z].*\.$/);
+      expect(text).not.toMatch(/[A-Z]+_[A-Z]+|Jev|TypeSafe|DoA|OFAC/);
+    }
+  });
+
+  it("a code that needs someone or stops a purchase is never listed as a passed check", () => {
+    for (const { code, outcome } of codes) if (outcome && outcome !== "APPROVE_WITHIN_LIMIT") expect(Object.hasOwn(PASSED, code), code).toBe(false);
+  });
+
+  it("puts why first, says what to do next, and never drops a code it does not know", () => {
+    const split = explain(["SPLIT_AGGREGATED", "VENDOR_VERIFIED"]);
+    expect(split.why).toEqual([expect.stringMatching(/split purchase/)]);
+    expect(split.passed).toEqual(["The supplier is verified."]);
+    expect(split.next).toMatch(/one request/);
+    expect(explain(["NEW_RULE", "constructor"]).why).toEqual(["Another rule applied. Its code is under Details."]);
+    // A losing quote's fault must never read as one of the supplier being approved.
+    expect(explain(["DOA_NEEDS_OWNER", "J3_SUBSTITUTE", "J3_MISMATCH"]).why.slice(1)).toEqual([expect.stringMatching(/^At least one supplier .* not used/), expect.stringMatching(/^At least one quote .* not used/)]);
+    expect(explain(undefined)).toEqual({ why: [], passed: [], next: null });
+  });
+});
+
+describe("quotes", () => {
+  it("says why each quote won or lost", () => {
+    const [a, c, b] = summary.quotes;
+    expect(quoteResult(a, summary)).toBe("Chosen: the lowest usable quote.");
+    expect(quoteResult(c, summary)).toBe("Not chosen: $619.20 more.");
+    expect(quoteResult(b, summary)).toBe("No clear answer came back.");
+    expect(quoteResult({ ...c, total: a.total }, summary)).toMatch(/same total/);
+    expect(quoteResult({ ...c, status: "excluded", reason_codes: ["VENDOR_VERIFIED", "J3_SUBSTITUTE"] }, summary)).toBe("Not usable. The supplier offered a different item from the one requested.");
+    expect(quoteResult({ ...c, status: "refused" }, summary)).toMatch(/refused/);
+  });
+
+  it("writes items and dates as people do", () => {
+    expect(itemsText(summary.items)).toBe("20 × Ergonomic office chairs");
+    expect(day("2027-01-30")).toBe("30 January 2027");
+    expect(day("soon")).toBe("soon");
+  });
+
+  it("reads one purchase, and anything unclear is null", async () => {
+    const api = (status: number, body: unknown) => vi.fn<(path: string) => Promise<Response>>(async () => Response.json(body, { status }));
+    const good = api(200, summary);
+    expect(await readPurchase(good, summary.request_id)).toEqual(summary);
+    expect(good.mock.calls[0]![0]).toBe(`/api/requests/${summary.request_id}/purchase`);
+    for (const bad of [api(404, {}), api(200, null), api(200, { ...summary, request_id: "other" }), vi.fn(async () => { throw new TypeError("network"); })]) expect(await readPurchase(bad, summary.request_id)).toBeNull();
+  });
+});
+
+describe("activity list", () => {
+  const place = { home: "buyer.test", siteOrigin: "https://buyer.test" };
+  const row = (kind: string, start: object, end?: object) => {
+    const id = trace.start(kind, { origin: "buyer.test", ...start });
+    if (end) trace.end(id, end);
+    return { id, row: activityRow(trace.events.at(-1), trace, place) };
+  };
+
+  it("names the agent, the action, the model and the result, and finishes the row it started", () => {
+    const agent = row("agent", { agent: "requisition_agent" }).id;
+    const started = row("model_call", { parent: agent, model: "default", endpoint: "/llm/default/chat/completions" });
+    expect(started.row).toMatchObject({ key: started.id, who: "Requisition agent", what: "Asked the model", model: expect.stringContaining("/llm/default"), result: "Running…" });
+    trace.end(started.id, { toolCalls: ["website_create_requisition"], respModel: "small-model" });
+    expect(activityRow(trace.events.at(-1), trace, place)).toMatchObject({ key: started.id, model: expect.stringMatching(/^small-model via/), result: "Next step: Create the request" });
+    const peer = row("agent", { agent: "front_desk", origin: "pr-1.spendwrit-pv-supplier-b.pages.dev" }).id;
+    expect(row("model_call", { parent: peer, model: "m", routerHost: "router.test" }, {}).row).toMatchObject({ who: "Supplier B: Front desk", model: "m via router.test (your own router)", result: "Wrote an answer" });
+  });
+
+  it("tells apart done, declined, refused, blocked and unknown writes", () => {
+    // Receipts as the runtime traces them: cut to 240 characters, which ends before the state.
+    const result = (receipt: object) => {
+      const { status, result: r } = receipt as Any;
+      const outcomes = new Map([[summary.request_id, { status, ...r }]]);
+      const whole = JSON.stringify({ action: "https://pr-16.spendwrit-pv-buyer.pages.dev/spendwrit_buyer#request_quotes", requestId: summary.request_id, status, result: { ok: true, status: 201, request_id: summary.request_id, receipt_id: "rcpt_000000000000", ...r } });
+      const id = trace.start("tool", { origin: "buyer.test", tool: "website_request_quotes", toolKind: "website" });
+      trace.end(id, { resultPreview: whole.slice(0, 240) });
+      return activityRow(trace.events.at(-1), trace, { ...place, outcomes });
+    };
+    const preview = (resultPreview: string) => row("tool", { tool: "website_request_quotes", toolKind: "website" }, { resultPreview }).row;
+    expect(result({ status: "succeeded", result: { state: "quotes_requested" } })).toMatchObject({ what: "Ask suppliers for quotes", result: "Done", tone: "plain" });
+    // Looking up a stopped request works; only a write that has no known outcome is told as one.
+    trace.end(trace.start("tool", { origin: "buyer.test", tool: "website_get_request_status", toolKind: "website" }), { resultPreview: `{"requestId":"${summary.request_id}"` });
+    expect(activityRow(trace.events.at(-1), trace, { ...place, outcomes: new Map([[summary.request_id, { status: "succeeded", state: "outcome_unknown" }]]) }).result).toBe("Done");
+    expect(preview('{"status":"cancelled"}').result).toBe("Not sent: you declined");
+    expect(preview('{"status":"succeeded","result":{"ok":true').result).toBe("Answered"); // the rest is unknown, so not "Done"
+    expect(result({ status: "succeeded", result: { ok: false, reason_code: "KILL_SWITCH_ACTIVE" } }).result).toBe("Refused. The kill switch is on, so nothing can be bought.");
+    expect(result({ status: "succeeded", result: { state: "blocked" } })).toMatchObject({ result: "Blocked by policy", tone: "bad" });
+    expect(preview('{"status":"unknown"}').result).toMatch(/^Outcome unknown/);
+    expect(row("tool", { tool: "website_get_decision", toolKind: "website" }, { status: "error", error: "HTTP 500: PRIVATE-TEXT" }).row).toMatchObject({ result: "Failed: HTTP 500", tone: "bad" });
+  });
+
+  it("shows no message, question, argument or answer", () => {
+    const secret = "PRIVATE-TEXT";
+    const rows = [
+      row("run", { input: secret }, { answerPreview: secret }), row("tool", { tool: "website_create_requisition", toolKind: "website", args: { a: secret } }, { resultPreview: `{"status":"succeeded","x":"${secret}"}` }),
+      row("tool", { tool: "verify_receipt", toolKind: "MCP", args: secret }, { resultPreview: secret }), row("remote_call", { peerOrigin: "spendwrit-supplier-a.test", requestPayload: { user_message: { text: secret } } }, { responsePreview: secret }),
+      row("agent_result", { text: secret }),
+    ];
+    expect(JSON.stringify(rows)).not.toContain(secret);
+    expect(rows.slice(0, 4).every((r) => r.row)).toBe(true);
+  });
+
+  it("removes the visitor's key and anything shaped like one", () => {
+    const redact = redactor(() => "my-odd-key");
+    expect(redact("bad my-odd-key, sk-test-ABCDEFGH1234, Bearer abc.def")).toBe("bad (hidden), (hidden), Bearer (hidden)");
+  });
+
+  it("writes tools and sites in words", () => {
+    expect(toolLabel("mcp_check_purchase_authority")).toBe("Check whether a purchase would be allowed");
+    expect(toolLabel("some_tool")).toBe("Some tool");
+    expect(siteLabel("evil.test")).toBe("evil.test");
+  });
+});
