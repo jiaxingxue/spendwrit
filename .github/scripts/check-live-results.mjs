@@ -32,6 +32,7 @@ if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.me
   const [dir] = process.argv.slice(2);
   if (!dir || !existsSync(dir)) { console.error("No results folder to check."); process.exit(1); }
   const found = filesWithKey(dir, process.env.LIVE_KEY ?? "");
-  if (found.length) { console.error(`The test key is in ${found.length} result file(s), so nothing is uploaded: ${found.map((f) => f.replace(/[^\w./-]/g, "?")).join(", ")}`); process.exit(1); }
+  const find = found.length ? needles(process.env.LIVE_KEY) : [];
+  if (found.length) { console.error(`The test key is in ${found.length} result file(s), so nothing is uploaded: ${found.map((f) => (find.some((n) => f.includes(n)) ? "(a file named with it)" : f)).join(", ")}`); process.exit(1); }
   console.log("Checked every result file: the test key is in none of them.");
 }

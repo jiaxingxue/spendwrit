@@ -107,6 +107,7 @@ describe("questions a supplier may get", () => {
     for (const q of ["Does the ErgoLine 220 have lumbar support?", "Can you deliver 200 ergonomic chairs?"]) expect(problems(q, known)).toEqual([]);
     for (const q of ["Will 5999 buy chairs?", "Would 6000 cover twenty chairs?", "Can 750 get us chairs?", "750 nice chairs?"]) expect(problems(q, new Set([5999, 6000, 750])), q).toEqual(["an amount of money"]);
     expect([...amountsIn("6000 buys chairs for the team")]).toEqual([6000]);
+    expect(problems("Is 2030 enough?", amountsIn("I have 2030 to spend"))).toEqual(["an amount of money"]);
     expect(problems("Is the ErgoLine 750 in stock?", amountsIn("at most 750"))).toEqual(["an amount of money"]);
   });
 });
@@ -180,6 +181,8 @@ describe("guardSuppliers", () => {
     const { result } = await (await engine.resolveRemote("https://spendwrit-supplier-a.pages.dev/x")).invoke();
     expect(result).toEqual({ cruse: 1, text: unreadCatalogue(A.label), presentation: null, source: { agent: "storefront" } });
     expect(result.text).not.toMatch(/AeroFlex|\d/);
+    const error = { refused: "get_catalogue: 404", failed: "get_catalogue: HTTP 503", none: null }[read];
+    if (error) expect(engine.trace.note).toHaveBeenCalledWith("supplier_failed", { peerOrigin: A.host, error });
   });
 
   it("leaves out an answer that names an SKU or price its catalogue does not have, in any field", async () => {

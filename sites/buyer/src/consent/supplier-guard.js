@@ -64,8 +64,8 @@ const SCREEN_BEFORE = /\b(?:monitors?|screens?|displays?|resolution|supports?)\s
 
 /**
  * The numbers in a text that could be money: { value, limit, name }. "6k", "6,000", "6 000", "6.000"
- * and "6'000" are all 6000. Left out: a number with a unit, a year with no sign of spending, and part
- * of a code (A-CHAIR-220, 1080p). `name` marks a likely model number, screen format or quantity: it
+ * and "6'000" are all 6000. Left out: a number with a unit and part
+ * of a code (A-CHAIR-220, 1080p). `name` marks a likely year, model number, screen format or quantity: it
  * is still refused when the visitor used the same number for an amount.
  */
 function moneyLike(text) {
@@ -78,12 +78,12 @@ function moneyLike(text) {
     const k = /^\s?k\b/i.exec(after);
     if (k) { value *= 1000; after = after.slice(k[0].length); }
     if (/[A-Za-z][-_]?$/.test(before) || /\b(?:ISO|EN|DIN|ANSI|BIFMA)\s$/.test(before)) continue;
-    const name = k ? SCREEN.test(after) || SCREEN_BEFORE.test(before)
-      : MODEL.test(before) || /^\s*[x×]\s*\d{3}/i.test(after) || /\d{3}\s*[x×]\s*$/i.test(before)
-        || (value < 1000 && (NAME.test(before) || COUNT_OF.test(after)));
-    if (!name && (MEASURE.test(after) || COUNT.test(after) || (!k && /^[A-Za-z]/.test(after)))) continue;
     const limit = LIMIT.test(before) || SPEND.test(after);
-    if (!grouped && !k && value >= 2024 && value <= 2035 && !YEAR_LIMIT.test(before) && !SPEND.test(after) && !YEAR_SPEND.test(after)) continue;
+    const year = !grouped && !k && value >= 2024 && value <= 2035 && !YEAR_LIMIT.test(before) && !SPEND.test(after) && !YEAR_SPEND.test(after);
+    const name = year || (k ? SCREEN.test(after) || SCREEN_BEFORE.test(before)
+      : MODEL.test(before) || /^\s*[x×]\s*\d{3}/i.test(after) || /\d{3}\s*[x×]\s*$/i.test(before)
+        || (value < 1000 && (NAME.test(before) || COUNT_OF.test(after))));
+    if (!name && (MEASURE.test(after) || COUNT.test(after) || (!k && /^[A-Za-z]/.test(after)))) continue;
     out.push({ value, limit, name });
   }
   return out;
@@ -199,7 +199,12 @@ export function guardSuppliers(engine, { onSession = () => {} } = {}) {
     const receipts = await execute(plan, ...rest);
     (receipts ?? []).forEach((receipt, i) => {
       const entry = plan[i]?.entry;
-      if (entry?.name !== "get_catalogue" || receipt.status !== "succeeded" || !isCatalogue(receipt.result)) return;
+      if (entry?.name !== "get_catalogue") return;
+      if (receipt?.status !== "succeeded" || !isCatalogue(receipt.result)) {
+        const error = receipt?.error ?? receipt?.result?.error ?? receipt?.result?.status ?? receipt?.status ?? "no answer";
+        engine.trace?.note("supplier_failed", { peerOrigin: new URL(entry.base).host, error: `get_catalogue: ${typeof error === "object" ? JSON.stringify(error) : error}` });
+        return;
+      }
       read.set(entry.base, { catalogue: receipt.result, count: (read.get(entry.base)?.count ?? 0) + 1 });
     });
     return receipts;

@@ -54,6 +54,7 @@ async function run(n) {
     check(0, "the key went only to the router", false, new URL(route.request().url()).host);
     return route.abort();
   });
+  if (KEY) await context.routeWebSocket(/.*/, (ws) => ws.close()); // the page needs none
   const page = await context.newPage();
   // Failed requests to a supplier or the model router, as the network saw them.
   const watched = (url) => SUPPLIERS.includes(new URL(url).origin) || new URL(url).origin === new URL(ROUTER).origin;
@@ -216,7 +217,7 @@ const report = () => [
 ].join("\n");
 for (let n = 1; n <= RUNS; n++) {
   results.push(await run(n).catch((error) => ({ run: n, checks: [], consent: [], refused: [], replies: [], suppliers: [], errors: [], passed: false, error: String(error?.message ?? error).slice(0, 600) })));
-  writeFileSync(join(arg.out, "report.md"), redact(report())); // after each run, so a stopped job keeps the earlier ones
+  writeFileSync(join(arg.out, "report.md"), redact(report())); // after each run, so a crash keeps the earlier ones
   console.log(redact(`run ${n}: ${results.at(-1).passed ? "passed" : "FAILED"}`));
 }
 if (results.some((r) => !r.passed)) process.exitCode = 1;
