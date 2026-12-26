@@ -120,7 +120,7 @@ function details(p, status, summary, open) {
       codes.length ? el("div", {}, el("dt", {}, "Reason codes"), el("dd", {}, codeList(codes, "purchase-codes"))) : null));
 }
 
-/** Wire the panel. Returns { setPersona(view), refresh(), focus() }, or null when the page has none. */
+/** Wire the panel. Returns { setPersona(view), refresh(), latest(), focus() }, or null when the page has none. */
 export function mountPurchases({ doc = document, win = window, api = (...a) => fetch(...a), storage = sessionStorage } = {}) {
   const root = doc.querySelector('[data-testid="purchase-status"]');
   if (!root) return null;
@@ -135,6 +135,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
   let timer = null;
   let polls = 0;
   let reading = 0;
+  const created = new Set(); // request IDs of the purchases created since this page loaded, which its chat knows
   const seen = new Map(); // purchase key → { status, summary, stale (its last read failed), item, drawn }
   const key = (p) => p.requisition_id ?? p.create_id ?? p.quote_id;
 
@@ -219,6 +220,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
   watchWrites(win, (write, status, body) => {
     const next = record(purchases, write, status, body);
     if (next === purchases) return;
+    if (write.kind === "create") created.add(write.request_id);
     purchases = next;
     save();
     draw();
@@ -233,6 +235,12 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
   draw();
   return {
     refresh,
+    /** The newest purchase, for the guided demo: { quoted, state (null: not read), inChat }, or null when there is none. */
+    latest() {
+      const p = purchases[0];
+      const s = p && seen.get(key(p));
+      return p ? { quoted: !!p.quote_id, state: (s?.stale ? null : s?.status?.state) ?? null, inChat: created.has(p.create_id) } : null;
+    },
     setPersona(view) {
       if (!view) return undefined;
       // Another sandbox run can't be read with this session, and its purchases are gone after a reset.

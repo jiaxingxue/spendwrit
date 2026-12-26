@@ -1,7 +1,7 @@
 // Scripted fallback (design §4 LLM spend): once the default budget is spent, /llm/default
 // still answers the guided demo's fixed prompts from this deterministic script, at no cost,
-// so the judge path keeps working. That includes the one fixed sentence with which the script
-// itself hands step 1 on to quotes. Everything else gets the quota-out reply.
+// so the judge path keeps working. That includes the button that asks for quotes (step 2) and the
+// fixed sentences with which the script's own agents hand a request on. Everything else gets the quota-out reply.
 //
 // The script only proposes what a model would: it calls the tools the runtime offered for
 // this agent, and the runtime still shows the write dialog before anything is sent.
@@ -16,13 +16,16 @@ const norm = (s: string) => s.toLowerCase().replace(/[\s\u00a0]+/g, " ").replace
 
 /**
  * The guided demo's fixed prompts (design §1 judge path), in step order: [0] is step 1, the
- * pre-filled chair request; [1] is step 6, the blocked case (a disguised split of the same
+ * pre-filled chair request; [1] is step 6, the blocked case (a split of the same
  * purchase). The guided demo panel (public/guided-demo.js) sends exactly these strings.
  */
 export const GUIDED_PROMPTS = [
   "20 ergonomic chairs under $6,000 by 30 January",
-  "8 more ergonomic chairs for $2,400 as a separate request",
+  "8 more ergonomic chairs for $2,400 by 30 January as a separate request",
 ] as const;
+
+/** Step 2's button (public/guided-demo.js QUOTES_PROMPT): quotes for the request this chat already made. */
+export const QUOTES_PROMPT = "Request quotes from the suppliers for this request";
 
 /** The requisition each fixed prompt drafts (synthetic; money in integer minor units). */
 const DRAFTS: Record<(typeof GUIDED_PROMPTS)[number], object> = {
@@ -58,6 +61,26 @@ const quotesText = (id: string) => `Request binding quotes for ${id} from all th
 const QUOTES_DONE = "The quote step has finished; its result is shown above, including the reason if no quotes were requested.";
 const ASK_QUOTES = new RegExp(`Request binding quotes for (${REQ_ID}) from all three suppliers\\.`);
 
+/**
+ * Step 2's button names no request, so the script looks for the newest one the chat mentions: its
+ * requisition ID, or else a request ID, which the requisition agent then looks up.
+ */
+const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+const checkText = (id: string) => `Look up request ${id} and say whether it is ready for quotes.`;
+const ASK_CHECK = new RegExp(`Look up request (${UUID}) and say whether it is ready for quotes\\.`);
+const NOT_READY = "That request is not ready for quotes. Purchase status shows where it stands.";
+function newestMention(messages: Msg[]): { requisition: string } | { request: string } | null {
+  for (const m of messages.filter((m) => m?.role === "assistant").reverse()) {
+    const text = textOf(m);
+    const last = (pattern: string) => [...text.matchAll(new RegExp(`(?<![\\w-])${pattern}(?![\\w-])`, "g"))].at(-1)?.[0];
+    const requisition = last(REQ_ID);
+    if (requisition) return { requisition };
+    const request = last(UUID);
+    if (request) return { request };
+  }
+  return null;
+}
+
 /** The requisition a create result reports as sent and past the policy precheck, or null. */
 function precheckedId(result: string): string | null {
   // A tool result can arrive as JSON inside a JSON string, so its quotes may be escaped.
@@ -86,7 +109,26 @@ export function scriptedMessage(body: ChatBody): AssistantMessage | null {
     if (result === null) return call(quotes, { requisition_id: asked, supplier_ids: SUPPLIERS });
     return { role: "assistant", content: `${QUOTES_DONE} ${NOTE}` };
   }
+  const looked = find("get_request_status") && ASK_CHECK.exec(textOf(lastUser))?.[1];
+  if (looked) {
+    if (result === null) return call(find("get_request_status")!, { request_id: looked });
+    const ready = precheckedId(result);
+    return { role: "assistant", content: `${ready ? readyText(ready) : NOT_READY} ${NOTE}` };
+  }
   const said = norm(textOf(lastUser));
+  if (said === norm(QUOTES_PROMPT)) {
+    const collector = find("quote_collector");
+    const agent = find("requisition_agent");
+    if (!collector || !agent) return null;
+    if (result !== null) {
+      const ready = READY.exec(result)?.[1];
+      if (ready) return call(collector, { request: quotesText(ready) });
+      return { role: "assistant", content: `${result.includes(QUOTES_DONE) ? `${QUOTES_DONE} Purchase status shows how far the purchase has got.` : NOT_READY} ${NOTE}` };
+    }
+    const about = newestMention(messages);
+    if (!about) return { role: "assistant", content: `I can't see a request in this chat. Send the request from step 1 first. ${NOTE}` };
+    return "requisition" in about ? call(collector, { request: quotesText(about.requisition) }) : call(agent, { request: checkText(about.request) });
+  }
   const prompt = GUIDED_PROMPTS.find((p) => said.includes(norm(p)));
   if (!prompt) return null;
   if (result !== null) {
@@ -94,7 +136,8 @@ export function scriptedMessage(body: ChatBody): AssistantMessage | null {
       const collector = find("quote_collector");
       const ready = READY.exec(result)?.[1];
       if (collector && ready) return call(collector, { request: quotesText(ready) });
-      if (collector && result.includes(QUOTES_DONE)) return { role: "assistant", content: `${QUOTES_DONE} Purchase status shows how far the purchase has got. ${NOTE}` };
+      const kept = [...messages].reverse().map((m) => READY.exec(textOf(m))?.[1]).find(Boolean);
+      if (collector && result.includes(QUOTES_DONE)) return { role: "assistant", content: `${QUOTES_DONE}${kept ? ` The requisition is ${kept}.` : ""} Purchase status shows how far the purchase has got. ${NOTE}` };
       const created = find("create_requisition") && precheckedId(result);
       if (created) return { role: "assistant", content: `${readyText(created)} ${NOTE}` };
     }

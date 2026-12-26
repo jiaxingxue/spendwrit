@@ -5,7 +5,8 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { CREATE_ID, QUOTE_ID, purchaseChain, type Ending } from "../support/purchase-chain";
-import { gate, isolate, chat, tid, type Step } from "./support";
+import { scriptedMessage } from "../../sites/buyer/functions/llm/lib/script";
+import { completion, gate, isModel, isolate, chat, tid, type Step } from "./support";
 
 const fixture = JSON.parse(readFileSync(fileURLToPath(new URL("../../packages/contracts/fixtures/valid/approval-card/chairs-manager.json", import.meta.url)), "utf8"));
 const summary = JSON.parse(readFileSync(fileURLToPath(new URL("../../packages/contracts/fixtures/valid/purchase-summary/pending-approval.json", import.meta.url)), "utf8"));
@@ -16,7 +17,7 @@ type Decision = { id: string; body: unknown };
 /** A stand-in for the authority: sessions, one card and one status, with each decision recorded. */
 async function authority(page: Page, x: { card?: object; persona?: string; decide?: (route: Route, d: Decision) => Promise<void> } = {}) {
   let persona = x.persona ?? "manager";
-  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], known: true, reasons: [] as string[], summary: true };
+  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], known: true, reasons: [] as string[], summary: true, quoteRounds: [] as unknown[] };
   const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: NETWORK, body: JSON.stringify(body) });
   await page.context().route((u) => u.pathname.startsWith("/api/"), async (route) => {
     const request = route.request();
@@ -43,6 +44,11 @@ async function authority(page: Page, x: { card?: object; persona?: string; decid
       return answer(route, { request_id, known: true, state: state.purchase, receipt_id: "rcpt_test_0001", action: "request_quotes", requisition_id: "req_chairs_0001", next: "manager", ...(state.reasons.length ? { reason_codes: state.reasons } : {}), updated_at: "2027-01-12T17:20:00Z" });
     }
     if (pathname === "/api/requisitions") return answer(route, { request_id: request.headers()["idempotency-key"], receipt_id: "rcpt_test_0001", action: "create_requisition", state: "prechecked", requisition_id: "req_chairs_0001", accepted_at: "2027-01-12T17:00:00Z", replayed: false }, 201);
+    if (pathname === "/api/requisitions/req_chairs_0001/quote-requests") {
+      state.quoteRounds.push(request.postDataJSON());
+      state.purchase = "pending_approval";
+      return answer(route, { request_id: request.headers()["idempotency-key"], receipt_id: "rcpt_test_0003", action: "request_quotes", state: "quotes_requested", requisition_id: "req_chairs_0001", accepted_at: "2027-01-12T17:01:00Z", replayed: false }, 202);
+    }
     return answer(route, {}, 404);
   });
   return state;
@@ -172,6 +178,41 @@ test.describe("approver inbox", () => {
     await expect(tid(page, "approval-lines")).toContainText(html);
     await expect(tid(page, "approver-inbox").locator("img, b")).toHaveCount(0);
   });
+});
+
+test("guided demo step 2: a request left without quotes gets them from one button, once, with the scripted replies", async ({ page }) => {
+  await isolate(page, []);
+  await page.context().route((u) => isModel(u.href), (route) => { const body = route.request().postDataJSON(); return route.fulfill(completion(body, scriptedMessage(body) ?? { role: "assistant", content: "Not scripted." })); });
+  const a = await authority(page, { persona: "requester" });
+  a.purchase = "prechecked";
+  await page.goto("/");
+  await tid(page, "guided-demo-open").click();
+  const step = tid(page, "guided-demo-step-2");
+  await expect(tid(page, "chat-input")).toBeVisible();
+  const idle = () => expect(tid(page, "chat-send")).toHaveText(/send/i);
+  await tid(page, "guided-demo-run-2").click();
+  await expect(step).toContainText("There is no request yet. Do step 1 first");
+  // Step 1: the request is sent, and the quotes are declined, as when an assistant stops there.
+  await tid(page, "guided-demo-run-1").click();
+  await expect(tid(page, "write-confirm-summary")).toContainText("Request 20 ergonomic office chairs");
+  await tid(page, "write-confirm-approve").click();
+  await expect(tid(page, "write-confirm-summary")).toContainText("Ask Supplier A, Supplier B and Supplier C");
+  await tid(page, "write-confirm-deny").click();
+  await expect(tid(page, "chat-message-assistant").last()).toContainText("The quote step has finished");
+  await idle();
+  expect(a.quoteRounds).toHaveLength(0);
+  await tid(page, "guided-demo-run-2").click();
+  await expect(tid(page, "write-confirm-summary")).toContainText("Ask Supplier A, Supplier B and Supplier C");
+  await expect(step).toContainText("Sent.");
+  await tid(page, "write-confirm-approve").click();
+  await expect(tid(page, "purchase-state")).toHaveText("Waiting for manager approval");
+  await idle();
+  const messages = await tid(page, "chat-message-assistant").count();
+  await tid(page, "guided-demo-run-2").click();
+  await expect(step).toContainText("Quotes were already requested");
+  await expect(tid(page, "write-confirm-dialog")).toHaveCount(0);
+  await expect(tid(page, "chat-message-assistant")).toHaveCount(messages);
+  expect(a.quoteRounds).toEqual([{ supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] }]);
 });
 
 test("design §3 Observable row: the status follows a purchase to paid with the authority's own network label, and opens the Verifier on it", async ({ page }) => {

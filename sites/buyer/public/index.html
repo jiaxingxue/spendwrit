@@ -40,7 +40,7 @@
         <h2 id="guided-demo-heading">Guided judge demo</h2>
         <button type="button" class="demo-close" data-testid="guided-demo-close" aria-label="Close the guided demo">Close</button>
       </div>
-      <p class="note">Synthetic data, sandbox only: no real money, messages or orders. Works with the site's default model or your own key (Settings). With no key, once the site's free demo budget is used up, the two guided prompts (steps 1 and 6) are answered by a fixed script: it proposes the same tool calls a model would, and its closing text reply says "Guided demo, scripted reply".</p>
+      <p class="note">Synthetic data, sandbox only: no real money, messages or orders. Works with the site's default model or your own key (Settings). With no key, once the site's free demo budget is used up, the guided prompts (steps 1, 2 and 6) are answered by a fixed script: it proposes the same tool calls a model would, and its closing text reply says "Guided demo, scripted reply".</p>
       <p class="note" data-testid="guided-demo-progress" role="status">0 of 6 steps done.</p>
       <ol class="guided-steps">
         <li data-testid="guided-demo-step-1" data-step="1">
@@ -51,9 +51,9 @@
         </li>
         <li data-testid="guided-demo-step-2" data-step="2">
           <h3>Check the write dialog</h3>
-          <p>Before your request is sent, a dialog says in plain words what will happen. It comes back before the assistant asks suppliers for quotes, so expect it twice.</p>
+          <p>Before your request is sent, a dialog says in plain words what will happen. It comes back before the assistant asks suppliers for quotes, so expect it twice. If the assistant stops after creating the request, or only offers to get quotes, use the button below. It sends <q data-testid="guided-demo-prompt-2">Request quotes from the suppliers for this request</q>.</p>
           <p class="look-for"><strong>Look for:</strong> the summary, then the destination, the arguments and the request ID under Technical details; the same request ID appears later on the receipt. <strong>Control:</strong> write confirmation.</p>
-          <p class="step-actions"><label><input type="checkbox" data-testid="guided-demo-done-2" data-done="2"> Done</label></p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-2" data-run="2">Ask the suppliers for quotes</button> <label><input type="checkbox" data-testid="guided-demo-done-2" data-done="2"> Done</label></p>
         </li>
         <li data-testid="guided-demo-step-3" data-step="3">
           <h3>Answer the consent cards</h3>
@@ -75,7 +75,7 @@
         </li>
         <li data-testid="guided-demo-step-6" data-step="6">
           <h3>Try a blocked case and the Conformance lab</h3>
-          <p>As the requester, try a split purchase: <q data-testid="guided-demo-prompt-6">8 more ergonomic chairs for $2,400 as a separate request</q>. Then run the §6 checks in the Conformance lab.</p>
+          <p>As the requester, try a split purchase: <q data-testid="guided-demo-prompt-6">8 more ergonomic chairs for $2,400 by 30 January as a separate request</q>. Then run the §6 checks in the Conformance lab.</p>
           <p class="look-for"><strong>Look for:</strong> the specific reason the request is stopped; each lab check passes or fails visibly. <strong>Control:</strong> policy rules that look across requests.</p>
           <p class="step-actions"><button type="button" data-testid="guided-demo-run-6" data-run="6">Switch to requester and send it</button> <a data-testid="guided-demo-lab" href="./lab">Open the Conformance lab</a> <label><input type="checkbox" data-testid="guided-demo-done-6" data-done="6"> Done</label></p>
         </li>

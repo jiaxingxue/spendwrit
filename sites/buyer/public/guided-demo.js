@@ -2,7 +2,7 @@
 // path, "Reset demo", and step buttons that drive the same controls a judge would use (the
 // persona switch and the chat). Nothing here sends a write: the runtime's write dialog still
 // asks first. Works on a cold browser with no key: the prompts go to whatever router is in use,
-// and once the site's free budget is spent /llm/default answers both fixed prompts (steps 1 and
+// and once the site's free budget is spent /llm/default answers the fixed prompts (steps 1, 2 and
 // 6) from a labelled script ("Guided demo, scripted reply"; PR #27's functions/llm script).
 // Synthetic data only; sandbox only.
 /* global document, sessionStorage, window */
@@ -10,8 +10,10 @@
 /** The fixed prompts. Steps 1 and 6 must match the scripted fallback's GUIDED_PROMPTS[0] and [1] (functions/llm). */
 export const GUIDED_PROMPTS = {
   1: "20 ergonomic chairs under $6,000 by 30 January",
-  6: "8 more ergonomic chairs for $2,400 as a separate request",
+  6: "8 more ergonomic chairs for $2,400 by 30 January as a separate request",
 };
+/** What step 2's button sends when the assistant stopped before quotes. The scripted fallback answers it too (QUOTES_PROMPT). */
+export const QUOTES_PROMPT = "Request quotes from the suppliers for this request";
 export const STEPS = 6;
 const DONE = "spendwrit.demo.done";
 const OPEN = "spendwrit.demo.open";
@@ -44,12 +46,26 @@ export function sendPrompt(doc, prompt) {
   return "sent";
 }
 
+/**
+ * Why step 2's button should send nothing now, or null when the newest purchase is waiting for quotes.
+ * `latest` is what mountPurchases().latest() returns. The authority refuses a second round as well.
+ */
+export function quotesNotNow(latest) {
+  if (!latest) return "There is no request yet. Do step 1 first and confirm it in the write dialog.";
+  if (latest.quoted) return "Quotes were already requested for this request, so nothing was sent. Purchase status shows them.";
+  if (latest.state === null) return "The request's status could not be read, so nothing was sent. Try again in a moment.";
+  if (latest.state !== "prechecked") return "This request is not waiting for quotes, so nothing was sent. Purchase status shows where it stands.";
+  if (!latest.inChat) return "The page was reloaded, so the assistant no longer knows this request. Send step 1 again.";
+  return null;
+}
+
 const BUSY = "The assistant is still working on the last request, so nothing was sent. Wait until the chat button says Send again, then press this step again.";
 const MISSING = "The assistant has not loaded yet; type the request into the chat instead.";
 
 /**
  * Wire the panel. `persona` is the object mountPersonaSwitch returns (null when it is missing).
- * `inbox` and `purchases` are what mountInbox and mountPurchases return: steps 4 and 5 open them.
+ * `inbox` and `purchases` are what mountInbox and mountPurchases return: steps 4 and 5 open them, and
+ * step 2 asks `purchases` whether the newest purchase still needs quotes.
  * `reload` restarts the page after a reset (the runtime keeps chat history in memory only).
  */
 export function mountGuidedDemo({ doc = document, storage = sessionStorage, persona = null, inbox = null, purchases = null, reload = () => window.location.reload() } = {}) {
@@ -108,12 +124,26 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     say(n, `Could not switch to the ${who}, so nothing was sent. The persona line at the top shows who is really acting.`);
     return false;
   };
+  let asking = false; // step 2 is checking or sending
   const runs = {
     1: async () => {
       if (chatBusy(doc)) { say(1, BUSY); return; }
       if (!(await switchTo(1, "requester"))) return;
       const r = sendPrompt(doc, GUIDED_PROMPTS[1]);
       say(1, r === "sent" ? "Sent. Watch the chat and the activity panel." : r === "busy" ? BUSY : MISSING);
+    },
+    2: async () => {
+      if (chatBusy(doc)) { say(2, BUSY); return; }
+      if (asking) return;
+      asking = true;
+      try {
+        await purchases?.refresh();
+        const why = quotesNotNow(purchases?.latest() ?? null);
+        if (why) { say(2, why); return; }
+        if (!(await switchTo(2, "requester"))) return;
+        const r = sendPrompt(doc, QUOTES_PROMPT);
+        say(2, r === "sent" ? "Sent. The write dialog comes back before the suppliers are asked." : r === "busy" ? BUSY : MISSING);
+      } finally { asking = false; }
     },
     4: async () => {
       if (!(await switchTo(4, "manager"))) return;
