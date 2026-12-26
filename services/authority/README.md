@@ -42,8 +42,19 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 - **One decision per card.** A primary key lets one commit, whoever races. A card expires after 72 hours or with the supplier's quote, whichever is first, and no approval can follow.
 - **Signed.** An approval is signed with the `approval` key over the digest of exactly what was approved. A denial's receipt signs a digest with no lines and a zero amount, so it can never be read as an approval.
 - **Without an approval key** (production until `APPROVAL_SIGNING_JWK` exists) nothing can be decided: 503.
-- **Not built yet:** the passkey step-up (owner-tier cards can be denied, not approved) and Slack, which will call the same `decide`.
+- **Not built yet:** the passkey step-up (owner-tier cards can be denied, not approved).
 - Tables: migration `0007_approvals.sql`.
+
+### Approvals in Slack (`src/slack.ts`)
+
+A card that needs a manager is also posted to one private channel in a sandbox Slack workspace, where one named person can approve or deny it. Production only; off unless `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` (Worker secrets), `SLACK_APPROVALS_CHANNEL` and `SLACK_APPROVER_USER_ID` (`wrangler.toml`) are all set.
+
+- **`POST /api/slack/interactions`** has no session: Slack's `X-Slack-Signature` authenticates it (HMAC-SHA256 over the raw body, five-minute window; anything else answers 401). A click is acknowledged first and decided after, because Slack waits three seconds.
+- **Who.** Only `SLACK_APPROVER_USER_ID`'s clicks count. They act as the manager persona of the card's own demo run and go through the inbox's `decide`, so every rule above holds. The receipt's approver signature says `"method": "slack"`.
+- **What is shown.** The signed fields and the policy result, as plain text, so supplier text can't become a link or a mention. The agent's note is left out, since Slack can't collapse it. A card too long to show in full has no buttons.
+- **After a decision,** wherever it was made, the message is redrawn without buttons. An expired card's message is redrawn at the next click.
+- **Limits.** 100 messages in 24 hours and 10 per demo run, because any visitor's purchase can post one. A failed or unclear post is not repeated. The inbox always has the card.
+- Scope: `chat:write`. Table: migration `0009_slack_messages.sql`.
 
 ### Supplier connection (`src/http-suppliers.ts`)
 
@@ -171,7 +182,7 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 | `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production runs `"http"` against the live supplier sites |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 
-Not today, by build-plan day: Slack (Day 6); passkey step-up and solo mode (Day 11); QBO (WS8, Day 11). The API works with no MCP.
+Not today, by build-plan day: passkey step-up and solo mode (Day 11); QBO (WS8, Day 11). The API works with no MCP.
 
 Decision 12 (`X-SpendWrit-Simulate: budget-spent`) belongs to `/llm/default`, which the buyer site's Pages Function serves (contracts `llm/default-endpoint.md`, producer WS7), so this Worker has no hook for it.
 

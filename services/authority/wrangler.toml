@@ -18,6 +18,10 @@
 name = "spendwrit-authority"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
+# A supplier's site and the buyer's site are both on pages.dev, and so are the calls between them.
+# Without this flag Cloudflare sends a Worker's fetch() to its own zone past every Worker and Pages
+# site there, and the call fails with 522.
+compatibility_flags = ["global_fetch_strictly_public"]
 workers_dev = false
 preview_urls = false
 
@@ -44,6 +48,11 @@ WEBHOOK_DEADLINE_MS = "1500"
 # back to Stripe Issuing: set "stripe" here and in services/sim-acquirer/wrangler.toml. Nothing
 # ever switches mode by itself.
 CARD_NETWORK_MODE = "simulated"
+# Approvals in Slack (src/slack.ts), production only. The channel's ID and the one Slack user who may
+# decide there are identifiers, not secrets. Off until both are here and SLACK_BOT_TOKEN and
+# SLACK_SIGNING_SECRET are Worker secrets; the approver inbox works either way.
+# SLACK_APPROVALS_CHANNEL = "C..."
+# SLACK_APPROVER_USER_ID = "U..."
 
 [[d1_databases]]
 binding = "AUTHORITY_DB"
@@ -94,8 +103,8 @@ BUYER_ORIGIN = "https://spendwrit-pv-buyer.pages.dev"
 # "http" calls the supplier sites of the same PR (https://pr-<N>.spendwrit-pv-supplier-<x>.pages.dev),
 # with signed requests. It needs those sites to forward to the Supplier Kit and the buyer site to
 # forward /.well-known/http-message-signatures-directory and /.well-known/jwks.json here. This Worker is shared by every PR and
-# the last deploy wins, so switch it when that is true for the previews in use.
-SUPPLIER_MODE = "fixtures"
+# the last deploy wins, so another PR's preview can change it.
+SUPPLIER_MODE = "http"
 SUPPLIER_TIMEOUT_MS = "8000"
 WEBHOOK_DEADLINE_MS = "1500"
 # Previews run the "Simulated card network": no Stripe call and no Stripe secret. Cards are

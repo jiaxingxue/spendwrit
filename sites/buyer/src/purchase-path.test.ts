@@ -1,0 +1,142 @@
+// Approver inbox and purchase status (public/inbox.js, public/purchase.js): what is sent, what is
+// never sent twice, and which states may read as a success. The page itself: tests/e2e/purchase.spec.ts.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+// @ts-expect-error plain browser module without types
+import { money } from "../public/dom.js";
+// @ts-expect-error plain browser module without types
+import { decide, NOTE_LABEL, readable, settle, whyNot } from "../public/inbox.js";
+// @ts-expect-error plain browser module without types
+import { describe as show, purchaseWrite, record, verifierLink, watchWrites } from "../public/purchase.js";
+
+const contracts = resolve(import.meta.dirname, "../../../packages/contracts");
+const json = (file: string) => JSON.parse(readFileSync(resolve(contracts, file), "utf8"));
+const card = json("fixtures/valid/approval-card/chairs-manager.json");
+const ID = "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60";
+const QUOTES = "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d";
+const answer = (status: number, body: unknown = {}) => vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(async () => Response.json(body, { status }));
+const lost = () => vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(async () => { throw new TypeError("network"); });
+
+describe("approver inbox", () => {
+  it("sends the decision once, with the request ID shown and the card's own decision digest", async () => {
+    const api = answer(201, { request_id: ID, state: "approved" });
+    expect(await decide(api, card, "approve", ID)).toEqual({ kind: "decided", state: "approved" });
+    expect(api).toHaveBeenCalledOnce();
+    const [path, init] = api.mock.calls[0] as [string, RequestInit];
+    expect(path).toBe(`/api/approvals/${card.card_id}/decision`);
+    expect((init.headers as Record<string, string>)["idempotency-key"]).toBe(ID);
+    expect(JSON.parse(init.body as string)).toEqual({ decision: "approve", decision_digest: card.gate.decision_digest });
+  });
+
+  it("a refusal keeps the authority's reason", async () => {
+    const api = answer(403, { reason_code: "SOD_SELF_APPROVAL", detail: "Someone else has to decide." });
+    expect(await decide(api, card, "approve", ID)).toEqual({ kind: "refused", reason_code: "SOD_SELF_APPROVAL", reason: "Someone else has to decide." });
+  });
+
+  it("no answer, a 5xx, or an answer for another request or state is unknown, and is never sent again", async () => {
+    for (const api of [lost(), answer(500), answer(503), answer(201, { request_id: QUOTES, state: "approved" }), answer(201, { request_id: ID, state: "denied" }), answer(200, null)]) {
+      expect(await decide(api, card, "approve", ID)).toEqual({ kind: "unknown" });
+      expect(api).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("gives up waiting after the time limit", async () => {
+    const api = vi.fn((_: string, init: RequestInit) => new Promise<Response>((_ok, no) => init.signal!.addEventListener("abort", () => no(new Error("aborted")))));
+    expect(await decide(api, card, "deny", ID, 10)).toEqual({ kind: "unknown" });
+  });
+
+  it("reads what happened with a GET of the same request ID", async () => {
+    const api = answer(200, { request_id: ID, known: true, state: "approved" });
+    expect(await settle(api, ID)).toEqual({ kind: "decided", state: "approved" });
+    expect((api.mock.calls[0] as [string, RequestInit])[0]).toBe(`/api/requests/${ID}/status`);
+    expect((api.mock.calls[0] as [string, RequestInit])[1].method).toBeUndefined();
+    expect(await settle(answer(200, { request_id: ID, known: false, state: "not_found" }), ID)).toEqual({ kind: "not_received" });
+    for (const bad of [lost(), answer(500), answer(200, { request_id: QUOTES, known: false, state: "not_found" })]) expect(await settle(bad, ID)).toEqual({ kind: "unknown" });
+  });
+
+  it("disables self-approval and an approval that needs a passkey; a solo owner may decide their own", () => {
+    const mara = { actor_id: "usr_manager_mara", role: "manager" };
+    expect(whyNot(card, mara, "approve")).toBeNull();
+    for (const d of ["approve", "deny"]) expect(whyNot(card, { ...mara, actor_id: card.gate.requester_id }, d)).toMatch(/someone else/);
+    expect(whyNot(card, { actor_id: card.gate.requester_id, role: "solo_owner" }, "approve")).toBeNull();
+    const passkey = { ...card, gate: { ...card.gate, step_up_required: true } };
+    expect(whyNot(passkey, mara, "approve")).toMatch(/passkey/);
+    expect(whyNot(passkey, mara, "deny")).toBeNull();
+  });
+
+  it("labels the agent's note exactly as the contract does and offers no card with missing facts", () => {
+    expect(NOTE_LABEL).toBe(json("schemas/approval-card.json").properties.agent_note.properties.label.const);
+    expect(readable(card)).toBe(true);
+    for (const path of [["signed_fields", "quote_hash"], ["signed_fields", "amount"], ["signed_fields", "lines"], ["gate", "decision_digest"], ["gate", "requester_id"]] as const) {
+      const bad = structuredClone(card);
+      delete bad[path[0]][path[1]];
+      expect(readable(bad), path.join(".")).toBe(false);
+    }
+    expect(readable(null)).toBe(false);
+  });
+
+  it("writes whole minor units as money", () => {
+    expect(money({ amount_minor: 478080, currency: "USD" })).toBe("$4,780.80");
+    expect(money({ amount_minor: 5000, currency: "JPY" })).toBe("¥5,000");
+  });
+
+  it("neither module ever writes HTML", () => {
+    for (const f of ["dom.js", "inbox.js", "purchase.js"]) expect(readFileSync(resolve(import.meta.dirname, "../public", f), "utf8")).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  });
+});
+
+describe("purchase status", () => {
+  it("has a text for every state in the contract, and only a paid one reads as a success", () => {
+    const states: string[] = json("schemas/request-status.json").$defs.state.enum;
+    for (const state of states) {
+      const view = show({ state });
+      expect(view.title, state).not.toBe("Status not recognised");
+      const paid = ["paid", "goods_received"].includes(state);
+      expect(view.tone === "good", state).toBe(paid);
+      if (!paid) expect(view.text, state).toMatch(/No payment|not confirmed|Do not treat this as paid|nothing happened/);
+    }
+    expect(show({ state: "checkout_pending" }).title).toBe("Checkout pending");
+    for (const odd of [{ state: "constructor" }, { state: "settled" }, null]) expect(show(odd).tone).toBe("warn");
+    const small = show({ state: "awarded", outcome: "APPROVE_WITHIN_LIMIT", next: "system" });
+    expect(small).toMatchObject({ title: "Stopped at supplier chosen: not paid", tone: "warn", final: true });
+    expect(small.text).toContain("No payment was made.");
+    expect(show({ state: "pending_approval", next: "owner" }).title).toBe("Waiting for owner approval");
+    expect(show({ state: "denied", reason_codes: ["APPROVAL_EXPIRED"] }).title).toBe("Approval expired");
+  });
+
+  it("follows one purchase from its two writes, keeping both IDs; a refused write changes nothing", () => {
+    const post = (id: string) => ({ method: "POST", headers: { "idempotency-key": id } });
+    const origin = "https://buyer.test";
+    const create = purchaseWrite("/api/requisitions", post(ID), origin);
+    const quotes = purchaseWrite("/api/requisitions/req_1/quote-requests", post(QUOTES), origin);
+    expect(create).toEqual({ kind: "create", request_id: ID, requisition_id: null });
+    for (const [input, init] of [["/api/requisitions", { method: "GET" }], ["https://evil.test/api/requisitions", post(ID)], ["/api/approvals/x/decision", post(ID)], ["/api/requisitions", { method: "POST", headers: {} }], ["/api/requisitions", undefined]] as const) expect(purchaseWrite(input, init, origin)).toBeNull();
+    const one = record([], create, 201, { requisition_id: "req_1" });
+    expect(record(one, quotes, 409, {})).toBe(one);
+    expect(record(one, quotes, 202, {})).toEqual([{ requisition_id: "req_1", create_id: ID, quote_id: QUOTES }]);
+    expect(record([], create, 0, null)).toEqual([{ requisition_id: null, create_id: ID, quote_id: null }]);
+  });
+
+  it("watches without touching the request, the response or the error", async () => {
+    const response = Response.json({ requisition_id: "req_1" }, { status: 201 });
+    const send = vi.fn(async () => response);
+    const win = { fetch: send as unknown as typeof fetch, location: { origin: "https://buyer.test" } };
+    const seen = vi.fn();
+    watchWrites(win, seen);
+    const init = { method: "POST", headers: { "idempotency-key": ID }, body: "{}" };
+    expect(await win.fetch("/api/requisitions", init)).toBe(response);
+    expect(send).toHaveBeenCalledExactlyOnceWith("/api/requisitions", init);
+    expect(await response.json()).toEqual({ requisition_id: "req_1" });
+    await vi.waitFor(() => expect(seen).toHaveBeenCalledWith(expect.objectContaining({ request_id: ID }), 201, { requisition_id: "req_1" }));
+    const broken = { fetch: lost() as unknown as typeof fetch, location: win.location };
+    watchWrites(broken, seen);
+    await expect(broken.fetch("/api/requisitions", init)).rejects.toThrow("network");
+    expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ request_id: ID }), 0, null);
+  });
+
+  it("puts the request ID in the Verifier link's fragment, which is never sent to a server", () => {
+    const url = new URL(verifierLink("https://verifier.test/", ID));
+    expect([url.search, url.hash]).toEqual(["", `#request_id=${ID}`]);
+  });
+});

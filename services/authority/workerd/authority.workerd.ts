@@ -8,10 +8,12 @@ import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { Miniflare } from "miniflare";
+import { Miniflare, Response as MiniflareResponse, type Request as MiniflareRequest } from "miniflare";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { base64url } from "../src/ids.js";
 import { signSession } from "../src/session.js";
+import { SLACK_PATH } from "../src/slack.js";
+import { clickBody, signSlack, SLACK_CONFIG } from "../test/slack-support.js";
 import { migrationStatements } from "../test/sqlite-d1.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -46,11 +48,12 @@ export default {
 
 let bundle: string;
 
-async function start(vars: Record<string, string>): Promise<Miniflare> {
+async function start(vars: Record<string, string>, outbound?: (url: string, body: unknown) => unknown): Promise<Miniflare> {
   const text = Object.fromEntries(Object.entries({ DEPLOYMENT: "local", RUNTIME_VERSION: "authority-0.1.0+workerd", BUYER_ORIGIN: "https://spendwrit-buyer.pages.dev", SESSION_HMAC_KEY: SECRET, ...vars }).map(([k, value]) => [k, { type: "text" as const, value }]));
   const mf = new Miniflare({
     workers: [
       {
+        ...(outbound ? { dev: { outboundService: { type: "fetcher" as const, handler: async (request: MiniflareRequest) => new MiniflareResponse(JSON.stringify(outbound(request.url, await request.json()))) } } } : {}),
         config: {
           name: "authority",
           compatibilityDate: "2026-12-01",
@@ -103,6 +106,35 @@ beforeAll(async () => {
   const wasmAlias = { name: "wasm-alias", setup(b: { onResolve: (o: { filter: RegExp }, f: () => { path: string; external: boolean }) => void }) { b.onResolve({ filter: /\.wasm$/ }, () => ({ path: "./cedar_wasm_bg.wasm", external: true })); } };
   const out = await build({ stdin: { contents: ENTRY, resolveDir: ROOT, loader: "js" }, bundle: true, format: "esm", platform: "neutral", target: "es2022", conditions: ["workerd", "worker", "browser"], mainFields: ["module", "main"], plugins: [wasmAlias], write: false, logLevel: "warning" });
   bundle = out.outputFiles[0]!.text;
+});
+
+describe("approvals in Slack on workerd", () => {
+  it("posts the card and takes the approver's signed click", async () => {
+    const calls: { url: string; body: Record<string, unknown> }[] = [];
+    const mf = await start({ SUPPLIER_MODE: "fixtures", SUPPLIER_TIMEOUT_MS: "3000", SLACK_BOT_TOKEN: SLACK_CONFIG.token, SLACK_SIGNING_SECRET: SLACK_CONFIG.signingSecret, SLACK_APPROVALS_CHANNEL: SLACK_CONFIG.channel, SLACK_APPROVER_USER_ID: SLACK_CONFIG.approver }, (url, body) => {
+      calls.push({ url, body: body as Record<string, unknown> });
+      return { ok: true, ts: "1768323600.000001" };
+    });
+    try {
+      const created = await call(mf, "POST", "/api/requisitions", { key: crypto.randomUUID(), body: CHAIRS });
+      await call(mf, "POST", `/api/requisitions/${created.json.requisition_id}/quote-requests`, { key: crypto.randomUUID(), body: ALL });
+      const wait = async (n: number) => { for (let i = 0; i < 200 && calls.length < n; i++) await new Promise((r) => setTimeout(r, 50)); };
+      await wait(1);
+      expect(calls[0]!.url).toBe("https://slack.com/api/chat.postMessage");
+      const card = ((await call(mf, "GET", "/api/approvals", { cookie: await cookie("usr_manager_mara", "manager") })).json.items as Parameters<typeof clickBody>[1][])[0]!;
+      const body = clickBody("approve", card);
+      const now = Math.floor(Date.now() / 1000);
+      const send = (signature: string) => mf.dispatchFetch(`https://spendwrit-buyer.pages.dev${SLACK_PATH}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded", "x-slack-request-timestamp": String(now), "x-slack-signature": signature }, body });
+      expect((await send(`v0=${"0".repeat(64)}`)).status).toBe(401);
+      expect((await send(signSlack(body, now))).status).toBe(200);
+      await wait(2);
+      expect(calls[1]!.url).toBe("https://slack.com/api/chat.update");
+      const db = await mf.getD1Database("AUTHORITY_DB");
+      expect(await db.prepare("SELECT decision, method, actor_id FROM approval_decisions").first()).toEqual({ decision: "approved", method: "slack", actor_id: "usr_manager_mara" });
+    } finally {
+      await mf.dispose();
+    }
+  });
 });
 
 describe("authority Worker on workerd with D1 and Cedar WASM", () => {

@@ -20,8 +20,8 @@
  *   - Decisions read schema fields and signed quote fields only: never supplier_note, peer answers
  *     or model text.
  *
- * Not today (TODOs with build-plan day): approval card, durable wait and Slack (Day 6); passkey
- * step-up and solo mode (Day 11); closed mandate and card (WS2/WS5, Day 5–6); QBO and MCP (WS8,
+ * Not today (TODOs with build-plan day): passkey step-up and solo mode (Day 11);
+ * closed mandate and card (WS2/WS5, Day 5–6); QBO and MCP (WS8,
  * Day 11). The API works with no MCP: nothing here calls or needs it.
  */
 import {
@@ -86,6 +86,8 @@ export interface AuthorityDeps {
   quoteRoundStaleMs?: number;
   /** The same recovery for a stopped checkout (Checkout.recover). True if it recorded an outcome. */
   recoverCheckout?: (row: RequestRow) => Promise<boolean>;
+  /** Called with each new approval card once it is stored (Slack). Must not throw. */
+  onCard?: (card: StoredCard, scope: ReceiptScope) => Promise<void>;
 }
 
 export interface WriteResult {
@@ -742,7 +744,6 @@ export class AuthorityService {
         created_ms: Date.parse(at)
       });
       if (card) statements.push(new ApprovalStore(this.store).insert(card, { requisition_id: requisition.requisition_id, scope: await this.scopeOf(requisition), approved_action_digest: await cardDigest(card) }));
-      // TODO(Slack): post the card. The Slack button calls Approvals.decide with method "slack".
     }
     const scope = await this.scopeOf(requisition);
     const system = { actor_id: "svc_authority", role: "system" } as const;
@@ -794,6 +795,7 @@ export class AuthorityService {
     }
     await this.store.db.batch(statements);
     await this.deps.receipts.flush(scope);
+    if (card) await this.deps.onCard?.(card, scope);
   }
 
   // ================================================================ reads

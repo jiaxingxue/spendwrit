@@ -30,6 +30,16 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 | `persona-switch` | Labelled `<select>` with options `requester`, `manager`, `receiver`, `owner`, `solo-owner` |
 | `persona-current` | Shows the active persona |
 | `guided-demo-open`, `guided-demo-step-1` … `guided-demo-step-6`, `guided-demo-reset` | Guided judge demo panel |
+| `approver-inbox`, `inbox-filter`, `inbox-refresh`, `inbox-status`, `inbox-cards` | Approver inbox: which cards to show, reload, a line on what is shown, the list |
+| `approval-card` | One card; `data-status` is `pending`, `approved`, `denied` or `expired`. Inside it: `approval-amount`, `approval-payee`, `approval-lines`, `approval-outcome`, `approval-reasons`, `approval-quote-hash` (signed fields and policy result only) and `approval-note` (closed, labelled "agent's note, not verified") |
+| `approval-approve`, `approval-deny`, `approval-why-not` | Open the confirmation; disabled, with the reason, where the authority would refuse |
+| `approval-request-id`, `approval-digest`, `approval-confirm`, `approval-cancel` | Confirmation: the `Idempotency-Key` and decision digest that will be sent; one press sends one decision |
+| `approval-result`, `approval-check-status` | What the authority answered. With no clear answer the status is read; the decision is never sent again |
+| `purchase-status`, `purchase-list`, `purchase-empty`, `purchase-refresh` | Purchases started in this tab |
+| `purchase`, `purchase-state`, `purchase-text`, `purchase-network`, `purchase-verifier` | One purchase; `data-state` is the authority's state and `data-tone="good"` only once paid. The network label is the authority's response header. The link opens the Verifier with the request ID in the fragment |
+| `verify-request-id`, `verify-run`, `verify-status` | Verifier: the request ID that created the purchase |
+| `verify-verdict`, `verify-outcome`, `verify-receipt` | `data-result="pass"` only if every check passed and the chain holds that request; what the receipts record (`data-outcome` `paid`, `not_paid`, `unknown`); one per receipt |
+| `tamper-run`, `tamper-result` | Edits one amount on a copy in the browser and shows the break |
 | `synthetic-data-banner` | "SANDBOX, no real money · Synthetic data" banner |
 
 ## Server hook

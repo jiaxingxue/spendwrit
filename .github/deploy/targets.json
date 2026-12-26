@@ -116,6 +116,12 @@
       "keys": []
     },
     {
+      "name": "spendwrit-llm-budget",
+      "sources": [{ "dir": "services/llm-budget", "config": "wrangler.toml" }],
+      "runtimeSecrets": [],
+      "keys": []
+    },
+    {
       "name": "spendwrit-supplier-kit-a",
       "sources": [{ "dir": "services/supplier-kit", "config": "wrangler.a.toml" }],
       "runtimeSecrets": [],

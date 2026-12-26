@@ -1,0 +1,13 @@
+{
+  "keys": [
+    {
+      "kty": "EC",
+      "x": "RbmzbAZ64dlFTJZrwk11yeLo9qZeXnzSlbcFxTEdTR8",
+      "y": "Kz0dlbwb57PF7ws59Bd59v7l1nH9Rofc57pqrRm6Gdk",
+      "crv": "P-256",
+      "kid": "supplier-a-quote-20261225-FczffMWN",
+      "alg": "ES256",
+      "use": "sig"
+    }
+  ]
+}

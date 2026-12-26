@@ -1,0 +1,78 @@
+{
+  "$comment": "SpendWrit Verifier site actions (WS7 skeleton). Read-only. 'actions' is copied verbatim into public/agent-manifest.json; each definition is registered by the Buyer Desk's dispatch (sites/buyer/src/actions/dispatch.js) through the generated public/site-actions.js. The paths are the authority's receipt export (packages/contracts/openapi/authority.yaml exportChain, getReceipt), reached through this origin's Pages Function; without the binding they answer 503. get_receipt needs the buyer's own session, which this origin never has, so visitors use get_receipt_chain. Synthetic data only.",
+  "actions": {
+    "version": 1,
+    "module": "./site-actions.js",
+    "bridge": "./bridge/action-bridge.html",
+    "agentTools": [
+      "get_receipt_chain",
+      "get_receipt"
+    ],
+    "effects": {
+      "read": [
+        "get_receipt_chain",
+        "get_receipt"
+      ]
+    }
+  },
+  "definitions": [
+    {
+      "register": {
+        "name": "get_receipt_chain",
+        "description": "Read the signed receipts of one purchase, by the ID of the request that created it: every receipt with its hash, previous hash, sequence number, signature key ID, checks and versions, plus the head hash and the JWKS address. Use it to explain receipts. Reading it does not verify it.",
+        "effect": "read",
+        "timeoutMs": 15000,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "request_id"
+          ],
+          "properties": {
+            "request_id": {
+              "type": "string",
+              "minLength": 36,
+              "maxLength": 36,
+              "description": "The ID of the request that created the purchase, as the visitor gave it. The ID of its quote request does not work."
+            }
+          }
+        }
+      },
+      "destination": {
+        "method": "GET",
+        "path": "/api/receipts/chain?request_id={request_id}",
+        "same_origin": true,
+        "operation_id": "exportChain"
+      }
+    },
+    {
+      "register": {
+        "name": "get_receipt",
+        "description": "Read one receipt record by its receipt ID. Use it to explain that receipt's fields and checks. Reading it does not verify it.",
+        "effect": "read",
+        "timeoutMs": 15000,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "receipt_id"
+          ],
+          "properties": {
+            "receipt_id": {
+              "type": "string",
+              "minLength": 6,
+              "maxLength": 72,
+              "description": "The receipt ID to read, e.g. from a buyer's activity panel."
+            }
+          }
+        }
+      },
+      "destination": {
+        "method": "GET",
+        "path": "/api/receipts/{receipt_id}",
+        "same_origin": true,
+        "operation_id": "getReceipt"
+      }
+    }
+  ]
+}

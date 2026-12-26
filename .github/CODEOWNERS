@@ -29,6 +29,8 @@
 # Sim-acquirer
 /services/*/migrations/             @jiaxingxue
 /services/sim-acquirer/             @jiaxingxue
+# LLM budget Worker (default-model budget counter)
+/services/llm-budget/               @jiaxingxue
 # Nonce ledger
 /services/nonce-ledger/             @jiaxingxue
 # Policy
@@ -48,6 +50,7 @@ peer_policy*                        @jiaxingxue
 **/wrangler*.toml                   @jiaxingxue
 **/wrangler*.json                   @jiaxingxue
 **/wrangler*.jsonc                  @jiaxingxue
+**/.wrangler/                       @jiaxingxue
 # Published public signing keys
 **/.well-known/jwks.json            @jiaxingxue
 **/.well-known/http-message-signatures-directory @jiaxingxue

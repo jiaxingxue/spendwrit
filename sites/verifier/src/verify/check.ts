@@ -1,0 +1,115 @@
+// What the Verifier page checks, without the page (page.ts draws it). Everything here runs in the
+// visitor's browser: the chain is fetched from this origin, the public keys from the buyer origin
+// this Verifier is pinned to, and @spendwrit/receipts recomputes every hash and signature.
+// Nothing the export says about itself (its issuer, its jwks_uri) decides which keys are trusted.
+import type { ChainExport, Receipt } from "@spendwrit/contracts";
+import { JWKS_PATH, checkPublicEs256Jwk, parseChainExport, verifyChain, type ChainVerification, type Jwks } from "@spendwrit/receipts";
+
+export const REQUEST_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** The one buyer whose receipts a Verifier checks, and which of its keys may sign what. */
+export interface Pins {
+  issuer: `https://${string}`;
+  receiptKid: RegExp;
+  approverKid: RegExp;
+}
+
+/**
+ * Production pins the production buyer and refuses preview keys; a PR's preview pins that PR's own
+ * buyer alias and accepts only preview keys. Any other host has no pins, so nothing verifies there.
+ */
+export function pinsFor(origin: string): Pins | null {
+  if (origin === "https://spendwrit-verifier.pages.dev") {
+    return { issuer: "https://spendwrit-buyer.pages.dev", receiptKid: /^buyer-receipt-[A-Za-z0-9_-]+$/, approverKid: /^buyer-approval-[A-Za-z0-9_-]+$/ };
+  }
+  const pr = /^https:\/\/pr-([1-9][0-9]{0,5})\.spendwrit-pv-verifier\.pages\.dev$/.exec(origin)?.[1];
+  return pr ? { issuer: `https://pr-${pr}.spendwrit-pv-buyer.pages.dev`, receiptKid: /^preview-buyer-receipt-[A-Za-z0-9_-]+$/, approverKid: /^preview-buyer-approval-[A-Za-z0-9_-]+$/ } : null;
+}
+
+type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+const TIMEOUT_MS = 15_000;
+
+async function get(fetcher: Fetch, url: string, what: string): Promise<Response> {
+  try {
+    return await fetcher(url, { headers: { accept: "application/json" }, credentials: "omit", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch {
+    throw new Error(`${what} could not be reached. Nothing was verified; try again.`);
+  }
+}
+
+export interface PinnedKeys { jwks: Jwks; receiptKids: string[]; approverKids: string[] }
+
+/** The pinned buyer's published keys, sorted by what each may sign. Keys for other purposes are left out. */
+export async function loadKeys(pins: Pins, fetcher: Fetch): Promise<PinnedKeys> {
+  const response = await get(fetcher, `${pins.issuer}${JWKS_PATH}`, `The buyer's public keys at ${pins.issuer}`);
+  const body = response.ok ? ((await response.json().catch(() => null)) as { keys?: unknown } | null) : null;
+  if (!Array.isArray(body?.keys)) throw new Error(`The buyer's public keys at ${pins.issuer} are not available (HTTP ${response.status}). Nothing was verified.`);
+  const keys = (body.keys as Jwks["keys"][number][]).filter((k) => typeof k?.kid === "string" && (pins.receiptKid.test(k.kid) || pins.approverKid.test(k.kid)) && checkPublicEs256Jwk(k).ok);
+  const kids = keys.map((k) => k.kid as string);
+  if (new Set(kids).size !== kids.length) throw new Error("The buyer publishes two keys under one key ID. Nothing was verified.");
+  const receiptKids = kids.filter((k) => pins.receiptKid.test(k));
+  if (receiptKids.length === 0) throw new Error(`${pins.issuer} publishes no receipt-signing key this Verifier accepts. Nothing was verified.`);
+  return { jwks: { keys }, receiptKids, approverKids: kids.filter((k) => pins.approverKid.test(k)) };
+}
+
+/** The signed receipts of one purchase, by the ID of the request that created it. */
+export async function loadChain(request_id: string, fetcher: Fetch): Promise<string> {
+  if (!REQUEST_ID.test(request_id)) throw new Error("That is not a request ID. It looks like 3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60.");
+  const response = await get(fetcher, `/api/receipts/chain?request_id=${request_id}`, "The receipt service");
+  if (response.status === 404) throw new Error("No signed receipts for that request ID. Use the ID of the request that created the purchase; the ID of its quote request does not open the receipts.");
+  if (!response.ok) throw new Error(`The receipt service answered HTTP ${response.status}. Nothing was verified.`);
+  return response.text();
+}
+
+export type Outcome = "paid" | "not_paid" | "unknown";
+export interface PurchaseSummary { outcome: Outcome; text: string; networks: string[] }
+
+/** What a purchase's receipts record. Only meaningful once the chain has verified. */
+export function summarize(receipts: readonly Receipt[], request_id: string): PurchaseSummary | null {
+  const requisition = receipts.find((r) => r.event === "requisition_created" && r.request_id === request_id)?.subject.requisition_id;
+  if (!requisition) return null;
+  const mandates = new Set(receipts.filter((r) => r.subject.requisition_id === requisition).flatMap((r) => r.subject.mandate_id ?? []));
+  const own = receipts.filter((r) => r.subject.requisition_id === requisition || (r.subject.mandate_id !== undefined && mandates.has(r.subject.mandate_id)));
+  const networks = [...new Set(own.flatMap((r) => r.card_network_label ?? []))];
+  const failed = (r: Receipt) => r.outcome === "BLOCK" || r.checks.some((c) => c.result === "fail");
+  const has = (event: Receipt["event"], bad?: boolean) => own.some((r) => r.event === event && (bad === undefined || failed(r) === bad));
+  if (has("order_confirmed", false)) return { outcome: "paid", text: "Paid: the card authorization was approved and the supplier signed the order.", networks };
+  if (has("outcome_unknown")) return { outcome: "unknown", text: has("card_minted") ? "Outcome unknown: the authority could not confirm whether the payment went through." : "Outcome unknown: a step gave no clear answer. These receipts record no card, so no payment was made.", networks };
+  // An approval wins over a later refusal, such as a second charge on the same card.
+  if (has("authorization_decided", false)) return { outcome: "unknown", text: "The card authorization was approved, but these receipts hold no signed order yet.", networks };
+  if (has("authorization_decided", true)) return { outcome: "not_paid", text: "Declined: the card authorization was refused. No payment was made.", networks };
+  if (has("checkout_signed", true)) return { outcome: "not_paid", text: "Stopped at checkout. No payment was made.", networks };
+  if (has("approval_decided", true)) return { outcome: "not_paid", text: "Denied by the approver. No payment was made.", networks };
+  return { outcome: "not_paid", text: "These receipts record no payment.", networks };
+}
+
+export interface Verdict {
+  /** Every check passed and the chain holds the request that was asked about. */
+  ok: boolean;
+  bound: boolean;
+  report: ChainVerification;
+  purchase: PurchaseSummary | null;
+}
+
+export async function check(chain: unknown, request_id: string, pins: Pins, keys: PinnedKeys): Promise<Verdict> {
+  const report = await verifyChain(chain, { ...keys, expectedIssuer: pins.issuer });
+  const receipts = (chain as Partial<ChainExport> | null)?.receipts;
+  const purchase = report.valid && Array.isArray(receipts) ? summarize(receipts, request_id) : null;
+  return { ok: report.valid && purchase !== null, bound: purchase !== null, report, purchase };
+}
+
+export async function verifyPurchase(request_id: string, pins: Pins, fetcher: Fetch): Promise<{ chain: unknown; keys: PinnedKeys; verdict: Verdict }> {
+  const [text, keys] = await Promise.all([loadChain(request_id, fetcher), loadKeys(pins, fetcher)]);
+  let chain: unknown;
+  try { chain = parseChainExport(text); } catch { throw new Error("The receipt service's answer is not a receipt chain. Nothing was verified."); }
+  return { chain, keys, verdict: await check(chain, request_id, pins, keys) };
+}
+
+/** A copy with one amount raised by one minor unit, as someone editing a stored receipt would. Null if no receipt has one. */
+export function tampered(chain: unknown): { chain: ChainExport; receipt: Receipt } | null {
+  const copy = structuredClone(chain) as ChainExport;
+  const receipt = copy.receipts?.findLast((r) => r.amount !== undefined);
+  if (!receipt?.amount) return null;
+  receipt.amount.amount_minor += 1;
+  return { chain: copy, receipt };
+}

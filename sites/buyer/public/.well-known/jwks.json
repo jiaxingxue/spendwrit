@@ -1,0 +1,31 @@
+{
+  "keys": [
+    {
+      "kty": "EC",
+      "x": "5zXwvxMLk69w-r_bRJqpRw2RPJGdJCFyxKKst-VhOC0",
+      "y": "pdBRHjPZ_12V27_KF59ZJRSDj7TnIGmzFcechT3PHbs",
+      "crv": "P-256",
+      "kid": "buyer-mandate-20261225-2xwTkz9N",
+      "alg": "ES256",
+      "use": "sig"
+    },
+    {
+      "kty": "EC",
+      "x": "nN8gsQutn4Qj3Ymybjk2iFGKlagSLX0vkxABA5iJCYU",
+      "y": "EaqMHvXXhaJ2dSX6PzV4T430o6p87IHU-abwPmo6Jlk",
+      "crv": "P-256",
+      "kid": "buyer-receipt-20261225-x10JvyU0",
+      "alg": "ES256",
+      "use": "sig"
+    },
+    {
+      "kty": "EC",
+      "x": "IKe8o2CKQAspH5CNkCeHo0TIS-OJRhQAxC6DXJ5qV4s",
+      "y": "Iowu4Pqr8UAikVJXR-05qoO9MDrHqEXArdMW7XGmqec",
+      "crv": "P-256",
+      "kid": "buyer-approval-20261225-hvqVS0XM",
+      "alg": "ES256",
+      "use": "sig"
+    }
+  ]
+}

@@ -1,0 +1,280 @@
+diff --git a/action-transport.js b/action-transport.js
+index 3eca409..ae076c7 100644
+--- a/action-transport.js
++++ b/action-transport.js
+@@ -1,5 +1,8 @@
+ // Changed by agentic-web. See README.md in this folder for what changed.
+-import { ActionRegistry, cloneData, pickSlyData, plain, validateData } from "./actions.js";
++// Changed by SpendWrit (write-confirm patch and duplicate-name check): the dialog shows
++// each action's destination, arguments and request ID; a manifest that lists an action
++// name twice is refused. See ../PATCH.md.
++import { ActionRegistry, cloneData, describeDestination, pickSlyData, plain, validateData } from "./actions.js";
+ import { registerFormActions, watchHostForms } from "./form-actions.js";
+ import { loadDiscoveredActions } from "./discovered-actions.js";
+ 
+@@ -13,6 +16,10 @@ export async function loadActionModule(registry, scope, manifest, { bridge = fal
+   if (!manifest.actions) return;
+   if (new URL(scope.base).origin !== location.origin) throw new Error("Executable action adapters must run on their own origin.");
+   if (manifest.actions.version !== 1) throw new Error("Unsupported action protocol.");
++  // SpendWrit patch: each name in actions.agentTools names one action.
++  const listed = manifest.actions.agentTools || [];
++  const twice = listed.filter((name, i) => listed.indexOf(name) !== i);
++  if (twice.length) throw new Error(`Duplicate action name in actions.agentTools: ${[...new Set(twice)].join(", ")}`);
+   const actions = { register: definition => registry.register(scope, definition) };
+   if (manifest.actions.catalog) await loadDiscoveredActions(actions, sameOriginAsset(scope.base, manifest.actions.catalog), manifest.actions.callerOrigins || []);
+   for (const path of new Set([manifest.actions.module, ...(manifest.actions.modules || [])].filter(Boolean))) {
+@@ -34,22 +41,45 @@ export async function loadActionModule(registry, scope, manifest, { bridge = fal
+ }
+ 
+ // Used by both the local UI and the trusted, first-party bridge popup.
++// SpendWrit patch: for each action the dialog shows its destination, its arguments as
++// JSON and its request ID, each in its own element, and nothing runs unless the visitor
++// confirms. The data-testid names are the buyer site's UI contract (tests/e2e/SELECTORS.md).
+ export function reviewActions(items, title = "Review actions") {
+   return new Promise(resolve => {
+     const dialog = document.createElement("dialog");
++    dialog.dataset.testid = "write-confirm-dialog";
++    dialog.setAttribute("aria-labelledby", "ns-review-title");
+     dialog.style.cssText = "max-width:640px;width:85%;max-height:85vh;overflow:auto;border:1px solid #888;border-radius:12px;padding:24px;font:16px system-ui";
+-    const heading = document.createElement("h2"); heading.textContent = title;
++    const heading = document.createElement("h2"); heading.textContent = title; heading.id = "ns-review-title";
+     // Start at the top of the dialog, on an element that Enter cannot activate.
+     heading.tabIndex = -1; heading.autofocus = true;
+-    const details = document.createElement("pre"); details.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere";
+-    details.textContent = items.map(i => `${i.action} — ${i.origin} (${i.effect})\n${i.description || ""}\n${JSON.stringify(i.arguments, null, 2)}`).join("\n\n");
+-    const yes = document.createElement("button"); yes.textContent = "Confirm actions";
+-    const no = document.createElement("button"); no.textContent = "Cancel";
++    dialog.append(heading);
++    const field = (label, testid, text, tag = "code") => {
++      const term = document.createElement("dt"); term.textContent = label;
++      const value = document.createElement("dd");
++      const content = document.createElement(tag); content.dataset.testid = testid; content.textContent = text;
++      if (tag === "pre") content.style.cssText = "white-space:pre-wrap;overflow-wrap:anywhere;margin:0";
++      value.append(content);
++      return [term, value];
++    };
++    for (const i of items) {
++      const section = document.createElement("section");
++      const what = document.createElement("p");
++      what.textContent = `${i.action} (${i.effect})${i.description ? ` — ${i.description}` : ""}`;
++      const list = document.createElement("dl");
++      list.append(...field("Destination", "write-confirm-destination", i.destination || i.origin));
++      list.append(...field("Arguments", "write-confirm-args", JSON.stringify(i.arguments, null, 2), "pre"));
++      if (i.requestId) list.append(...field("Request ID", "write-confirm-request-id", i.requestId));
++      section.append(what, list);
++      dialog.append(section);
++    }
++    const yes = document.createElement("button"); yes.textContent = "Confirm and send"; yes.dataset.testid = "write-confirm-approve";
++    const no = document.createElement("button"); no.textContent = "Don't send"; no.dataset.testid = "write-confirm-deny";
+     // close() returns focus to where the visitor was, such as the chat input.
+     const finish = value => { dialog.close(); dialog.remove(); resolve(value); };
+     yes.onclick = () => finish(true); no.onclick = () => finish(false);
+     dialog.addEventListener("cancel", event => { event.preventDefault(); finish(false); });
+-    dialog.append(heading, details, yes, no); document.body.append(dialog); dialog.showModal();
++    dialog.append(yes, no); document.body.append(dialog); dialog.showModal();
+   });
+ }
+ 
+@@ -221,7 +251,7 @@ export async function serveActionBridge() {
+         busy = true;
+         try {
+           // An action that shows its own confirmation in this window skips the generic dialog.
+-          if (entry.effect !== "read" && !entry.confirmsInWindow && !await reviewActions([{ action: entry.name, description: entry.description, origin: location.origin, effect: entry.effect, arguments: request.args }], `Request from ${caller}`)) throw new Error("User declined; action not started.");
++          if (entry.effect !== "read" && !entry.confirmsInWindow && !await reviewActions([{ action: entry.name, description: entry.description, origin: location.origin, effect: entry.effect, destination: describeDestination(entry, request.args), requestId: request.requestId, arguments: request.args }], `Request from ${caller}`)) throw new Error("User declined; action not started.");
+           seen.add(request.requestId);
+           // This site's own definition says which sly_data keys the action reads and
+           // writes, whatever the caller sent or the action returns.
+diff --git a/actions.js b/actions.js
+index 277b66e..fb1d311 100644
+--- a/actions.js
++++ b/actions.js
+@@ -1,5 +1,7 @@
+ // Site-owned executable capabilities. Agent output is data, never executable code.
+ // Changed by agentic-web. See README.md in this folder for what changed.
++// Changed by SpendWrit (write-confirm patch): each action gets a browser-generated
++// request ID and a destination before the confirmation. See ../PATCH.md.
+ export const plain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+ const badKeys = new Set(["__proto__", "prototype", "constructor"]);
+ export function cloneData(value) {
+@@ -91,10 +93,28 @@ export function actionContext(catalog) {
+   return `\nCRUSE browser actions (proposals only; these are NOT tool calls):\n${JSON.stringify(catalog)}\nReturn proposals in the ordinary version:1 cruse-ui components. A ready action is {kind:"action",id:"save",action:"EXACT ref",label:"Save",arguments:{...}}. A form may have submit:{actions:[{action:"EXACT ref",arguments:{knownValue:123},inputs:{argumentName:"fieldName"}}]}. inputs maps argument names to top-level form field names, not expressions. Use inputSchema for field types, enum choices and constraints. Preserve exact action references from this catalog or validated child proposals. Consolidate child/local forms and their submit.actions into one form where useful. Keep the mappings when renaming fields. An action proposal never means completion. Submission is executed by the browser after user review; only returned receipts establish results. Do not collect passwords, tokens or payment credentials in CRUSE. Never invent handlers, destinations or successful receipts.`;
+ }
+ 
++// SpendWrit patch: where an action sends its request, for the confirmation dialog. A
++// definition may declare destination: {method, path}; "{name}" in the path is filled from
++// the arguments, as the action's own handler does.
++const destinationMethods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
++export function checkDestination(destination) {
++  if (destination === undefined || destination === null) return null;
++  if (!plain(destination) || !destinationMethods.includes(destination.method) || typeof destination.path !== "string" || !destination.path.startsWith("/") || destination.path.startsWith("//")) {
++    throw new Error("destination must be {method, path} with a same-origin path.");
++  }
++  return { method: destination.method, path: destination.path };
++}
++export function describeDestination(entry, args) {
++  const origin = new URL(entry.base).origin;
++  if (!entry.destination) return `${origin} (site action ${entry.name})`;
++  const path = entry.destination.path.replace(/\{([A-Za-z_][\w]*)\}/g, (_, key) => encodeURIComponent(String(args?.[key] ?? "")));
++  return `${entry.destination.method} ${origin}${path}`;
++}
++
+ export class ActionRegistry {
+   constructor() { this.entries = new Map(); this.sequence = 0; this.discoveryIssues = []; }
+   register(scope, definition, execute = definition.execute) {
+-    const { name, description, inputSchema, outputSchema, effect = "write", availability = "local-only", callerOrigins = [], timeoutMs = 180000, confirmsInWindow = false, slyData } = cloneData(definition);
++    const { name, description, inputSchema, outputSchema, effect = "write", availability = "local-only", callerOrigins = [], timeoutMs = 180000, confirmsInWindow = false, slyData, destination } = cloneData(definition);
+     if (!/^[A-Za-z][\w-]{0,79}$/.test(name || "") || !description || typeof execute !== "function") throw new Error("Action requires name, description and execute function.");
+     if (!["read", "write", "irreversible"].includes(effect) || !["local-only", "bridge", "top-level"].includes(availability)) throw new Error("Invalid action policy.");
+     if (!Array.isArray(callerOrigins) || callerOrigins.some(o => o !== "*" && new URL(o).origin !== o)) throw new Error("callerOrigins must contain exact origins.");
+@@ -109,7 +129,7 @@ export class ActionRegistry {
+     // slyData: the private sly_data keys the action reads and writes. Values pass outside
+     // the model's messages: the action gets them in its context and returns them in its
+     // result's sly_data field, which the runtime takes out before the model sees it.
+-    const entry = { ref, name, description, inputSchema, outputSchema, effect, availability, callerOrigins, timeoutMs, confirmsInWindow: confirmsInWindow === true, slyData: slyDataPolicy(slyData), ...scope, execute };
++    const entry = { ref, name, description, inputSchema, outputSchema, effect, availability, callerOrigins, timeoutMs, confirmsInWindow: confirmsInWindow === true, slyData: slyDataPolicy(slyData), destination: checkDestination(destination), ...scope, execute };
+     this.entries.set(ref, entry);
+     return ref;
+   }
+@@ -160,12 +180,16 @@ export class ActionRegistry {
+     });
+   }
+   async execute(plan, confirm, invocationId) {
++    // SpendWrit patch: one browser-generated UUID v4 request ID per action, shown in the
++    // confirmation and passed to the handler, which sends it as its idempotency key
++    // (invocationId is no longer part of it).
++    const requestIds = plan.map(() => crypto.randomUUID());
+     // Confirm the immutable complete payload before any action begins.
+-    if (!await confirm(plan.map(({ entry, args }) => ({ action: entry.name, description: entry.description, origin: new URL(entry.base).origin, effect: entry.effect, arguments: cloneData(args) })))) return null;
++    if (!await confirm(plan.map(({ entry, args }, i) => ({ action: entry.name, description: entry.description, origin: new URL(entry.base).origin, effect: entry.effect, destination: describeDestination(entry, args), requestId: requestIds[i], arguments: cloneData(args) })))) return null;
+     const receipts = [];
+     for (let i = 0; i < plan.length; i++) {
+       const { entry, args } = plan[i];
+-      const requestId = `${invocationId}:${i}`;
++      const requestId = requestIds[i];
+       const controller = new AbortController();
+       // Only the keys the action reads, which the caller put on the plan.
+       const slyData = pickSlyData(plan[i].slyData, entry.slyData.reads);
+diff --git a/index.js b/index.js
+index 44a1b6d..d119f06 100644
+--- a/index.js
++++ b/index.js
+@@ -1,5 +1,7 @@
+ // index.js — public entry point for the neuro-san-web runtime.
+ // Changed by agentic-web. See README.md in this folder for what changed.
++// Changed by SpendWrit (write-confirm patch): the actions line says that every action that
++// changes something asks first. See ../PATCH.md.
+ //
+ // A business's index.html imports `boot` and points it at its origin. boot loads
+ // the origin's published network, compiles it, mounts the themeable UI, and is
+@@ -82,11 +84,11 @@ export async function boot(rootSelector = "#app", opts = {}) {
+     const detail = document.createElement("p");
+     const list = document.createElement("p");
+     list.className = "ns-action-list";
+-    // website_* tools (runner.js) ask only before irreversible actions. Buttons and forms
+-    // the visitor submits are always reviewed first.
++    // website_* tools (runner.js) ask before write and irreversible actions (SpendWrit
++    // patch). Buttons and forms the visitor submits are always reviewed first.
+     const directTools = !!manifest?.actions?.agentTools?.length;
+     const reviewed = directTools
+-      ? "You confirm actions that cannot be undone before they run. Other actions run right away."
++      ? "You confirm every action that changes something before it runs. Look-ups run right away."
+       : "Actions run after you review and confirm them. Server responses appear as receipts.";
+     const update = () => {
+       const actions = engine.actions.catalog({ base: engine.top.base, network: engine.top.network.name });
+@@ -96,11 +98,11 @@ export async function boot(rootSelector = "#app", opts = {}) {
+         ? reviewed
+         : "This agent can collect information, but no website operations are connected.");
+       // Name each action, so the visitor sees what the assistant can do on this page.
+-      // With website_* tools only irreversible actions ask first, so only those are marked.
++      // With website_* tools write and irreversible actions ask first, so those are marked.
+       const names = [];
+       for (const action of actions) {
+         const name = String(action.name).replace(/_/g, " ");
+-        names.push(directTools && action.effect === "irreversible" ? `${name} (asks you first)` : name);
++        names.push(directTools && action.effect !== "read" ? `${name} (asks you first)` : name);
+       }
+       list.textContent = names.length ? `Actions: ${names.join(", ")}.` : "";
+       list.hidden = !names.length;
+diff --git a/kernel.js b/kernel.js
+index f9b7940..149913a 100644
+--- a/kernel.js
++++ b/kernel.js
+@@ -1,5 +1,7 @@
+ // kernel.js — the pure, framework-free orchestration logic.
+ // Changed by agentic-web. See README.md in this folder for what changed.
++// Changed by SpendWrit (duplicate-name check): validateNetwork rejects two agents or
++// tools with the same name before any model call. See ../PATCH.md.
+ //
+ // This module is the browser-side reference for what the plan calls the
+ // "cross-compilable kernel": config filter chain, AgentNetwork, the activation
+@@ -249,11 +251,26 @@ export class AgentNetwork {
+ 
+ // --- validators (mirrors the validator chain) --------------------------------
+ 
++export function duplicateNameErrors(config) {
++  const seen = new Set();
++  const errors = [];
++  for (const agent of Array.isArray(config?.tools) ? config.tools : []) {
++    const name = agent?.name;
++    if (typeof name !== "string") continue;
++    if (seen.has(name)) errors.push(`Duplicate agent or tool name '${name}'.`);
++    seen.add(name);
++  }
++  return errors;
++}
++
+ export function validateNetwork(network) {
+   // Errors come from the cross-compiled kernel (neuro_san/kernel/validation.py).
+   const errors = validate_network(network.config).filter((message) =>
+     ![...network.linkSlots].some((ref) => message.includes(`references missing tool '${ref}'.`))
+   );
++  // SpendWrit patch (spec §3.1): names are unique within a network. A second entry with
++  // the same name would silently replace the first, so reject it before any model call.
++  errors.push(...duplicateNameErrors(network.config));
+   const warnings = [];
+ 
+   // The externals/mcps list (for the trace's cross-origin permission view) is a
+diff --git a/runner.js b/runner.js
+index c53bc61..61a4edd 100644
+--- a/runner.js
++++ b/runner.js
+@@ -1,5 +1,7 @@
+ // runner.js — the AgentRunner intrinsic.
+ // Changed by agentic-web. See README.md in this folder for what changed.
++// Changed by SpendWrit (write-confirm patch): write actions ask first, like irreversible
++// ones. See ../PATCH.md.
+ //
+ // Two interchangeable implementations of one agent's LLM tool-calling loop:
+ //   * runAgentManual   — a dependency-free reference loop (default).
+@@ -149,8 +151,8 @@ export function schemaFor(name, fn) {
+ // Why a registered site action cannot be a website_* tool for this network, or "" when it
+ // can. The site decides first: its manifest's actions.agentTools lists the actions its
+ // agents may call.
+-// - The visitor's own site gets its local-only actions. An irreversible one also needs
+-//   the page's confirmation dialog.
++// - The visitor's own site gets its local-only actions. A write or irreversible one also
++//   needs the page's confirmation dialog (SpendWrit patch: spec §3.1).
+ // - A partner network runs on this page, so it never gets this page's actions. It gets
+ //   only the actions its own bridge shares with this page's origin, run with the
+ //   partner's own code on the partner's origin. A read runs in a hidden frame. A write
+@@ -163,8 +165,8 @@ export function websiteToolRefusal(ctx, action) {
+     return "";
+   }
+   if (action.availability !== "local-only") return "not a local-only action";
+-  if (action.effect === "irreversible" && typeof ctx.confirmWebsiteActions !== "function") {
+-    return "irreversible, and the page has no confirmation dialog";
++  if (action.effect !== "read" && typeof ctx.confirmWebsiteActions !== "function") {
++    return `${action.effect}, and the page has no confirmation dialog`;
+   }
+   return "";
+ }
+@@ -467,7 +469,8 @@ export async function dispatchToolCall(ctx, entry, args, parentSpan, chain) {
+     // The private keys the action reads go with the call, outside the model's arguments.
+     plan[0].slyData = pickSlyData(ctx.slyData, registered.slyData.reads);
+     // A partner's write is confirmed in the partner's own window, not on this page.
+-    const confirm = registered.effect === "irreversible" && ctx.isTop
++    // SpendWrit patch: on this page every write asks first, not only irreversible ones.
++    const confirm = registered.effect !== "read" && ctx.isTop
+       ? ctx.confirmWebsiteActions : async () => true;
+     const receipts = await ctx.actions.execute(plan, confirm, crypto.randomUUID());
+     const receipt = receipts?.[0];

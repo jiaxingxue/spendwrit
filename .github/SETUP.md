@@ -74,6 +74,19 @@ you couldn't approve your own gate.
   `npx wrangler secret delete LLM_DEFAULT_KEY --name spendwrit-authority` and
   `npx wrangler secret delete LLM_DEFAULT_BASE_URL --name spendwrit-authority`
   (with the production account logged in).
+- **`/llm/default` model and budget counter:** `LLM_DEFAULT_MODEL` is not a secret; it is
+  set in one place, `sites/buyer/wrangler.toml` `[vars]` (today `anthropic/claude-haiku-5.5`,
+  production only; `[env.preview.vars]` leaves it empty). No workflow reads a GitHub variable
+  for it. The site key itself (`LLM_DEFAULT_KEY`, `LLM_DEFAULT_BASE_URL`) reaches the buyer
+  Pages project as the item above describes (#39). **When you change the model,** recheck the per-call numbers in the
+  same `[vars]` (`LLM_MAX_TOKENS`, `LLM_CALL_RESERVE_MICROS`, `LLM_PRICE_*`) against its prices.
+  **Budget counter:** the `LlmBudget` Durable Object runs in its own Worker,
+  `spendwrit-llm-budget` (`services/llm-budget`, no secrets, no URL), which the buyer
+  binds as `LLM_BUDGET` (`script_name`); its `[vars]` hold the $25 total, the $10
+  judging-week reserve, the date the reserve opens (`LLM_RESERVE_OPENS_AT`, Sun 10 Jan
+  2027 00:00 PST) and the per-visitor limits (200 calls and $1 of settled spend per
+  visitor per UTC day), and 60 calls a minute for all visitors together. The OpenRouter key's own $25 limit is the
+  hard backstop behind it. Previews bind `spendwrit-llm-budget-preview`, whose budget is $0.
 - **Stripe sandbox Issuing balance (automatic):** you don't need to top it
   up by hand. On every production deploy, after the Workers and sites are
   deployed (so only once you have approved the `production` environment), the
@@ -373,8 +386,17 @@ easiest in the web UI as above.
   a `migrations_dir` gets `wrangler d1 migrations apply <database_name>
   --remote` (previews add `--env preview`) right before its worker deploys,
   so a migration must be safe to run before the new code is live. The buyer site's
-  `[env.preview]` service binding should point `AUTHORITY` at
-  `spendwrit-authority-preview`.
+  `wrangler.toml` binds `AUTHORITY` to `spendwrit-authority` (top level, production)
+  and to `spendwrit-authority-preview` (`[[env.preview.services]]`), and `LLM_BUDGET`
+  to the `LlmBudget` Durable Object of `spendwrit-llm-budget` (top level) and of
+  `spendwrit-llm-budget-preview` (`[[env.preview.durable_objects.bindings]]`). deploy.mjs
+  checks every Pages site's service bindings and Durable Object `script_name`s (each
+  kind on its own; a Durable Object binding without `script_name` is refused, since
+  Pages can't host the class) before anything deploys: production
+  may bind only Workers in targets.json and never a `-preview` name; previews may
+  bind only `<production Worker>-preview` Workers that the same preview deploys
+  (a top-level binding with no `[env.preview]` override is refused, since Pages
+  would apply it to previews). Workers deploy before Pages in both modes.
 - `size-check` counts every changed line except fixtures and
   `package-lock.json` files (`docs/handoff/` counts); a binary file counts as
   1 line and is listed in the summary. If `main` has no

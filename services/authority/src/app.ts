@@ -13,6 +13,8 @@
  * Receipts (receipt-routes.ts): GET /api/receipts/{id}, GET /api/receipts/chain and
  * GET /.well-known/jwks.json, also before it: the chain export and the public keys need no session.
  *
+ * Slack (slack.ts): POST /api/slack/interactions, also before it: Slack's signature authenticates it.
+ *
  * MCP (WS8, ../mcp): POST /mcp is the read-only MCP 2026-07-28 server; it checks Origin and the
  * MCP headers itself and reads the persona session only for tools/call.
  *
@@ -29,6 +31,7 @@ import { demoRun, type AuthorityService } from "./service.js";
 import type { PersonaSwitch } from "./persona-switch.js";
 import type { ReceiptRoutes } from "./receipt-routes.js";
 import type { PersonaResolver } from "./session.js";
+import { SLACK_PATH, type SlackApprovals } from "./slack.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -60,8 +63,8 @@ function idempotencyKey(request: Request): string {
   return key;
 }
 
-export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null, checkout: Checkout | null = null): App {
-  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout);
+export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null, checkout: Checkout | null = null, slack: SlackApprovals | null = null): App {
+  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack);
   if (!payments) return inner;
   return {
     // Every response names the card network (SpendWrit-Card-Network, and the label "Simulated card
@@ -75,7 +78,7 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver, 
   };
 }
 
-function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null, checkout: Checkout | null): App {
+function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null, checkout: Checkout | null, slack: SlackApprovals | null): App {
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);
@@ -95,6 +98,10 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
         }
         if (personaSwitch?.handles(request)) {
           return await personaSwitch.fetch(request);
+        }
+        if (path === SLACK_PATH && request.method === "POST") {
+          if (!slack) throw new ProblemError("misconfigured", { detail: "Slack is not configured on this deployment. Nothing was decided." });
+          return await slack.interaction(request, schedule);
         }
         const persona = await sessions.resolve(request);
         if (!persona) {
@@ -125,6 +132,7 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
           const result = await approvals.decide(persona, key, decodeURIComponent(m[1]!), await readJson(request, key));
           // On a replay too: if the first answer's background work never ran, this starts it. It starts once.
           if (checkout && result.ack.state === "approved" && result.ack.requisition_id) schedule(checkout.start(result.ack.requisition_id));
+          if (slack) schedule(slack.sync(decodeURIComponent(m[1]!)));
           return json(result.ack, result.status);
         }
         if (path === "/api/kill-switch" && payments) {

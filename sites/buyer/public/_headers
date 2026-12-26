@@ -1,0 +1,57 @@
+# Cloudflare Pages response headers for the Buyer Desk (design §3 Files/Hosting rows, §4).
+# CORS only on the public agent files: manifest, network JSON, links.json and .well-known
+# (spec MVP Profile 0.3 §3.3, §3.4; design §3 Files row); never on HTML,
+# /api or /mcp (Pages Functions responses do not get these headers).
+# Strict CSP on every HTML page (/, /index.html, the Conformance lab /lab and /lab.html);
+# connect-src allows https: so the chat can reach the
+# visitor's own model router directly from the browser (design §4 Browser hardening).
+# The Web Bot Auth key directory has no file extension, so Pages would send it as
+# application/octet-stream and suppliers would refuse it; its rule sets the media type.
+# Pages adds Access-Control-Allow-Origin: * to every static asset by default, so /* detaches
+# it ("!") from everything (HTML, styles, site.js, runtime/, actions/, bridge/, ...) and the
+# rules at the end re-add it on the public agent files only. Rules apply in file order (each
+# rule's "!" before its own headers), so the detach must stay in the first rule.
+# bridge/ must stay framable by other agent sites: no X-Frame-Options or frame-ancestors.
+# frame-src on the HTML pages: 'self' plus exactly the three supplier bridge folders (Chris's
+# choice, PR #34 review), because the pinned runtime frames each peer's actions.bridge
+# (./bridge/action-bridge.html) after consent (runtime/action-transport.js
+# registerRemoteActions). This committed file is the production build; scripts/build.mjs
+# writes these sources (--check keeps them in step), and a preview build for
+# https://pr-<N>.spendwrit-pv-buyer.pages.dev names that PR's
+# https://pr-<N>.spendwrit-pv-supplier-{a,b,c}.pages.dev/bridge/ instead. No wildcards.
+/*
+  ! Access-Control-Allow-Origin
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
+/
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self' https://spendwrit-supplier-a.pages.dev/bridge/ https://spendwrit-supplier-b.pages.dev/bridge/ https://spendwrit-supplier-c.pages.dev/bridge/; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  X-Frame-Options: DENY
+/index.html
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self' https://spendwrit-supplier-a.pages.dev/bridge/ https://spendwrit-supplier-b.pages.dev/bridge/ https://spendwrit-supplier-c.pages.dev/bridge/; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  X-Frame-Options: DENY
+/lab
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self' https://spendwrit-supplier-a.pages.dev/bridge/ https://spendwrit-supplier-b.pages.dev/bridge/ https://spendwrit-supplier-c.pages.dev/bridge/; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  X-Frame-Options: DENY
+/lab.html
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self' https://spendwrit-supplier-a.pages.dev/bridge/ https://spendwrit-supplier-b.pages.dev/bridge/ https://spendwrit-supplier-c.pages.dev/bridge/; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website; frame-ancestors 'none'
+  X-Frame-Options: DENY
+/bridge/*
+  ! Access-Control-Allow-Origin
+  Content-Security-Policy: default-src 'self'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' https:; worker-src 'self' blob:; frame-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; require-trusted-types-for 'script'; trusted-types agentify-website
+/agent-manifest.json
+  Access-Control-Allow-Origin: *
+/spendwrit_buyer.network.json
+  Access-Control-Allow-Origin: *
+/links.json
+  Access-Control-Allow-Origin: *
+/.well-known/*
+  Access-Control-Allow-Origin: *
+/.well-known/http-message-signatures-directory
+  Content-Type: application/http-message-signatures-directory+json
+/runtime/sandbox-worker.js
+  Content-Security-Policy: default-src 'none'; script-src blob:; connect-src 'none'; worker-src 'none'
