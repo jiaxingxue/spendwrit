@@ -20,11 +20,24 @@ describe("site-action dispatch", () => {
     expect(seen.map((d) => d.name)).toEqual(contract.actions.agentTools);
     for (const d of seen) {
       const c = def(d.name);
-      const { execute, destination, ...register } = d;
+      const { execute, destination, summarize, ...register } = d;
       expect(register).toEqual(c.register);
       expect(destination).toEqual({ method: c.destination.method, path: c.destination.path });
       expect(typeof execute).toBe("function");
+      expect(typeof summarize, d.name).toBe(d.effect === "read" ? "undefined" : "function");
     }
+  });
+
+  it("says in plain words what each write does, from the arguments it will send", async () => {
+    const { registerContractActions } = await load();
+    const say: Record<string, (args: Any) => string> = {};
+    registerContractActions({ register: (d: Any) => { say[d.name] = d.summarize; } }, contract);
+    const chairs = { items: [{ description: "Ergonomic chairs", quantity: 20, requirements: [] as string[] }], budget_cap: { amount_minor: 600000, currency: "USD" }, need_by: "2027-01-30" };
+    expect(say.create_requisition!(chairs)).toBe("Request 20 ergonomic chairs, up to $6,000, by 30 January 2027. This doesn't buy anything.");
+    expect(say.create_requisition!({ ...chairs, delivery_postcode: "94107", budget_cap: { amount_minor: 478080, currency: "USD" }, items: [{ ...chairs.items[0], requirements: ["lumbar support"] }, { description: "USB hubs", quantity: 1000, requirements: ["lumbar support", "4 ports"] }] }))
+      .toBe("Request 20 ergonomic chairs and 1,000 USB hubs, up to $4,780.80, by 30 January 2027, delivered to 94107. Must have: lumbar support and 4 ports. This doesn't buy anything.");
+    expect(say.request_quotes!({ requisition_id: "req_1", supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] })).toBe("Ask Supplier A, Supplier B and Supplier C for signed quotes on your request. This doesn't buy anything: a payment needs an approval first.");
+    expect(say.request_quotes!({ requisition_id: "req_1", supplier_ids: ["spendwrit-supplier-b"] })).toMatch(/^Ask Supplier B for a signed quote on your request\./);
   });
 
   it("create_requisition: POST /api/requisitions, the arguments as JSON, Idempotency-Key = the confirmed request ID", async () => {

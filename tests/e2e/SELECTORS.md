@@ -16,6 +16,7 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 | `consent-card` | Consent card before a third-party contact; its text names the destination host (e.g. Supplier A's configured host) and purpose |
 | `consent-approve`, `consent-deny` | Buttons on the consent card |
 | `write-confirm-dialog` | The runtime's write dialog, shown before every `write` action |
+| `write-confirm-summary` | What the write does, in plain words, written by the page from the arguments |
 | `write-confirm-destination` | Method and path, e.g. `POST /api/requisitions` (and the origin) |
 | `write-confirm-args` | The arguments as JSON |
 | `write-confirm-request-id` | Only the request ID (UUID v4); it is sent as `Idempotency-Key` |

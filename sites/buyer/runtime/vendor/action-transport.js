@@ -2,7 +2,7 @@
 // Changed by SpendWrit (write-confirm patch and duplicate-name check): the dialog shows
 // each action's destination, arguments and request ID; a manifest that lists an action
 // name twice is refused. See ../PATCH.md.
-import { ActionRegistry, cloneData, describeDestination, pickSlyData, plain, validateData } from "./actions.js";
+import { ActionRegistry, cloneData, describeAction, describeDestination, pickSlyData, plain, validateData } from "./actions.js";
 import { registerFormActions, watchHostForms } from "./form-actions.js";
 import { loadDiscoveredActions } from "./discovered-actions.js";
 
@@ -41,10 +41,11 @@ export async function loadActionModule(registry, scope, manifest, { bridge = fal
 }
 
 // Used by both the local UI and the trusted, first-party bridge popup.
-// SpendWrit patch: for each action the dialog shows its destination, its arguments as
-// JSON and its request ID, each in its own element, and nothing runs unless the visitor
-// confirms. The data-testid names are the buyer site's UI contract (tests/e2e/SELECTORS.md).
-export function reviewActions(items, title = "Review actions") {
+// SpendWrit patch: for each action the dialog says in plain words what it does, then shows
+// its destination, its arguments as JSON and its request ID, each in its own element and
+// always visible (spec §3.1). The description written for the model is left out. Nothing
+// runs unless the visitor confirms. The data-testid names are the buyer site's UI contract (tests/e2e/SELECTORS.md).
+export function reviewActions(items, title = "Send this request?") {
   return new Promise(resolve => {
     const dialog = document.createElement("dialog");
     dialog.dataset.testid = "write-confirm-dialog";
@@ -64,13 +65,15 @@ export function reviewActions(items, title = "Review actions") {
     };
     for (const i of items) {
       const section = document.createElement("section");
-      const what = document.createElement("p");
-      what.textContent = `${i.action} (${i.effect})${i.description ? ` — ${i.description}` : ""}`;
-      const list = document.createElement("dl");
+      const what = document.createElement("p"); what.dataset.testid = "write-confirm-summary";
+      what.textContent = i.summary || `${i.action} (${i.effect})`;
+      const technical = document.createElement("h3"); technical.textContent = "Technical details";
+      technical.style.cssText = "margin:20px 0 0;font-size:14px";
+      const list = document.createElement("dl"); list.style.cssText = "margin:8px 0 20px;font-size:14px;overflow-wrap:anywhere";
       list.append(...field("Destination", "write-confirm-destination", i.destination || i.origin));
       list.append(...field("Arguments", "write-confirm-args", JSON.stringify(i.arguments, null, 2), "pre"));
       if (i.requestId) list.append(...field("Request ID", "write-confirm-request-id", i.requestId));
-      section.append(what, list);
+      section.append(what, technical, list);
       dialog.append(section);
     }
     const yes = document.createElement("button"); yes.textContent = "Confirm and send"; yes.dataset.testid = "write-confirm-approve";
@@ -251,7 +254,7 @@ export async function serveActionBridge() {
         busy = true;
         try {
           // An action that shows its own confirmation in this window skips the generic dialog.
-          if (entry.effect !== "read" && !entry.confirmsInWindow && !await reviewActions([{ action: entry.name, description: entry.description, origin: location.origin, effect: entry.effect, destination: describeDestination(entry, request.args), requestId: request.requestId, arguments: request.args }], `Request from ${caller}`)) throw new Error("User declined; action not started.");
+          if (entry.effect !== "read" && !entry.confirmsInWindow && !await reviewActions([{ action: entry.name, description: entry.description, summary: describeAction(entry, request.args), origin: location.origin, effect: entry.effect, destination: describeDestination(entry, request.args), requestId: request.requestId, arguments: request.args }], `Request from ${caller}`)) throw new Error("User declined; action not started.");
           seen.add(request.requestId);
           // This site's own definition says which sly_data keys the action reads and
           // writes, whatever the caller sent or the action returns.

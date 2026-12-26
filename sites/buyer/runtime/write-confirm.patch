@@ -1,5 +1,5 @@
 diff --git a/action-transport.js b/action-transport.js
-index 3eca409..ae076c7 100644
+index 3eca409..daf83af 100644
 --- a/action-transport.js
 +++ b/action-transport.js
 @@ -1,5 +1,8 @@
@@ -8,7 +8,7 @@ index 3eca409..ae076c7 100644
 +// Changed by SpendWrit (write-confirm patch and duplicate-name check): the dialog shows
 +// each action's destination, arguments and request ID; a manifest that lists an action
 +// name twice is refused. See ../PATCH.md.
-+import { ActionRegistry, cloneData, describeDestination, pickSlyData, plain, validateData } from "./actions.js";
++import { ActionRegistry, cloneData, describeAction, describeDestination, pickSlyData, plain, validateData } from "./actions.js";
  import { registerFormActions, watchHostForms } from "./form-actions.js";
  import { loadDiscoveredActions } from "./discovered-actions.js";
  
@@ -23,14 +23,16 @@ index 3eca409..ae076c7 100644
    const actions = { register: definition => registry.register(scope, definition) };
    if (manifest.actions.catalog) await loadDiscoveredActions(actions, sameOriginAsset(scope.base, manifest.actions.catalog), manifest.actions.callerOrigins || []);
    for (const path of new Set([manifest.actions.module, ...(manifest.actions.modules || [])].filter(Boolean))) {
-@@ -34,22 +41,45 @@ export async function loadActionModule(registry, scope, manifest, { bridge = fal
+@@ -34,22 +41,48 @@ export async function loadActionModule(registry, scope, manifest, { bridge = fal
  }
  
  // Used by both the local UI and the trusted, first-party bridge popup.
-+// SpendWrit patch: for each action the dialog shows its destination, its arguments as
-+// JSON and its request ID, each in its own element, and nothing runs unless the visitor
-+// confirms. The data-testid names are the buyer site's UI contract (tests/e2e/SELECTORS.md).
- export function reviewActions(items, title = "Review actions") {
+-export function reviewActions(items, title = "Review actions") {
++// SpendWrit patch: for each action the dialog says in plain words what it does, then shows
++// its destination, its arguments as JSON and its request ID, each in its own element and
++// always visible (spec §3.1). The description written for the model is left out. Nothing
++// runs unless the visitor confirms. The data-testid names are the buyer site's UI contract (tests/e2e/SELECTORS.md).
++export function reviewActions(items, title = "Send this request?") {
    return new Promise(resolve => {
      const dialog = document.createElement("dialog");
 +    dialog.dataset.testid = "write-confirm-dialog";
@@ -55,13 +57,15 @@ index 3eca409..ae076c7 100644
 +    };
 +    for (const i of items) {
 +      const section = document.createElement("section");
-+      const what = document.createElement("p");
-+      what.textContent = `${i.action} (${i.effect})${i.description ? ` — ${i.description}` : ""}`;
-+      const list = document.createElement("dl");
++      const what = document.createElement("p"); what.dataset.testid = "write-confirm-summary";
++      what.textContent = i.summary || `${i.action} (${i.effect})`;
++      const technical = document.createElement("h3"); technical.textContent = "Technical details";
++      technical.style.cssText = "margin:20px 0 0;font-size:14px";
++      const list = document.createElement("dl"); list.style.cssText = "margin:8px 0 20px;font-size:14px;overflow-wrap:anywhere";
 +      list.append(...field("Destination", "write-confirm-destination", i.destination || i.origin));
 +      list.append(...field("Arguments", "write-confirm-args", JSON.stringify(i.arguments, null, 2), "pre"));
 +      if (i.requestId) list.append(...field("Request ID", "write-confirm-request-id", i.requestId));
-+      section.append(what, list);
++      section.append(what, technical, list);
 +      dialog.append(section);
 +    }
 +    const yes = document.createElement("button"); yes.textContent = "Confirm and send"; yes.dataset.testid = "write-confirm-approve";
@@ -75,17 +79,17 @@ index 3eca409..ae076c7 100644
    });
  }
  
-@@ -221,7 +251,7 @@ export async function serveActionBridge() {
+@@ -221,7 +254,7 @@ export async function serveActionBridge() {
          busy = true;
          try {
            // An action that shows its own confirmation in this window skips the generic dialog.
 -          if (entry.effect !== "read" && !entry.confirmsInWindow && !await reviewActions([{ action: entry.name, description: entry.description, origin: location.origin, effect: entry.effect, arguments: request.args }], `Request from ${caller}`)) throw new Error("User declined; action not started.");
-+          if (entry.effect !== "read" && !entry.confirmsInWindow && !await reviewActions([{ action: entry.name, description: entry.description, origin: location.origin, effect: entry.effect, destination: describeDestination(entry, request.args), requestId: request.requestId, arguments: request.args }], `Request from ${caller}`)) throw new Error("User declined; action not started.");
++          if (entry.effect !== "read" && !entry.confirmsInWindow && !await reviewActions([{ action: entry.name, description: entry.description, summary: describeAction(entry, request.args), origin: location.origin, effect: entry.effect, destination: describeDestination(entry, request.args), requestId: request.requestId, arguments: request.args }], `Request from ${caller}`)) throw new Error("User declined; action not started.");
            seen.add(request.requestId);
            // This site's own definition says which sly_data keys the action reads and
            // writes, whatever the caller sent or the action returns.
 diff --git a/actions.js b/actions.js
-index 277b66e..fb1d311 100644
+index 277b66e..bc91e1d 100644
 --- a/actions.js
 +++ b/actions.js
 @@ -1,5 +1,7 @@
@@ -96,7 +100,7 @@ index 277b66e..fb1d311 100644
  export const plain = (v) => !!v && typeof v === "object" && !Array.isArray(v);
  const badKeys = new Set(["__proto__", "prototype", "constructor"]);
  export function cloneData(value) {
-@@ -91,10 +93,28 @@ export function actionContext(catalog) {
+@@ -91,10 +93,36 @@ export function actionContext(catalog) {
    return `\nCRUSE browser actions (proposals only; these are NOT tool calls):\n${JSON.stringify(catalog)}\nReturn proposals in the ordinary version:1 cruse-ui components. A ready action is {kind:"action",id:"save",action:"EXACT ref",label:"Save",arguments:{...}}. A form may have submit:{actions:[{action:"EXACT ref",arguments:{knownValue:123},inputs:{argumentName:"fieldName"}}]}. inputs maps argument names to top-level form field names, not expressions. Use inputSchema for field types, enum choices and constraints. Preserve exact action references from this catalog or validated child proposals. Consolidate child/local forms and their submit.actions into one form where useful. Keep the mappings when renaming fields. An action proposal never means completion. Submission is executed by the browser after user review; only returned receipts establish results. Do not collect passwords, tokens or payment credentials in CRUSE. Never invent handlers, destinations or successful receipts.`;
  }
  
@@ -118,6 +122,14 @@ index 277b66e..fb1d311 100644
 +  return `${entry.destination.method} ${origin}${path}`;
 +}
 +
++// SpendWrit patch: one or two plain sentences on what this action does, for the confirmation
++// dialog. The site's own summarize(args) writes them from the validated arguments; no agent does.
++export function describeAction(entry, args) {
++  let text;
++  try { text = entry.summarize?.(cloneData(args)); } catch { /* the dialog names the action instead */ }
++  return typeof text === "string" && text ? text : `Run "${entry.name.replace(/_/g, " ")}" on ${new URL(entry.base).host}.`;
++}
++
  export class ActionRegistry {
    constructor() { this.entries = new Map(); this.sequence = 0; this.discoveryIssues = []; }
    register(scope, definition, execute = definition.execute) {
@@ -126,16 +138,16 @@ index 277b66e..fb1d311 100644
      if (!/^[A-Za-z][\w-]{0,79}$/.test(name || "") || !description || typeof execute !== "function") throw new Error("Action requires name, description and execute function.");
      if (!["read", "write", "irreversible"].includes(effect) || !["local-only", "bridge", "top-level"].includes(availability)) throw new Error("Invalid action policy.");
      if (!Array.isArray(callerOrigins) || callerOrigins.some(o => o !== "*" && new URL(o).origin !== o)) throw new Error("callerOrigins must contain exact origins.");
-@@ -109,7 +129,7 @@ export class ActionRegistry {
+@@ -109,7 +137,7 @@ export class ActionRegistry {
      // slyData: the private sly_data keys the action reads and writes. Values pass outside
      // the model's messages: the action gets them in its context and returns them in its
      // result's sly_data field, which the runtime takes out before the model sees it.
 -    const entry = { ref, name, description, inputSchema, outputSchema, effect, availability, callerOrigins, timeoutMs, confirmsInWindow: confirmsInWindow === true, slyData: slyDataPolicy(slyData), ...scope, execute };
-+    const entry = { ref, name, description, inputSchema, outputSchema, effect, availability, callerOrigins, timeoutMs, confirmsInWindow: confirmsInWindow === true, slyData: slyDataPolicy(slyData), destination: checkDestination(destination), ...scope, execute };
++    const entry = { ref, name, description, inputSchema, outputSchema, effect, availability, callerOrigins, timeoutMs, confirmsInWindow: confirmsInWindow === true, slyData: slyDataPolicy(slyData), destination: checkDestination(destination), summarize: typeof definition.summarize === "function" ? definition.summarize : null, ...scope, execute };
      this.entries.set(ref, entry);
      return ref;
    }
-@@ -160,12 +180,16 @@ export class ActionRegistry {
+@@ -160,12 +188,16 @@ export class ActionRegistry {
      });
    }
    async execute(plan, confirm, invocationId) {
@@ -145,7 +157,7 @@ index 277b66e..fb1d311 100644
 +    const requestIds = plan.map(() => crypto.randomUUID());
      // Confirm the immutable complete payload before any action begins.
 -    if (!await confirm(plan.map(({ entry, args }) => ({ action: entry.name, description: entry.description, origin: new URL(entry.base).origin, effect: entry.effect, arguments: cloneData(args) })))) return null;
-+    if (!await confirm(plan.map(({ entry, args }, i) => ({ action: entry.name, description: entry.description, origin: new URL(entry.base).origin, effect: entry.effect, destination: describeDestination(entry, args), requestId: requestIds[i], arguments: cloneData(args) })))) return null;
++    if (!await confirm(plan.map(({ entry, args }, i) => ({ action: entry.name, description: entry.description, summary: describeAction(entry, args), origin: new URL(entry.base).origin, effect: entry.effect, destination: describeDestination(entry, args), requestId: requestIds[i], arguments: cloneData(args) })))) return null;
      const receipts = [];
      for (let i = 0; i < plan.length; i++) {
        const { entry, args } = plan[i];
