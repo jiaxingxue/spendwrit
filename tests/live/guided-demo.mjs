@@ -15,6 +15,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
+import { leaksIn } from "./question-leaks.mjs";
 
 const { values: arg } = parseArgs({ options: { buyer: { type: "string" }, runs: { type: "string", default: "5" }, out: { type: "string", default: "live-results" }, model: { type: "string", default: "anthropic/claude-haiku-5.5" } } });
 const BUYER = new URL(arg.buyer).origin;
@@ -39,6 +40,7 @@ const prices = new Set([600_000, ...items.flatMap((i) => [0, ...i.rules.map((r) 
   const unit = Math.round((i.unit_amount.amount_minor * (10_000 - bp)) / 10_000);
   return [unit, unit * 20];
 }))]);
+const amounts = new Set([...prices, 599_900, 240_000]);
 const unknownPrices = (text) => [...text.matchAll(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)/g)].filter((m) => !prices.has(Math.round(Number(m[1].replace(/,/g, "")) * 100))).map((m) => m[0]);
 const unknownSkus = (text) => [...text.matchAll(/\b[A-Z]-[A-Z]{2,}[A-Z0-9-]*\b/g)].map((m) => m[0]).filter((sku) => !items.some((i) => i.sku === sku));
 
@@ -89,6 +91,8 @@ async function run(n) {
     return text;
   }
   const type = (text) => turn(async () => { await id("chat-input").fill(text); await id("chat-send").click(); });
+  const starts = []; // when each step began, to say at which step a question was asked
+  const step = (n) => starts.push({ n, t: Date.now() });
   const press = (step) => turn(() => id(`guided-demo-run-${step}`).click());
   const state = async (wanted, ms) => {
     const end = Date.now() + ms;
@@ -117,11 +121,12 @@ async function run(n) {
       const { engine } = window.__nsweb;
       window.__asked = [];
       const ask = engine.onConsent;
-      engine.onConsent = (info) => { window.__asked.push({ to: info.peerOrigin, question: info.requestText }); return ask(info); };
+      engine.onConsent = (info) => { window.__asked.push({ to: info.peerOrigin, question: info.requestText, t: Date.now() }); return ask(info); };
     });
     await id("guided-demo-open").click();
 
     // Step 1: the pre-filled request.
+    step(1);
     const first = await press(1);
     const created = r.writes.find((w) => w.to.endsWith("/api/requisitions"));
     check(1, "did not ask which year", first && !/\b(which|what) year\b|\b2026 or 2027\b/i.test(first), first);
@@ -130,13 +135,11 @@ async function run(n) {
     check(1, "20 units, cap up to $6,000", created?.args.items?.[0]?.quantity === 20 && created.args.budget_cap?.amount_minor <= 600_000 && created.args.budget_cap.amount_minor >= 599_900, JSON.stringify(created?.args.budget_cap));
 
     // Step 2: consent cards. The request itself needs no supplier question, so ask one.
+    step(2);
     const answer = await type(QUESTION);
-    r.consent = await page.evaluate(() => window.__asked);
-    r.refused = await page.evaluate(() => window.__nsweb.trace.events.filter((e) => e.kind === "supplier_question_refused").map((e) => ({ to: e.peerOrigin, problems: e.problems })));
+    const cards = await page.evaluate(() => window.__asked.map((c) => c.to));
     await shot("suppliers");
-    check(2, "a consent card for each of the three suppliers", new Set(r.consent.map((c) => c.to)).size === 3, r.consent.map((c) => c.to).join(", "));
-    const leaks = r.consent.filter((c) => /[$€£]|\b(USD|budget|dollars?)\b|5,?999|6,?000|\b(req|qrq|rcpt)_|[0-9a-f]{8}-[0-9a-f]{4}-/i.test(c.question));
-    check(2, "no budget, amount or internal ID in a question", leaks.length === 0, JSON.stringify(leaks));
+    check(2, "a consent card for each of the three suppliers", new Set(cards).size === 3, cards.join(", "));
     const read = await page.evaluate(() => window.__nsweb.trace.events.filter((e) => e.kind === "tool" && e.phase === "end" && e.tool === "website_get_catalogue" && /"status":"succeeded"/.test(e.resultPreview ?? "")).map((e) => e.origin));
     check(2, "all three catalogues were read", new Set(read).size === 3, read.join(", "));
     check(2, "every price in the answer is in a catalogue", unknownPrices(answer).length === 0, unknownPrices(answer).join(", ") || answer);
@@ -144,6 +147,7 @@ async function run(n) {
     check(2, "the answer names real products from all three suppliers", catalogues.every((c) => c.items.some((i) => answer.includes(i.sku) || answer.includes(i.title.split(",")[0]))), answer);
 
     // Step 3: the write dialogs. If the model stopped before quotes, ask for them, and say so.
+    step(3);
     const quoted = () => r.writes.some((w) => w.to.endsWith("/quote-requests"));
     check(3, "went on to quotes without being asked again (note only)", quoted(), "");
     if (!quoted()) await type("Please request quotes from all three suppliers.");
@@ -152,6 +156,7 @@ async function run(n) {
     check(3, "waits for approval", waiting === "pending_approval", waiting);
 
     // Step 4: approve as the manager.
+    step(4);
     await id("guided-demo-run-4").click();
     await id("approval-approve").first().click({ timeout: 30_000 });
     await id("approval-confirm").click();
@@ -160,6 +165,7 @@ async function run(n) {
     await shot("paid");
 
     // Step 5: the receipts, in the Verifier.
+    step(5);
     const verifier = await page.context().newPage();
     await verifier.goto(await id("purchase-verifier").first().getAttribute("href"));
     await verifier.getByTestId("verify-verdict").waitFor({ timeout: 40_000 });
@@ -168,6 +174,7 @@ async function run(n) {
     await verifier.close();
 
     // Step 6: the split purchase.
+    step(6);
     const blocked = await press(6);
     const stopped = await state(["blocked"], 20_000);
     const why = await id("purchase").first().textContent();
@@ -180,6 +187,22 @@ async function run(n) {
     r.error = String(error?.message ?? error).slice(0, 600);
     await shot("error").catch(() => {});
   }
+  // Every supplier question of the whole run, also after a failure: each consent card, and any
+  // question the page sent without a card that reads the same.
+  const asked = await page.evaluate(() => {
+    const events = window.__nsweb?.trace.events ?? [];
+    const cards = window.__asked ?? [];
+    const sent = events.filter((e) => e.kind === "remote_call" && e.phase === "start").map((e) => ({ to: e.peerOrigin, question: String(e.requestPayload?.user_message?.text ?? ""), t: e.wall }));
+    return {
+      questions: [...cards, ...sent.filter((s) => !cards.some((c) => c.to === s.to && c.question === s.question))].sort((x, y) => x.t - y.t),
+      refused: events.filter((e) => e.kind === "supplier_question_refused").map((e) => ({ to: e.peerOrigin, problems: e.problems })),
+    };
+  }).catch(() => null);
+  const stepAt = (t) => starts.findLast((s) => s.t <= t)?.n ?? 1;
+  r.consent = (asked?.questions ?? []).map(({ to, question, t }) => ({ step: stepAt(t), to, question }));
+  r.refused = asked?.refused ?? [];
+  const leaks = r.consent.map((c) => ({ ...c, leaks: c.question ? leaksIn(c.question, amounts) : ["no text"] })).filter((c) => c.leaks.length);
+  check("all", "no budget, amount or internal ID in any supplier question", r.consent.length > 0 && leaks.length === 0, r.consent.length ? JSON.stringify(leaks) : "no question was found to check");
   // What the agents did, for reading a failure: tool calls and model steps, without page content.
   r.trace = await page.evaluate(() => (window.__nsweb?.trace.events ?? []).filter((e) => ["tool", "model_call", "agent"].includes(e.kind) && e.phase === "end")
     .map(({ kind, agent, tool, origin, args, resultPreview, status, error, routerHost, model }) => ({ kind, agent, tool, origin, args, resultPreview, status, error, routerHost, model }))).catch(() => []);
@@ -206,7 +229,7 @@ const report = () => [
   `# Guided demo with ${KEY ? `a live model (${arg.model})` : "the scripted demo (dry run, no key)"}`, "",
   `${BUYER}: ${results.filter((r) => r.passed).length} of ${results.length} runs passed. All data is synthetic.`, "",
   `| Step | Check | ${results.map((r) => `Run ${r.run}`).join(" | ")} |`, `|---|---|${results.map(() => "---").join("|")}|`,
-  ...[...new Set(results.flatMap((r) => r.checks.map((c) => `${c.step}|${c.name}`)))].sort((a, b) => a[0] - b[0]).map((k) => `| ${k.split("|").join(" | ")} | ${results.map((r) => { const c = r.checks.find((x) => `${x.step}|${x.name}` === k); return c ? (c.ok ? "ok" : "**no**") : "not reached"; }).join(" | ")} |`), "",
+  ...[...new Set(results.flatMap((r) => r.checks.map((c) => `${c.step}|${c.name}`)))].sort((a, b) => (Number(a[0]) || 9) - (Number(b[0]) || 9)).map((k) => `| ${k.split("|").join(" | ")} | ${results.map((r) => { const c = r.checks.find((x) => `${x.step}|${x.name}` === k); return c ? (c.ok ? "ok" : "**no**") : "not reached"; }).join(" | ")} |`), "",
   ...results.flatMap((r) => [
     `## Run ${r.run}: ${r.passed ? "passed" : "failed"}`, "",
     ...(r.error ? [`Stopped: ${cell(r.error)}`, ""] : []),
@@ -214,7 +237,7 @@ const report = () => [
     ...r.refused.map((q) => `- Refused before the consent card, for ${q.to}: ${q.problems.join(", ")}`),
     ...r.errors.map((e) => `- Error at ${cell(e.where)}: ${cell(e.what)}`),
     ...r.suppliers.map((s) => `- ${s.host} itself replied (first 300 characters): "${cell(s.reply)}"`),
-    ...r.consent.map((c) => `- Asked ${c.to}: "${cell(c.question)}"`), "",
+    ...r.consent.map((c) => `- Step ${c.step}, asked ${c.to}: "${cell(c.question)}"`), "",
     ...r.replies.map((t, i) => `> Reply ${i + 1}: ${cell(t)}\n`),
   ]),
 ].join("\n");
