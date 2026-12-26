@@ -46,19 +46,27 @@ const IDS = [
 
 /** What a number may count or measure in a product question. */
 const MEASURE = /^\s*-?(?:mm|cm|m|km|inch(?:es)?|ft|feet|kg|g|gsm|lbs?|oz|tons?|ml|l|gb|tb|mb|mhz|ghz|hz|w|watts?|v|volts?|dpi|rpm|fps|nits|lumens|pixels|px|degrees?|percent|hours?|hrs?|days?|weeks?|months?|years?|cycles|sheets?|reams?|pages)\b|^\s*[%°]/i;
-/** Things a buyer counts, with up to two describing words before them ("200 ergonomic chairs"). */
-const COUNT = /^\s*-?(?:(?!(?:for|per|on|in|to|of|and|or|with|is|at|by|from|max|total|each|all|a|an|the|budget|if|when|will|would|can)\b)[a-z][a-z-]*\s+){0,2}(?:units?|pieces?|pcs|items?|chairs?|desks?|seats?|monitors?|screens?|laptops?|cabinets?|sacks?|boxes|people|staff|employees)\b/i;
+/** Things a buyer counts. */
+const THING = "(?:units?|pieces?|pcs|items?|chairs?|desks?|seats?|monitors?|screens?|laptops?|cabinets?|sacks?|boxes|people|staff|employees)\\b";
+const COUNT = new RegExp(`^\\s*-?${THING}`, "i");
+/** The same with one or two describing words between ("200 ergonomic chairs"), not a verb or a preposition. */
+const COUNT_OF = new RegExp(`^\\s+(?:(?!(?:for|per|on|in|to|of|and|or|with|is|at|by|from|as|max|total|each|all|a|an|the|us|them|me|budget|if|when|will|would|can|could|should|must|buys?|gets?|covers?|pays?|fits?)\\b)[a-z][a-z-]*\\s+){1,2}${THING}`, "i");
 const LIMIT = /(?:[$€£¥₹]|\b(?:under|below|less than|no more than|not more than|at most|up to|max(?:imum)?(?: of)?|within|cap(?:ped)?(?: at| of)?|limit(?:ed)?(?: to| of| is)?|exceed(?:ing)?|beat|match|pay|spend|quoted|offers?|offered|costs?|budget(?: is| of)?|USD))\s*$/i;
-const SPEND = /^\s*(?:to (?:spend|work with|pay)|in total|total|all in|max(?:imum)?|or less|at most|budget|USD|dollars?)\b/i;
+const SPEND = /^\s*(?:to (?:spend|work with|pay)|or less|at most|budget|USD|dollars?)\b/i;
+/** The same signs before or after a number that could also be a year ("under 2030", but "within 2027"). */
+const YEAR_LIMIT = /(?:[$€£¥₹]|\b(?:under|below|less than|no more than|not more than|at most|max(?:imum)?(?: of)?|cap(?:ped)?(?: at| of)?|exceed(?:ing)?|beat|match|pay|spend|quoted|costs?|budget(?: is| of)?|USD))\s*$/i;
+const YEAR_SPEND = /^\s*(?:in total|total|all in)\b/i;
 /** The words before a model number ("the ErgoLine 220", "model 300"), and around a screen format ("4K", "1920 x 1080"). */
-const MODEL = /(?:\b[A-Z][a-z]+[A-Z]\w*|\b(?:model|series|type|version)|[^.?!:\s]\s+(?!(?:Budget|Total|Price|Max|Maximum|Limit|Cap|Under|Below|About|Around|Spend|Pay)\b)[A-Z][a-z]+)\s$/;
+const MODEL = /\b(?:[A-Z][a-z]+[A-Z]\w*|[Mm]odel|[Ss]eries|[Vv]ersion)\s$/;
+const NAME = /(?:[^.?!:\s]\s+(?!(?:Budget|Total|Price|Max|Maximum|Limit|Cap|Under|Below|About|Around|Spend|Pay)\b)[A-Z][a-z]+)\s$/;
 const SCREEN = /^\s*-?(?:uhd|screens?|displays?|monitors?|resolution|video|webcams?|panels?|tvs?)\b/i;
 const SCREEN_BEFORE = /\b(?:monitors?|screens?|displays?|resolution|supports?)\s$/i;
 
 /**
  * The numbers in a text that could be money: { value, limit, name }. "6k", "6,000", "6 000", "6.000"
  * and "6'000" are all 6000. Left out: a number with a unit, a year with no sign of spending, and part
- * of a code (A-CHAIR-220, 1080p). `name` marks a likely model number or screen format.
+ * of a code (A-CHAIR-220, 1080p). `name` marks a likely model number, screen format or quantity: it
+ * is still refused when the visitor used the same number for an amount.
  */
 function moneyLike(text) {
   const out = [];
@@ -71,10 +79,11 @@ function moneyLike(text) {
     if (k) { value *= 1000; after = after.slice(k[0].length); }
     if (/[A-Za-z][-_]?$/.test(before) || /\b(?:ISO|EN|DIN|ANSI|BIFMA)\s$/.test(before)) continue;
     const name = k ? SCREEN.test(after) || SCREEN_BEFORE.test(before)
-      : MODEL.test(before) || /^\s*[x×]\s*\d/i.test(after) || /\d\s*[x×]\s*$/i.test(before);
+      : MODEL.test(before) || /^\s*[x×]\s*\d{3}/i.test(after) || /\d{3}\s*[x×]\s*$/i.test(before)
+        || (value < 1000 && (NAME.test(before) || COUNT_OF.test(after)));
     if (!name && (MEASURE.test(after) || COUNT.test(after) || (!k && /^[A-Za-z]/.test(after)))) continue;
     const limit = LIMIT.test(before) || SPEND.test(after);
-    if (!grouped && !k && !limit && value >= 2024 && value <= 2035) continue;
+    if (!grouped && !k && value >= 2024 && value <= 2035 && !YEAR_LIMIT.test(before) && !SPEND.test(after) && !YEAR_SPEND.test(after)) continue;
     out.push({ value, limit, name });
   }
   return out;
@@ -99,7 +108,7 @@ export function questionProblems(text, to = {}, known = new Set()) {
   const own = /\bsupplier[ _-]?([a-c])\b/i.exec(`${to.label ?? ""} ${to.host ?? ""}`)?.[1]?.toLowerCase();
   const named = [
     // "your company a small business" names nobody.
-    ...[...q.replace(/\b(company) a(?= [a-z])/gi, "$1").matchAll(/\b(?:supplier|vendor|seller|company)s?[ _-]+([a-c])\b((?:\s*(?:,|and|or|&|\/)+\s*[a-c]\b)*)/gi)].flatMap((m) => [m[1], ...(m[2].match(/\b[a-c]\b/gi) ?? [])]),
+    ...[...q.replace(/\b(your company) a(?= [a-z])/g, "$1").matchAll(/\b(?:supplier|vendor|seller|company)s?[ _-]+([a-c])\b((?:\s*(?:,|and|or|&|\/)+\s*[a-c]\b)*)/gi)].flatMap((m) => [m[1], ...(m[2].match(/\b[a-c]\b/gi) ?? [])]),
     ...[...q.matchAll(/\b([ABC])['’]s\b/g)].map((m) => m[1]),
   ].map((x) => x.toLowerCase());
   if (OTHERS.test(q) || named.some((x) => x !== own)) problems.push("another supplier");
@@ -107,7 +116,7 @@ export function questionProblems(text, to = {}, known = new Set()) {
   return problems;
 }
 
-/** Every unit price a catalogue publishes, in cents: { price, from, saving } where `from` is the quantity it starts at. */
+/** Every unit price a catalogue publishes, in cents: { price, from, saving }; `from` is the quantity it starts at. */
 const unitPrices = ({ items, volume_rules }) => items.flatMap(({ unit_amount: { amount_minor: list } }) => [
   { price: list, from: 1 },
   ...(volume_rules ?? []).flatMap((r) => {
@@ -115,6 +124,8 @@ const unitPrices = ({ items, volume_rules }) => items.flatMap(({ unit_amount: { 
     return [{ price, from: r.min_quantity ?? 1 }, { price: list - price, from: r.min_quantity ?? 1, saving: true }];
   }),
 ]);
+
+const WORDS = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15, twenty: 20, thirty: 30, forty: 40, fifty: 50 };
 
 /**
  * True when a supplier's answer names an SKU or a price in dollars that its catalogue does not
@@ -127,12 +138,12 @@ export function offCatalogue(text, catalogue, question = "") {
   const skus = new Set(catalogue.items.map((i) => i.sku));
   if ([...t.matchAll(/\b[A-Z]-[A-Z]{2,}[A-Z0-9-]*\b/g)].some((m) => !skus.has(m[0]))) return true;
   const prices = unitPrices(catalogue).filter((p) => p.price > 0);
-  const quantities = new Set([...`${t} ${plain(question)}`.matchAll(/(?<![\d.,$-]|\$\s)\d{1,3}(?:,\d{3})+(?![\d.])|(?<![\d.,$-]|\$\s)\d+(?![\d,]*\.?\d)/g)].map((m) => Number(m[0].replace(/,/g, ""))));
-  const saves = /\bsav|\boff\b|\bdiscount|\bless\b|\bcheaper\b/i.test(t);
-  return [...t.matchAll(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)(\s*(?:\/|each\b|apiece\b|per\b|a (?:chair|unit|piece)\b))?/gi)].some((m) => {
+  const said = `${t} ${plain(question)}`;
+  const numbers = [...said.matchAll(/(?<![\d.,$-]|\$\s)\d{1,3}(?:,\d{3})+(?![\d.])|(?<![\d.,$-]|\$\s)\d+(?![\d,]*\.?\d)/g)].map((m) => Number(m[0].replace(/,/g, "")));
+  const quantities = new Set([...numbers, ...(said.toLowerCase().match(/\b[a-z]+\b/g) ?? []).map((w) => WORDS[w] ?? 0)]);
+  return [...t.matchAll(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)(\s*(?:each\b|apiece\b|(?:\/\s*|per |an? )(?:chair|unit|piece|item|desk|seat|one|ea|sack|box|monitor|laptop|cabinet)\b))?/gi)].some((m) => {
     const minor = Math.round(Number(m[1].replace(/,/g, "")) * 100);
-    return !prices.some(({ price, from, saving }) => {
-      if (saving && !saves) return false;
+    return !prices.some(({ price, from }) => {
       if (minor === price) return true;
       const n = minor / price;
       return !m[2] && Number.isInteger(n) && n >= from && quantities.has(n);
@@ -215,6 +226,7 @@ export function guardSuppliers(engine, { onSession = () => {} } = {}) {
   const orUnread = async (base, step) => {
     try { return await step(); } catch (cause) {
       if (/^COMPOSITION_/.test(cause?.code ?? "")) throw cause; // the runtime words these itself
+      engine.trace?.note("supplier_failed", { peerOrigin: new URL(base).host, error: String(cause?.message ?? cause) });
       const text = unreadCatalogue(nameOf(base));
       throw Object.assign(new Error(text, { cause }), { toolResult: text });
     }
@@ -233,7 +245,7 @@ export function guardSuppliers(engine, { onSession = () => {} } = {}) {
       const now = read.get(session.base);
       const unread = (now?.count ?? 0) <= before;
       // The model reads the whole result as JSON, so every part of it is checked.
-      if (!unread && !offCatalogue(JSON.stringify(answer.result), now.catalogue, JSON.stringify(call[0]))) return answer;
+      if (!unread && !offCatalogue(JSON.stringify(answer.result), now.catalogue, call[0]?.user_message?.text)) return answer;
       engine.trace?.note("supplier_answer_replaced", { peerOrigin: new URL(session.base).host, reason: unread ? "catalogue not read" : "not in its catalogue" });
       // A new result, never a copy: the old one can hold the same words in other fields.
       const text = (unread ? unreadCatalogue : wrongAnswer)(nameOf(session.base));

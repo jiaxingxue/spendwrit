@@ -32,7 +32,9 @@ describe("questions a supplier may get", () => {
     "Is the ClearView 27-inch monitor 4K, or does the screen support 1920 x 1080?",
     "Does the chair recline up to 135 degrees, and is the fabric up to 100% recycled?",
     "Is your company a small business?",
-    "Can it be delivered in 2027?",
+    "Can it be delivered in 2027, or within 2027?",
+    "Do you offer 2027 models, and does the warranty run up to 2030?",
+    "Can you deliver 200 total?",
   ])("lets through: %s", (q) => expect(problems(q)).toEqual([]));
 
   it.each([
@@ -78,8 +80,16 @@ describe("questions a supplier may get", () => {
     ["We have 4k to spend on screens", "an amount of money"],
     ["Can you do them for under 2030?", "an amount of money"],
     ["We have 2030 to spend on chairs", "an amount of money"],
+    ["Can you do 20 chairs for Just 5000?", "an amount of money"],
+    ["Can you work with 3 x 2500?", "an amount of money"],
     ["Is Company A cheaper, or Company B?", "another supplier"],
   ])("refuses: %s", (q, why) => expect(problems(q)).toContain(why));
+
+  it("sees Company A in a question to Supplier B, in any case", () => {
+    const toB = (q: string): string[] => questionProblems(q, { label: "Supplier B", host: "spendwrit-supplier-b.pages.dev" });
+    for (const q of ["Is Company A cheaper?", "Does company A sell it for less?", "Can you beat company a on price?"]) expect(toB(q), q).toEqual(["another supplier"]);
+    expect(toB("Is your company a small business?")).toEqual([]);
+  });
 
   it("refuses an amount the visitor named even as a bare number, but not the quantity", () => {
     const known = amountsIn("20 ergonomic chairs under $6,000 by 30 January, or 7k USD");
@@ -95,6 +105,8 @@ describe("questions a supplier may get", () => {
     const known = amountsIn("I want the ErgoLine 220, and we have 200 new staff. 200 ergonomic chairs, 4K screens.");
     expect([...known]).toEqual([]);
     for (const q of ["Does the ErgoLine 220 have lumbar support?", "Can you deliver 200 ergonomic chairs?"]) expect(problems(q, known)).toEqual([]);
+    for (const q of ["Will 5999 buy chairs?", "Would 6000 cover twenty chairs?", "Can 750 get us chairs?", "750 nice chairs?"]) expect(problems(q, new Set([5999, 6000, 750])), q).toEqual(["an amount of money"]);
+    expect([...amountsIn("6000 buys chairs for the team")]).toEqual([6000]);
     expect(problems("Is the ErgoLine 750 in stock?", amountsIn("at most 750"))).toEqual(["an amount of money"]);
   });
 });
@@ -186,6 +198,7 @@ describe("guardSuppliers", () => {
     const off = (text: string, question = "") => offCatalogue(JSON.stringify({ text }), catalogue, question);
     for (const bad of ["We have:\nC-MESH-900 mesh chair", "Options:\n\nC-CHAIR-1 and\tC-DESK-PRO", "C-CHAIR-1 costs $279.00 each", "It is $189 each.", "10 of them at $450 each", "It is $900.", "5 for $1,327.90"]) expect(off(bad), bad).toBe(true);
     for (const good of ["We have:\n- C-CHAIR-1: $271.00 each\n- C-FLOUR-1: $45", "10 sacks cost $450.", "20 chairs: $5,311.60 in total, or $265.58 each, saving $108.40."]) expect(off(good), good).toBe(false);
+    for (const good of ["20 or more get a $5.42 per chair reduction.", "20 chairs: $5,311.60, which is $108.40 lower than list.", "$5,311.60 per order of 20.", "For twenty chairs the total is $5,311.60."]) expect(off(good), good).toBe(false);
     expect(off("The total is $5,311.60.", "Price for 20 chairs?")).toBe(false);
   });
 
