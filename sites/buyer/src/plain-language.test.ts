@@ -41,6 +41,8 @@ describe("reason codes in words", () => {
     expect(split.passed).toEqual(["The supplier is verified."]);
     expect(split.next).toMatch(/one request/);
     expect(explain(["NEW_RULE", "constructor"]).why).toEqual(["Another rule applied. Its code is under Details."]);
+    // A losing quote's fault must never read as one of the supplier being approved.
+    expect(explain(["DOA_NEEDS_OWNER", "J3_SUBSTITUTE", "J3_MISMATCH"]).why.slice(1)).toEqual([expect.stringMatching(/that quote was not used/), expect.stringMatching(/it was not used/)]);
     expect(explain(undefined)).toEqual({ why: [], passed: [], next: null });
   });
 });
@@ -90,13 +92,23 @@ describe("activity list", () => {
   });
 
   it("tells apart done, declined, refused, blocked and unknown writes", () => {
-    const result = (preview: string) => row("tool", { tool: "website_request_quotes", toolKind: "website" }, { resultPreview: preview }).row;
-    expect(result('{"status":"succeeded","result":{"state":"quotes_requested"}}')).toMatchObject({ what: "Ask suppliers for quotes", result: "Done", tone: "plain" });
-    expect(result('{"status":"cancelled"}').result).toBe("Not sent: you declined");
-    expect(result('{"status":"succeeded","result":{"ok":false,"reason_code":"KILL_SWITCH_ACTIVE"}}').result).toBe("Refused. The kill switch is on, so nothing can be bought.");
-    expect(result('{"status":"succeeded","result":{"state":"blocked"}}')).toMatchObject({ result: "Blocked by policy", tone: "bad" });
-    expect(result('{"status":"unknown"}').result).toMatch(/^Outcome unknown/);
-    expect(row("tool", { tool: "website_get_decision", toolKind: "website" }, { status: "error", error: "HTTP 500" }).row).toMatchObject({ result: "Failed: HTTP 500", tone: "bad" });
+    // Receipts as the runtime traces them: cut to 240 characters, which ends before the state.
+    const result = (receipt: object) => {
+      const { status, result: r } = receipt as Any;
+      const outcomes = new Map([[summary.request_id, { status, ...r }]]);
+      const whole = JSON.stringify({ action: "https://pr-16.spendwrit-pv-buyer.pages.dev/spendwrit_buyer#request_quotes", requestId: summary.request_id, status, result: { ok: true, status: 201, request_id: summary.request_id, receipt_id: "rcpt_000000000000", ...r } });
+      const id = trace.start("tool", { origin: "buyer.test", tool: "website_request_quotes", toolKind: "website" });
+      trace.end(id, { resultPreview: whole.slice(0, 240) });
+      return activityRow(trace.events.at(-1), trace, { ...place, outcomes });
+    };
+    const preview = (resultPreview: string) => row("tool", { tool: "website_request_quotes", toolKind: "website" }, { resultPreview }).row;
+    expect(result({ status: "succeeded", result: { state: "quotes_requested" } })).toMatchObject({ what: "Ask suppliers for quotes", result: "Done", tone: "plain" });
+    expect(preview('{"status":"cancelled"}').result).toBe("Not sent: you declined");
+    expect(preview('{"status":"succeeded","result":{"ok":true').result).toBe("Answered"); // the rest is unknown, so not "Done"
+    expect(result({ status: "succeeded", result: { ok: false, reason_code: "KILL_SWITCH_ACTIVE" } }).result).toBe("Refused. The kill switch is on, so nothing can be bought.");
+    expect(result({ status: "succeeded", result: { state: "blocked" } })).toMatchObject({ result: "Blocked by policy", tone: "bad" });
+    expect(preview('{"status":"unknown"}').result).toMatch(/^Outcome unknown/);
+    expect(row("tool", { tool: "website_get_decision", toolKind: "website" }, { status: "error", error: "HTTP 500: PRIVATE-TEXT" }).row).toMatchObject({ result: "Failed: HTTP 500", tone: "bad" });
   });
 
   it("shows no message, question, argument or answer", () => {

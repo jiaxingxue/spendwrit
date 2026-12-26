@@ -101,7 +101,7 @@ function facts(card, purchase) {
       field("Why", reasonsList(g.reason_codes, "approval-reasons") ?? "No reason was recorded."),
       field("Requested by", g.requester_id),
       field("Decide before", when(card.expires_at))),
-    purchase ? quotesTable(purchase) : el("p", { class: "note", "data-testid": "approval-no-quotes" }, "The other quotes and the date needed could not be loaded. Select Refresh to try again before you decide."),
+    ...(purchase ? [quotesTable(purchase), el("p", { class: "note", "data-testid": "approval-scope" }, "The date needed and the other quotes are background. You approve only the supplier, items and amount that the supplier signed.")] : [el("p", { class: "note", "data-testid": "approval-no-quotes" }, "The other quotes and the date needed could not be loaded. Select Refresh to try again before you decide.")]),
     el("details", { class: "card-note", "data-testid": "approval-note" }, el("summary", {}, NOTE_LABEL), el("p", {}, theirs(String(card.agent_note?.text ?? "") || "The agent left no note."))),
     el("details", { class: "card-note", "data-testid": "approval-details" }, el("summary", {}, "Details"),
       el("dl", { class: "card-facts" },
@@ -232,8 +232,8 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       if (!quiet) show(answer ? `The inbox could not be loaded (HTTP ${answer.status}). Select Refresh to try again.` : "The authority could not be reached. Select Refresh to try again.");
       return;
     }
-    // Only for the cards that can be shown; a purchase that can't be read leaves its card as it is.
-    const purchases = await Promise.all(items.map((card) => (readable(card) ? readPurchase(api, card.request_id, timeoutMs) : null)));
+    // Only for the cards that can be shown. Background only, so a slow or failed read never holds a card back for long.
+    const purchases = await Promise.all(items.map((card) => (readable(card) ? readPurchase(api, card.request_id, Math.min(timeoutMs, 5000)) : null)));
     if (mine !== latest || (quiet && inUse())) return;
     const now = JSON.stringify([persona, items, purchases]);
     if (quiet && now === drawn) return; // unchanged: keep the focus, an open note and any message

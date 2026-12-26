@@ -28,6 +28,16 @@ export function destinationOf(definition) {
 
 const listed = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
+/**
+ * Words a model or a visitor wrote, for use inside our own sentence. Control and direction marks go, and
+ * anything that is more than a plain name is put in quotation marks, so it can't pass for the page's words.
+ */
+function theirs(text) {
+  const clean = text.replace(/[\p{C}\p{Z}\s]+/gu, (m) => (/[\p{Z}\s]/u.test(m) ? " " : "")).trim().replace(/["\u201c\u201d]/g, "'");
+  const plain = /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} &'/-]*$/u.test(clean) && clean.split(" ").length <= 6 && !/\b(?:up to|by \d|buy|pay|order)\b/i.test(clean);
+  return plain ? inSentence(clean) : `"${clean}"`;
+}
+
 /** "Ergonomic chairs" reads "ergonomic chairs" inside a sentence; "USB hubs" stays as it is. */
 const inSentence = (text) => (/^\p{Lu}\p{Ll}/u.test(text) ? text[0].toLowerCase() + text.slice(1) : text);
 
@@ -45,17 +55,15 @@ function day(date) {
 /** What each write does, in plain words, for the confirmation dialog. */
 const SUMMARIES = {
   create_requisition({ items, budget_cap, need_by, delivery_postcode }) {
-    const what = items.map((i) => `${i.quantity.toLocaleString("en-US")} ${inSentence(i.description)}`);
-    const needs = [...new Set(items.flatMap((i) => i.requirements))];
+    const what = items.map((i) => `${i.quantity.toLocaleString("en-US")} ${theirs(i.description)}${i.requirements.length ? ` (must have: ${listed(i.requirements.map(theirs))})` : ""}`);
     return [
-      `Request ${listed(what)}, up to ${dollars(budget_cap)}, by ${day(need_by)}${delivery_postcode ? `, delivered to ${delivery_postcode}` : ""}.`,
-      ...(needs.length ? [`Must have: ${listed(needs)}.`] : []),
+      `Request ${listed(what)}, up to ${dollars(budget_cap)}, by ${day(need_by)}${delivery_postcode ? `, delivered to ${theirs(delivery_postcode)}` : ""}.`,
       "This doesn't buy anything.",
     ].join(" ");
   },
   request_quotes({ supplier_ids }) {
     const names = supplier_ids.map((id) => id.replace(/^spendwrit-supplier-([a-z])$/, (_, letter) => `Supplier ${letter.toUpperCase()}`));
-    return `Ask ${listed(names)} for ${names.length === 1 ? "a signed quote" : "signed quotes"} on your request. This doesn't buy anything: a payment needs an approval first.`;
+    return `Ask ${listed(names)} for ${names.length === 1 ? "a signed quote" : "signed quotes"} on your request. This doesn't buy anything: nothing is paid before the policy check and any approval it needs.`;
   },
 };
 

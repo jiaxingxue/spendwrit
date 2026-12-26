@@ -71,6 +71,16 @@ describe("purchase summary", () => {
     expect(by["spendwrit-supplier-c"]).toMatchObject({ status: "no_answer", reason_codes: ["OUTCOME_UNKNOWN"] });
   });
 
+  it("a round that stopped with no known outcome waits for no supplier", async () => {
+    const { h, create, round, read, ask } = await purchase();
+    await ask();
+    await h.settle();
+    await h.d1.prepare("UPDATE quote_requests SET state = 'sent' WHERE request_id = ?").bind(round).run();
+    expect((await read(create)).quotes.map((q) => q.status)).toEqual(["waiting", "waiting", "waiting"]);
+    await h.d1.prepare("UPDATE requests SET state = 'outcome_unknown' WHERE request_id = ?").bind(round).run();
+    expect((await read(create)).quotes.map((q) => q.status)).toEqual(["no_answer", "no_answer", "no_answer"]);
+  });
+
   it("another demo run, an unknown ID and no session get nothing", async () => {
     const { h, create } = await purchase();
     const path = `/api/requests/${create}/purchase`;

@@ -69,6 +69,7 @@ test.describe("approver inbox", () => {
     await expect(card.getByTestId("quote")).toHaveCount(3);
     await expect(card.getByTestId("quotes")).toContainText("$5,400.00");
     await expect(card.getByTestId("quotes")).toContainText("Not chosen: $619.20 more.");
+    await expect(tid(page, "approval-scope")).toContainText("You approve only the supplier, items and amount");
     await expect(tid(page, "approval-quote-hash")).toBeHidden();
     await tid(page, "approval-details").locator("summary").click();
     await expect(tid(page, "approval-quote-hash")).toBeVisible();
@@ -203,6 +204,7 @@ test("design §3 Observable row: the status follows a purchase to paid with the 
   await expect(activity).toContainText("Requisition agent Asked the model");
   await expect(activity).toContainText("Confirmed in the write dialog");
   await expect(activity.locator("li", { hasText: "Running" })).toHaveCount(0);
+  await expect(activity.locator("li", { hasText: "Requisition agent Create the request" })).toContainText("Done"); // from the whole receipt
   expect(new URL((await tid(page, "activity-verifier").getAttribute("href"))!).hash).toBe(`#request_id=${id}`);
   expect(new URL((await tid(page, "purchase-verifier").getAttribute("href"))!).hash).toBe(`#request_id=${id}`);
   for (const [state, title, tone] of [["checkout_pending", "Checkout pending", "waiting"], ["outcome_unknown", "Outcome unknown", "warn"], ["paid", "Paid", "good"]]) {
@@ -221,6 +223,8 @@ test("design §3 Observable row: the status follows a purchase to paid with the 
   a.reasons = [];
   a.summary = false;
   await tid(page, "purchase-refresh").click();
+  await expect(tid(page, "purchase-checked")).toContainText("Could not read every status");
+  await page.waitForResponse((r) => r.url().endsWith("/purchase")); // a paid purchase that wasn't read is tried again
   await expect(tid(page, "purchase-checked")).toContainText("Could not read every status");
   a.summary = true;
   await page.reload();

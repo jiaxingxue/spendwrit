@@ -135,7 +135,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
   let timer = null;
   let polls = 0;
   let reading = 0;
-  const seen = new Map(); // purchase key → { status, summary, item, drawn }
+  const seen = new Map(); // purchase key → { status, summary, stale (its last read failed), item, drawn }
   const key = (p) => p.requisition_id ?? p.create_id ?? p.quote_id;
 
   try {
@@ -197,21 +197,22 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
       await Promise.all(purchases.map(async (p) => {
         const before = seen.get(key(p));
         const of = p.quote_id ?? p.create_id;
-        if (!every && before?.status && before.summary && describe(before.status).final && before.of === of) return;
+        if (!every && before?.status && before.summary && !before.stale && describe(before.status).final && before.of === of) return;
         // The status first: reading it can move the purchase on, and the summary should show that.
         const status = await readStatus(api, of);
         const summary = status?.known ? await readPurchase(api, of) : null;
         if (mine !== reading) return;
         // A status that could not be read is a failed check. One summary that could not be read keeps the last one.
-        if (!status || (status.known && !summary)) failed = true;
+        const stale = !status || (status.known && !summary);
+        if (stale) failed = true;
         if (status?.requisition_id && !p.requisition_id) { seen.delete(key(p)); p.requisition_id = status.requisition_id; save(); }
-        seen.set(key(p), { item: el("li", { class: "purchase", "data-testid": "purchase" }), drawn: "", ...seen.get(key(p)), status, summary: summary ?? before?.summary ?? null, of });
+        seen.set(key(p), { item: el("li", { class: "purchase", "data-testid": "purchase" }), drawn: "", ...seen.get(key(p)), status, summary: summary ?? before?.summary ?? null, of, stale });
       }));
       if (mine !== reading) return;
       draw();
       sayChecked(failed);
     }
-    if (purchases.some((p) => !describe(seen.get(key(p))?.status ?? null).final)) timer = setTimeout(() => void read(), polls < FAST_FOR ? FAST_MS : SLOW_MS);
+    if (purchases.some((p) => seen.get(key(p))?.stale || !describe(seen.get(key(p))?.status ?? null).final)) timer = setTimeout(() => void read(), polls < FAST_FOR ? FAST_MS : SLOW_MS);
   }
   const refresh = () => { polls = 0; return read(true); };
 

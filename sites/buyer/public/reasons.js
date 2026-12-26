@@ -15,7 +15,7 @@ export const WHY = {
   SPLIT_DISGUISED_J2: "This looks like part of a larger purchase that was split up, so the owner has to look at it.",
   SOD_SELF_APPROVAL: "The person who asked for a purchase can't also approve it.",
   SOD_RECEIVER_CONFLICT: "The person who receives the goods can't also be the one who asked for or approved them.",
-  BUDGET_EXCEEDED: "The total is more than the money available for it.",
+  BUDGET_EXCEEDED: "The total is more than the budget that is left.",
   BUDGET_STEP_UP: "The total would use a large part of the remaining budget, so the owner has to approve it.",
   STEP_UP_PASSKEY_REQUIRED: "This approval needs the owner's passkey.",
   PRICE_UNREASONABLE: "The unit price is outside the usual range for this kind of item, so a person has to check it.",
@@ -29,7 +29,7 @@ export const WHY = {
   J5_INJECTION_QUARANTINED: "The supplier's note looked like instructions to the software, so it was set aside. It was not used.",
   J6_TIER_RAISED: "An extra check asked for the owner's approval.",
   JEV_LOW_CONFIDENCE: "An automatic check was not sure enough, so a person has to look at it.",
-  JEV_UNAVAILABLE: "An automatic check did not answer, so a manager has to approve this.",
+  JEV_UNAVAILABLE: "An automatic check did not answer, so a person has to approve this.",
   JEV_UNAVAILABLE_STRICT_OWNER: "An automatic check did not answer, and this company's settings stop purchases when that happens.",
   KILL_SWITCH_ACTIVE: "The kill switch is on, so nothing can be bought.",
   QUOTE_REQUEST_DENIED: "The supplier refused the request for a quote.",
@@ -91,6 +91,18 @@ export const PASSED = {
   DEFAULT_MODEL_BUDGET_SPENT: "The site's free model budget is used up.",
 };
 
+/**
+ * Codes that mean something else in one place. The authority adds these two to a purchase to say that a
+ * losing quote was left out, never about the chosen one; on a quote, the limit is the requester's own.
+ */
+const WHERE = {
+  purchase: {
+    J3_SUBSTITUTE: "One supplier offered a different item from the one requested, so that quote was not used.",
+    J3_MISMATCH: "One quote didn't match the request, so it was not used.",
+  },
+  quote: { BUDGET_EXCEEDED: "The total is over the limit set for this purchase." },
+};
+
 /** What someone can do next, for the reasons that stop a purchase. */
 const NEXT = {
   SPLIT_AGGREGATED: "Ask for everything you need in one request. If part of it is already ordered, talk to the owner.",
@@ -104,10 +116,10 @@ const NEXT = {
 
 const known = (table, code) => (Object.hasOwn(table, code) ? table[code] : null);
 
-/** Reason codes in words: { why, passed, next }. A code without words is never dropped silently. */
-export function explain(codes) {
+/** Reason codes in words: { why, passed, next }, for a whole "purchase" or one "quote". A code without words is never dropped silently. */
+export function explain(codes, about = "purchase") {
   const list = Array.isArray(codes) ? codes.map(String) : [];
-  const why = list.filter((c) => !known(PASSED, c)).map((c) => known(WHY, c) ?? "Another rule applied. Its code is under Details.");
+  const why = list.filter((c) => !known(PASSED, c)).map((c) => known(WHERE[about], c) ?? known(WHY, c) ?? "Another rule applied. Its code is under Details.");
   return {
     why: [...new Set(why)],
     passed: list.flatMap((c) => known(PASSED, c) ?? []),

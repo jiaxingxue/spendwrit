@@ -27,13 +27,14 @@ interface QuoteRow {
   reason_codes: string | null;
 }
 
-function toQuote(row: QuoteRow, chosen: string | null): PurchaseQuote | null {
+function toQuote(row: QuoteRow, chosen: string | null, stopped: boolean): PurchaseQuote | null {
   const supplier = Object.values(SUPPLIER_DIRECTORY).find((s) => s.merchant_id === row.merchant_id);
   if (!supplier) return null;
   const reason_codes = JSON.parse(row.reason_codes ?? "[]") as ReasonCode[];
+  // A round that stopped with no known outcome waits for nobody any more.
+  if (row.state === "outcome_unknown" || (row.state === "sent" && stopped)) return { supplier, status: "no_answer", reason_codes: ["OUTCOME_UNKNOWN"] };
   if (row.state === "sent") return { supplier, status: "waiting", reason_codes };
   if (row.state === "denied") return { supplier, status: "refused", reason_codes: ["QUOTE_REQUEST_DENIED"] };
-  if (row.state === "outcome_unknown") return { supplier, status: "no_answer", reason_codes: ["OUTCOME_UNKNOWN"] };
   const quote: PurchaseQuote = { supplier, status: row.compliant !== 1 ? "excluded" : row.merchant_id === chosen ? "chosen" : "not_chosen", reason_codes };
   // The total is stored only for a quote whose signature was verified, so the date is read only then too.
   if (row.final_total_minor !== null && row.currency !== null) {
@@ -67,6 +68,8 @@ export async function purchaseSummary(store: Store, receipts: ReceiptLog, person
   const award = (await store.getAward(requisition_id)) as Award | null;
   const chosen = award && award.request_id === rows[0]?.request_id ? award.supplier.merchant_id : null;
 
+  const stopped = rows.length > 0 && (await store.getRequest(rows[0]!.request_id))?.state === "outcome_unknown";
+
   // Seal what is queued first, so that the newest receipt named here is the one the Verifier shows.
   await receipts.flush({ org_id, demo_run });
   const latest = await store.db
@@ -80,7 +83,7 @@ export async function purchaseSummary(store: Store, receipts: ReceiptLog, person
     items: requisition.items.map(({ description, quantity, requirements }) => ({ description, quantity, requirements })),
     budget_cap: requisition.budget_cap,
     need_by: requisition.need_by,
-    quotes: rows.map((r) => toQuote(r, chosen)).filter((q) => q !== null).sort(byRank),
+    quotes: rows.map((r) => toQuote(r, chosen, stopped)).filter((q) => q !== null).sort(byRank),
     ...(latest ? { newest_receipt: { receipt_id: latest.receipt_id, event: latest.event, recorded_at: latest.recorded_at } } : {}),
     contract_version: CONTRACT_VERSION,
     synthetic: true

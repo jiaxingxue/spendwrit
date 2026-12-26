@@ -35,7 +35,7 @@ export function quoteResult(quote, summary) {
     case "waiting": return "No answer yet.";
     case "refused": return "The supplier refused to quote.";
     case "no_answer": return "No clear answer came back.";
-    case "excluded": return `Not usable. ${explain(quote.reason_codes).why.join(" ") || "The reason was not recorded."}`;
+    case "excluded": return `Not usable. ${explain(quote.reason_codes, "quote").why.join(" ") || "The reason was not recorded."}`;
     case "not_chosen": {
       if (!isMoney(quote.total) || !isMoney(best?.total) || quote.total.currency !== best.total.currency) return "Not chosen.";
       const more = quote.total.amount_minor - best.total.amount_minor;

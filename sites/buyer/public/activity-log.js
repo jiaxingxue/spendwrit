@@ -37,14 +37,20 @@ function agentOf(trace, id, home) {
   return "This page";
 }
 
-/** What came of a site action, read from the start of its result. */
-function actionResult(preview) {
+/**
+ * What came of a site action. The trace keeps only the start of a result, which is too short to hold its
+ * state, so `outcomes` has the state of each whole receipt by request ID. Without it, "Done" is not claimed.
+ */
+function actionResult(preview, outcomes) {
   const text = String(preview ?? "");
-  const status = /"status"\s*:\s*"(\w+)"/.exec(text)?.[1];
+  const receipt = outcomes?.get(/"requestId"\s*:\s*"([\w-]+)"/.exec(text)?.[1]);
+  const status = receipt?.status ?? /"status"\s*:\s*"(\w+)"/.exec(text)?.[1];
   if (status === "cancelled") return ["Not sent: you declined", "warn"];
   if (status === "unknown") return ["Outcome unknown. It is not sent again", "warn"];
-  if (/"ok"\s*:\s*false/.test(text)) return [`Refused. ${explain([/"reason_code"\s*:\s*"(\w+)"/.exec(text)?.[1]].filter(Boolean)).why.join(" ")}`.trim(), "bad"];
-  if (/"state"\s*:\s*"blocked"/.test(text)) return ["Blocked by policy", "bad"];
+  if (!receipt) return ["Answered"];
+  if (receipt.ok === false) return [`Refused. ${explain(receipt.reason_code ? [receipt.reason_code] : []).why.join(" ")}`.trim(), "bad"];
+  if (receipt.state === "blocked") return ["Blocked by policy", "bad"];
+  if (receipt.state === "outcome_unknown") return ["Outcome unknown. It is not sent again", "warn"];
   return ["Done"];
 }
 
@@ -52,10 +58,11 @@ function actionResult(preview) {
  * One trace event as a change to one row: { key, who, what, model, result, tone }, or null for an event the
  * list skips. A span's end has the same key as its start, so it completes that row.
  */
-export function activityRow(ev, trace, { home = "", siteOrigin = "https://site.invalid" } = {}) {
+export function activityRow(ev, trace, { home = "", siteOrigin = "https://site.invalid", outcomes } = {}) {
   const ending = ev.phase === "end";
   if (ev.phase === "update") return null;
-  const failed = ending && ev.status === "error" ? [`Failed: ${ev.error}`, "bad"] : null;
+  // An error's own text can repeat what someone wrote, so only its HTTP status is shown.
+  const failed = ending && ev.status === "error" ? [["Failed", /\bHTTP \d{3}\b/.exec(String(ev.error))?.[0]].filter(Boolean).join(": "), "bad"] : null;
   const row = (who, what, done, extra = {}) => {
     const [result, tone = "plain"] = failed ?? (ending ? done : ["Running…"]);
     return { key: ev.id, who, what, result, tone, ...extra };
@@ -71,7 +78,7 @@ export function activityRow(ev, trace, { home = "", siteOrigin = "https://site.i
     case "tool": {
       const who = agentOf(trace, ev.parent, home);
       if (ev.toolKind === "agent") return row(who, `Handed over to ${words(ev.tool)}`, ["Finished"]);
-      if (ev.toolKind === "website") return row(who, toolLabel(ev.tool), actionResult(ev.resultPreview));
+      if (ev.toolKind === "website") return row(who, toolLabel(ev.tool), actionResult(ev.resultPreview, outcomes));
       // Contact with another site has its own rows; only a contact that never started is told here.
       if (/network/.test(ev.toolKind ?? "")) return ending && (failed || /^Skipped/.test(ev.resultPreview ?? "")) ? row(who, "Ask another site", ["Skipped", "warn"]) : null;
       return row(who, toolLabel(ev.tool), /^Error/.test(ev.resultPreview ?? "") ? ["Failed", "bad"] : ["Done"]);
@@ -122,7 +129,15 @@ export function mountActivityLog(doc = document) {
 
   function follow({ engine, trace, siteOrigin }) {
     redact = redactor(() => engine.byokKey || "");
-    const place = { home: new URL(siteOrigin).host, siteOrigin };
+    const outcomes = new Map(); // request ID → what its receipt says came of it
+    const place = { home: new URL(siteOrigin).host, siteOrigin, outcomes };
+    const execute = engine.actions?.execute;
+    if (execute) engine.actions.execute = async function (...args) {
+      const receipts = await execute.apply(this, args);
+      for (const r of receipts ?? []) if (r.requestId) outcomes.set(r.requestId, { status: r.status, ok: r.result?.ok, state: r.result?.state, reason_code: r.result?.reason_code });
+      while (outcomes.size > KEEP) outcomes.delete(outcomes.keys().next().value);
+      return receipts;
+    };
     const show = (ev) => { const row = activityRow(ev, trace, place); if (row) add(row, rows.get(row.key)?.row.at ?? ev.wall); };
     for (const ev of trace.events) show(ev);
     trace.addEventListener("event", (e) => show(e.detail));

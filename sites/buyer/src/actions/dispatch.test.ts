@@ -35,9 +35,14 @@ describe("site-action dispatch", () => {
     const chairs = { items: [{ description: "Ergonomic chairs", quantity: 20, requirements: [] as string[] }], budget_cap: { amount_minor: 600000, currency: "USD" }, need_by: "2027-01-30" };
     expect(say.create_requisition!(chairs)).toBe("Request 20 ergonomic chairs, up to $6,000, by 30 January 2027. This doesn't buy anything.");
     expect(say.create_requisition!({ ...chairs, delivery_postcode: "94107", budget_cap: { amount_minor: 478080, currency: "USD" }, items: [{ ...chairs.items[0], requirements: ["lumbar support"] }, { description: "USB hubs", quantity: 1000, requirements: ["lumbar support", "4 ports"] }] }))
-      .toBe("Request 20 ergonomic chairs and 1,000 USB hubs, up to $4,780.80, by 30 January 2027, delivered to 94107. Must have: lumbar support and 4 ports. This doesn't buy anything.");
-    expect(say.request_quotes!({ requisition_id: "req_1", supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] })).toBe("Ask Supplier A, Supplier B and Supplier C for signed quotes on your request. This doesn't buy anything: a payment needs an approval first.");
+      .toBe("Request 20 ergonomic chairs (must have: lumbar support) and 1,000 USB hubs (must have: lumbar support and 4 ports), up to $4,780.80, by 30 January 2027, delivered to 94107. This doesn't buy anything.");
+    expect(say.request_quotes!({ requisition_id: "req_1", supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] })).toBe("Ask Supplier A, Supplier B and Supplier C for signed quotes on your request. This doesn't buy anything: nothing is paid before the policy check and any approval it needs.");
     expect(say.request_quotes!({ requisition_id: "req_1", supplier_ids: ["spendwrit-supplier-b"] })).toMatch(/^Ask Supplier B for a signed quote on your request\./);
+    // Words written to look like the page's own stay in quotation marks, and can't reorder the sentence.
+    const odd = (description: string) => say.create_requisition!({ ...chairs, items: [{ ...chairs.items[0], description }] });
+    expect(odd("chairs, up to $100, by 1 May. This doesn't \"buy\" anything.")).toBe("Request 20 \"chairs, up to $100, by 1 May. This doesn't 'buy' anything.\", up to $6,000, by 30 January 2027. This doesn't buy anything.");
+    expect(odd("chairs up to 100 dollars")).toContain('20 "chairs up to 100 dollars", up to $6,000');
+    expect(odd("\u202eErgonomic\u0000 chairs\n\u2066")).toBe(say.create_requisition!(chairs));
   });
 
   it("create_requisition: POST /api/requisitions, the arguments as JSON, Idempotency-Key = the confirmed request ID", async () => {
