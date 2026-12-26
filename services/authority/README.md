@@ -189,7 +189,7 @@ Known limit: while the outside check is off, unusual wording can slip past the p
 | `live` | Real calls, with the Worker secret `JEV_API_KEY` |
 | anything else, or `live` without the key | Unavailable: a person must approve |
 
-- **J1 (category)** gets the item's description and nothing else. Where a keyword matches, its category is only added. Where none does, J1's is used. That last case is the one place where turning the check on can give a looser result than off: two requests that no keyword matches are both `other` while it is off, so they are linked, and J1 may tell them apart. It can never undo a link that keywords show.
+- **J1 (category)** gets the item's description and nothing else. Its category is only ever added. An item that no keyword matches is checked as `other` and under J1's category, which is the one shown. So purchases that the plain rule links as a split stay linked, whatever J1 answers.
 - **Slow, down or unsure** (1.5 seconds; a probability under 0.6): `JEV_UNAVAILABLE`, and a person must approve. That still holds after a supplier is chosen.
 - **Spending** is counted in D1 (`decision_service_spend`) and stops at $19 in total; the other $1 of the $20 is for the live tests. Each call is reserved at the most it could cost before it is made. After the cap, the check is unavailable.
 - **Version.** Decisions and receipts carry the reason code and the exact model and question version.

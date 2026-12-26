@@ -166,6 +166,25 @@ describe("categories and the split rule", () => {
     expect((await create(h, wants("Office stools", 240000))).decision).toMatchObject({ outcome: "BLOCK", reason_codes: expect.arrayContaining(["SPLIT_AGGREGATED"]) });
   });
 
+  it("purchases that the plain rule links stay linked, whatever J1 answers", async () => {
+    const first = "Perches for the front counter";
+    const second = "Somewhere to lean, for staff";
+    const answers: (Category | null)[] = ["office_furniture", "it_equipment", "general_supplies", "baking_ingredients", "packaging", "services", "other", null];
+    for (const mode of ["off", "live"]) {
+      for (const a of mode === "off" ? [null] : answers) for (const b of mode === "off" ? [null] : answers) {
+        const { h } = deployed({ JEV_MODE: mode, JEV_API_KEY: KEY }, service((d) => (d === first ? a : b)));
+        await create(h, wants(first, 240000));
+        expect((await create(h, wants(second, 240000))).decision, `${mode}: ${a}, ${b}`).toMatchObject({ outcome: "BLOCK", reason_codes: expect.arrayContaining(["SPLIT_AGGREGATED"]) });
+      }
+    }
+  });
+
+  it("shows J1's category where no keyword matches", async () => {
+    const { h } = deployed({ JEV_MODE: "live", JEV_API_KEY: KEY });
+    const { id } = await create(h, wants("Perches for the front counter", 240000));
+    expect((await h.store.getRequisition(id))!.requisition.category).toBe("office_furniture");
+  });
+
   it("a purchase from before migration 0010 still counts, by its description", async () => {
     const { h } = deployed({});
     await create(h, wants("Ergonomic office chairs", 240000));

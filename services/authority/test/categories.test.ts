@@ -1,5 +1,6 @@
 /** The fixed keyword categories. Synthetic descriptions only. */
 import { describe, expect, it } from "vitest";
+import type { Category } from "@spendwrit/contracts";
 import { CATEGORY_KEYWORDS, CONTAINER_WORDS, isChair, keywordCategories, purchaseCategories } from "../src/categories.js";
 
 describe("keywordCategories", () => {
@@ -68,10 +69,19 @@ describe("isChair", () => {
 });
 
 describe("purchaseCategories", () => {
-  it("adds the outside answer beside a keyword match, and uses it alone where none matches", () => {
+  it("adds the outside answer, and keeps other beside it where no keyword matches", () => {
     expect(purchaseCategories(["Office chair"], ["it_equipment"])).toEqual(["office_furniture", "it_equipment"]);
     expect(purchaseCategories(["Office chair"], ["office_furniture"])).toEqual(["office_furniture"]);
-    expect(purchaseCategories(["A perch"], ["office_furniture"])).toEqual(["office_furniture"]);
+    expect(purchaseCategories(["A perch"], ["office_furniture"])).toEqual(["office_furniture", "other"]);
     expect(purchaseCategories(["Office chair", "A perch"], [undefined, undefined])).toEqual(["office_furniture", "other"]);
+  });
+
+  it("never loses a category to an answer, whatever the wording and the answer", () => {
+    const answers: (Category | undefined)[] = [undefined, "office_furniture", "it_equipment", "general_supplies", "baking_ingredients", "packaging", "services", "other"];
+    const wordings = ["Office chair", "A perch", "Chairs and laptops", "Loaf boxes", ""];
+    for (const a of wordings) for (const b of wordings) {
+      const plain = purchaseCategories([a, b], []);
+      for (const x of answers) for (const y of answers) expect(purchaseCategories([a, b], [x, y])).toEqual(expect.arrayContaining(plain));
+    }
   });
 });

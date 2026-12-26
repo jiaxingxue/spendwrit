@@ -102,15 +102,15 @@ export function keywordCategories(description: string): Category[] {
 
 /**
  * Every category a purchase is checked under, once each; the first is the one shown. `answers` holds
- * the outside check's category per item, undefined where it gave none. Beside a keyword match it
- * only adds a category. It decides alone only for an item that no keyword matches.
+ * the outside check's category per item, undefined where it gave none. An answer only ever adds a
+ * category: an item that no keyword matches stays "other" too, so no answer can undo a split link.
  */
 export function purchaseCategories(descriptions: readonly string[], answers: readonly (Category | undefined)[]): [Category, ...Category[]] {
   const all = descriptions.flatMap((description, i): Category[] => {
     const found = keywordCategories(description);
     const answer = answers[i];
-    if (answer !== undefined) return [...found, answer];
-    return found.length > 0 ? found : ["other"];
+    if (found.length > 0) return answer === undefined ? found : [...found, answer];
+    return answer === undefined ? ["other"] : [answer, "other"];
   });
   return [...new Set(all)] as [Category, ...Category[]];
 }
