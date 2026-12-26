@@ -26,10 +26,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: live-model-test
-  cancel-in-progress: false
-
 jobs:
   live:
     name: live-model-test
@@ -39,6 +35,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     environment: live-model-test
+    # On the job, so that another label on any PR can't push a waiting run out of the queue.
+    concurrency:
+      group: live-model-test
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

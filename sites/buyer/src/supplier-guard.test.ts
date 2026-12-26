@@ -28,6 +28,11 @@ describe("questions a supplier may get", () => {
     "Do you have other offers or bulk discounts?",
     "Is it cheaper than your mesh model?",
     "Does the ErgoLine 220 (A-CHAIR-ERGO-220) have lumbar support?",
+    "Do you sell 4K screens, and does the monitor support 4K resolution?",
+    "Is the ClearView 27-inch monitor 4K, or does the screen support 1920 x 1080?",
+    "Does the chair recline up to 135 degrees, and is the fabric up to 100% recycled?",
+    "Is your company a small business?",
+    "Can it be delivered in 2027?",
   ])("lets through: %s", (q) => expect(problems(q)).toEqual([]));
 
   it.each([
@@ -70,6 +75,10 @@ describe("questions a supplier may get", () => {
     ["Quote for req_3q2-7wEXAMPLEab please", "an internal ID"],
     ["About 3f2b8c1e-5d4a-4b6f-9a7e-0c1d2e3f4a5b: is it in stock?", "an internal ID"],
     ["Our requisition ID is 12", "an internal ID"],
+    ["We have 4k to spend on screens", "an amount of money"],
+    ["Can you do them for under 2030?", "an amount of money"],
+    ["We have 2030 to spend on chairs", "an amount of money"],
+    ["Is Company A cheaper, or Company B?", "another supplier"],
   ])("refuses: %s", (q, why) => expect(problems(q)).toContain(why));
 
   it("refuses an amount the visitor named even as a bare number, but not the quantity", () => {
@@ -78,6 +87,15 @@ describe("questions a supplier may get", () => {
     expect([...amountsIn("the most I will spend is 750, by 30 January 2027, desks 1400 mm wide")]).toEqual([750]);
     expect(problems("20 chairs, 6000 all in?", known)).toEqual(["an amount of money"]);
     expect(problems("20 chairs by 30 January?", known)).toEqual([]);
+    expect([...amountsIn("750")]).toEqual([750]);
+    expect([...amountsIn("I have 2030 to spend on 300 for each")]).toEqual([2030, 300]);
+  });
+
+  it("does not take a model number or a quantity from the visitor for an amount", () => {
+    const known = amountsIn("I want the ErgoLine 220, and we have 200 new staff. 200 ergonomic chairs, 4K screens.");
+    expect([...known]).toEqual([]);
+    for (const q of ["Does the ErgoLine 220 have lumbar support?", "Can you deliver 200 ergonomic chairs?"]) expect(problems(q, known)).toEqual([]);
+    expect(problems("Is the ErgoLine 750 in stock?", amountsIn("at most 750"))).toEqual(["an amount of money"]);
   });
 });
 
@@ -163,6 +181,14 @@ describe("guardSuppliers", () => {
     expect(offCatalogue("A-CHAIR-1 is $249.00, or $239.04 each from 20: $4,780.80, saving $9.96 each.", catalogue)).toBe(false);
   });
 
+  it("finds an SKU on a new line, and a price that is only a multiple of a catalogue price", () => {
+    const catalogue = { items: [{ sku: "C-CHAIR-1", unit_amount: { amount_minor: 27100 } }, { sku: "C-FLOUR-1", unit_amount: { amount_minor: 4500 } }], volume_rules: [{ min_quantity: 20, discount_bp: 200 }] };
+    const off = (text: string, question = "") => offCatalogue(JSON.stringify({ text }), catalogue, question);
+    for (const bad of ["We have:\nC-MESH-900 mesh chair", "Options:\n\nC-CHAIR-1 and\tC-DESK-PRO", "C-CHAIR-1 costs $279.00 each", "It is $189 each.", "10 of them at $450 each", "It is $900.", "5 for $1,327.90"]) expect(off(bad), bad).toBe(true);
+    for (const good of ["We have:\n- C-CHAIR-1: $271.00 each\n- C-FLOUR-1: $45", "10 sacks cost $450.", "20 chairs: $5,311.60 in total, or $265.58 each, saving $108.40."]) expect(off(good), good).toBe(false);
+    expect(off("The total is $5,311.60.", "Price for 20 chairs?")).toBe(false);
+  });
+
   it("gives the fixed sentence when the supplier cannot be loaded or its run fails", async () => {
     for (const part of ["resolveRemote", "invoke"] as const) {
       const { engine, session } = fakeEngine("items");
@@ -181,6 +207,7 @@ describe("guardSuppliers", () => {
     await (await engine.resolveRemote("https://spendwrit-supplier-a.pages.dev/x")).invoke();
     const toB = { kind: "network", peerLabel: "Supplier B", peerOrigin: "spendwrit-supplier-b.pages.dev", requestText: "Is 389 normal?" };
     await expect(engine.requestConsent(toB)).rejects.toThrow("Question not sent");
+    await expect(engine.requestConsent({ ...toB, requestText: "Is 373 normal?" })).rejects.toThrow("Question not sent"); // $373.44 from 20 units
     engine.streamTurn("hi").steer("make it 450 at most");
     await expect(engine.requestConsent(card("Is 450 normal?"))).rejects.toThrow("Question not sent");
   });
