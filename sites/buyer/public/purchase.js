@@ -1,11 +1,13 @@
 // Purchase status (design §3 Observable row): how far each purchase made in this tab has got, read from
-// GET /api/requests/{id}/status. Only the authority's own state "paid" (or later) is shown as a
+// GET /api/requests/{id}/status, with its items, quotes and latest receipt from .../purchase. Only the authority's own state "paid" (or later) is shown as a
 // success; every other state says that nothing has been paid, or that it is not known.
 //
 // The IDs come from watching this page's own two writes go out. The request that created the
 // purchase opens its receipts in the Verifier; the quote request carries its progress afterwards.
 /* global document, window, fetch, sessionStorage, setTimeout, clearTimeout, URL */
-import { el, readStatus } from "./dom.js";
+import { clock, el, money, readStatus } from "./dom.js";
+import { chosenQuote, codeList, day, itemsText, quotesTable, readPurchase, reasonsList } from "./quotes.js";
+import { explain } from "./reasons.js";
 
 const SAVED = "spendwrit.purchases";
 const KEEP = 5;
@@ -97,20 +99,43 @@ export function verifierLink(base, create_id) {
   return url.href;
 }
 
+/** What is being bought, from whom and for how much: the first thing to read after the state. */
+function headline(summary) {
+  if (!summary) return null;
+  const chosen = chosenQuote(summary);
+  return [
+    el("p", { class: "purchase-what", "data-testid": "purchase-what" }, el("strong", {}, itemsText(summary.items)),
+      ...(chosen?.total ? [" from ", el("bdi", {}, chosen.supplier.name), " for ", el("strong", {}, money(chosen.total))] : [`, up to ${money(summary.budget_cap)}`])),
+    el("p", { class: "note" }, `Needed by ${day(summary.need_by)}.${chosen?.delivery_by ? ` The supplier delivers by ${day(chosen.delivery_by)}.` : ""}`),
+  ];
+}
+
+/** Codes and IDs, closed until someone wants them. */
+function details(p, status, summary, open) {
+  const ids = [["Purchase", p.requisition_id], ["Request ID", p.create_id], ["Quote request ID", p.quote_id], ["Latest receipt", summary?.newest_receipt?.receipt_id]].filter(([, v]) => v);
+  const codes = status?.reason_codes ?? [];
+  return el("details", { class: "purchase-details", "data-testid": "purchase-details", ...(open ? { open: "" } : {}) }, el("summary", {}, "Details"),
+    el("dl", { class: "card-facts" },
+      ...ids.map(([n, v]) => el("div", {}, el("dt", {}, n), el("dd", {}, el("code", {}, v)))),
+      codes.length ? el("div", {}, el("dt", {}, "Reason codes"), el("dd", {}, codeList(codes, "purchase-codes"))) : null));
+}
+
 /** Wire the panel. Returns { setPersona(view), refresh(), focus() }, or null when the page has none. */
 export function mountPurchases({ doc = document, win = window, api = (...a) => fetch(...a), storage = sessionStorage } = {}) {
   const root = doc.querySelector('[data-testid="purchase-status"]');
   if (!root) return null;
   const list = root.querySelector('[data-testid="purchase-list"]');
   const empty = root.querySelector('[data-testid="purchase-empty"]');
-  const verifier = doc.querySelector('[data-testid="guided-demo-verifier"]');
-  const verifierHome = verifier?.href;
+  const checked = root.querySelector('[data-testid="purchase-checked"]');
+  // The guided demo's and the activity list's links follow the newest purchase.
+  const verifiers = [...doc.querySelectorAll('[data-testid="guided-demo-verifier"], [data-testid="activity-verifier"]')];
+  const verifierHome = verifiers[0]?.href;
   let run = null;
   let purchases = [];
   let timer = null;
   let polls = 0;
   let reading = 0;
-  const seen = new Map(); // purchase key → { status, item, drawn }
+  const seen = new Map(); // purchase key → { status, summary, item, drawn }
   const key = (p) => p.requisition_id ?? p.create_id ?? p.quote_id;
 
   try {
@@ -124,50 +149,71 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
     for (const p of purchases) {
       const s = seen.get(key(p)) ?? { status: undefined, item: el("li", { class: "purchase", "data-testid": "purchase" }), drawn: "" };
       seen.set(key(p), s);
-      const drawn = JSON.stringify([p, s.status]);
+      const drawn = JSON.stringify([p, s.status, s.summary]);
       if (s.drawn === drawn) continue; // unchanged: say nothing again to a screen reader
       s.drawn = drawn;
       const view = s.status === undefined ? { title: "Reading the status…", text: "", tone: "waiting", step: null } : describe(s.status);
       const now = s.status ?? null;
+      const summary = s.summary ?? null;
+      const { next } = explain(now?.reason_codes);
+      const open = s.item.querySelector("details")?.open === true;
       s.item.dataset.tone = view.tone;
       s.item.dataset.state = now?.state ?? "unread";
       s.item.replaceChildren(...[
         el("p", { class: "purchase-title" }, el("strong", { "data-testid": "purchase-state" }, view.title), now?.network ? el("span", { class: "tag", "data-testid": "purchase-network" }, now.network) : null),
+        ...(headline(summary) ?? []),
         el("p", { "data-testid": "purchase-text" }, view.text),
         view.step === null ? null : el("ol", { class: "purchase-steps", "aria-label": "Progress" }, ...STEPS.map((name, i) => el("li", { "data-step": i < view.step || view.tone === "good" ? "done" : i === view.step ? "current" : "later", ...(i === view.step ? { "aria-current": "step" } : {}) }, name))),
-        now?.reason_codes?.length ? el("ul", { class: "card-codes", "aria-label": "Reasons" }, ...now.reason_codes.map((c) => el("li", {}, String(c)))) : null,
-        el("dl", { class: "card-facts" },
-          ...[["Purchase", p.requisition_id], ["Request ID", p.create_id], ["Quote request ID", p.quote_id], ["Latest receipt", now?.receipt_id]].filter(([, v]) => v).map(([n, v]) => el("div", {}, el("dt", {}, n), el("dd", {}, el("code", {}, v))))),
+        quotesTable(summary),
+        reasonsList(now?.reason_codes, "purchase-reasons"),
+        next && view.tone !== "good" ? el("p", { "data-testid": "purchase-next" }, el("strong", {}, "What you can do: "), next) : null,
         p.create_id && verifierHome && now?.known ? el("p", {}, el("a", { "data-testid": "purchase-verifier", href: verifierLink(verifierHome, p.create_id), target: "_blank", rel: "noopener noreferrer" }, "Check its receipts in the Verifier")) : null,
+        details(p, now, summary, open),
       ].filter(Boolean));
     }
     for (const [k, s] of seen) if (!purchases.some((p) => key(p) === k)) { s.item.remove(); seen.delete(k); }
     const items = purchases.map((p) => seen.get(key(p)).item);
     if (items.some((item, i) => list.children[i] !== item)) list.replaceChildren(...items);
-    if (verifier && verifierHome) verifier.href = purchases[0]?.create_id ? verifierLink(verifierHome, purchases[0].create_id) : verifierHome;
+    for (const link of verifiers) link.href = purchases[0]?.create_id ? verifierLink(verifierHome, purchases[0].create_id) : verifierHome;
   }
 
-  async function read() {
+  /** Say when the list was last read, and never call a failed read up to date. */
+  function sayChecked(failed) {
+    if (!checked) return;
+    checked.hidden = purchases.length === 0;
+    const at = clock();
+    checked.dataset.tone = failed ? "warn" : "plain";
+    checked.textContent = failed ? `Could not read every status at ${at}. Select Refresh to try again.` : `Up to date, checked ${at}.`;
+  }
+
+  /** `every`: also read purchases that have reached their end, as Refresh does. */
+  async function read(every = false) {
     clearTimeout(timer);
     const mine = ++reading;
-    if (run === null) { draw(); return; }
+    if (run === null) { draw(); sayChecked(true); return; }
     if (!doc.hidden) {
       polls += 1;
+      let failed = false;
       await Promise.all(purchases.map(async (p) => {
         const before = seen.get(key(p));
-        if (before?.status && describe(before.status).final && before.of === (p.quote_id ?? p.create_id)) return;
         const of = p.quote_id ?? p.create_id;
+        if (!every && before?.status && before.summary && describe(before.status).final && before.of === of) return;
+        // The status first: reading it can move the purchase on, and the summary should show that.
         const status = await readStatus(api, of);
+        const summary = status?.known ? await readPurchase(api, of) : null;
         if (mine !== reading) return;
+        // A status that could not be read is a failed check. One summary that could not be read keeps the last one.
+        if (!status || (status.known && !summary)) failed = true;
         if (status?.requisition_id && !p.requisition_id) { seen.delete(key(p)); p.requisition_id = status.requisition_id; save(); }
-        seen.set(key(p), { item: el("li", { class: "purchase", "data-testid": "purchase" }), drawn: "", ...seen.get(key(p)), status, of });
+        seen.set(key(p), { item: el("li", { class: "purchase", "data-testid": "purchase" }), drawn: "", ...seen.get(key(p)), status, summary: summary ?? before?.summary ?? null, of });
       }));
       if (mine !== reading) return;
       draw();
+      sayChecked(failed);
     }
     if (purchases.some((p) => !describe(seen.get(key(p))?.status ?? null).final)) timer = setTimeout(() => void read(), polls < FAST_FOR ? FAST_MS : SLOW_MS);
   }
-  const refresh = () => { polls = 0; return read(); };
+  const refresh = () => { polls = 0; return read(true); };
 
   watchWrites(win, (write, status, body) => {
     const next = record(purchases, write, status, body);
@@ -177,7 +223,12 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
     draw();
     void refresh();
   });
-  root.querySelector('[data-testid="purchase-refresh"]')?.addEventListener("click", () => void refresh());
+  root.querySelector('[data-testid="purchase-refresh"]')?.addEventListener("click", () => {
+    // Announced after a press only, not after every quiet check.
+    checked?.setAttribute("role", "status");
+    if (checked) checked.textContent = "Checking…";
+    void refresh().finally(() => setTimeout(() => checked?.removeAttribute("role"), 1000));
+  });
   draw();
   return {
     refresh,

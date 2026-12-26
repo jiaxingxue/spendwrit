@@ -1,0 +1,71 @@
+// The purchase summary (contracts purchase-summary.json) as the purchase status and the approval
+// card show it: the items, the date needed and every supplier's quote. Display only: an approval
+// still carries only the card's own decision digest.
+import { el, money, requestJson } from "./dom.js";
+import { explain } from "./reasons.js";
+
+const isMoney = (m) => Number.isSafeInteger(m?.amount_minor) && m.amount_minor >= 0 && /^[A-Z]{3}$/.test(m?.currency ?? "");
+
+/** What the purchase behind a request is, or null when that cannot be read now. */
+export async function readPurchase(api, request_id, timeoutMs) {
+  try {
+    const { status, body } = await requestJson(api, `/api/requests/${encodeURIComponent(request_id)}/purchase`, {}, timeoutMs);
+    return status === 200 && body?.request_id === request_id && Array.isArray(body.items) && Array.isArray(body.quotes) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
+/** "2027-01-30" is "30 January 2027". */
+export function day(date) {
+  const at = new Date(`${date}T00:00:00Z`);
+  return Number.isNaN(at.getTime()) ? String(date) : at.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+/** "20 × Ergonomic office chairs", and so on for each item. */
+export const itemsText = (items) => items.map((i) => `${i.quantity} × ${i.description}`).join(", ");
+
+export const chosenQuote = (summary) => summary?.quotes.find((q) => q.status === "chosen") ?? null;
+
+/** Why a quote won or lost, in words. */
+export function quoteResult(quote, summary) {
+  const best = chosenQuote(summary);
+  switch (quote.status) {
+    case "chosen": return "Chosen: the lowest usable quote.";
+    case "waiting": return "No answer yet.";
+    case "refused": return "The supplier refused to quote.";
+    case "no_answer": return "No clear answer came back.";
+    case "excluded": return `Not usable. ${explain(quote.reason_codes).why.join(" ") || "The reason was not recorded."}`;
+    case "not_chosen": {
+      if (!isMoney(quote.total) || !isMoney(best?.total) || quote.total.currency !== best.total.currency) return "Not chosen.";
+      const more = quote.total.amount_minor - best.total.amount_minor;
+      return more > 0 ? `Not chosen: ${money({ ...quote.total, amount_minor: more })} more.` : "Not chosen: the same total, so delivery date and then supplier order decided.";
+    }
+    default: return "Not known.";
+  }
+}
+
+/** Every supplier's quote as a table, or null when none was asked for. */
+export function quotesTable(summary, caption = "All quotes") {
+  if (!summary?.quotes.length) return null;
+  return el("div", { class: "card-table" }, el("table", { class: "quotes", "data-testid": "quotes" },
+    el("caption", {}, caption),
+    el("thead", {}, el("tr", {}, ...["Supplier", "Total", "Delivery by", "Result"].map((h) => el("th", { scope: "col" }, h)))),
+    el("tbody", {}, ...summary.quotes.map((q) => el("tr", { "data-testid": "quote", "data-status": q.status },
+      el("th", { scope: "row" }, el("bdi", {}, q.supplier.name)),
+      el("td", { "data-label": "Total" }, isMoney(q.total) ? money(q.total) : "None"),
+      el("td", { "data-label": "Delivery by" }, q.delivery_by ? day(q.delivery_by) : "None"),
+      el("td", { "data-label": "Result" }, quoteResult(q, summary)))))));
+}
+
+/** Reason codes in words: why first, then one line of checks that passed. Null when there are none. */
+export function reasonsList(codes, testid) {
+  const { why, passed } = explain(codes);
+  if (!why.length && !passed.length) return null;
+  return el("div", { class: "reasons", "data-testid": testid },
+    why.length ? el("ul", {}, ...why.map((w) => el("li", {}, w))) : null,
+    passed.length ? el("p", { class: "note" }, `Also checked: ${passed.join(" ")}`) : null);
+}
+
+/** Codes, for "Details". */
+export const codeList = (codes, testid) => el("ul", { class: "card-codes", "aria-label": "Reason codes", ...(testid ? { "data-testid": testid } : {}) }, ...codes.map((c) => el("li", {}, String(c))));

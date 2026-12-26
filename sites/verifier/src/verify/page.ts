@@ -99,6 +99,9 @@ function tamperDemo(original: Verdict, chain: ChainExport, request_id: string, p
     el("p", { class: "note" }, "This edits a copy in your browser only. The result above stays as it is."), button, output);
 }
 
+/** Coming back to this tab sooner than this shows the same result again. */
+const RECHECK_AFTER_MS = 2000;
+
 export function mount(root: HTMLElement, origin = location.origin): void {
   const pins = pinsFor(origin);
   const input = el("input", { id: "verify-request-id", "data-testid": "verify-request-id", type: "text", autocomplete: "off", spellcheck: "false", placeholder: "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60", "aria-describedby": "verify-hint" });
@@ -112,8 +115,15 @@ export function mount(root: HTMLElement, origin = location.origin): void {
     status, output);
 
   let latest = 0;
+  // What the last finished check found, for the re-check when the visitor comes back to this tab.
+  let last: { request_id: string; paid: boolean; at: number } | null = null;
+  const again = el("button", { type: "button", "data-testid": "verify-again", hidden: "" }, "Check again");
+  const time = (): string => new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+  const say = (text: string): void => { status.textContent = `${text} Checked at ${time()}.`; again.hidden = false; };
   const run = async (): Promise<void> => {
     const mine = ++latest;
+    last = null;
+    again.hidden = true;
     const request_id = input.value.trim().toLowerCase();
     output.replaceChildren();
     if (!pins) { status.textContent = "This address is not a SpendWrit Verifier site, so it trusts no keys and can't verify anything."; return; }
@@ -124,18 +134,28 @@ export function mount(root: HTMLElement, origin = location.origin): void {
       if (mine !== latest) return;
       const demo = tamperDemo(verdict, chain as ChainExport, request_id, pins, keys);
       output.replaceChildren(results(verdict, (chain ?? {}) as ChainExport, pins, keys), ...(demo ? [demo] : []));
-      status.textContent = verdict.ok ? "Finished: verified." : "Finished: not verified.";
+      last = { request_id, paid: verdict.purchase?.outcome === "paid", at: Date.now() };
+      say(verdict.ok ? "Finished: verified." : "Finished: not verified.");
     } catch (error) {
-      if (mine === latest) status.textContent = error instanceof Error ? error.message : "The check could not be finished. Nothing was verified.";
+      if (mine === latest) say(error instanceof Error ? error.message : "The check could not be finished. Nothing was verified.");
     }
   };
   button.addEventListener("click", () => void run());
+  again.addEventListener("click", () => void run());
+  status.after(again);
   input.addEventListener("keydown", (event) => { if (event.key === "Enter") void run(); });
   const fromLink = (): void => {
     const id = new URLSearchParams(location.hash.slice(1)).get("request_id");
     if (id) { input.value = id; void run(); }
   };
   window.addEventListener("hashchange", fromLink);
+  // The purchase may have moved on since this tab was last in view, or was kept by the browser's
+  // back button. A paid result stays, so coming back never wipes a finished check.
+  const comeBack = (): void => {
+    if (!document.hidden && last && !last.paid && Date.now() - last.at > RECHECK_AFTER_MS && input.value.trim().toLowerCase() === last.request_id) void run();
+  };
+  document.addEventListener("visibilitychange", comeBack);
+  window.addEventListener("pageshow", (event) => { if (event.persisted) fromLink(); });
   fromLink();
 }
 

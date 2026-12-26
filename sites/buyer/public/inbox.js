@@ -1,6 +1,7 @@
 // Approver inbox (design §2.3, §4 separation of duties): the cards the signed-in manager or owner may
-// decide. A card shows only the fields the supplier signed and the policy result; the agent's note
-// is collapsed and labelled. The authority decides who may approve; what is disabled here only saves
+// decide. A card shows the fields the supplier signed and the policy result in words, then the other
+// quotes and the date needed as the authority recorded them (display only); the agent's note is
+// collapsed and labelled. Hashes, keys and codes are under Details. The authority decides who may approve; what is disabled here only saves
 // a refused click.
 //
 // One press sends one decision, under the request ID shown before it is sent, with the decision
@@ -8,6 +9,7 @@
 // that request ID. It never sends a decision again by itself.
 /* global document, fetch, crypto, setInterval */
 import { el, money, readStatus, requestJson, when } from "./dom.js";
+import { chosenQuote, codeList, day, quotesTable, readPurchase, reasonsList } from "./quotes.js";
 
 export const NOTE_LABEL = "agent's note, not verified";
 const APPROVERS = ["manager", "owner", "solo_owner"];
@@ -73,8 +75,18 @@ const field = (name, ...value) => el("div", {}, el("dt", {}, name), el("dd", {},
 /** Text a supplier wrote, isolated so that its direction marks can't rearrange what is around it. */
 const theirs = (text) => el("bdi", {}, text);
 
-/** The card's facts: signed fields first, then the policy result. */
-function facts(card) {
+/** The date needed next to the chosen supplier's date, and whether it is in time. */
+function dates(purchase) {
+  const delivery = chosenQuote(purchase)?.delivery_by;
+  const late = delivery && delivery > purchase.need_by;
+  return [
+    field("Needed by", el("span", { "data-testid": "approval-need-by" }, day(purchase.need_by))),
+    delivery ? field("Delivery by", el("span", { "data-testid": "approval-delivery", ...(late ? { "data-tone": "bad" } : {}) }, day(delivery), late ? " (later than needed)" : "")) : null,
+  ];
+}
+
+/** The card's facts: signed fields first, then why it is here, then the other quotes. `purchase` may be null. */
+function facts(card, purchase) {
   const s = card.signed_fields;
   const g = card.gate;
   return [
@@ -82,16 +94,22 @@ function facts(card) {
     el("div", { class: "card-table" }, el("table", { "data-testid": "approval-lines" },
       el("caption", {}, "Signed by the supplier"),
       el("thead", {}, el("tr", {}, ...["Item", "Quantity", "Each"].map((h) => el("th", { scope: "col" }, h)))),
-      el("tbody", {}, ...s.lines.map((l) => el("tr", {}, el("td", {}, theirs(l.title), el("span", { class: "card-sku" }, theirs(l.sku))), el("td", {}, String(l.quantity)), el("td", {}, money(l.unit_amount))))))),
+      el("tbody", {}, ...s.lines.map((l) => el("tr", {}, el("td", {}, theirs(l.title)), el("td", {}, String(l.quantity)), el("td", {}, money(l.unit_amount))))))),
     el("dl", { class: "card-facts" },
-      field("Payee ID", s.payee.merchant_id, el("br"), s.payee.origin),
-      field("Policy result", el("span", { "data-testid": "approval-outcome" }, OUTCOME[g.outcome] ?? g.outcome)),
-      field("Reasons", el("ul", { class: "card-codes", "data-testid": "approval-reasons" }, ...g.reason_codes.map((c) => el("li", {}, String(c))))),
+      ...(purchase ? dates(purchase) : []),
+      field("Policy result", el("span", { "data-testid": "approval-outcome" }, OUTCOME[g.outcome] ?? "Needs a decision")),
+      field("Why", reasonsList(g.reason_codes, "approval-reasons") ?? "No reason was recorded."),
       field("Requested by", g.requester_id),
-      field("Quote hash", el("code", { "data-testid": "approval-quote-hash" }, s.quote_hash)),
-      field("Signing key", el("code", {}, s.signer_kid)),
       field("Decide before", when(card.expires_at))),
+    purchase ? quotesTable(purchase) : el("p", { class: "note", "data-testid": "approval-no-quotes" }, "The other quotes and the date needed could not be loaded. Select Refresh to try again before you decide."),
     el("details", { class: "card-note", "data-testid": "approval-note" }, el("summary", {}, NOTE_LABEL), el("p", {}, theirs(String(card.agent_note?.text ?? "") || "The agent left no note."))),
+    el("details", { class: "card-note", "data-testid": "approval-details" }, el("summary", {}, "Details"),
+      el("dl", { class: "card-facts" },
+        field("Payee ID", s.payee.merchant_id, el("br"), s.payee.origin),
+        field("Item codes", ...s.lines.flatMap((l, i) => [...(i ? [el("br")] : []), theirs(l.sku)])),
+        field("Quote hash", el("code", { "data-testid": "approval-quote-hash" }, s.quote_hash)),
+        field("Signing key", el("code", {}, s.signer_kid)),
+        field("Reason codes", codeList(g.reason_codes, "approval-codes")))),
   ];
 }
 
@@ -114,13 +132,13 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
   const sent = new Map(); // card → its item, while a sent decision has no known result: kept through every redraw
   let drawn = "";
 
-  function cardItem(card) {
+  function cardItem(card, purchase) {
     if (!readable(card)) return el("li", { class: "approval-card", "data-testid": "approval-card-unreadable" }, "This card is missing details an approver needs, so it can't be decided here.");
     const heading = `approval-${card.card_id}`;
     const result = el("div", { role: "status", "data-testid": "approval-result" });
     const actions = el("div", { class: "card-actions" });
     const item = el("li", { class: "approval-card", "data-testid": "approval-card", "data-status": card.status, "aria-labelledby": heading },
-      el("h3", { id: heading }, STATUS[card.status] ?? card.status), ...facts(card), actions, result);
+      el("h3", { id: heading }, STATUS[card.status] ?? card.status), ...facts(card, purchase), actions, result);
     if (card.status !== "pending") return item;
 
     const say = (tone, ...text) => { result.dataset.tone = tone; result.replaceChildren(el("p", {}, ...text)); };
@@ -177,7 +195,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
         busy.delete(card.card_id);
         if (answer.kind === "decided") { finish(answer.state); return; }
         choices();
-        say("bad", `Refused: ${answer.reason}`, answer.reason_code ? el("code", { class: "card-reason" }, answer.reason_code) : null);
+        say("bad", `Refused: ${answer.reason}`, answer.reason_code ? el("code", { class: "card-reason", title: "Reason code" }, answer.reason_code) : null);
       }, { once: true });
     };
 
@@ -214,15 +232,18 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       if (!quiet) show(answer ? `The inbox could not be loaded (HTTP ${answer.status}). Select Refresh to try again.` : "The authority could not be reached. Select Refresh to try again.");
       return;
     }
-    const now = JSON.stringify([persona, items]);
+    // Only for the cards that can be shown; a purchase that can't be read leaves its card as it is.
+    const purchases = await Promise.all(items.map((card) => (readable(card) ? readPurchase(api, card.request_id, timeoutMs) : null)));
+    if (mine !== latest || (quiet && inUse())) return;
+    const now = JSON.stringify([persona, items, purchases]);
     if (quiet && now === drawn) return; // unchanged: keep the focus, an open note and any message
     // The authority's own word on a card settles a decision that got no answer here.
     for (const card of items) if (card?.status !== "pending") sent.delete(card?.card_id);
     busy.clear();
     for (const id of sent.keys()) busy.add(id);
-    const others = items.filter((card) => !sent.has(card?.card_id));
+    const others = items.map((card, i) => [card, purchases[i]]).filter(([card]) => !sent.has(card?.card_id));
     const count = others.length + sent.size;
-    show(count === 0 ? "Nothing here." : `${count} purchase${count === 1 ? "" : "s"}.`, [...sent.values(), ...others.map(cardItem)]);
+    show(count === 0 ? "Nothing here." : `${count} purchase${count === 1 ? "" : "s"}.`, [...sent.values(), ...others.map(([card, purchase]) => cardItem(card, purchase))]);
     drawn = now;
   }
 

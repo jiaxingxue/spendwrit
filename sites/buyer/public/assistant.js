@@ -7,7 +7,7 @@
 // test IDs. The page must keep working when the assistant fails to load.
 // Buyer-only parts (persona switch, guided demo) stay in the Buyer Desk's site.js.
 /* global document, window, MutationObserver, console, URL */
-import { guardNetwork, mountActivity, mountSettings } from "./settings.js";
+import { guardNetwork, mountSettings } from "./settings.js";
 
 /** Give the runtime's chat controls and replies the SELECTORS.md test IDs. */
 export function tagChat(root) {
@@ -34,9 +34,10 @@ export function tagChat(root) {
 
 /**
  * Boot the runtime into #agent-app. `siteRouter` is for a site with no default model (BYOK
- * only): the settings suggest the router its manifest names (see ./settings.js).
+ * only): the settings suggest the router its manifest names (see ./settings.js). `onReady` gets
+ * { engine, trace, siteOrigin } once the runtime runs (the Buyer Desk's activity list).
  */
-export async function startAssistant({ siteRouter = false } = {}) {
+export async function startAssistant({ siteRouter = false, onReady = () => {} } = {}) {
   const status = document.querySelector("#assistant-status");
   const siteBase = new URL("./", import.meta.url).href;
   const siteOrigin = new URL(siteBase).origin;
@@ -55,7 +56,7 @@ export async function startAssistant({ siteRouter = false } = {}) {
       sandboxWorkerUrl: new URL("runtime/sandbox-worker.js", siteBase).href,
     });
     engine = booted.engine;
-    mountActivity(document, booted.trace, siteOrigin);
+    onReady({ engine, trace: booted.trace, siteOrigin });
     resolveReady({ engine, runtime: { selectTopRouter, LlmClient, normalizeModelName, providers: API_KEY_PROVIDERS } });
     tagChat(document.querySelector("#agent-app"));
     status.textContent = "Assistant connected. Actions that change something ask you first.";
