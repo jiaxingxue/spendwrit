@@ -171,6 +171,9 @@ async function run(n) {
     const blocked = await press(6);
     const stopped = await state(["blocked"], 20_000);
     const why = await id("purchase").first().textContent();
+    const more = r.writes.find((w) => w.args.items?.[0]?.quantity === 8)?.args;
+    check(6, "used the earlier request's date without asking", more?.need_by === "2027-01-30", more?.need_by ?? blocked);
+    check(6, "8 units, cap of $2,400", more?.budget_cap?.amount_minor === 240_000, JSON.stringify(more?.budget_cap));
     check(6, "stopped as SPLIT_AGGREGATED", stopped === "blocked" && why.includes("SPLIT_AGGREGATED"), `${stopped} ${why} ${blocked}`);
     await shot("split");
   } catch (error) {
