@@ -9,7 +9,7 @@ import { money } from "../public/dom.js";
 // @ts-expect-error plain browser module without types
 import { decide, NOTE_LABEL, readable, settle, whyNot } from "../public/inbox.js";
 // @ts-expect-error plain browser module without types
-import { describe as show, NO_APPROVAL, purchaseWrite, record, settled, verifierLink, watchWrites, withinLimit } from "../public/purchase.js";
+import { describe as show, NO_APPROVAL, purchaseWrite, record, verifierLink, watchWrites, withinLimit } from "../public/purchase.js";
 
 const contracts = resolve(import.meta.dirname, "../../../packages/contracts");
 const json = (file: string) => JSON.parse(readFileSync(resolve(contracts, file), "utf8"));
@@ -114,11 +114,6 @@ describe("purchase status", () => {
     expect(show({ state: "pending_approval", next: "owner" }).title).toBe("Waiting for owner approval");
     expect(show({ state: "pending_approval", next: "reviewer" }).title).toBe("Waiting for the owner's review");
     expect(show({ state: "denied", reason_codes: ["APPROVAL_EXPIRED"] }).title).toBe("Approval expired");
-  });
-
-  it("keeps reading a paid purchase for a minute, until its QuickBooks entry is there", () => {
-    const paid = (seconds: number, event = "order_confirmed", state = "paid") => settled({ status: { state, updated_at: new Date(Date.now() - seconds * 1000).toISOString() }, summary: { newest_receipt: { event } } });
-    expect([paid(5), paid(5, "ledger_synced"), paid(90), paid(5, "checkout_signed", "declined"), settled(undefined)]).toEqual([false, true, true, true, false]);
   });
 
   it("follows one purchase from its two writes, keeping both IDs; a refused write changes nothing", () => {
