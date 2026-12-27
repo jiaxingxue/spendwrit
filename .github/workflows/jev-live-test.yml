@@ -1,0 +1,38 @@
+# Live test of the outside decision check (services/authority/live). Started by hand, from main only,
+# and Chris approves each run in the `jev-test` environment. That environment holds one secret,
+# JEV_TEST_KEY: a test key of its own, never the production key. The job reaches no SpendWrit
+# deployment, has no Cloudflare token and writes nothing to the repository. One run makes about 25
+# calls (at most 60, under $0.02). The report is on the run's summary page.
+name: Jev live test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: jev-live-test
+  cancel-in-progress: false
+
+jobs:
+  live:
+    name: live
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: jev-test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # --ignore-scripts: no dependency install script runs in this job.
+      - run: npm ci --ignore-scripts
+      - name: Run the live cases
+        env:
+          JEV_TEST_KEY: ${{ secrets.JEV_TEST_KEY }}
+        run: npx vitest run --config services/authority/vitest.live.config.ts

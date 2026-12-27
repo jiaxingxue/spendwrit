@@ -13,7 +13,7 @@ import { Approvals } from "./approvals.js";
 import { createApp } from "./app.js";
 import { Checkout } from "./checkout.js";
 import type { D1DatabaseLike } from "./d1.js";
-import { NoOpinionDecisionClient } from "./decisions.js";
+import { decisionClientFor, type DecisionServiceEnv } from "./decision-service.js";
 import { problem } from "./http.js";
 import { randomIds } from "./ids.js";
 import { HttpSupplierClient, SupplierKeyCache } from "./http-suppliers.js";
@@ -35,7 +35,7 @@ import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "
 /** The one ledger instance; the Supplier Kit reads the same name (services/supplier-kit/src/index.ts). */
 const NONCE_LEDGER_NAME = "closed-mandate-nonces-v1";
 
-export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv, SlackEnv {
+export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv, SlackEnv, DecisionServiceEnv {
   AUTHORITY_DB: D1DatabaseLike;
   /** "production" | "preview" | "local" (wrangler vars). */
   DEPLOYMENT: string;
@@ -71,8 +71,6 @@ function keysFor(env: Env): SigningKeys {
   if (signingKeys?.env !== env) signingKeys = { env, keys: new SigningKeys(env, env.AUTHORITY_DB) };
   return signingKeys.keys;
 }
-// TODO(WS9): the WS9 DecisionClient (mock on preview, Jev in production).
-const decisions = new NoOpinionDecisionClient();
 let engine: { version: string; engine: ReturnType<typeof createPolicyEngine> } | undefined;
 const supplierKeys = new SupplierKeyCache();
 let fixtureSuppliers: { faults: string | undefined; client: FixtureSupplierClient } | undefined;
@@ -157,7 +155,7 @@ export default {
     const service: AuthorityService = new AuthorityService({
       store,
       engine: policyEngine(env.RUNTIME_VERSION),
-      decisions,
+      decisions: decisionClientFor(env, env.DEPLOYMENT, env.AUTHORITY_DB),
       receipts,
       suppliers,
       ids: randomIds,
