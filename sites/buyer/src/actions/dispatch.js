@@ -29,7 +29,7 @@ export function destinationOf(definition) {
 const listed = (names) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 /** Words that could continue our own sentence: another item, a price, a date, an address or a promise. */
-const JOINS = /\b(?:and|or|plus|to|by|up|at|from|for|on|in|until|before|after|not|no|this|usd|dollars?|cents?|total|free|buy\w*|pay\w*|cost\w*|order\w*|deliver\w*)\b/i;
+const JOINS = /\b(?:and|or|plus|to|by|up|at|from|for|on|in|until|before|after|not|no|this|usd|dollars?|cents?|total|free|buy\w*|bought|pay\w*|paid|approv\w*|refund\w*|sen[dt]\w*|cost\w*|order\w*|deliver\w*)\b/i;
 
 /**
  * Words a model or a visitor wrote, for use inside our own sentence. Invisible and direction marks go. Only
@@ -37,8 +37,11 @@ const JOINS = /\b(?:and|or|plus|to|by|up|at|from|for|on|in|until|before|after|no
  * could run the other way), so it can't pass for the page's words.
  */
 function theirs(text) {
-  const clean = text.replace(/[\p{Z}\s]+/gu, " ").replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "").trim().replace(/(?!['\u2019])\p{Quotation_Mark}/gu, "'");
-  if (/^[A-Za-z0-9][A-Za-z0-9 '/-]*$/.test(clean) && clean.split(" ").length <= 5 && !JOINS.test(clean)) return inSentence(clean);
+  const clean = text.replace(/[\p{Z}\s]+/gu, " ").replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "").trim()
+    // Only letters, digits and everyday punctuation stay. Every other mark, such as one that looks like a
+    // closing quotation mark, becomes one plain apostrophe.
+    .replace(/[^\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{M}\p{N} !#$%&()*+,./:;=?@\-\u20ac\u00a3\u00b0\u00d7\u2013\u2014]+/gu, "'").replace(/(\p{M}{2})\p{M}+/gu, "$1");
+  if (/^[A-Za-z0-9][A-Za-z0-9 '/-]*$/.test(clean) && !/ [-/]/.test(clean) && clean.split(" ").length <= 5 && !JOINS.test(clean)) return inSentence(clean);
   return /^[ -~]*$/.test(clean) ? `"${clean}"` : `"\u2068${clean}\u2069"`;
 }
 
@@ -165,7 +168,7 @@ export async function inWords(data, explain, readStatus) {
   }
   const { why, next } = explain(codes);
   if (data.state === "quotes_requested") return { ...data, what_the_visitor_can_do: QUOTES_NEXT };
-  return { ...data, ...(data.state === "blocked" ? { quotes: "Not possible for this request: the authority refuses them once it is blocked. Do not offer them." } : {}), ...(why.length ? { why_in_plain_words: why.join(" ") } : {}), ...(next ? { what_the_visitor_can_do: next } : {}) };
+  return { ...data, ...(data.state === "blocked" && !codes.includes("QUOTES_INSUFFICIENT") ? { quotes: "Not possible for this request: the authority refuses them once it is blocked. Do not offer them." } : {}), ...(why.length ? { why_in_plain_words: why.join(" ") } : {}), ...(next ? { what_the_visitor_can_do: next } : {}) };
 }
 
 /**
@@ -185,8 +188,11 @@ export function registerContractActions(actions, contract, fetchImpl = fetch, ex
       destination: destinationOf(definition),
       ...(SUMMARIES[definition.register.name] ? { summarize: SUMMARIES[definition.register.name] } : {}),
       execute: async (args, context) => {
+        const started = Date.now();
         const data = await send(definition, args, context, fetchImpl);
-        return explain ? inWords(data, explain, (request_id) => send(status, { request_id }, { signal: context?.signal }, fetchImpl)) : data;
+        // Never let the extra read run into the action's own time limit: that would call a finished write unknown.
+        const time = (definition.register.timeoutMs ?? 0) - (Date.now() - started) > 2 * REASON_MS;
+        return explain ? inWords(data, explain, async (request_id) => time && send(status, { request_id }, { signal: context?.signal }, fetchImpl)) : data;
       },
     });
   }

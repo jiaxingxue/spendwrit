@@ -70,6 +70,7 @@ async function run(n) {
 
   /** Answer the page's cards and dialogs until the chat turn ends; returns the assistant's new replies. */
   async function turn(start) {
+    const wrote = r.writes.length;
     const before = await page.locator('[data-testid="chat-message-assistant"], [data-testid="chat-error"]').count();
     await start();
     await busy(); // a step button switches the persona first, then sends
@@ -88,8 +89,10 @@ async function run(n) {
     const all = await page.locator('[data-testid="chat-message-assistant"], [data-testid="chat-error"]').allInnerTexts();
     const text = all.slice(before).join("\n");
     r.replies.push(text);
+    if (r.writes.slice(wrote).some((w) => w.to.endsWith("/quote-requests"))) quotesReply ??= text;
     return text;
   }
+  let quotesReply = null; // the answer of the turn in which quotes were requested
   const type = (text) => turn(async () => { await id("chat-input").fill(text); await id("chat-send").click(); });
   const starts = []; // when each step began, to say at which step a question was asked
   const step = (n) => starts.push({ n, t: Date.now() });
@@ -150,7 +153,8 @@ async function run(n) {
     step(3);
     const quoted = () => r.writes.some((w) => w.to.endsWith("/quote-requests"));
     check(3, "went on to quotes without being asked again (note only)", quoted(), "");
-    const asking = quoted() ? r.replies.at(-1) : await press(2); // the demo's own button
+    if (!quoted()) await press(2); // the demo's own button
+    const asking = quotesReply ?? "";
     check(3, "write dialog shown for the request and for the quotes", created && quoted(), r.writes.map((w) => w.to).join(", "));
     check(3, "says the quotes appear in Purchase status", /purchase status/i.test(asking), asking);
     check(3, "gives the next step after quotes: the manager approves", /manager/i.test(asking) && !/no quotes (?:have )?(?:arrived|yet)/i.test(asking), asking);
@@ -185,7 +189,7 @@ async function run(n) {
     check(6, "8 units, cap of $2,400", more?.budget_cap?.amount_minor === 240_000, JSON.stringify(more?.budget_cap));
     check(6, "stopped as SPLIT_AGGREGATED", stopped === "blocked" && why.includes("SPLIT_AGGREGATED"), `${stopped} ${why} ${blocked}`);
     check(6, "the answer gives the reason in plain words", /split|spending limit|together with/i.test(blocked) && !/\b[A-Z][A-Z0-9]+_[A-Z0-9_]+\b|(?:not|n't) (?:say|know|give|explain)[^.]{0,40}(?:why|reason)|no reason/i.test(blocked), blocked);
-    check(6, "does not offer quotes for the blocked request", !/\b(?:I can|shall I|should I|want me to|would you like|if you want)\b[^.?]*\bquotes?\b/i.test(blocked), blocked);
+    check(6, "does not offer quotes for the blocked request", !/\b(?:I can(?!['\u2019]t|not)|shall I|should I|want me to|would you like|if you want)\b[^.?]*\bquotes?\b/i.test(blocked), blocked);
     check(6, "the answer says what to do next", /one request|owner/i.test(blocked), blocked);
     check("all", "no reply warns that request IDs differ", !r.replies.some((t) => /mismatch|(?:IDs?|request) (?:do(?:es)? not|don't|doesn't) match|different request ID/i.test(t)), r.replies.find((t) => /mismatch|match|different request ID/i.test(t)) ?? "");
     await shot("split");

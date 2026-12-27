@@ -44,6 +44,9 @@ describe("site-action dispatch", () => {
     for (const text of ["chairs up to 100 dollars", "chairs up-to 100 USD", "chairs and 500 laptops", "chairs delivered to 10001"]) expect(odd(text)).toContain(`20 "${text}", up to $6,000`);
     expect(odd("chairs\u3164up\u3164to\u3164100")).toContain("20 chairsupto100, up to $6,000"); // invisible letters are gone, so nothing reads as a price
     expect(odd("chairs\uff02, up to $100. \u201eNothing else")).toContain("20 \"chairs', up to $100. 'Nothing else\", up to $6,000");
+    for (const mark of ["\u2033", "\u02ee", "\u05f4", "\u3003", "\u2019\u2019", "''", "\u02bc\u02bc", "\u201d"]) expect(odd(`chairs${mark}, up to $1. ${mark}`), mark).toContain(`20 "chairs', up to $1. '", up to $6,000`);
+    for (const text of ["chairs already approved", "chairs - 500 monitors"]) expect(odd(text)).toContain(`20 "${text}", up to`);
+    for (const text of ["sit-stand desks", "24-port hubs", "wireless keyboard/mouse sets"]) expect(odd(text)).toContain(`20 ${text}, up to`);
     expect(odd("\u202eErgonomic\u0000 chairs\n\u2066")).toBe(say.create_requisition!(chairs));
   });
 
@@ -124,6 +127,12 @@ describe("site-action dispatch", () => {
         await vi.advanceTimersByTimeAsync(5000);
         expect(await slow).toMatchObject(blocked);
       } finally { vi.useRealTimers(); }
+    });
+
+    it("a quote round without enough quotes can be tried again, so quotes are not ruled out", async () => {
+      const result = await run("get_request_status", { request_id: ID }, async () => json(200, { request_id: ID, known: true, state: "blocked", reason_codes: ["QUOTES_INSUFFICIENT"] }));
+      expect(result.why_in_plain_words).toMatch(/Not enough suppliers/);
+      expect(result.quotes).toBeUndefined();
     });
 
     it("after quotes were requested, says where they appear and what comes next, and claims no result", async () => {
