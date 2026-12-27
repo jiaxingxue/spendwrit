@@ -46,6 +46,9 @@ describe("site-action dispatch", () => {
     expect(odd("chairs\uff02, up to $100. \u201eNothing else")).toContain("20 \"chairs', up to $100. 'Nothing else\", up to $6,000");
     for (const mark of ["\u2033", "\u02ee", "\u05f4", "\u3003", "\u2019\u2019", "''", "\u02bc\u02bc", "\u201d"]) expect(odd(`chairs${mark}, up to $1. ${mark}`), mark).toContain(`20 "chairs', up to $1. '", up to $6,000`);
     for (const text of ["chairs already approved", "chairs - 500 monitors"]) expect(odd(text)).toContain(`20 "${text}", up to`);
+    expect(odd("chairs \u030b, up to $1. \ua78c\ua78c")).toContain(`20 "chairs , up to $1. '", up to $6,000`);
+    expect(odd("sit\u2010stand desks")).toContain("20 sit-stand desks, up to");
+    for (const text of ["コーヒーメーカー", "人々の椅子", "いすゞ", "コーヒー・メーカー", "椅子（黒）", "Post-it® notes"]) expect(odd(text).replace(/[\u2068\u2069]/g, "")).toContain(`20 "${text}", up to`);
     for (const text of ["sit-stand desks", "24-port hubs", "wireless keyboard/mouse sets"]) expect(odd(text)).toContain(`20 ${text}, up to`);
     expect(odd("\u202eErgonomic\u0000 chairs\n\u2066")).toBe(say.create_requisition!(chairs));
   });
@@ -133,6 +136,9 @@ describe("site-action dispatch", () => {
       const result = await run("get_request_status", { request_id: ID }, async () => json(200, { request_id: ID, known: true, state: "blocked", reason_codes: ["QUOTES_INSUFFICIENT"] }));
       expect(result.why_in_plain_words).toMatch(/Not enough suppliers/);
       expect(result.quotes).toBeUndefined();
+      // The same code on a stopped award is final: the authority takes no new round.
+      const award = await run("get_request_status", { request_id: ID }, async () => json(200, { request_id: ID, known: true, state: "blocked", reason_codes: ["QUOTES_INSUFFICIENT", "DOA_NEEDS_MANAGER", "AWARD_BEST_COMPLIANT"] }));
+      expect(award.quotes).toMatch(/^Not possible/);
     });
 
     it("after quotes were requested, says where they appear and what comes next, and claims no result", async () => {

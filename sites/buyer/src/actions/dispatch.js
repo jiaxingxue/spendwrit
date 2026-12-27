@@ -40,7 +40,9 @@ function theirs(text) {
   const clean = text.replace(/[\p{Z}\s]+/gu, " ").replace(/[\p{C}\p{Default_Ignorable_Code_Point}]/gu, "").trim()
     // Only letters, digits and everyday punctuation stay. Every other mark, such as one that looks like a
     // closing quotation mark, becomes one plain apostrophe.
-    .replace(/[^\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{M}\p{N} !#$%&()*+,./:;=?@\-\u20ac\u00a3\u00b0\u00d7\u2013\u2014]+/gu, "'").replace(/(\p{M}{2})\p{M}+/gu, "$1");
+    .replace(/[\u2010-\u2012]/g, "-")
+    .replace(/[\ua78b\ua78c\u144a]|\u{16f51}/gu, "'")
+    .replace(/[^\p{Lu}\p{Ll}\p{Lt}\p{Lo}\p{M}\p{N} !#$%&()*+,./:;=?@\-\u20ac\u00a3\u00b0\u00d7\u2013\u2014\u00ae\u2122\u30fc\u3005\u30fd\u30fe\u0e46\u30fb\u3001\u3002\uff08\uff09\uff70\uff9e\uff9f\u309d\u309e]+/gu, "'").replace(/(?<![\p{L}\p{N}\p{M}])\p{M}+/gu, "").replace(/(\p{M}{2})\p{M}+/gu, "$1");
   if (/^[A-Za-z0-9][A-Za-z0-9 '/-]*$/.test(clean) && !/ [-/]/.test(clean) && clean.split(" ").length <= 5 && !JOINS.test(clean)) return inSentence(clean);
   return /^[ -~]*$/.test(clean) ? `"${clean}"` : `"\u2068${clean}\u2069"`;
 }
@@ -168,7 +170,7 @@ export async function inWords(data, explain, readStatus) {
   }
   const { why, next } = explain(codes);
   if (data.state === "quotes_requested") return { ...data, what_the_visitor_can_do: QUOTES_NEXT };
-  return { ...data, ...(data.state === "blocked" && !codes.includes("QUOTES_INSUFFICIENT") ? { quotes: "Not possible for this request: the authority refuses them once it is blocked. Do not offer them." } : {}), ...(why.length ? { why_in_plain_words: why.join(" ") } : {}), ...(next ? { what_the_visitor_can_do: next } : {}) };
+  return { ...data, ...(data.state === "blocked" && !(codes.length === 1 && codes[0] === "QUOTES_INSUFFICIENT") ? { quotes: "Not possible for this request: the authority refuses them once it is blocked. Do not offer them." } : {}), ...(why.length ? { why_in_plain_words: why.join(" ") } : {}), ...(next ? { what_the_visitor_can_do: next } : {}) };
 }
 
 /**
