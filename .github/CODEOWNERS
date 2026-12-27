@@ -30,6 +30,7 @@
 /services/authority/src/approvals.ts @jiaxingxue
 /services/authority/src/slack.ts    @jiaxingxue
 /services/authority/src/checkout.ts  @jiaxingxue
+/services/authority/src/allowance.ts @jiaxingxue
 /services/authority/src/mandates.ts  @jiaxingxue
 /services/authority/src/signing-keys.ts @jiaxingxue
 /services/authority/src/session.ts   @jiaxingxue
