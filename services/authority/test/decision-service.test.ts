@@ -381,6 +381,25 @@ describe("J3: the wrong item in a quote", () => {
     expect(await h.store.compliantQuoteCount(id)).toBe(2);
   });
 
+  it("a doubt on the card doesn't hide a later change in the rules", async () => {
+    const owner: Persona = { actor_id: "usr_owner_june", role: "owner", org_id: "org_juniper_bakery" };
+    const send = service(() => "office_furniture", { item: (title) => (title.includes("Supplier C") ? "substitute" : "match") });
+    const unsure = vi.fn(async (url: string, init: RequestInit) => {
+      const reply = (await (await send(url, init)).json()) as { answers: Record<string, { probabilities: Record<string, number> }> };
+      for (const a of Object.values(reply.answers)) if (a.probabilities.substitute) a.probabilities.substitute = 0.4;
+      return Response.json(reply);
+    });
+    for (const changed of [false, true]) {
+      const { h } = deployed({ JEV_MODE: "live", JEV_API_KEY: KEY }, unsure as typeof send);
+      const { id } = await create(h, wants("Ergonomic office chairs", 240000));
+      expect(await award(h, id)).toMatchObject({ rules_outcome: "NEEDS_MANAGER", outcome: "ESCALATE_REVIEW", step_up_required: false });
+      if (changed) await h.d1.prepare("UPDATE vendors SET ofac = 'grey_band'").run();
+      const card = (await h.approvals.list(owner, "pending")).items[0]!;
+      const res = await h.call("POST", `/api/approvals/${card.card_id}/decision`, { persona: owner, key: requestId(), body: { decision: "approve", decision_digest: card.gate.decision_digest } });
+      expect(res.status).toBe(changed ? 409 : 201);
+    }
+  });
+
   it("an unchecked losing quote counts against the purchase only when its quote is needed", async () => {
     const chosen = live(() => "match");
     const { id } = await create(chosen.h, CHAIRS);

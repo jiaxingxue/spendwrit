@@ -180,9 +180,9 @@ export async function applyJev(rules: PolicyOutcome, answers: readonly JevAnswer
   const codes: ReasonCode[] = [...rules.reason_codes];
   let stepUp = rules.step_up_required;
   // Jev raised the tier to the owner after pre-check: an owner approval always steps up (design §2.3 step 6).
-  // A split that Jev found stays the owner's too when a further doubt sends it to review.
-  const split = outcome === "ESCALATE_REVIEW" && combined.reason_codes.includes("SPLIT_DISGUISED_J2");
-  if ((outcome === "NEEDS_OWNER" || split) && rules.stage !== "precheck" && !stepUp) {
+  // What Jev gave to the owner, such as a split, stays the owner's when a further doubt sends it to review.
+  const owners = outcome === "ESCALATE_REVIEW" && combined.reason_codes.some((c) => c === "SPLIT_DISGUISED_J2" || c === "J6_TIER_RAISED");
+  if ((outcome === "NEEDS_OWNER" || owners) && rules.stage !== "precheck" && !stepUp) {
     stepUp = true;
     codes.push("STEP_UP_PASSKEY_REQUIRED");
   }
