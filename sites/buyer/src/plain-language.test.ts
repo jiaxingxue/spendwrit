@@ -6,9 +6,11 @@ import { describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain browser module without types
 import { activityRow, redactor, siteLabel, toolLabel } from "../public/activity-log.js";
 // @ts-expect-error plain browser module without types
+import { when } from "../public/dom.js";
+// @ts-expect-error plain browser module without types
 import { day, itemsText, quoteResult, readPurchase } from "../public/quotes.js";
 // @ts-expect-error plain browser module without types
-import { explain, PASSED, WHY } from "../public/reasons.js";
+import { explain, outcomeText, PASSED, personText, WHY } from "../public/reasons.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -52,6 +54,24 @@ describe("reason codes in words", () => {
     expect(explain(["SPLIT_DISGUISED_J2", "QUOTES_INSUFFICIENT"]).next).toMatch(/start a new request/);
     // And nobody is still asked to approve it.
     expect(explain(["QUOTES_INSUFFICIENT", "J3_MISMATCH", "SPLIT_DISGUISED_J2", "JEV_UNAVAILABLE", "JEV_LOW_CONFIDENCE"]).why).toHaveLength(2);
+    // How many quotes the amount needs is worth knowing while a purchase goes on, not once it is stopped.
+    expect(explain(["DOA_NEEDS_MANAGER", "QUOTES_THREE_REQUIRED"]).passed).toHaveLength(1);
+    expect(explain(["SPLIT_AGGREGATED", "QUOTES_THREE_REQUIRED", "VENDOR_VERIFIED"]).passed).toEqual(["The supplier is verified."]);
+    // The two J3 codes may only be about a losing quote, so they don't tell that the purchase stopped.
+    for (const { code, outcome } of codes) if (outcome === "BLOCK" && !code.startsWith("J3_")) expect(explain([code, "QUOTES_THREE_REQUIRED"]).passed, code).toEqual([]);
+  });
+});
+
+describe("approval card words", () => {
+  it("names people and the policy result, and never hides an ID it can't read", () => {
+    expect(personText("usr_requester_rowan")).toBe("Rowan (requester)");
+    for (const other of ["agt_flour_reorder", "usr_1", "someone"]) expect(personText(other)).toBe(other);
+    expect(outcomeText("NEEDS_MANAGER")).toBe("Needs a manager's approval");
+    expect(outcomeText("constructor")).toBe("Needs a decision");
+  });
+
+  it("writes times with the same date style as dates", () => {
+    expect(when("2027-01-30T12:00:00Z")).toMatch(/^\d{1,2} January 2027, \d{1,2}:\d\d\s[AP]M$/);
   });
 });
 
@@ -147,6 +167,9 @@ describe("activity list", () => {
   it("writes tools and sites in words", () => {
     expect(toolLabel("mcp_check_purchase_authority")).toBe("Check whether a purchase would be allowed");
     expect(toolLabel("some_tool")).toBe("Some tool");
+    expect(toolLabel("website_get_catalogue")).toBe("Read the catalogue");
+    expect(row("tool", { tool: "spendwrit_supplier_a", toolKind: "agent" }).row).toMatchObject({ what: "Handed over to Supplier A" });
+    expect(toolLabel("website_get_something")).toBe("Get something");
     expect(siteLabel("evil.test")).toBe("evil.test");
   });
 });

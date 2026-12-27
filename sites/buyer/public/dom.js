@@ -16,9 +16,10 @@ export function money({ amount_minor, currency }) {
   return format.format(amount_minor / 10 ** format.resolvedOptions().maximumFractionDigits);
 }
 
-/** A timestamp in the visitor's own time zone. */
+/** A timestamp in the visitor's own time zone: "30 January 2027, 5:00 PM". */
 export function when(timestamp) {
-  return new Date(timestamp).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+  const at = new Date(timestamp);
+  return `${at.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}, ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
 }
 
 /** A time of day in the visitor's own time zone, for "checked" lines. */

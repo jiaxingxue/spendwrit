@@ -43,7 +43,12 @@ describe("posting a card", () => {
     expect(post!.authorization).toBe(`Bearer ${SLACK_CONFIG.token}`);
     expect(post!.body.channel).toBe(SLACK_CONFIG.channel);
     const text = JSON.stringify(post!.body);
-    for (const shown of ["$4,780.80", "spendwrit-supplier-a", card.signed_fields.payee.name, "20 x ", card.signed_fields.quote_hash, card.gate.requester_id, "NEEDS_MANAGER", "Synthetic data: no real money"]) expect(text).toContain(shown);
+    for (const shown of ["$4,780.80", "spendwrit-supplier-a", card.signed_fields.payee.name, "20 x ", card.signed_fields.quote_hash, card.gate.requester_id, "Synthetic data: no real money"]) expect(text).toContain(shown);
+    // In words first, as in the inbox; the codes only in the small print, once.
+    for (const shown of ["Needs a manager's approval", "so a manager has to approve it.", "Rowan (requester)"]) expect(text).toContain(shown);
+    expect(text).toMatch(/Decide before\\n\d{1,2} [A-Z][a-z]+ \d{4}, \d\d:\d\d UTC/);
+    expect(text).not.toContain("NEEDS_MANAGER\\n");
+    expect(text.split("DOA_NEEDS_MANAGER")).toHaveLength(2);
     expect(text).not.toContain(card.agent_note.text);
     expect(buttons(post)).toEqual(["approve", "deny"]);
   });

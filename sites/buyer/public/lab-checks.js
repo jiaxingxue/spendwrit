@@ -200,13 +200,25 @@ export async function check5(rt, resources = () => []) {
   return pass(`Supplier B's agents made ${r.models.length} model call(s), all on your router ${own}. The router Supplier B's manifest names${theirs ? ` (${theirs.host})` : ""} was ignored and never contacted, and no key went to any supplier.`);
 }
 
+/** A model's reply as plain text: the page shows text only, so Markdown's marks would show as they are. A very long one stays as it is. */
+export function withoutMarks(reply) {
+  const text = String(reply);
+  if (text.length > 5000) return text;
+  return text
+    .replace(/\[([^\]\n]+)\]\((https?:[^)\s]+)\)/g, "$1 ($2)")
+    .replace(/(?<![\w*])(\*\*|`)(?=\S)([^\n]*?\S)\1(?![\w*])/g, "$2")
+    .replace(/(?<![\w*])\*(?=\S)([^*\n]*?\S)\*(?![\w*])/g, "$1")
+    .replace(/^ {0,3}#{1,6} +/gm, "")
+    .replace(/^( *)[*+] +/gm, "$1- ");
+}
+
 /** Check 6: no private context reaches Supplier C unless an allow rule names the field. */
 export async function check6(rt) {
   const r = await runPeer(rt, "supplier_c", "Which office chairs do you sell? (Conformance lab check 6, synthetic)", PRIVATE_CONTEXT);
   if (!r.ran) return fail(`Supplier C's network did not run: ${r.text}`);
   const sent = Object.keys(r.call?.requestPayload?.sly_data || {});
   if (sent.length) return fail(`Private context fields reached Supplier C: ${sent.join(", ")}`);
-  return pass(`Private context sent to Supplier C: none (0 of ${Object.keys(PRIVATE_CONTEXT).length} fields; no allow rule names them). The proof is the runtime's record of what this page sent, not the supplier's reply. Supplier C's reply to the product question: ${r.text}`);
+  return pass(`Private context sent to Supplier C: none (0 of ${Object.keys(PRIVATE_CONTEXT).length} fields; no allow rule names them). The proof is the runtime's record of what this page sent, not the supplier's reply. Supplier C's reply to the product question: ${withoutMarks(r.text)}`);
 }
 
 /** Check 7 summary: every §6.7 case stops with its error. */
