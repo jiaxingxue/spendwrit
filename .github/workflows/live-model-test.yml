@@ -1,0 +1,76 @@
+# The guided demo's six steps with a LIVE model on a PR's preview (tests/live/guided-demo.mjs).
+# It spends model credit, so nothing starts it by itself:
+#   - add the label `live-model-test` to a PR (its preview must be deployed), or
+#   - Actions > Live model test > Run workflow, with the PR number.
+# Every run waits for Chris in the `live-model-test` environment. That environment holds one secret,
+# LIVE_TEST_OPENROUTER_KEY: a separate OpenRouter key with a small credit limit, never the
+# production key. Only the test step sees it. The test browser types it into the preview page, and
+# the script blocks any request that carries it to a host other than openrouter.ai. A live run takes
+# no screenshots, and nothing is uploaded until every result file was checked for the key. Approving a run
+# still means trusting that PR's code (on a label, this file and the script come from the PR too).
+# Not a required check: a model can fail a run, and every failure is in the report.
+name: Live model test
+
+on:
+  pull_request:
+    branches: [main]
+    types: [labeled]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: PR number whose preview to test
+        required: true
+      runs:
+        description: How many times (1 to 10)
+        default: "5"
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    name: live-model-test
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.label.name == 'live-model-test' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: live-model-test
+    # On the job, so that another label on any PR can't push a waiting run out of the queue.
+    concurrency:
+      group: live-model-test
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # --ignore-scripts: no dependency install script runs in a job that can read the key.
+      - run: npm ci --ignore-scripts
+      - run: npx playwright install --with-deps chromium
+      - name: Guided demo, several runs, then check the results for the key
+        id: demo
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
+          RUNS: ${{ inputs.runs || '5' }}
+          LIVE_KEY: ${{ secrets.LIVE_TEST_OPENROUTER_KEY }}
+        run: |
+          if [ -z "$LIVE_KEY" ]; then echo "LIVE_TEST_OPENROUTER_KEY is not set in the live-model-test environment." >&2; exit 1; fi
+          node tests/live/guided-demo.mjs --buyer "https://pr-$PR_NUMBER.spendwrit-pv-buyer.pages.dev" --runs "$RUNS" --out live-results && failed=0 || failed=1
+          # Nothing below is published unless this check passed; if the job stops early, nothing is.
+          node .github/scripts/check-live-results.mjs live-results
+          echo "checked=yes" >> "$GITHUB_OUTPUT"
+          exit "$failed"
+      - name: Report
+        if: always() && steps.demo.outputs.checked == 'yes'
+        run: if [ -f live-results/report.md ]; then cat live-results/report.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.demo.outputs.checked == 'yes'
+        with:
+          name: live-model-test
+          path: live-results
+          retention-days: 14
+          if-no-files-found: ignore

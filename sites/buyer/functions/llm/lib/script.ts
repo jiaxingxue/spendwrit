@@ -21,7 +21,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[\s\u00a0]+/g, " ").replace
  */
 export const GUIDED_PROMPTS = [
   "20 ergonomic chairs under $6,000 by 30 January",
-  "8 more ergonomic chairs for $2,400 as a separate request",
+  "8 more ergonomic chairs for $2,400 by 30 January as a separate request",
 ] as const;
 
 /** The requisition each fixed prompt drafts (synthetic; money in integer minor units). */

@@ -36,6 +36,7 @@ you couldn't approve your own gate.
 | `production` | you | Selected branches: `main` only | every secret in build plan section 4 (list below) |
 | `keys` | you | Selected branches: `main` only | `CLOUDFLARE_API_TOKEN` (the production token), `CLOUDFLARE_ACCOUNT_ID` |
 | `jev-test` | you | Selected branches: `main` only | `JEV_TEST_KEY`: a test key of its own for the outside decision service, never the production `JEV_API_KEY` |
+| `live-model-test` | you | No restriction (it also runs on a PR before merge; every run waits for you) | `LIVE_TEST_OPENROUTER_KEY`: a separate OpenRouter key with a small credit limit, never the production key |
 
 - **`tier-a` (no action needed):** `tier-b-approval` uses an environment named
   `tier-a` for Tier A PRs so the job passes at once. GitHub creates it
