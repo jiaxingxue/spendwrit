@@ -6,7 +6,8 @@ import { describe, expect, it, vi } from "vitest";
 import type { DecisionRequest } from "@spendwrit/contracts";
 import { combine } from "../combiner/index.js";
 import { RECORDED_DECISIONS } from "../fixtures/recorded/index.js";
-import { createJevClient, PROMPTS_VERSION, type JevTransport } from "./jev-client.js";
+import { createJevClient, type JevTransport } from "./jev-client.js";
+import { MODEL_VERSION } from "./provider.js";
 import { canonicalJson, createReplayClient, recordingKey, RecordingError, type RecordedDecision } from "./replay-client.js";
 import { interpret } from "./interpret.js";
 import { requestFor, schemaErrors } from "./test-support.js";
@@ -29,13 +30,13 @@ const j4: DecisionRequest = {
   synthetic: true
 };
 
-describe("Jev client shell (no live Jev before Batch C)", () => {
+describe("Jev client", () => {
   it("with no transport, is unavailable and answers every decision unavailable → human review", async () => {
     const client = createJevClient();
     expect(await client.isAvailable()).toBe(false);
     const response = await client.decide(j3Match);
     expect(schemaErrors("response", response)).toBeNull();
-    expect(response).toMatchObject({ status: "unavailable", reason_code: "JEV_UNAVAILABLE", replayed: false, model_version: PROMPTS_VERSION });
+    expect(response).toMatchObject({ status: "unavailable", reason_code: "JEV_UNAVAILABLE", replayed: false, model_version: MODEL_VERSION });
     expect(combine({ rules: "APPROVE_WITHIN_LIMIT", decisions: [response], strictOwner: false }).outcome).toBe("NEEDS_MANAGER");
   });
 
@@ -69,10 +70,10 @@ describe("Jev client shell (no live Jev before Batch C)", () => {
     const unsafe = { ...DEFAULT_THETA, kinds: { ...DEFAULT_THETA.kinds, J3: { theta: 0.8, safety: false } } } as ThetaConfig;
     const ctx = { theta: unsafe, strictOwner: false, model_version: "t", latency_ms: 1, replayed: false };
     expect(interpret(j3Match, { label: "match", confidence: 0.5 }, ctx)).toMatchObject({ status: "ok", outcome_floor: "ESCALATE_REVIEW" });
-    // And a non-safety kind marked safety in the config is not escalated.
+    // And a non-safety kind marked safety in the config is not escalated: an unsure J1 is no answer.
     const overSafe = { ...DEFAULT_THETA, kinds: { ...DEFAULT_THETA.kinds, J1: { theta: 0.6, safety: true } } } as ThetaConfig;
     const j1 = interpret(j1Chairs, { label: "categorized", confidence: 0.3, category: "office_furniture", ledger_account: "Office Furniture" }, { ...ctx, theta: overSafe });
-    expect(j1).toMatchObject({ status: "ok", outcome_floor: "APPROVE_WITHIN_LIMIT" });
+    expect(j1).toMatchObject({ status: "unavailable", reason_code: "JEV_UNAVAILABLE" });
   });
 
   it("ignores any floor, reason code or extra field Jev itself sends: only the label and confidence count", async () => {

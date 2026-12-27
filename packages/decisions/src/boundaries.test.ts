@@ -4,8 +4,8 @@
  *   2-second authorization path"): payments, the sim-acquirer and mandates never import this package.
  * - Server side only: no site imports it.
  * - Blind evaluation (build plan §1): WS10's eval/ never reads packages/decisions/prompts.
- * - No live model call today: the code imports no prompt, calls no fetch, and depends on nothing but
- *   the contracts.
+ * - One way out: only src/transport.ts loads a question or calls out, to one fixed address, and the
+ *   package depends on nothing but the contracts.
  * Directories that don't exist yet are checked as soon as they appear.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -70,16 +70,26 @@ describe("blind evaluation: WS10 never reads the prompts", () => {
   });
 });
 
-describe("no live model call today", () => {
-  const code = [...filesUnder(join(PACKAGE_ROOT, "src")), ...filesUnder(join(PACKAGE_ROOT, "combiner")), ...filesUnder(join(PACKAGE_ROOT, "fixtures"))].filter((f) => /\.ts$/.test(f));
+describe("one way out", () => {
+  const code = [...filesUnder(join(PACKAGE_ROOT, "src")), ...filesUnder(join(PACKAGE_ROOT, "combiner")), ...filesUnder(join(PACKAGE_ROOT, "fixtures")), ...filesUnder(join(PACKAGE_ROOT, "prompts"))].filter((f) => /\.ts$/.test(f) && !/(?:\.test|test-support)\.ts$/.test(f));
+  const having = (pattern: RegExp) =>
+    code
+      .filter((f) => pattern.test(readFileSync(f, "utf8")))
+      .map((f) => relative(PACKAGE_ROOT, f).split("\\").join("/"))
+      .sort();
 
-  it("no source imports a prompt or calls fetch", () => {
-    const self = fileURLToPath(import.meta.url);
-    for (const file of code.filter((f) => f !== self)) {
-      const text = readFileSync(file, "utf8");
-      expect(text, relative(REPO_ROOT, file)).not.toMatch(/(?:from|import\()\s*["'][^"']*prompts/);
-      expect(text, relative(REPO_ROOT, file)).not.toMatch(/\bfetch\s*\(/);
-    }
+  it("only transport.ts loads a question and calls out", () => {
+    expect(having(/(?:from|import\()\s*["'][^"']*prompts/)).toEqual(["src/transport.ts"]);
+    expect(having(/\bfetch\s*\(/)).toEqual(["src/transport.ts"]);
+  });
+
+  it("the provider's address and name are in provider.ts only", () => {
+    expect(having(/https?:\/\//)).toEqual(["src/provider.ts"]);
+    expect(having(/typesafe/i)).toEqual(["src/provider.ts"]);
+  });
+
+  it("nothing in the package logs", () => {
+    expect(having(/\bconsole\./)).toEqual([]);
   });
 
   it("the package depends only on the contracts (no model SDK)", () => {
@@ -87,11 +97,9 @@ describe("no live model call today", () => {
     expect(Object.keys(pkg.dependencies ?? {})).toEqual(["@spendwrit/contracts"]);
   });
 
-  it("every prompt template is marked TODO and says no model is called", () => {
+  it("the questions not connected yet are still marked TODO", () => {
     const prompts = filesUnder(join(PACKAGE_ROOT, "prompts"));
-    expect(prompts.map((f) => relative(PACKAGE_ROOT, f)).sort()).toEqual(["prompts/J1.md", "prompts/J2.md", "prompts/J3.md", "prompts/J5.md", "prompts/README.md"]);
-    for (const file of prompts) {
-      expect(readFileSync(file, "utf8"), relative(PACKAGE_ROOT, file)).toMatch(/TODO/);
-    }
+    expect(prompts.map((f) => relative(PACKAGE_ROOT, f)).sort()).toEqual(["prompts/J2.md", "prompts/J3.md", "prompts/J5.md", "prompts/README.md", "prompts/j1.ts"]);
+    for (const kind of ["J2", "J3", "J5"]) expect(readFileSync(join(PACKAGE_ROOT, "prompts", `${kind}.md`), "utf8")).toMatch(/TODO/);
   });
 });

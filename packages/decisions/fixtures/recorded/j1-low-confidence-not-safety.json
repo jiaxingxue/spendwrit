@@ -17,12 +17,8 @@
     "ledger_account": "Uncategorized Expense"
   },
   "expected": {
-    "status": "ok",
-    "label": "categorized",
-    "outcome_floor": "APPROVE_WITHIN_LIMIT",
-    "reason_code": "J1_CATEGORY_ASSIGNED",
-    "category": "other",
-    "ledger_account": "Uncategorized Expense"
+    "status": "unavailable",
+    "reason_code": "JEV_UNAVAILABLE"
   },
   "synthetic": true
 }
