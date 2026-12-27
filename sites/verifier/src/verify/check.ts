@@ -64,6 +64,11 @@ export async function loadChain(request_id: string, fetcher: Fetch): Promise<str
 export type Outcome = "paid" | "not_paid" | "unknown";
 export interface PurchaseSummary { outcome: Outcome; text: string; networks: string[] }
 
+/** The mandate's own words for a purchase nobody had to approve (contracts POLICY_ALLOWANCE_STATEMENT). */
+export const NO_APPROVAL = "Within the requester's limit, no approval needed";
+/** The award receipt that records the policy's decision to allow it. */
+export const noApproval = (r: Receipt | undefined): boolean => r?.event === "award_made" && r.checks.some((c) => c.check === "policy.within_requester_limit" && c.result === "pass");
+
 /** What a purchase's receipts record. Only meaningful once the chain has verified. */
 export function summarize(receipts: readonly Receipt[], request_id: string): PurchaseSummary | null {
   const requisition = receipts.find((r) => r.event === "requisition_created" && r.request_id === request_id)?.subject.requisition_id;
@@ -73,7 +78,7 @@ export function summarize(receipts: readonly Receipt[], request_id: string): Pur
   const networks = [...new Set(own.flatMap((r) => r.card_network_label ?? []))];
   const failed = (r: Receipt) => r.outcome === "BLOCK" || r.checks.some((c) => c.result === "fail");
   const has = (event: Receipt["event"], bad?: boolean) => own.some((r) => r.event === event && (bad === undefined || failed(r) === bad));
-  if (has("order_confirmed", false)) return { outcome: "paid", text: "Paid: the card authorization was approved and the supplier signed the order.", networks };
+  if (has("order_confirmed", false)) return { outcome: "paid", text: `Paid: the card authorization was approved and the supplier signed the order.${own.some(noApproval) && !has("approval_decided") ? ` ${NO_APPROVAL}.` : ""}`, networks };
   if (has("outcome_unknown")) return { outcome: "unknown", text: has("card_minted") ? "Outcome unknown: the authority could not confirm whether the payment went through." : "Outcome unknown: a step gave no clear answer. These receipts record no card, so no payment was made.", networks };
   // An approval wins over a later refusal, such as a second charge on the same card.
   if (has("authorization_decided", false)) return { outcome: "unknown", text: "The card authorization was approved, but these receipts hold no signed order yet.", networks };

@@ -80,7 +80,7 @@
     "spendwrit_claims": {
       "description": "SpendWrit's claims. Each is bound by the issuer signature; the supplier and the webhook compare them with the signed checkout and the authorization.",
       "type": "object",
-      "required": ["mandate_id", "request_id", "nonce", "quote_hash", "policy_decision_digest", "approver_signature_ref", "merchant_id", "checkout_session_id", "amount", "line_items"],
+      "required": ["mandate_id", "request_id", "nonce", "quote_hash", "policy_decision_digest", "merchant_id", "checkout_session_id", "amount", "line_items"],
       "additionalProperties": false,
       "properties": {
         "mandate_id": { "$ref": "common.json#/$defs/mandate_id" },
@@ -97,6 +97,24 @@
             "receipt_id": { "$ref": "common.json#/$defs/receipt_id" },
             "kid": { "$ref": "common.json#/$defs/kid" },
             "method": { "type": "string", "enum": ["inbox", "slack", "inbox_passkey"] }
+          }
+        },
+        "policy_allowance": {
+          "description": "Instead of approver_signature_ref: nobody approved this purchase, because the policy allows it within the requester's limit. receipt_id is the signed award_made receipt that records that decision. Never valid above limit.",
+          "type": "object",
+          "required": ["basis", "statement", "receipt_id", "limit"],
+          "additionalProperties": false,
+          "properties": {
+            "basis": { "const": "within_requester_limit" },
+            "statement": { "const": "Within the requester's limit, no approval needed" },
+            "receipt_id": { "$ref": "common.json#/$defs/receipt_id" },
+            "limit": {
+              "description": "The requester's limit in the policy: $500. A supplier uses its own copy of this number, not the mandate's.",
+              "type": "object",
+              "required": ["amount_minor", "currency"],
+              "additionalProperties": false,
+              "properties": { "amount_minor": { "const": 50000 }, "currency": { "const": "USD" } }
+            }
           }
         },
         "merchant_id": { "$ref": "common.json#/$defs/merchant_id" },
@@ -116,7 +134,13 @@
             }
           }
         }
-      }
+      },
+      "oneOf": [
+        { "properties": { "approver_signature_ref": true }, "required": ["approver_signature_ref"] },
+        { "properties": { "policy_allowance": true }, "required": ["policy_allowance"] }
+      ],
+      "if": { "properties": { "policy_allowance": true }, "required": ["policy_allowance"] },
+      "then": { "properties": { "amount": { "type": "object", "properties": { "amount_minor": { "type": "integer", "maximum": 50000 }, "currency": { "const": "USD" } } } } }
     }
   }
 }

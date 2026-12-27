@@ -98,7 +98,7 @@ export function harness(options: HarnessOptions = {}) {
     versions: { policy_version: JUNIPER_BAKERY_POLICY.policy_version, model_version: "none", runtime_version: "authority-0.1.0+test", contract_version: "1.0.0" }
   });
   const ledger = new InMemoryNonceStore(() => Math.floor(clock.now / 1000));
-  const checkout = new Checkout({ store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger });
+  const checkout = new Checkout({ store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger, evaluateAllowance: (id) => service.evaluateAllowance(id) });
   const service: AuthorityService = new AuthorityService({
     store,
     engine: (options.engine ?? ((e) => e))(createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-0.1.0+test" })),
@@ -113,7 +113,8 @@ export function harness(options: HarnessOptions = {}) {
     supplierTimeoutMs: options.supplierTimeoutMs ?? 200,
     jevDeadlineMs: options.jevDeadlineMs ?? 200,
     recoverCheckout: (row) => checkout.recover(row),
-    onCard: async (card, scope) => slack?.post(card, scope)
+    onCard: async (card, scope) => slack?.post(card, scope),
+    onAllowed: (requisition_id) => checkout.start(requisition_id)
   });
   // Made at test time, never stored: 32 random bytes, base64url.
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));

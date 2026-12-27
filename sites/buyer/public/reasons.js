@@ -5,7 +5,7 @@
 
 /** The policy result of an approval card. */
 const OUTCOME = {
-  APPROVE_WITHIN_LIMIT: "Within the requester's limit",
+  APPROVE_WITHIN_LIMIT: "Within the requester's limit, no approval needed",
   NEEDS_MANAGER: "Needs a manager's approval",
   NEEDS_OWNER: "Needs the owner's approval",
   ESCALATE_REVIEW: "Needs the owner's review",
@@ -73,6 +73,7 @@ export const WHY = {
   MANDATE_KB_NONCE_MISMATCH: "The payment permission's one-time number did not match.",
   MERCHANT_AUTHORIZATION_INVALID: "The supplier's signature on the order could not be verified.",
   MERCHANT_AUTHORIZATION_MISSING: "The supplier had not signed the order.",
+  MANDATE_APPROVER_REQUIRED: "The amount is over the requester's limit, and the payment permission named no approver.",
   MANDATE_REVOKED: "The payment permission was withdrawn.",
   WEBHOOK_DECLINE_AMOUNT_MISMATCH: "The card charge was not the approved amount, so it was declined.",
   WEBHOOK_DECLINE_MERCHANT_MISMATCH: "The card charge came from a different supplier, so it was declined.",
@@ -104,7 +105,7 @@ export const PASSED = {
   NEGOTIATION_COUNTER_APPLIED: "The supplier's volume discount was applied.",
   AWARD_BEST_COMPLIANT: "This was the lowest usable quote.",
   APPROVAL_GRANTED: "The approver said yes.",
-  WEBHOOK_APPROVED: "The card charge matched the approval.",
+  WEBHOOK_APPROVED: "The card charge matched what was allowed.",
   DEFAULT_MODEL_BUDGET_SPENT: "The site's free model budget is used up.",
 };
 

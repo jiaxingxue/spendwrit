@@ -4,6 +4,7 @@ import type { ReasonCode } from "@spendwrit/contracts";
 export type MandateReasonCode = Extract<
   ReasonCode,
   | "MANDATE_REQUIRED"
+  | "MANDATE_APPROVER_REQUIRED"
   | "MANDATE_FLOAT_AMOUNT"
   | "MANDATE_MERCHANT_ID_EMPTY"
   | "MANDATE_MERCHANT_MISMATCH"

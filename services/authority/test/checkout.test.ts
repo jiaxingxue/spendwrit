@@ -5,8 +5,9 @@
  * every key is made here.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ApprovalCard } from "@spendwrit/contracts";
+import { POLICY_ALLOWANCE_LIMIT, type ApprovalCard } from "@spendwrit/contracts";
 import { signCheckout } from "@spendwrit/mandates";
+import { JUNIPER_BAKERY_POLICY } from "@spendwrit/policy-guard";
 import { ServiceBindingSimAcquirer } from "../../supplier-kit/src/acquirer.js";
 import { admissionFor } from "../../supplier-kit/src/admission.js";
 import type { ConfigLetter } from "../../supplier-kit/src/configs.js";
@@ -18,11 +19,11 @@ import { KeyDirectoryCache } from "../../supplier-kit/src/web-bot-auth/directory
 import { handle as simAcquirer } from "../../sim-acquirer/src/index.js";
 import { SimulatedCardNetwork } from "../../sim-acquirer/src/simulated.js";
 import { WEBHOOK_PATH } from "../payments/src/index.js";
-import { CHECKOUT_STALE_MS } from "../src/checkout.js";
+import { Checkout, CHECKOUT_STALE_MS } from "../src/checkout.js";
 import { HttpSupplierClient, SupplierKeyCache } from "../src/http-suppliers.js";
 import { MandateStore } from "../src/mandates.js";
 import { SUPPLIER_DIRECTORY } from "../src/suppliers.js";
-import { CHAIRS, harness, MANAGER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
+import { CHAIRS, harness, MANAGER, REQUESTER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
 import { clickSlack, fakeSlack } from "./slack-support.js";
 
 const BUYER = "https://spendwrit-buyer.pages.dev";
@@ -473,7 +474,7 @@ describe("a checkout that stops, or never starts", () => {
     expect([await h.count("mandates"), await h.count("payment_cards")]).toEqual([0, 0]);
   });
 
-  it("an award that needs no approver stops at awarded: a mandate must name an approver's signature", async () => {
+  it("without suppliers that have a checkout, an award within the limit stays awarded", async () => {
     const h = harness();
     const requisition_id = (await h.call("POST", "/api/requisitions", { key: requestId(), body: STAPLER })).json!.requisition_id as string;
     await h.call("POST", `/api/requisitions/${requisition_id}/quote-requests`, { key: requestId(), body: ALL });
@@ -482,5 +483,156 @@ describe("a checkout that stops, or never starts", () => {
     await h.checkout.start(requisition_id);
     expect((await h.store.getRequisition(requisition_id))!.state).toBe("awarded");
     expect(await h.count("mandates")).toBe(0);
+  });
+});
+
+describe("a purchase within the requester's limit, which nobody has to approve", () => {
+  const TWO = { items: [{ description: "Ergonomic office chairs with lumbar support", quantity: 2, requirements: ["ergonomic", "lumbar support"] }], budget_cap: { amount_minor: 50000, currency: "USD" }, need_by: "2027-01-30" };
+  type P = Awaited<ReturnType<typeof awarded>>;
+  const notBought = async (p: P, reason: string) => {
+    expect(await p.status()).toMatchObject({ state: "declined", reason_codes: expect.arrayContaining([reason]) });
+    expect([await p.h.count("mandates"), await p.h.count("payment_cards"), completes(p.sent).length]).toEqual([0, 0, 0]);
+    expect(await p.activeSpend()).toBe(0);
+  };
+  /** Runs while the supplier opens the checkout: after the award, before the mandate. */
+  const meanwhile = (sql: string): Wire => async (send, s, h) => {
+    if (isOpen(s)) h.d1.db.exec(sql);
+    return send();
+  };
+
+  it("is paid once, and its mandate names the policy receipt and no approver", async () => {
+    const slack = fakeSlack();
+    const p = await awarded({ slack }, TWO);
+    expect(await p.status()).toMatchObject({ state: "paid", outcome: "APPROVE_WITHIN_LIMIT", reason_codes: expect.arrayContaining(["DOA_WITHIN_STAFF_LIMIT", "WEBHOOK_APPROVED"]) });
+    expect((await p.status()).reason_codes).not.toContain("APPROVAL_GRANTED");
+    expect(await p.cardRow()).toMatchObject({ state: "used", amount_minor: 49800 });
+    // Nobody was asked: no approval card, and nothing in Slack.
+    expect(p.card).toBeUndefined();
+    expect(slack.calls).toHaveLength(0);
+    expect(p.events().slice(-6)).toEqual(["award_made", "checkout_signed", "mandate_issued", "card_minted", "authorization_decided", "order_confirmed"]);
+
+    const award = p.h.receipts.records.find((r) => r.event === "award_made")!;
+    expect(award).toMatchObject({ outcome: "APPROVE_WITHIN_LIMIT", checks: expect.arrayContaining([{ check: "policy.within_requester_limit", result: "pass", reason_code: "DOA_WITHIN_STAFF_LIMIT" }]) });
+    const digests = new Set(p.h.receipts.records.flatMap((r) => r.approved_action_digest ?? []));
+    expect(digests).toEqual(new Set([award.approved_action_digest]));
+    const body = JSON.parse(completes(p.sent)[0]!.body) as { ap2: { checkout_mandate: string } };
+    const spendwrit = claimsOf(body.ap2.checkout_mandate).find(([, name]) => name === "spendwrit")![2] as Record<string, unknown>;
+    expect(spendwrit.policy_allowance).toEqual({ basis: "within_requester_limit", statement: "Within the requester's limit, no approval needed", receipt_id: award.receipt_id, limit: { amount_minor: 50000, currency: "USD" } });
+    expect(spendwrit).not.toHaveProperty("approver_signature_ref");
+
+    // Reading the status or starting it again buys nothing more.
+    await p.h.checkout.start(p.requisition_id);
+    await p.status();
+    await p.h.settle();
+    expect(completes(p.sent)).toHaveLength(1);
+  });
+
+  it("the limit suppliers hold mandates to is the policy's own", () => {
+    expect(POLICY_ALLOWANCE_LIMIT).toEqual({ amount_minor: JUNIPER_BAKERY_POLICY.doa.staff_max_minor, currency: JUNIPER_BAKERY_POLICY.currency });
+  });
+
+  it("two bought one after the other: the second is blocked as a split, before any quote", async () => {
+    const p = await awarded({}, TWO);
+    const again = (await p.h.call("POST", "/api/requisitions", { key: requestId(), body: TWO })).json!;
+    expect(again).toMatchObject({ state: "blocked" });
+    expect((await p.h.call("GET", `/api/requisitions/${again.requisition_id as string}/decision`)).json).toMatchObject({ outcome: "BLOCK", reason_codes: expect.arrayContaining(["SPLIT_AGGREGATED"]) });
+    expect((await p.h.call("POST", `/api/requisitions/${again.requisition_id as string}/quote-requests`, { key: requestId(), body: ALL })).status).toBe(409);
+    expect(completes(p.sent)).toHaveLength(1);
+  });
+
+  /** Two purchases awarded as if in a race, neither checked out yet. */
+  const twoAtOnce = async () => {
+    const { h, sent } = await rig();
+    const start = vi.spyOn(h.checkout, "start").mockResolvedValue(undefined);
+    const ids: string[] = [];
+    // A stale read of the history: each round is told there is no other purchase, as a true race would.
+    type Context = { history: { aggregated_amount: { amount_minor: number }; related_request_ids: string[] } };
+    const service = h.service as unknown as { policyContext: (...args: unknown[]) => Promise<Context> };
+    const real = service.policyContext.bind(h.service);
+    const others = vi.spyOn(service, "policyContext").mockImplementation(async (...args) => {
+      const ctx = await real(...args);
+      return { ...ctx, history: { ...ctx.history, aggregated_amount: { ...ctx.history.aggregated_amount, amount_minor: 0 }, related_request_ids: [] } };
+    });
+    for (let i = 0; i < 2; i++) {
+      const id = (await h.call("POST", "/api/requisitions", { key: requestId(), body: TWO })).json!.requisition_id as string;
+      ids.push(id);
+      await h.call("POST", `/api/requisitions/${id}/quote-requests`, { key: requestId(), body: ALL });
+      await h.settle();
+      expect((await h.store.getRequisition(id))!.state).toBe("awarded");
+    }
+    others.mockRestore();
+    start.mockRestore();
+    return { h, sent, ids };
+  };
+
+  it("two awarded at the same moment: at most one is paid without an approval", async () => {
+    const { h, sent, ids } = await twoAtOnce();
+    // The first to run sees the other's award and stops. That ends its spend, so the other is then alone and may be bought.
+    await h.checkout.start(ids[0]!);
+    expect((await h.store.getRequisition(ids[0]!))!.state).toBe("declined");
+    expect(completes(sent)).toHaveLength(0);
+    await h.checkout.start(ids[1]!);
+    expect((await h.store.getRequisition(ids[1]!))!.state).toBe("paid");
+    expect(completes(sent)).toHaveLength(1);
+    expect(h.receipts.records.find((r) => r.outcome === "BLOCK")).toMatchObject({ event: "checkout_signed", reason_codes: expect.arrayContaining(["SPLIT_AGGREGATED"]) });
+  });
+
+  it("two awarded and checked out at the same moment: still at most one is paid", async () => {
+    const { h, sent, ids } = await twoAtOnce();
+    await Promise.all(ids.map((id) => h.checkout.start(id)));
+    const states = await Promise.all(ids.map(async (id) => (await h.store.getRequisition(id))!.state));
+    expect(states).toContain("declined");
+    expect(completes(sent).length).toBeLessThanOrEqual(1);
+  });
+
+  it("the kill switch, a supplier that loses its verification and a used-up budget each stop it before the mandate", async () => {
+    await notBought(await awarded({ wire: meanwhile("UPDATE org_settings SET kill_switch_active = 1") }, TWO), "KILL_SWITCH_ACTIVE");
+    await notBought(await awarded({ wire: meanwhile("UPDATE vendors SET verified = 0") }, TWO), "VENDOR_UNVERIFIED");
+    await notBought(await awarded({ wire: meanwhile("UPDATE budgets SET amount_minor = 100") }, TWO), "BUDGET_EXCEEDED");
+  });
+
+  it("a supplier that raises its price is not paid", async () => {
+    await notBought(await awarded({ misbehaviour: ["raise_price"] }, TWO), "PRICE_RISE_RECONFIRM");
+  });
+
+  it("after a slow quote round, the next status read starts the checkout", async () => {
+    const p = await awarded({ wire: async (send, s, h) => {
+      if (s.url.includes("quote") && s.url.includes("supplier-a")) h.clock.now += 9000;
+      return send();
+    } }, TWO);
+    expect(completes(p.sent)).toHaveLength(0);
+    expect(await p.status()).toMatchObject({ state: "awarded" });
+    await vi.waitFor(async () => expect(await p.status()).toMatchObject({ state: "paid" }));
+    expect(completes(p.sent)).toHaveLength(1);
+  });
+
+  it("nothing is bought in a run that was reset, or while the award has no signed receipt", async () => {
+    vi.spyOn(Checkout.prototype, "start").mockResolvedValueOnce(undefined);
+    const reset = await awarded({}, TWO);
+    await reset.h.service.resetDemo(REQUESTER);
+    await reset.h.checkout.start(reset.requisition_id);
+    expect(await reset.status()).toMatchObject({ state: "awarded" });
+
+    vi.spyOn(Checkout.prototype, "start").mockResolvedValueOnce(undefined);
+    const p = await awarded({}, TWO);
+    const award = p.h.receipts.records.find((r) => r.event === "award_made")!;
+    p.h.d1.db.exec("DROP TRIGGER receipts_no_delete");
+    await p.h.d1.prepare("DELETE FROM receipts WHERE receipt_id = ?").bind(award.receipt_id).run();
+    await p.h.checkout.start(p.requisition_id);
+    expect(await p.status()).toMatchObject({ state: "awarded" });
+    expect([...reset.sent, ...p.sent].filter(isOpen)).toHaveLength(0);
+  });
+
+  it("an award whose signed receipt does not record the allowance is never bought", async () => {
+    vi.spyOn(Checkout.prototype, "start").mockResolvedValueOnce(undefined);
+    const p = await awarded({}, TWO);
+    p.h.d1.db.exec("DROP TRIGGER receipts_no_update");
+    const row = await p.h.d1.prepare("SELECT receipt_json FROM receipts WHERE event = 'award_made'").first<{ receipt_json: string }>();
+    const old = JSON.parse(row!.receipt_json) as Record<string, unknown>;
+    delete old.approved_action_digest;
+    await p.h.d1.prepare("UPDATE receipts SET receipt_json = ? WHERE event = 'award_made'").bind(JSON.stringify(old)).run();
+    await p.h.checkout.start(p.requisition_id);
+    expect(await p.status()).toMatchObject({ state: "awarded" });
+    expect(p.sent.filter(isOpen)).toHaveLength(0);
   });
 });

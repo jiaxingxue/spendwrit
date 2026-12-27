@@ -2,8 +2,9 @@
  * UCP 2026-08-25 round trips against the contracts golden fixtures: create → get → (buyer issues
  * ap2.checkout_mandate with test keys) → complete → sim-acquirer (mock). Plus every refusal path.
  */
-import type { AuthorizeRequest, UcpCheckout } from "@spendwrit/contracts";
-import { summarizeSignedCheckout, verifyMerchantAuthorization } from "@spendwrit/mandates";
+import { POLICY_ALLOWANCE_LIMIT, POLICY_ALLOWANCE_STATEMENT, type AuthorizeRequest, type UcpCheckout } from "@spendwrit/contracts";
+import { CLOSED_MANDATE_DISCLOSED, presentClosedMandate, summarizeSignedCheckout, verifyMerchantAuthorization } from "@spendwrit/mandates";
+import { issueSdJwt } from "../../../../packages/mandates/src/sd-jwt.js";
 import { describe, expect, it } from "vitest";
 import { MockSimAcquirer, CHAIRS_SKU, complete, completeBody, createCheckout, golden, GOLDEN_IDEMPOTENCY, harness, mandateFor, schemaErrors, T, type Harness } from "../test-support.js";
 
@@ -284,5 +285,38 @@ describe("discovery", () => {
     const jwks = (await (await h.fetch("/.well-known/jwks.json")).json()) as { keys: Record<string, unknown>[] };
     expect(jwks.keys).toHaveLength(1);
     expect(jwks.keys[0]).not.toHaveProperty("d");
+  });
+});
+
+describe("a mandate that names no approver", () => {
+  const present = async (quantity: number, sku: string) => {
+    const h = await harness("a");
+    const checkout = await createCheckout(h, [{ sku, quantity }]);
+    const m = await mandateFor(h, checkout);
+    if (!m.ok) throw new Error(m.detail);
+    // Signed with the authority's real key, as if the authority itself had got it wrong.
+    const spendwrit: Record<string, unknown> = { ...m.value.claims.spendwrit };
+    delete spendwrit.approver_signature_ref;
+    const claims: Record<string, unknown> = { ...m.value.claims };
+    delete claims._sd_alg;
+    const policy_allowance = { basis: "within_requester_limit", statement: POLICY_ALLOWANCE_STATEMENT, receipt_id: "rcpt_award_0001", limit: POLICY_ALLOWANCE_LIMIT };
+    const sdJwt = await issueSdJwt({ kid: h.issuer.kid, claims: { ...claims, spendwrit: { ...spendwrit, policy_allowance } }, disclose: CLOSED_MANDATE_DISCLOSED, privateKey: h.issuer.privateKey });
+    const presentation = await presentClosedMandate({ sdJwt, holderPrivateKey: h.holder.privateKey, aud: h.deps.config.supplier.origin, now: h.clock.now + 5 });
+    return { h, result: await complete(h, checkout.id, completeBody(h, presentation)) };
+  };
+
+  it("is honoured up to $500", async () => {
+    const { h, result } = await present(1, "A-DESK-SIT-140"); // $489.00
+    expect(result.body.status).toBe("completed");
+    expect(h.acquirer.calls).toHaveLength(1);
+  });
+
+  it("is refused above $500, before any charge, however it is signed", async () => {
+    for (const [quantity, sku] of [[2, "A-DESK-SIT-140"], [20, "A-CHAIR-ERGO-220"]] as const) {
+      const { h, result } = await present(quantity, sku);
+      expect(result.body.status).not.toBe("completed");
+      expect((result.body.messages as { reason_code?: string }[])[0]?.reason_code).toBe("MANDATE_APPROVER_REQUIRED");
+      expect(h.acquirer.calls).toHaveLength(0);
+    }
   });
 });

@@ -11,6 +11,7 @@
  */
 import { GENESIS_PREV_HASH } from "../src/receipts.js";
 import { CONTRACT_VERSION } from "../src/common.js";
+import { POLICY_ALLOWANCE_LIMIT, POLICY_ALLOWANCE_STATEMENT } from "../src/mandates.js";
 import { REASON_CODE_CATALOGUE } from "../src/reason-codes.js";
 import { QUOTA_OUT_TEXT, type LlmQuotaOutReply } from "../src/llm.js";
 import type {
@@ -516,6 +517,28 @@ export const closedMandateChairs = {
   presentation: CLOSED_MANDATE_PRESENTATION,
   synthetic: true
 } satisfies ClosedMandate;
+
+/** Nobody approved this one: the policy allows it within the requester's limit ($500). Decoded only. */
+export const closedMandateWithinLimit = {
+  issuer_header: ISSUER_HEADER,
+  claims: {
+    ...closedClaims,
+    spendwrit: {
+      mandate_id: "mdc_small_0001",
+      request_id: REQUEST_IDS.quotes,
+      nonce: MANDATE_NONCE,
+      quote_hash: AWARD_QUOTE_HASH,
+      policy_decision_digest: policyOutcomeChairsAward.decision_digest,
+      policy_allowance: { basis: "within_requester_limit", statement: POLICY_ALLOWANCE_STATEMENT, receipt_id: "rcpt_award_0001", limit: POLICY_ALLOWANCE_LIMIT },
+      merchant_id: SUPPLIER_A.merchant_id,
+      checkout_session_id: UCP_CHECKOUT_ID,
+      amount: usd(49800),
+      line_items: [{ sku: "A-CHAIR-ERGO-220", quantity: 2, unit_amount: usd(24900) }]
+    }
+  },
+  key_binding: { header: KB_HEADER, claims: kbClaims },
+  synthetic: true
+} satisfies Omit<ClosedMandate, "presentation">;
 
 export const singleUseCardChairs = {
   card_ref: "ic_SYNTHETIC_single_use_0001",
@@ -1129,7 +1152,7 @@ export const VALID_FIXTURES = {
   "signed-quote": { "chairs-supplier-a": signedQuoteChairsA, "chairs-supplier-b": signedQuoteChairsB },
   award: { "chairs-supplier-a": awardChairs },
   "approval-card": { "chairs-manager": approvalCardChairs },
-  "closed-mandate-claims": { "chairs-supplier-a": closedMandateChairs },
+  "closed-mandate-claims": { "chairs-supplier-a": closedMandateChairs, "within-requester-limit": closedMandateWithinLimit },
   "open-mandate": { "flour-weekly": openMandateFlour },
   "checkout-session": { "chairs-ucp-signed": checkoutSessionChairs },
   "ucp-checkout": { "chairs-supplier-a": ucpCheckoutChairs },

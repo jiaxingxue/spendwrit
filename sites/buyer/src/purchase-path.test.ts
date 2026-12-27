@@ -3,12 +3,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { POLICY_ALLOWANCE_STATEMENT } from "@spendwrit/contracts";
 // @ts-expect-error plain browser module without types
 import { money } from "../public/dom.js";
 // @ts-expect-error plain browser module without types
 import { decide, NOTE_LABEL, readable, settle, whyNot } from "../public/inbox.js";
 // @ts-expect-error plain browser module without types
-import { describe as show, purchaseWrite, record, verifierLink, watchWrites } from "../public/purchase.js";
+import { describe as show, NO_APPROVAL, purchaseWrite, record, verifierLink, watchWrites, withinLimit } from "../public/purchase.js";
 
 const contracts = resolve(import.meta.dirname, "../../../packages/contracts");
 const json = (file: string) => JSON.parse(readFileSync(resolve(contracts, file), "utf8"));
@@ -99,8 +100,17 @@ describe("purchase status", () => {
     expect(show({ state: "checkout_pending" }).title).toBe("Checkout pending");
     for (const odd of [{ state: "constructor" }, { state: "settled" }, null]) expect(show(odd).tone).toBe("warn");
     const small = show({ state: "awarded", outcome: "APPROVE_WITHIN_LIMIT", next: "system" });
-    expect(small).toMatchObject({ title: "Stopped at supplier chosen: not paid", tone: "warn", final: true });
-    expect(small.text).toContain("No payment was made.");
+    expect(small).toMatchObject({ title: "Supplier chosen", tone: "waiting", final: false });
+    expect(small.text).toContain("No payment has been made.");
+    // Still there two minutes later: it doesn't promise a checkout any more, but it keeps looking.
+    const old = show({ state: "awarded", outcome: "APPROVE_WITHIN_LIMIT", next: "system", updated_at: new Date(Date.now() - 180_000).toISOString() });
+    expect(old).toMatchObject({ title: "Supplier chosen, not paid", tone: "warn", final: false });
+    expect(old.text).toContain("No payment was made.");
+    expect(NO_APPROVAL).toBe(POLICY_ALLOWANCE_STATEMENT);
+    const said = (state: string, outcome = "APPROVE_WITHIN_LIMIT") => withinLimit({ state, outcome });
+    expect(["awarded", "checkout_pending", "paid"].every((s) => said(s))).toBe(true);
+    // Not before the award, not once stopped, and never where someone had to approve.
+    expect([said("prechecked"), said("declined"), said("pending_approval", "NEEDS_MANAGER"), said("paid", "NEEDS_MANAGER")]).toEqual([false, false, false, false]);
     expect(show({ state: "pending_approval", next: "owner" }).title).toBe("Waiting for owner approval");
     expect(show({ state: "pending_approval", next: "reviewer" }).title).toBe("Waiting for the owner's review");
     expect(show({ state: "denied", reason_codes: ["APPROVAL_EXPIRED"] }).title).toBe("Approval expired");

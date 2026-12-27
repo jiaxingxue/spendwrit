@@ -555,6 +555,15 @@
         "ucp_error_code": "merchant_authorization_missing"
       },
       {
+        "code": "MANDATE_APPROVER_REQUIRED",
+        "kind": "mandate",
+        "outcome": null,
+        "owner": "WS2",
+        "source": "Chris, 27 Dec: small purchases",
+        "summary": "The mandate names no approver and is for more than the requester's limit ($500).",
+        "ucp_error_code": "mandate_scope_mismatch"
+      },
+      {
         "code": "MANDATE_REVOKED",
         "kind": "mandate",
         "outcome": null,

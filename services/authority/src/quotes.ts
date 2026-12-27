@@ -206,6 +206,13 @@ export function signedDeliveryDate(jws: string): string | null {
   return isIsoDate(date) ? (date as string) : null;
 }
 
+/** When a stored quote ends. Only for a quote that verifySignedQuote accepted. */
+export function signedValidUntil(jws: string): string | null {
+  const bytes = decodeSegment(jws.split(".")[1] ?? "");
+  const until = (bytes && parseJsonObject(bytes))?.valid_until;
+  return typeof until === "string" && !Number.isNaN(Date.parse(until)) ? until : null;
+}
+
 /** The best published volume rule a line qualifies for by its own quantity, as the supplier's checkout prices it (highest discount; ties: lower threshold). */
 export function applicableVolumeRule(rules: readonly VolumeRule[] | undefined, lines: readonly QuoteLine[]): VolumeRule | null {
   const quantity = Math.max(0, ...lines.map((l) => l.quantity));

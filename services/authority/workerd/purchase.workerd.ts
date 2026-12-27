@@ -226,6 +226,23 @@ describe("a whole purchase on a preview", () => {
     expect(await (await ns.get(ns.idFromName("closed-mandate-nonces-v1")).fetch(`https://nonce-ledger/status?nonce=${nonce}`)).json()).toEqual({ consumed: true });
   });
 
+  it("a purchase within the requester's limit is paid without an approval, and its chain says so", async () => {
+    const v = visitor();
+    const creating = crypto.randomUUID();
+    const two = { ...CHAIRS, items: [{ ...CHAIRS.items[0]!, quantity: 2 }], budget_cap: { amount_minor: 50000, currency: "USD" } };
+    const requisition_id = (await v.call("requester", "POST", "/api/requisitions", { key: creating, body: two })).json.requisition_id as string;
+    const round = crypto.randomUUID();
+    expect((await v.call("requester", "POST", `/api/requisitions/${requisition_id}/quote-requests`, { key: round, body: ALL })).status).toBe(202);
+    expect(await until(v, round, ["quotes_requested", "awarded", "checkout_pending"])).toMatchObject({ state: "paid", outcome: "APPROVE_WITHIN_LIMIT" });
+    expect((await v.call("manager", "GET", "/api/approvals")).json.items).toEqual([]);
+    expect(completes()).toHaveLength(1);
+    const { chain, report } = await verified(creating);
+    expect(report.valid).toBe(true);
+    expect(chain.receipts.slice(-6).map((r) => r.event)).toEqual(["award_made", "checkout_signed", "mandate_issued", "card_minted", "authorization_decided", "order_confirmed"]);
+    expect(chain.receipts.some((r) => r.approver_signature)).toBe(false);
+    expect(new Set(chain.receipts.flatMap((r) => r.approved_action_digest ?? [])).size).toBe(1);
+  });
+
   it("a checkout altered after the approval ends declined, with no mandate and no card", async () => {
     intercept = async (request, deliver) => {
       const answer = await deliver();

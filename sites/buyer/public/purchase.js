@@ -14,6 +14,7 @@ const KEEP = 5;
 const FAST_MS = 3000;
 const SLOW_MS = 15_000;
 const FAST_FOR = 40;
+const NOT_STARTED_MS = 120_000;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export const STEPS = ["Requested", "Quotes", "Award", "Approval", "Checkout", "Paid"];
@@ -38,6 +39,10 @@ const STATES = {
   not_found: ["No record yet", "The authority has no record of this request. If it was just sent, it may still arrive. Do not treat this as paid.", "warn", null],
 };
 
+/** Said wherever a purchase went ahead with nobody's approval, in the mandate's own words. */
+export const NO_APPROVAL = "Within the requester's limit, no approval needed";
+/** Did the policy allow this award without an approval? Before the award it is only a forecast, and a stopped one may have been refused by the same rules. */
+export const withinLimit = (status) => status?.outcome === "APPROVE_WITHIN_LIMIT" && ["awarded", "checkout_pending", "paid", "goods_received"].includes(status.state);
 /** Who has to decide. Nobody is a "reviewer" here: the owner does the reviews. */
 const WAITS_FOR = { manager: "Waiting for manager approval", owner: "Waiting for owner approval", reviewer: "Waiting for the owner's review" };
 
@@ -45,8 +50,10 @@ const WAITS_FOR = { manager: "Waiting for manager approval", owner: "Waiting for
 export function describe(status) {
   if (!status) return { title: "Status not available", text: "The status could not be read just now. This does not say whether anything was paid.", tone: "warn", step: null, final: false };
   if (status.state === "denied" && status.reason_codes?.includes("APPROVAL_EXPIRED")) return { title: "Approval expired", text: "Nobody decided in time. No payment was made.", tone: "bad", step: null, final: true };
-  // Small enough to need nobody's approval: the authority can't pay these yet, so it stops here for good.
-  if (status.state === "awarded" && status.outcome === "APPROVE_WITHIN_LIMIT") return { title: "Stopped at supplier chosen: not paid", text: "This purchase is small enough to need no approval, and this sandbox cannot pay for those yet. A supplier was chosen, but nothing was ordered. No payment was made.", tone: "warn", step: 2, final: true };
+  // Nobody has to approve it, so the checkout starts by itself, at the latest when this status is read.
+  // One that still has not begun may never: an award from before a demo reset, for example.
+  if (status.state === "awarded" && withinLimit(status) && Date.now() - Date.parse(status.updated_at) > NOT_STARTED_MS) return { title: "Supplier chosen, not paid", text: "The checkout has not started, so nothing was ordered. No payment was made.", tone: "warn", step: 2, final: false };
+  if (status.state === "awarded" && withinLimit(status)) return { title: "Supplier chosen", text: `The checkout starts on its own. ${NOT_PAID}`, tone: "waiting", step: 2, final: false };
   const known = Object.hasOwn(STATES, status.state) ? STATES[status.state] : ["Status not recognised", "Do not treat this as paid.", "warn", null];
   const [title, text, tone, step, final = false] = known;
   return { title: status.state === "pending_approval" && Object.hasOwn(WAITS_FOR, status.next) ? WAITS_FOR[status.next] : title, text, tone, step, final };
@@ -167,7 +174,8 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
         el("p", { class: "purchase-title" }, el("strong", { "data-testid": "purchase-state" }, view.title), now?.network ? el("span", { class: "tag", "data-testid": "purchase-network" }, now.network) : null),
         ...(headline(summary) ?? []),
         el("p", { "data-testid": "purchase-text" }, view.text),
-        view.step === null ? null : el("ol", { class: "purchase-steps", "aria-label": "Progress" }, ...STEPS.map((name, i) => el("li", { "data-step": i < view.step || view.tone === "good" ? "done" : i === view.step ? "current" : "later", ...(i === view.step ? { "aria-current": "step" } : {}) }, name))),
+        withinLimit(now) ? el("p", { "data-testid": "purchase-no-approval" }, `${NO_APPROVAL}.`) : null,
+        view.step === null ? null : el("ol", { class: "purchase-steps", "aria-label": "Progress" }, ...STEPS.map((name, i) => el("li", { "data-step": i < view.step || view.tone === "good" ? "done" : i === view.step ? "current" : "later", ...(i === view.step ? { "aria-current": "step" } : {}) }, name === "Approval" && withinLimit(now) ? "No approval needed" : name))),
         quotesTable(summary),
         reasonsList(now?.reason_codes, "purchase-reasons"),
         next && view.tone !== "good" ? el("p", { "data-testid": "purchase-next" }, el("strong", {}, "What you can do: "), next) : null,
