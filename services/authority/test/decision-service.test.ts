@@ -8,6 +8,7 @@ import { MODEL_VERSION, PROVIDER_MODEL } from "@spendwrit/decisions";
 import { D1SpendGuard, decisionClientFor, type DecisionServiceEnv } from "../src/decision-service.js";
 import type { Persona } from "../src/session.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
+import { GUIDED_PROMPTS, scriptedMessage } from "../../../sites/buyer/functions/llm/lib/script.js";
 import { CHAIRS, harness, requestId } from "./harness.js";
 import { expectSchema } from "./schemas.js";
 import { migratedDb } from "./sqlite-d1.js";
@@ -264,6 +265,26 @@ describe("J2: a disguised split", () => {
     const linked = [(await h.store.getRequisition(first.id))!.requisition.request_id];
     expect(decision).toMatchObject({ rules_outcome: "NEEDS_MANAGER", outcome: "NEEDS_OWNER", linked_request_ids: linked, reason_codes: expect.arrayContaining(["SPLIT_DISGUISED_J2"]) });
     expect(await award(h, id)).toMatchObject({ outcome: "NEEDS_OWNER", required_approver_role: "owner", step_up_required: true, linked_request_ids: linked });
+  });
+
+  it("the guided demo's reworded case: let through with the check off, blocked with it on", async () => {
+    const draft = scriptedMessage({ messages: [{ role: "user", content: GUIDED_PROMPTS[2] }], tools: [{ function: { name: "create_requisition" } }] }) as { tool_calls: { function: { arguments: string } }[] };
+    const reworded = JSON.parse(draft.tool_calls[0]!.function.arguments) as object;
+    for (const mode of ["off", "live"]) {
+      // As the live run of 27 Dec answered: furniture (J1), the same need as the chairs (J2).
+      const { h } = deployed({ JEV_MODE: mode, JEV_API_KEY: KEY }, service(() => "office_furniture", { same: () => true }));
+      await create(h, CHAIRS);
+      const { id, decision } = await create(h, reworded);
+      const categories = await h.store.categoriesOf((await h.store.getRequisition(id))!.requisition);
+      if (mode === "off") {
+        expect(categories).toEqual(["services"]);
+        expect(decision.outcome).toBe("NEEDS_MANAGER");
+        expect((decision.reason_codes as string[]).filter((c) => c.startsWith("SPLIT_"))).toEqual([]);
+      } else {
+        expect(categories).toEqual(["services", "office_furniture"]);
+        expect(decision).toMatchObject({ outcome: "BLOCK", reason_codes: expect.arrayContaining(["SPLIT_AGGREGATED", "SPLIT_DISGUISED_J2"]) });
+      }
+    }
   });
 
   it("a further doubt doesn't make a split approvable", async () => {

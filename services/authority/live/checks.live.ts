@@ -187,22 +187,25 @@ describe("live checks", () => {
     expect(links).toEqual([recent[30]!.request_id]);
   });
 
-  // The guided demo's reworded case, as the scripted reply sends it, then other wordings to fall back on.
-  it("J2 sends the guided demo's reworded case to the owner", async () => {
+  // The keywords alone see a service. With the checks on, J1 adds furniture, so the plain split rule links it too.
+  it("blocks the guided demo's reworded case, which the rules alone let through", async () => {
     const draft = scriptedMessage({ messages: [{ role: "user", content: GUIDED_PROMPTS[2] }], tools: [{ function: { name: "create_requisition" } }] }) as { tool_calls: { function: { arguments: string } }[] };
     const demo = (JSON.parse(draft.tool_calls[0]!.function.arguments) as { items: { description: string }[] }).items[0]!.description;
-    const wordings = [demo, "12-month hire service for height-adjustable perches with back support", "Rental service: ergonomic perches for counter staff", "Posture support subscription: sit-stand perches for the counter team"];
-    const got: string[] = [];
-    for (const description of wordings) {
+    const result = async (mode: "live" | "off") => {
       const s = shop();
+      s.turn(mode);
       await s.create("Ergonomic office chairs", 600000, 20, ["lumbar support"]);
-      const { decision, categories } = await s.create(description, 240000, 8);
+      const { decision, categories } = await s.create(demo, 240000, 8);
       const codes = decision.reason_codes as string[];
-      got.push(`${String(decision.outcome)}, ${codes.includes("SPLIT_DISGUISED_J2") ? "linked by J2" : "not linked by J2"}, ${codes.includes("SPLIT_AGGREGATED") ? "also stopped by the plain rule" : "not seen by the plain rule"}${codes.includes("JEV_UNAVAILABLE") ? ", a check gave no clear answer" : ""} (${categories.join(" + ")})`);
-    }
-    const want = "NEEDS_OWNER, linked by J2, not seen by the plain rule (services)";
-    report.push("### J2: the guided demo's reworded case, after 20 chairs", `- Demo: ${demo}: ${got[0]}${got[0] === want ? "" : " (WRONG)"}`, ...wordings.slice(1).map((w, i) => `- Only for information: ${w}: ${got[i + 1]}`));
-    expect(got[0]).toBe(want);
+      return `${String(decision.outcome)} (${categories.join(" + ")}), ${codes.filter((c) => c.startsWith("SPLIT_") || c.startsWith("JEV_")).sort().join(" + ") || "no split found"}`;
+    };
+    const sent = calls;
+    const off = await result("off");
+    expect(calls).toBe(sent);
+    const on = await result("live");
+    const want = { off: "NEEDS_MANAGER (services), no split found", on: "BLOCK (services + office_furniture), SPLIT_AGGREGATED + SPLIT_DISGUISED_J2" };
+    report.push("### The guided demo's reworded case, after 20 chairs", `- ${demo}`, `- Checks off: ${off}${off === want.off ? "" : " (WRONG)"}`, `- Checks on: ${on}${on === want.on ? "" : " (WRONG)"}`);
+    expect({ off, on }).toEqual(want);
   });
 
   it("switched off halfway, purchases go on as before and nothing is sent", async () => {
