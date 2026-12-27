@@ -102,6 +102,10 @@ describe("purchase status", () => {
     const small = show({ state: "awarded", outcome: "APPROVE_WITHIN_LIMIT", next: "system" });
     expect(small).toMatchObject({ title: "Supplier chosen", tone: "waiting", final: false });
     expect(small.text).toContain("No payment has been made.");
+    // Still there two minutes later: it doesn't promise a checkout any more, but it keeps looking.
+    const old = show({ state: "awarded", outcome: "APPROVE_WITHIN_LIMIT", next: "system", updated_at: new Date(Date.now() - 180_000).toISOString() });
+    expect(old).toMatchObject({ title: "Supplier chosen, not paid", tone: "warn", final: false });
+    expect(old.text).toContain("No payment was made.");
     expect(NO_APPROVAL).toBe(POLICY_ALLOWANCE_STATEMENT);
     const said = (state: string, outcome = "APPROVE_WITHIN_LIMIT") => withinLimit({ state, outcome });
     expect(["awarded", "checkout_pending", "paid"].every((s) => said(s))).toBe(true);

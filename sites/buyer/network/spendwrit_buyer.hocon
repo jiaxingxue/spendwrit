@@ -13,7 +13,7 @@
 # All sample data is synthetic (Juniper Bakery Co. is fictional).
 {
     "metadata": {
-        "description": "Buyer Desk of Juniper Bakery Co. (synthetic sandbox): drafts purchase requisitions, asks supplier storefronts questions, requests signed quotes and explains policy decisions and receipts. Nothing is bought without a human-approved writ.",
+        "description": "Buyer Desk of Juniper Bakery Co. (synthetic sandbox): drafts purchase requisitions, asks supplier storefronts questions, requests signed quotes and explains policy decisions and receipts. Nothing is bought without a signed writ: a person approves it, or the policy allows it within the requester's limit.",
         "sample_queries": [
             "20 ergonomic chairs by 30 January, please draft a requisition",
             "What is the status of my request?",
@@ -45,7 +45,7 @@
 
             "grounding_rules": """
 Facts come only from tool results and from this conversation. If a result does not contain a fact, say you do not know. Never invent prices, quotes, IDs, statuses, approvals or receipts.
-You never decide, approve, sign or pay. The authority service decides from policy; people approve; payment happens only after approval. Say so when asked.
+You never decide, approve, sign or pay. The authority service decides from policy. A purchase within the requester's limit needs no approval and is paid once a supplier is chosen; any other is paid only after a person approves it. Say so when asked.
 Reading website_* tool results:
 - Status "succeeded": it ran. Report request_id, receipt_id and state from the result.
 - Status "cancelled": the visitor declined in the confirmation dialog and nothing was sent. Do not retry unless they ask again.

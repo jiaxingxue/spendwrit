@@ -23,7 +23,7 @@ import { Checkout, CHECKOUT_STALE_MS } from "../src/checkout.js";
 import { HttpSupplierClient, SupplierKeyCache } from "../src/http-suppliers.js";
 import { MandateStore } from "../src/mandates.js";
 import { SUPPLIER_DIRECTORY } from "../src/suppliers.js";
-import { CHAIRS, harness, MANAGER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
+import { CHAIRS, harness, MANAGER, REQUESTER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
 import { clickSlack, fakeSlack } from "./slack-support.js";
 
 const BUYER = "https://spendwrit-buyer.pages.dev";
@@ -561,11 +561,13 @@ describe("a purchase within the requester's limit, which nobody has to approve",
     }
     others.mockRestore();
     start.mockRestore();
-    await Promise.all(ids.map((id) => h.checkout.start(id)));
-    // The first to run sees the other's award and stops, which ends its spend; the other may then be bought alone.
-    const states = await Promise.all(ids.map(async (id) => (await h.store.getRequisition(id))!.state));
-    expect(states).toContain("declined");
-    expect(completes(sent).length).toBeLessThanOrEqual(1);
+    // The first to run sees the other's award and stops. That ends its spend, so the other is then alone and may be bought.
+    await h.checkout.start(ids[0]!);
+    expect((await h.store.getRequisition(ids[0]!))!.state).toBe("declined");
+    expect(completes(sent)).toHaveLength(0);
+    await h.checkout.start(ids[1]!);
+    expect((await h.store.getRequisition(ids[1]!))!.state).toBe("paid");
+    expect(completes(sent)).toHaveLength(1);
     expect(h.receipts.records.find((r) => r.outcome === "BLOCK")).toMatchObject({ event: "checkout_signed", reason_codes: expect.arrayContaining(["SPLIT_AGGREGATED"]) });
   });
 
@@ -588,6 +590,23 @@ describe("a purchase within the requester's limit, which nobody has to approve",
     expect(await p.status()).toMatchObject({ state: "awarded" });
     await vi.waitFor(async () => expect(await p.status()).toMatchObject({ state: "paid" }));
     expect(completes(p.sent)).toHaveLength(1);
+  });
+
+  it("nothing is bought in a run that was reset, or while the award's receipt is not signed yet", async () => {
+    vi.spyOn(Checkout.prototype, "start").mockResolvedValueOnce(undefined);
+    const reset = await awarded({}, TWO);
+    await reset.h.service.resetDemo(REQUESTER);
+    await reset.h.checkout.start(reset.requisition_id);
+    expect(await reset.status()).toMatchObject({ state: "awarded" });
+
+    vi.spyOn(Checkout.prototype, "start").mockResolvedValueOnce(undefined);
+    const p = await awarded({}, TWO);
+    const award = p.h.receipts.records.find((r) => r.event === "award_made")!;
+    p.h.d1.db.exec("DROP TRIGGER receipts_no_delete");
+    await p.h.d1.prepare("DELETE FROM receipts WHERE receipt_id = ?").bind(award.receipt_id).run();
+    await p.h.checkout.start(p.requisition_id);
+    expect(await p.status()).toMatchObject({ state: "awarded" });
+    expect([...reset.sent, ...p.sent].filter(isOpen)).toHaveLength(0);
   });
 
   it("an award whose signed receipt does not record the allowance is never bought", async () => {

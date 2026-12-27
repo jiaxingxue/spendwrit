@@ -14,6 +14,7 @@ const KEEP = 5;
 const FAST_MS = 3000;
 const SLOW_MS = 15_000;
 const FAST_FOR = 40;
+const NOT_STARTED_MS = 120_000;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export const STEPS = ["Requested", "Quotes", "Award", "Approval", "Checkout", "Paid"];
@@ -47,7 +48,9 @@ export const withinLimit = (status) => status?.outcome === "APPROVE_WITHIN_LIMIT
 export function describe(status) {
   if (!status) return { title: "Status not available", text: "The status could not be read just now. This does not say whether anything was paid.", tone: "warn", step: null, final: false };
   if (status.state === "denied" && status.reason_codes?.includes("APPROVAL_EXPIRED")) return { title: "Approval expired", text: "Nobody decided in time. No payment was made.", tone: "bad", step: null, final: true };
-  // Nobody has to approve it, so the checkout starts by itself.
+  // Nobody has to approve it, so the checkout starts by itself, at the latest when this status is read.
+  // One that still has not begun may never: an award from before a demo reset, for example.
+  if (status.state === "awarded" && withinLimit(status) && Date.now() - Date.parse(status.updated_at) > NOT_STARTED_MS) return { title: "Supplier chosen, not paid", text: "The checkout has not started, so nothing was ordered. No payment was made.", tone: "warn", step: 2, final: false };
   if (status.state === "awarded" && withinLimit(status)) return { title: "Supplier chosen", text: `The checkout starts on its own. ${NOT_PAID}`, tone: "waiting", step: 2, final: false };
   const known = Object.hasOwn(STATES, status.state) ? STATES[status.state] : ["Status not recognised", "Do not treat this as paid.", "warn", null];
   const [title, text, tone, step, final = false] = known;
