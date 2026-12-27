@@ -540,7 +540,8 @@ describe("a purchase within the requester's limit, which nobody has to approve",
     expect(completes(p.sent)).toHaveLength(1);
   });
 
-  it("two awarded at the same moment: at most one is paid without an approval", async () => {
+  /** Two purchases awarded as if in a race, neither checked out yet. */
+  const twoAtOnce = async () => {
     const { h, sent } = await rig();
     const start = vi.spyOn(h.checkout, "start").mockResolvedValue(undefined);
     const ids: string[] = [];
@@ -561,6 +562,11 @@ describe("a purchase within the requester's limit, which nobody has to approve",
     }
     others.mockRestore();
     start.mockRestore();
+    return { h, sent, ids };
+  };
+
+  it("two awarded at the same moment: at most one is paid without an approval", async () => {
+    const { h, sent, ids } = await twoAtOnce();
     // The first to run sees the other's award and stops. That ends its spend, so the other is then alone and may be bought.
     await h.checkout.start(ids[0]!);
     expect((await h.store.getRequisition(ids[0]!))!.state).toBe("declined");
@@ -569,6 +575,14 @@ describe("a purchase within the requester's limit, which nobody has to approve",
     expect((await h.store.getRequisition(ids[1]!))!.state).toBe("paid");
     expect(completes(sent)).toHaveLength(1);
     expect(h.receipts.records.find((r) => r.outcome === "BLOCK")).toMatchObject({ event: "checkout_signed", reason_codes: expect.arrayContaining(["SPLIT_AGGREGATED"]) });
+  });
+
+  it("two awarded and checked out at the same moment: still at most one is paid", async () => {
+    const { h, sent, ids } = await twoAtOnce();
+    await Promise.all(ids.map((id) => h.checkout.start(id)));
+    const states = await Promise.all(ids.map(async (id) => (await h.store.getRequisition(id))!.state));
+    expect(states).toContain("declined");
+    expect(completes(sent).length).toBeLessThanOrEqual(1);
   });
 
   it("the kill switch, a supplier that loses its verification and a used-up budget each stop it before the mandate", async () => {
@@ -592,7 +606,7 @@ describe("a purchase within the requester's limit, which nobody has to approve",
     expect(completes(p.sent)).toHaveLength(1);
   });
 
-  it("nothing is bought in a run that was reset, or while the award's receipt is not signed yet", async () => {
+  it("nothing is bought in a run that was reset, or while the award has no signed receipt", async () => {
     vi.spyOn(Checkout.prototype, "start").mockResolvedValueOnce(undefined);
     const reset = await awarded({}, TWO);
     await reset.h.service.resetDemo(REQUESTER);
