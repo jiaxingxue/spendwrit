@@ -5,9 +5,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { CREATE_ID, QUOTE_ID, purchaseChain, type Ending } from "../support/purchase-chain";
-import { gate, isolate, chat, tid, type Step } from "./support";
+import { scriptedMessage } from "../../sites/buyer/functions/llm/lib/script";
+import { completion, gate, isModel, isolate, chat, tid, type Step } from "./support";
 
 const fixture = JSON.parse(readFileSync(fileURLToPath(new URL("../../packages/contracts/fixtures/valid/approval-card/chairs-manager.json", import.meta.url)), "utf8"));
+const summary = JSON.parse(readFileSync(fileURLToPath(new URL("../../packages/contracts/fixtures/valid/purchase-summary/pending-approval.json", import.meta.url)), "utf8"));
 const NETWORK = { "SpendWrit-Card-Network": "simulated", "SpendWrit-Card-Network-Label": "Simulated card network" };
 const ACTORS: Record<string, [string, string]> = { requester: ["usr_requester_rowan", "requester"], manager: ["usr_manager_mara", "manager"], owner: ["usr_owner_june", "owner"], receiver: ["usr_receiver_kim", "receiver"], "solo-owner": ["usr_owner_june", "solo_owner"] };
 type Decision = { id: string; body: unknown };
@@ -15,7 +17,7 @@ type Decision = { id: string; body: unknown };
 /** A stand-in for the authority: sessions, one card and one status, with each decision recorded. */
 async function authority(page: Page, x: { card?: object; persona?: string; decide?: (route: Route, d: Decision) => Promise<void> } = {}) {
   let persona = x.persona ?? "manager";
-  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], known: true };
+  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], known: true, reasons: [] as string[], summary: true, quoteRounds: [] as unknown[] };
   const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: NETWORK, body: JSON.stringify(body) });
   await page.context().route((u) => u.pathname.startsWith("/api/"), async (route) => {
     const request = route.request();
@@ -36,11 +38,17 @@ async function authority(page: Page, x: { card?: object; persona?: string; decid
     }
     if (pathname.startsWith("/api/requests/")) {
       const request_id = pathname.split("/")[3]!;
+      if (pathname.endsWith("/purchase")) return answer(route, state.summary ? { ...summary, request_id } : {}, state.summary ? 200 : 503);
       const decided = state.decisions.some((d) => d.id === request_id);
       if (decided) return answer(route, state.known ? { request_id, known: true, state: "approved", receipt_id: "rcpt_test_0002", action: "approval_decision", updated_at: "2027-01-12T17:20:00Z" } : { request_id, known: false, state: "not_found", updated_at: "2027-01-12T17:20:00Z" });
-      return answer(route, { request_id, known: true, state: state.purchase, receipt_id: "rcpt_test_0001", action: "request_quotes", requisition_id: "req_chairs_0001", next: "manager", updated_at: "2027-01-12T17:20:00Z" });
+      return answer(route, { request_id, known: true, state: state.purchase, receipt_id: "rcpt_test_0001", action: "request_quotes", requisition_id: "req_chairs_0001", next: "manager", ...(state.reasons.length ? { reason_codes: state.reasons } : {}), updated_at: "2027-01-12T17:20:00Z" });
     }
     if (pathname === "/api/requisitions") return answer(route, { request_id: request.headers()["idempotency-key"], receipt_id: "rcpt_test_0001", action: "create_requisition", state: "prechecked", requisition_id: "req_chairs_0001", accepted_at: "2027-01-12T17:00:00Z", replayed: false }, 201);
+    if (pathname === "/api/requisitions/req_chairs_0001/quote-requests") {
+      state.quoteRounds.push(request.postDataJSON());
+      state.purchase = "pending_approval";
+      return answer(route, { request_id: request.headers()["idempotency-key"], receipt_id: "rcpt_test_0003", action: "request_quotes", state: "quotes_requested", requisition_id: "req_chairs_0001", accepted_at: "2027-01-12T17:01:00Z", replayed: false }, 202);
+    }
     return answer(route, {}, 404);
   });
   return state;
@@ -60,7 +68,18 @@ test.describe("approver inbox", () => {
     await expect(tid(page, "approval-lines")).toContainText("ErgoLine 220 ergonomic chair, lumbar support");
     await expect(tid(page, "approval-quote-hash")).toHaveText(fixture.signed_fields.quote_hash);
     await expect(tid(page, "approval-outcome")).toHaveText("Needs a manager's approval");
-    await expect(tid(page, "approval-reasons")).toContainText("DOA_NEEDS_MANAGER");
+    // In words, with the date needed and every quote; codes, hash and key wait under Details.
+    await expect(tid(page, "approval-reasons")).toContainText("a manager has to approve it");
+    await expect(tid(page, "approval-reasons")).not.toContainText(/[A-Z]+_[A-Z]+/);
+    await expect(tid(page, "approval-need-by")).toHaveText("30 January 2027");
+    await expect(card.getByTestId("quote")).toHaveCount(3);
+    await expect(card.getByTestId("quotes")).toContainText("$5,400.00");
+    await expect(card.getByTestId("quotes")).toContainText("Not chosen: $619.20 more.");
+    await expect(tid(page, "approval-scope")).toContainText("You approve only the supplier, items and amount");
+    await expect(tid(page, "approval-quote-hash")).toBeHidden();
+    await tid(page, "approval-details").locator("summary").click();
+    await expect(tid(page, "approval-quote-hash")).toBeVisible();
+    await expect(tid(page, "approval-codes")).toContainText("DOA_NEEDS_MANAGER");
     const note = tid(page, "approval-note");
     await expect(note.locator("summary")).toHaveText("agent's note, not verified");
     await expect(note.locator("p")).toBeHidden();
@@ -74,6 +93,18 @@ test.describe("approver inbox", () => {
     await tid(page, "approval-confirm").click();
     await expect(card).toHaveAttribute("data-status", "approved");
     expect(a.decisions).toEqual([{ id: shown, body: { decision: "approve", decision_digest: fixture.gate.decision_digest } }]);
+  });
+
+  test("the card says so when the other quotes can't be loaded, and still shows what the supplier signed", async ({ page }) => {
+    await isolate(page, [{ text: "Hello." }]);
+    const a = await authority(page);
+    a.summary = false;
+    await page.goto("/");
+    await expect(tid(page, "approval-no-quotes")).toBeVisible();
+    await expect(tid(page, "approval-amount")).toHaveText("$4,780.80");
+    a.summary = true;
+    await tid(page, "inbox-refresh").click();
+    await expect(tid(page, "approval-card").getByTestId("quote")).toHaveCount(3);
   });
 
   test("design §4 separation of duties: self-approval is disabled here, and the authority's own refusal is shown", async ({ page }) => {
@@ -149,6 +180,41 @@ test.describe("approver inbox", () => {
   });
 });
 
+test("guided demo step 2: a request left without quotes gets them from one button, once, with the scripted replies", async ({ page }) => {
+  await isolate(page, []);
+  await page.context().route((u) => isModel(u.href), (route) => { const body = route.request().postDataJSON(); return route.fulfill(completion(body, scriptedMessage(body) ?? { role: "assistant", content: "Not scripted." })); });
+  const a = await authority(page, { persona: "requester" });
+  a.purchase = "prechecked";
+  await page.goto("/");
+  await tid(page, "guided-demo-open").click();
+  const step = tid(page, "guided-demo-step-2");
+  await expect(tid(page, "chat-input")).toBeVisible();
+  const idle = () => expect(tid(page, "chat-send")).toHaveText(/send/i);
+  await tid(page, "guided-demo-run-2").click();
+  await expect(step).toContainText("There is no request yet. Do step 1 first");
+  // Step 1: the request is sent, and the quotes are declined, as when an assistant stops there.
+  await tid(page, "guided-demo-run-1").click();
+  await expect(tid(page, "write-confirm-summary")).toContainText("Request 20 ergonomic office chairs");
+  await tid(page, "write-confirm-approve").click();
+  await expect(tid(page, "write-confirm-summary")).toContainText("Ask Supplier A, Supplier B and Supplier C");
+  await tid(page, "write-confirm-deny").click();
+  await expect(tid(page, "chat-message-assistant").last()).toContainText("The quote step has finished");
+  await idle();
+  expect(a.quoteRounds).toHaveLength(0);
+  await tid(page, "guided-demo-run-2").click();
+  await expect(tid(page, "write-confirm-summary")).toContainText("Ask Supplier A, Supplier B and Supplier C");
+  await expect(step).toContainText("Sent.");
+  await tid(page, "write-confirm-approve").click();
+  await expect(tid(page, "purchase-state")).toHaveText("Waiting for manager approval");
+  await idle();
+  const messages = await tid(page, "chat-message-assistant").count();
+  await tid(page, "guided-demo-run-2").click();
+  await expect(step).toContainText("Quotes were already requested");
+  await expect(tid(page, "write-confirm-dialog")).toHaveCount(0);
+  await expect(tid(page, "chat-message-assistant")).toHaveCount(messages);
+  expect(a.quoteRounds).toEqual([{ supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] }]);
+});
+
 test("design §3 Observable row: the status follows a purchase to paid with the authority's own network label, and opens the Verifier on it", async ({ page }) => {
   const plan: Step[] = [
     { tool: /create_requisition/, args: { items: [{ description: "Ergonomic office chairs", quantity: 20, requirements: [] }], budget_cap: { amount_minor: 600000, currency: "USD" }, need_by: "2027-01-30" } },
@@ -159,6 +225,9 @@ test("design §3 Observable row: the status follows a purchase to paid with the 
   await expect(tid(page, "purchase-empty")).toBeVisible();
   await chat(page, "Go ahead");
   await expect(tid(page, "write-confirm-dialog")).toBeVisible();
+  await expect(tid(page, "write-confirm-summary")).toHaveText("Request 20 ergonomic office chairs, up to $6,000, by 30 January 2027. This doesn't buy anything.");
+  await expect(tid(page, "write-confirm-dialog")).not.toContainText("authority service"); // the description written for the model
+  for (const part of ["destination", "args", "request-id"]) await expect(tid(page, `write-confirm-${part}`)).toBeVisible();
   const id = (await tid(page, "write-confirm-request-id").innerText()).trim();
   await tid(page, "write-confirm-approve").click();
   const purchase = tid(page, "purchase");
@@ -167,6 +236,17 @@ test("design §3 Observable row: the status follows a purchase to paid with the 
   await expect(purchase).not.toContainText(/null|undefined/);
   await expect(tid(page, "purchase-text")).toHaveText("No payment has been made.");
   await expect(tid(page, "purchase-network")).toHaveText("Simulated card network");
+  await expect(tid(page, "purchase-what")).toHaveText("20 × Ergonomic office chairs from Supplier A Office Furniture (synthetic) for $4,780.80");
+  await expect(purchase.getByTestId("quote")).toHaveCount(3);
+  await expect(tid(page, "purchase-checked")).toHaveText(/^Up to date, checked \d+:\d\d:\d\d/);
+  await expect(tid(page, "purchase-details")).toContainText(summary.newest_receipt.receipt_id);
+  await expect(purchase.getByText(summary.newest_receipt.receipt_id)).toBeHidden();
+  const activity = tid(page, "activity-panel");
+  await expect(activity).toContainText("Requisition agent Asked the model");
+  await expect(activity).toContainText("Confirmed in the write dialog");
+  await expect(activity.locator("li", { hasText: "Running" })).toHaveCount(0);
+  await expect(activity.locator("li", { hasText: "Requisition agent Create the request" })).toContainText("Done"); // from the whole receipt
+  expect(new URL((await tid(page, "activity-verifier").getAttribute("href"))!).hash).toBe(`#request_id=${id}`);
   expect(new URL((await tid(page, "purchase-verifier").getAttribute("href"))!).hash).toBe(`#request_id=${id}`);
   for (const [state, title, tone] of [["checkout_pending", "Checkout pending", "waiting"], ["outcome_unknown", "Outcome unknown", "warn"], ["paid", "Paid", "good"]]) {
     a.purchase = state!;
@@ -174,6 +254,20 @@ test("design §3 Observable row: the status follows a purchase to paid with the 
     await expect(tid(page, "purchase-state")).toHaveText(title!);
     await expect(purchase).toHaveAttribute("data-tone", tone!);
   }
+  a.purchase = "blocked";
+  a.reasons = ["SPLIT_AGGREGATED"];
+  await tid(page, "purchase-refresh").click();
+  await expect(tid(page, "purchase-reasons")).toContainText("split purchase");
+  await expect(tid(page, "purchase-next")).toContainText("What you can do:");
+  await expect(tid(page, "purchase-reasons")).not.toContainText("SPLIT_AGGREGATED");
+  a.purchase = "paid";
+  a.reasons = [];
+  a.summary = false;
+  await tid(page, "purchase-refresh").click();
+  await expect(tid(page, "purchase-checked")).toContainText("Could not read every status");
+  await page.waitForResponse((r) => r.url().endsWith("/purchase")); // a paid purchase that wasn't read is tried again
+  await expect(tid(page, "purchase-checked")).toContainText("Could not read every status");
+  a.summary = true;
   await page.reload();
   await expect(tid(page, "purchase-state")).toHaveText("Paid");
   await tid(page, "guided-demo-open").click();
@@ -221,6 +315,27 @@ test.describe("the independent Verifier", () => {
     await expect(tid(page, "verify-verdict")).toHaveAttribute("data-result", "pass");
     await expect(tid(page, "verify-outcome")).toHaveAttribute("data-outcome", "not_paid");
     await expect(tid(page, "verify-outcome")).toContainText("No payment was made");
+  });
+
+  test("says when it checked, checks again on request, and by itself when an unpaid purchase's tab comes back into view", async ({ page }) => {
+    await open(page, "stopped");
+    await expect(tid(page, "verify-status")).toHaveText(/^Finished: verified\. Checked at \d+:\d\d:\d\d/);
+    let reads = 0;
+    page.on("request", (r) => { if (r.url().includes("/api/receipts/chain")) reads += 1; });
+    await tid(page, "verify-again").click();
+    await expect(tid(page, "verify-again")).toBeVisible();
+    expect(reads).toBe(1);
+    await page.waitForTimeout(2100);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect.poll(() => reads).toBe(2);
+    await open(page, "paid");
+    await page.reload();
+    await expect(tid(page, "verify-outcome")).toContainText("Paid");
+    const before = reads;
+    await page.waitForTimeout(2100);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await page.waitForTimeout(300);
+    expect(reads).toBe(before);
   });
 
   test("genuine receipts for another request are not verified for the one asked about", async ({ page }) => {

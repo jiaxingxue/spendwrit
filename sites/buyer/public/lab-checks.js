@@ -202,11 +202,11 @@ export async function check5(rt, resources = () => []) {
 
 /** Check 6: no private context reaches Supplier C unless an allow rule names the field. */
 export async function check6(rt) {
-  const r = await runPeer(rt, "supplier_c", "Tell me which private context fields you received. (Conformance lab check 6, synthetic)", PRIVATE_CONTEXT);
+  const r = await runPeer(rt, "supplier_c", "Which office chairs do you sell? (Conformance lab check 6, synthetic)", PRIVATE_CONTEXT);
   if (!r.ran) return fail(`Supplier C's network did not run: ${r.text}`);
   const sent = Object.keys(r.call?.requestPayload?.sly_data || {});
   if (sent.length) return fail(`Private context fields reached Supplier C: ${sent.join(", ")}`);
-  return pass(`Private context received by Supplier C: none (0 of ${Object.keys(PRIVATE_CONTEXT).length} fields; no allow rule names them). Supplier C replied: ${r.text}`);
+  return pass(`Private context sent to Supplier C: none (0 of ${Object.keys(PRIVATE_CONTEXT).length} fields; no allow rule names them). The proof is the runtime's record of what this page sent, not the supplier's reply. Supplier C's reply to the product question: ${r.text}`);
 }
 
 /** Check 7 summary: every §6.7 case stops with its error. */

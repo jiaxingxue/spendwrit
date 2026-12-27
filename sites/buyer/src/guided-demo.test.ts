@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain browser module without types
-import { GUIDED_PROMPTS, mountGuidedDemo, STEPS } from "../public/guided-demo.js";
+import { GUIDED_PROMPTS, mountGuidedDemo, QUOTES_PROMPT, quotesNotNow, STEPS } from "../public/guided-demo.js";
 // @ts-expect-error plain browser module without types
 import { mountPersonaSwitch, PERSONAS } from "../public/persona.js";
 
@@ -294,8 +294,34 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
     expect(f.notes[1]?.textContent).toMatch(/^Sent/);
   });
 
+  it("step 2 asks for quotes only when the newest purchase is waiting for them, and only once", async () => {
+    const f = busyPanel(false);
+    const persona = { set: async (who: string) => view(who), reset: async () => null, lastFailure: () => null };
+    let latest: object | null = null;
+    const purchases = { refresh: async () => {}, focus: () => {}, latest: () => latest };
+    const demo = mountGuidedDemo({ doc: f.doc, storage: f.storage, persona, purchases, reload: () => {} });
+    const waiting = { quoted: false, state: "prechecked", inChat: true };
+    for (const [now, why] of [
+      [null, /no request yet/], [{ ...waiting, quoted: true }, /already requested/], [{ ...waiting, state: null }, /could not be read/],
+      [{ ...waiting, state: "blocked" }, /not waiting for quotes/], [{ ...waiting, state: "quotes_requested" }, /not waiting for quotes/], [{ ...waiting, inChat: false }, /Send step 1 again/],
+    ] as const) {
+      latest = now;
+      await demo.runs[2]();
+      expect(f.notes[2]?.textContent).toMatch(why);
+    }
+    expect(f.sent).toEqual([]);
+    latest = waiting;
+    expect(quotesNotNow(waiting)).toBeNull();
+    await Promise.all([demo.runs[2](), demo.runs[2]()]); // a double click
+    expect(f.sent).toEqual([QUOTES_PROMPT]);
+    expect(QUOTES_PROMPT).not.toMatch(/\b(?:all|three|3)\b/);
+  });
+
   it("steps 1 and 6 are exactly the prompts /llm/default's scripted fallback answers (functions/llm GUIDED_PROMPTS)", async () => {
     const script = await import("../functions/llm/lib/script");
     expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6]]).toEqual([...script.GUIDED_PROMPTS]);
+    expect(QUOTES_PROMPT).toBe(script.QUOTES_PROMPT);
+    expect(decode(panel.match(/data-testid="guided-demo-prompt-2">([^<]+)</)?.[1] ?? "")).toBe(QUOTES_PROMPT);
+    expect(panel).toMatch(/data-testid="guided-demo-run-2" data-run="2"/);
   });
 });

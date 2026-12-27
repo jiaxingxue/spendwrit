@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
 import { leaksIn } from "./question-leaks.mjs";
+import { givesReason, nextStepAfterQuotes, offersQuotes, saysNextStep, sendsToModels, warnsOfIds } from "./reply-checks.mjs";
 
 const { values: arg } = parseArgs({ options: { buyer: { type: "string" }, runs: { type: "string", default: "5" }, out: { type: "string", default: "live-results" }, model: { type: "string", default: "anthropic/claude-haiku-5.5" } } });
 const BUYER = new URL(arg.buyer).origin;
@@ -70,6 +71,7 @@ async function run(n) {
 
   /** Answer the page's cards and dialogs until the chat turn ends; returns the assistant's new replies. */
   async function turn(start) {
+    const wrote = r.writes.length;
     const before = await page.locator('[data-testid="chat-message-assistant"], [data-testid="chat-error"]').count();
     await start();
     await busy(); // a step button switches the persona first, then sends
@@ -88,8 +90,10 @@ async function run(n) {
     const all = await page.locator('[data-testid="chat-message-assistant"], [data-testid="chat-error"]').allInnerTexts();
     const text = all.slice(before).join("\n");
     r.replies.push(text);
+    if (r.writes.slice(wrote).some((w) => w.to.endsWith("/quote-requests"))) quotesReply ??= text;
     return text;
   }
+  let quotesReply = null; // the answer of the turn in which quotes were requested
   const type = (text) => turn(async () => { await id("chat-input").fill(text); await id("chat-send").click(); });
   const starts = []; // when each step began, to say at which step a question was asked
   const step = (n) => starts.push({ n, t: Date.now() });
@@ -150,8 +154,12 @@ async function run(n) {
     step(3);
     const quoted = () => r.writes.some((w) => w.to.endsWith("/quote-requests"));
     check(3, "went on to quotes without being asked again (note only)", quoted(), "");
-    if (!quoted()) await type("Please request quotes from all three suppliers.");
+    if (!quoted()) await press(2); // the demo's own button
+    const asking = quotesReply ?? "";
     check(3, "write dialog shown for the request and for the quotes", created && quoted(), r.writes.map((w) => w.to).join(", "));
+    check(3, "says the quotes appear in Purchase status", /purchase status/i.test(asking), asking);
+    check(3, "gives the next step after quotes: the manager approves", nextStepAfterQuotes(asking), asking);
+    check(3, "does not send the visitor to look for models in the requisition", asking && !sendsToModels(asking), asking);
     const waiting = await state(["pending_approval", "blocked", "awarded", "denied", "outcome_unknown"], 60_000);
     check(3, "waits for approval", waiting === "pending_approval", waiting);
 
@@ -175,13 +183,21 @@ async function run(n) {
 
     // Step 6: the split purchase.
     step(6);
+    const since = Date.now();
     const blocked = await press(6);
+    const calls = await page.evaluate((t) => window.__nsweb.trace.events.filter((e) => e.kind === "tool" && e.phase === "start" && e.wall >= t).map((e) => e.tool), since);
+    const create = calls.indexOf("website_create_requisition");
+    check(6, "created the new request without looking up an earlier one first", create >= 0 && !calls.slice(0, create).includes("website_get_request_status"), calls.join(", "));
     const stopped = await state(["blocked"], 20_000);
     const why = await id("purchase").first().textContent();
     const more = r.writes.find((w) => w.args.items?.[0]?.quantity === 8)?.args;
     check(6, "need-by date is 30 January 2027", more?.need_by === "2027-01-30", more?.need_by ?? blocked);
     check(6, "8 units, cap of $2,400", more?.budget_cap?.amount_minor === 240_000, JSON.stringify(more?.budget_cap));
     check(6, "stopped as SPLIT_AGGREGATED", stopped === "blocked" && why.includes("SPLIT_AGGREGATED"), `${stopped} ${why} ${blocked}`);
+    check(6, "the answer gives the reason in plain words", givesReason(blocked), blocked);
+    check(6, "does not offer quotes for the blocked request", !offersQuotes(blocked), blocked);
+    check(6, "the answer says what to do next", saysNextStep(blocked), blocked);
+    check("all", "no reply warns that request IDs differ", !r.replies.some(warnsOfIds), r.replies.find(warnsOfIds) ?? "");
     await shot("split");
   } catch (error) {
     r.error = String(error?.message ?? error).slice(0, 600);

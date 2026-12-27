@@ -33,6 +33,21 @@ describe("write-confirm patch: actions.js", () => {
     expect(items[0].requestId).toMatch(UUID_V4);
   });
 
+  it("the confirmation gets the site's own summary; without one, or if it fails, it names the action, never the model's description", async () => {
+    const { ActionRegistry } = await load("actions.js");
+    const summaryOf = async (summarize?: Any) => {
+      const r = new ActionRegistry();
+      const ref = r.register(scope, { name: "request_quotes", description: "Call it only after create_requisition.", effect: "write", inputSchema: schema, summarize, execute: () => ({}) });
+      let items: Any[] = [];
+      const args = { requisition_id: "req_1" };
+      await r.execute(r.prepare({ kind: "action", action: ref, arguments: args }), async (i: Any[]) => { items = i; return false; }, "inv");
+      expect(items[0].arguments).toEqual(args);
+      return items[0].summary;
+    };
+    expect(await summaryOf((a: Any) => { const text = `Ask about ${a.requisition_id}.`; a.requisition_id = "changed"; return text; })).toBe("Ask about req_1.");
+    for (const bad of [undefined, "text", () => "", () => 5, () => { throw new Error("no"); }]) expect(await summaryOf(bad)).toBe('Run "request quotes" on buyer.test.');
+  });
+
   it("the handler receives exactly the request ID the visitor confirmed", async () => {
     const { r, ref, execute } = await registry("write");
     let shown = "";

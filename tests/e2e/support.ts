@@ -44,6 +44,11 @@ export function reply(body: Body, plan: Step[]): { status: number; contentType: 
     const name = "tool" in s && !afterTool ? offered.find((n) => s.tool.test(n)) : undefined;
     if (name && "args" in s) { msg = { role: "assistant", content: null, tool_calls: [{ id: `call_${name}`, type: "function", function: { name, arguments: JSON.stringify(s.args) } }] }; break; }
   }
+  return completion(body, msg);
+}
+
+/** One assistant message as an OpenAI-compatible answer, streamed when the request asks for that. */
+export function completion(body: { stream?: boolean }, msg: object): { status: number; contentType: string; body: string } {
   const finish = "tool_calls" in msg ? "tool_calls" : "stop";
   if (!body.stream) return { status: 200, contentType: "application/json", body: JSON.stringify({ id: "scripted", object: "chat.completion", choices: [{ index: 0, message: msg, finish_reason: finish }] }) };
   const delta = "tool_calls" in msg ? { role: "assistant", tool_calls: (msg.tool_calls as object[]).map((c, index) => ({ index, ...c })) } : msg;

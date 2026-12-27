@@ -244,7 +244,7 @@ describe("guardSuppliers", () => {
   it("is put on the engine by the Buyer Desk page, statically imported", () => {
     const site = readFileSync(resolve(import.meta.dirname, "../public/site.js"), "utf8");
     expect(site).toMatch(/^import \{ guardSuppliers \} from "\.\/consent\/supplier-guard\.js";$/m);
-    expect(site).toMatch(/const engine = await startAssistant\(\);[\s\S]*if \(engine\) guardSuppliers\(engine/);
+    expect(site).toMatch(/const engine = await startAssistant\([^;]*\);[\s\S]*if \(engine\) guardSuppliers\(engine/);
   });
 });
 

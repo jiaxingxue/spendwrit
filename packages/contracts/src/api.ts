@@ -1,6 +1,8 @@
-import type { ActorId, Id, ReceiptId, RequestId, Sha256B64u, Timestamp } from "./common.js";
+import type { ActorId, Id, IsoDate, ReceiptId, RequestId, Sha256B64u, Supplier, Timestamp } from "./common.js";
+import type { Money } from "./money.js";
 import type { OutcomeLevel } from "./outcome.js";
 import type { ReasonCode } from "./reason-codes.js";
+import type { ReceiptEvent } from "./receipts.js";
 
 export type RequestState =
   | "not_found"
@@ -51,6 +53,29 @@ export type RequestStatus =
       updated_at: Timestamp;
     }
   | { request_id: RequestId; known: false; state: "not_found"; updated_at: Timestamp };
+
+/** schemas/purchase-summary.json: one supplier asked in the newest quote round. */
+export interface PurchaseQuote {
+  supplier: Supplier;
+  status: "waiting" | "chosen" | "not_chosen" | "excluded" | "refused" | "no_answer";
+  /** Only from a quote whose signature was verified. */
+  total?: Money;
+  delivery_by?: IsoDate;
+  reason_codes: ReasonCode[];
+}
+
+/** schemas/purchase-summary.json */
+export interface PurchaseSummary {
+  request_id: RequestId;
+  requisition_id: Id;
+  items: { description: string; quantity: number; requirements: string[] }[];
+  budget_cap: Money;
+  need_by: IsoDate;
+  quotes: PurchaseQuote[];
+  newest_receipt?: { receipt_id: ReceiptId; event: ReceiptEvent; recorded_at: Timestamp };
+  contract_version: "1.0.0";
+  synthetic: true;
+}
 
 export interface PasskeyStepUp {
   method: "webauthn_passkey";

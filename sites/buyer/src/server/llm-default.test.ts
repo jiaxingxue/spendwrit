@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import { QUOTA_OUT_TEXT, SIMULATE_BUDGET_SPENT, SIMULATE_HEADER } from "../../../../packages/contracts/src/llm";
 import { BudgetLedger, LlmBudget, RESERVE_OPENS_AT, budgetClient, limitsFrom, spendable, type BudgetNamespace, type LedgerStorage } from "../../functions/llm/lib/budget";
 import { MAX_BODY_BYTES, UPSTREAM_DOWN, costMicros, configFrom, handleDefault, upstreamBody, visitorHash, type LlmEnv } from "../../functions/llm/lib/handler";
-import { GUIDED_PROMPTS } from "../../functions/llm/lib/script";
+import { GUIDED_PROMPTS, QUOTES_PROMPT } from "../../functions/llm/lib/script";
 
 const SITE_KEY = "sk-or-test-SITE-KEY-SERVER-ONLY";
 const VISITOR_KEY = "sk-test-VISITOR-KEY-DO-NOT-SEND";
@@ -571,6 +571,47 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
       const next = await ask({ messages: turn(GUIDED_PROMPTS[0], "requisition_agent", { cruse: 1, text: m.content }), tools: frontTools });
       expect(next.tool_calls).toBeUndefined();
     }
+    expect(router.sent).toHaveLength(0);
+  });
+
+  it("guided demo step 2: with the budget spent, asking for quotes finds the chat's newest request and asks once", async () => {
+    const router = mockRouter();
+    const headers = { [SIMULATE_HEADER]: SIMULATE_BUDGET_SPENT };
+    const env = { ...ENV, LLM_BUDGET: namespace().ns };
+    const tool = (name: string) => ({ type: "function", function: { name, parameters: { type: "object" } } });
+    const ask = async (body: object) => (await (await handleDefault({ request: chatRequest(body, headers), env }, { fetch: router.fetch })).json()).choices[0].message;
+    const frontTools = [tool("requisition_agent"), tool("quote_collector")];
+    const id = "0b8f6a52-3c1d-4e7a-9f20-5d6c7b8a9e01";
+    const press = (...said: string[]) => [...said.flatMap((content) => [{ role: "user", content: GUIDED_PROMPTS[0] }, { role: "assistant", content }]), { role: "user", content: QUOTES_PROMPT }];
+    const then = (messages: object[], name: string, text: string) => ask({ messages: [...messages, { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name, arguments: "{}" } }] }, { role: "tool", tool_call_id: "c1", content: JSON.stringify({ cruse: 1, text }) }], tools: frontTools });
+    const args = (m: { tool_calls: { function: { name: string; arguments: string } }[] }) => [m.tool_calls[0]!.function.name, JSON.parse(m.tool_calls[0]!.function.arguments)];
+
+    // A requisition ID in the chat: straight to the quote collector, for the newest one, then done.
+    const known = press("Requisition req_older1 was made.", "Your requisition req_Yx3uCIeF5Y3w5PIf is ready. Shall I get quotes?");
+    const direct = args(await ask({ messages: known, tools: frontTools }));
+    expect(direct).toEqual(["quote_collector", { request: "Request binding quotes for req_Yx3uCIeF5Y3w5PIf from all three suppliers." }]);
+    const collected = await ask({ messages: [{ role: "user", content: direct[1].request }], tools: [tool("website_request_quotes")] });
+    expect(args(collected)[1]).toMatchObject({ requisition_id: "req_Yx3uCIeF5Y3w5PIf" });
+    const end = await then(known, "quote_collector", "The quote step has finished; its result is shown above, including the reason if no quotes were requested.");
+    expect(end.tool_calls).toBeUndefined();
+    expect(end.content).toMatch(/^The quote step has finished.*Guided demo, scripted reply/);
+
+    // Only a request ID, as a live model often answers: it is looked up first, and only a waiting request goes on.
+    const byRequest = press(`Done. The request ID is ${id}.`);
+    const look = args(await ask({ messages: byRequest, tools: frontTools }));
+    expect(look[0]).toBe("requisition_agent");
+    const lookup = await ask({ messages: [{ role: "user", content: look[1].request }], tools: [tool("website_create_requisition"), tool("website_get_request_status")] });
+    expect(args(lookup)).toEqual(["website_get_request_status", { request_id: id }]);
+    const answer = (state: string) => ask({ messages: [{ role: "user", content: look[1].request }, { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "website_get_request_status", arguments: "{}" } }] }, { role: "tool", tool_call_id: "c1", content: JSON.stringify({ status: "succeeded", result: { known: true, state, requisition_id: "req_Yx3uCIeF5Y3w5PIf" } }) }], tools: [tool("website_get_request_status")] });
+    expect(args(await then(byRequest, "requisition_agent", (await answer("prechecked")).content))[0]).toBe("quote_collector");
+    const no = await then(byRequest, "requisition_agent", (await answer("quotes_requested")).content);
+    expect(no.tool_calls).toBeUndefined();
+    expect(no.content).toMatch(/^That request is not ready for quotes/);
+
+    // Nothing to ask about: it says so and calls nothing.
+    const none = await ask({ messages: [{ role: "user", content: QUOTES_PROMPT }], tools: frontTools });
+    expect(none.tool_calls).toBeUndefined();
+    expect(none.content).toMatch(/^I can't see a request in this chat/);
     expect(router.sent).toHaveLength(0);
   });
 

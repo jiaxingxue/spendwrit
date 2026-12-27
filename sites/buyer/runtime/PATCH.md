@@ -8,7 +8,7 @@ nsdeploy `53a787c` with the agentic-web edits listed in `vendor/README.md`. Apac
 see `vendor/LICENSE.txt`.
 
 SpendWrit changes it in one small patch, [`write-confirm.patch`](write-confirm.patch)
-(5 files, +98/-22 lines). Every other file is byte-for-byte upstream. `pin.json` records
+(5 files, +110/-23 lines). Every other file is byte-for-byte upstream. `pin.json` records
 the SHA-256 of each upstream file, and `src/runtime/pin.test.ts` proves, offline, that
 reverse-applying the patch to `vendor/` gives exactly those files.
 
@@ -33,8 +33,8 @@ over the fallback of marking every state change `irreversible`, because the buye
 | File | Change |
 |---|---|
 | `runner.js` | A `write` action, like an `irreversible` one, is offered to the agents only when the page has a confirmation dialog, and every call to it goes through that dialog (`effect !== "read"` instead of `effect === "irreversible"`). A partner's write is still confirmed in the partner's own window. |
-| `actions.js` | An action definition may declare `destination: {method, path}` (a same-origin path; `{name}` is filled from the arguments). Before the confirmation, the registry creates one browser-generated UUID v4 request ID per action (`crypto.randomUUID()`) and passes `destination`, `requestId` and the arguments to the dialog. The handler receives that same request ID, which the buyer's dispatch sends as `Idempotency-Key`. (Upstream used `<invocation>:<index>`, which the visitor never saw.) |
-| `action-transport.js` | The dialog (`reviewActions`) shows, for each action, the destination, the arguments as JSON and the request ID in separate elements, with "Confirm and send" and "Don't send" buttons. Declining sends nothing. The elements carry the buyer's UI test IDs (`write-confirm-dialog`, `-destination`, `-args`, `-request-id`, `-approve`, `-deny`; `tests/e2e/SELECTORS.md`). A manifest whose `actions.agentTools` names an action twice is refused before any action module loads. |
+| `actions.js` | An action definition may declare `destination: {method, path}` (a same-origin path; `{name}` is filled from the arguments). Before the confirmation, the registry creates one browser-generated UUID v4 request ID per action (`crypto.randomUUID()`) and passes `destination`, `requestId` and the arguments to the dialog. A definition may also carry `summarize(args)`, the site's own function that says in plain words what the action does; the registry calls it with a copy of the validated arguments and passes the text as `summary` (if it is missing or throws, the dialog names the action and the site). The handler receives that same request ID, which the buyer's dispatch sends as `Idempotency-Key`. (Upstream used `<invocation>:<index>`, which the visitor never saw.) |
+| `action-transport.js` | The dialog (`reviewActions`) opens, for each action, with that plain summary. Under "Technical details", always visible because spec §3.1 requires it, it shows the destination, the arguments as JSON and the request ID in separate elements, with "Confirm and send" and "Don't send" buttons. The action's description is not shown: it is written for the model. Declining sends nothing. The elements carry the buyer's UI test IDs (`write-confirm-dialog`, `-summary`, `-destination`, `-args`, `-request-id`, `-approve`, `-deny`; `tests/e2e/SELECTORS.md`). A manifest whose `actions.agentTools` names an action twice is refused before any action module loads. |
 | `kernel.js` | `validateNetwork` rejects two agents or tools with the same name (`Duplicate agent or tool name '<name>'.`). The engine runs it on the top network and on every peer network before any model call. |
 | `index.js` | The "website actions connected" line says that every action that changes something asks first, and marks write actions "(asks you first)". |
 
@@ -45,7 +45,7 @@ same action twice.
 ## Checks
 
 - `src/runtime/pin.test.ts`: pin, reverse-apply, untouched files unchanged, patch size.
-- `src/runtime/patch.test.ts`: dialog payload (destination, arguments, UUID v4 request ID),
+- `src/runtime/patch.test.ts`: dialog payload (summary, destination, arguments, UUID v4 request ID),
   declining runs nothing, the handler gets the confirmed ID, reads need no dialog, the
   duplicate-name checks.
 - `tests/e2e/controls.spec.ts` (WS11): the dialog appears before `create_requisition` and

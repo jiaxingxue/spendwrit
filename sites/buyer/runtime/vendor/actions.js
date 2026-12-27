@@ -111,6 +111,14 @@ export function describeDestination(entry, args) {
   return `${entry.destination.method} ${origin}${path}`;
 }
 
+// SpendWrit patch: one or two plain sentences on what this action does, for the confirmation
+// dialog. The site's own summarize(args) writes them from the validated arguments; no agent does.
+export function describeAction(entry, args) {
+  let text;
+  try { text = entry.summarize?.(cloneData(args)); } catch { /* the dialog names the action instead */ }
+  return typeof text === "string" && text ? text : `Run "${entry.name.replace(/_/g, " ")}" on ${new URL(entry.base).host}.`;
+}
+
 export class ActionRegistry {
   constructor() { this.entries = new Map(); this.sequence = 0; this.discoveryIssues = []; }
   register(scope, definition, execute = definition.execute) {
@@ -129,7 +137,7 @@ export class ActionRegistry {
     // slyData: the private sly_data keys the action reads and writes. Values pass outside
     // the model's messages: the action gets them in its context and returns them in its
     // result's sly_data field, which the runtime takes out before the model sees it.
-    const entry = { ref, name, description, inputSchema, outputSchema, effect, availability, callerOrigins, timeoutMs, confirmsInWindow: confirmsInWindow === true, slyData: slyDataPolicy(slyData), destination: checkDestination(destination), ...scope, execute };
+    const entry = { ref, name, description, inputSchema, outputSchema, effect, availability, callerOrigins, timeoutMs, confirmsInWindow: confirmsInWindow === true, slyData: slyDataPolicy(slyData), destination: checkDestination(destination), summarize: typeof definition.summarize === "function" ? definition.summarize : null, ...scope, execute };
     this.entries.set(ref, entry);
     return ref;
   }
@@ -185,7 +193,7 @@ export class ActionRegistry {
     // (invocationId is no longer part of it).
     const requestIds = plan.map(() => crypto.randomUUID());
     // Confirm the immutable complete payload before any action begins.
-    if (!await confirm(plan.map(({ entry, args }, i) => ({ action: entry.name, description: entry.description, origin: new URL(entry.base).origin, effect: entry.effect, destination: describeDestination(entry, args), requestId: requestIds[i], arguments: cloneData(args) })))) return null;
+    if (!await confirm(plan.map(({ entry, args }, i) => ({ action: entry.name, description: entry.description, summary: describeAction(entry, args), origin: new URL(entry.base).origin, effect: entry.effect, destination: describeDestination(entry, args), requestId: requestIds[i], arguments: cloneData(args) })))) return null;
     const receipts = [];
     for (let i = 0; i < plan.length; i++) {
       const { entry, args } = plan[i];

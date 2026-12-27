@@ -21,6 +21,11 @@ export function when(timestamp) {
   return new Date(timestamp).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** A time of day in the visitor's own time zone, for "checked" lines. */
+export function clock(ms = Date.now()) {
+  return new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" });
+}
+
 /**
  * A same-origin JSON call with a time limit: { status, body, headers }, where body is null when it
  * is not JSON. Throws when there is no complete answer (network error or timeout).
