@@ -6,7 +6,8 @@
 // The page must keep working when the assistant fails to load.
 /* global document, window */
 import { mountActivityLog } from "./activity-log.js";
-import { startAssistant, tagChat } from "./assistant.js";
+import { addToday, startAssistant, tagChat } from "./assistant.js";
+import { guardSuppliers } from "./consent/supplier-guard.js";
 import { mountGuidedDemo } from "./guided-demo.js";
 import { mountInbox } from "./inbox.js";
 import { mountPersonaSwitch } from "./persona.js";
@@ -27,5 +28,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   });
   const persona = mountPersonaSwitch({ onSigned: (view) => { void purchases?.setPersona(view); void inbox?.setPersona(view); } });
   mountGuidedDemo({ persona, inbox, purchases });
-  await startAssistant({ onReady: (runtime) => activity?.follow(runtime) });
+  const engine = await startAssistant({ onReady: (runtime) => activity?.follow(runtime) });
+  // Fixed checks on what suppliers are asked and what comes back (src/consent/supplier-guard.js).
+  if (engine) guardSuppliers(engine, { onSession: (session) => addToday(session.network) });
 }

@@ -202,7 +202,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     function choices() {
       const buttons = ["approve", "deny"].map((decision) => {
         const why = whyNot(card, persona, decision);
-        const button = el("button", { type: "button", "data-testid": `approval-${decision}`, "data-decision": decision, ...(decision === "approve" ? { class: "primary" } : {}), ...(why ? { disabled: "", "aria-describedby": `${heading}-why` } : {}) }, decision === "approve" ? "Approve" : "Deny");
+        const button = el("button", { type: "button", "data-testid": `approval-${decision}`, "data-decision": decision, ...(decision === "approve" ? { class: "primary" } : {}), ...(why ? { disabled: "", "aria-describedby": `${heading}-why` } : {}) }, decision === "approve" ? "Review and approve" : "Deny");
         button.addEventListener("click", () => confirm(decision));
         return button;
       });

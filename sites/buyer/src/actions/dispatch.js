@@ -153,6 +153,8 @@ export async function send(definition, args, context, fetchImpl = fetch) {
  * already happened, so a slow or failed read leaves its answer as it was.
  */
 const REASON_MS = 4000;
+/** Said after quotes were requested. It must hold whatever the suppliers answer. */
+const QUOTES_NEXT = "Quotes usually arrive within moments and appear under Purchase status on this page. If it then says the purchase is waiting for manager approval, switch to the manager and select Review and approve in the approver inbox.";
 export async function inWords(data, explain, readStatus) {
   if (!data || typeof data !== "object") return data;
   let codes = data.reason_codes ?? (data.reason_code ? [data.reason_code] : []);
@@ -162,7 +164,8 @@ export async function inWords(data, explain, readStatus) {
     try { codes = (await Promise.race([readStatus(data.request_id), late]))?.reason_codes ?? []; } catch { /* the status can still be asked for */ } finally { clearTimeout(timer); }
   }
   const { why, next } = explain(codes);
-  return { ...data, ...(why.length ? { why_in_plain_words: why.join(" ") } : {}), ...(next ? { what_the_visitor_can_do: next } : {}) };
+  if (data.state === "quotes_requested") return { ...data, what_the_visitor_can_do: QUOTES_NEXT };
+  return { ...data, ...(data.state === "blocked" ? { quotes: "Not possible for this request: the authority refuses them once it is blocked. Do not offer them." } : {}), ...(why.length ? { why_in_plain_words: why.join(" ") } : {}), ...(next ? { what_the_visitor_can_do: next } : {}) };
 }
 
 /**

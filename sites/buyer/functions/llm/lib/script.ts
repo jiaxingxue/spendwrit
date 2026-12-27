@@ -59,6 +59,8 @@ const READY = new RegExp(`Requisition (${REQ_ID}) is created and ready for quote
 const quotesText = (id: string) => `Request binding quotes for ${id} from all three suppliers.`;
 // True whatever the result was: sent, declined in the write dialog, refused or unclear.
 const QUOTES_DONE = "The quote step has finished; its result is shown above, including the reason if no quotes were requested.";
+/** Holds whether or not the quotes were requested, and whatever the suppliers answer. */
+const QUOTES_NEXT = "Requested quotes usually arrive within moments and appear under Purchase status. If it then says the purchase is waiting for manager approval, switch to the manager and select Review and approve.";
 const ASK_QUOTES = new RegExp(`Request binding quotes for (${REQ_ID}) from all three suppliers\\.`);
 
 /**
@@ -123,7 +125,7 @@ export function scriptedMessage(body: ChatBody): AssistantMessage | null {
     if (result !== null) {
       const ready = READY.exec(result)?.[1];
       if (ready) return call(collector, { request: quotesText(ready) });
-      return { role: "assistant", content: `${result.includes(QUOTES_DONE) ? `${QUOTES_DONE} Purchase status shows how far the purchase has got.` : NOT_READY} ${NOTE}` };
+      return { role: "assistant", content: `${result.includes(QUOTES_DONE) ? `${QUOTES_DONE} ${QUOTES_NEXT}` : NOT_READY} ${NOTE}` };
     }
     const about = newestMention(messages);
     if (!about) return { role: "assistant", content: `I can't see a request in this chat. Send the request from step 1 first. ${NOTE}` };
@@ -137,7 +139,7 @@ export function scriptedMessage(body: ChatBody): AssistantMessage | null {
       const ready = READY.exec(result)?.[1];
       if (collector && ready) return call(collector, { request: quotesText(ready) });
       const kept = [...messages].reverse().map((m) => READY.exec(textOf(m))?.[1]).find(Boolean);
-      if (collector && result.includes(QUOTES_DONE)) return { role: "assistant", content: `${QUOTES_DONE}${kept ? ` The requisition is ${kept}.` : ""} Purchase status shows how far the purchase has got. ${NOTE}` };
+      if (collector && result.includes(QUOTES_DONE)) return { role: "assistant", content: `${QUOTES_DONE}${kept ? ` The requisition is ${kept}.` : ""} ${QUOTES_NEXT} ${NOTE}` };
       const created = find("create_requisition") && precheckedId(result);
       if (created) return { role: "assistant", content: `${readyText(created)} ${NOTE}` };
     }

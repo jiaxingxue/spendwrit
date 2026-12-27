@@ -117,6 +117,12 @@ describe("activity list", () => {
     expect(row("tool", { tool: "website_get_decision", toolKind: "website" }, { status: "error", error: "HTTP 500: PRIVATE-TEXT" }).row).toMatchObject({ result: "Failed: HTTP 500", tone: "bad" });
   });
 
+  it("tells when this page's own checks stopped a question or set an answer aside", () => {
+    const note = (kind: string, fields: object) => { trace.note(kind, fields); return activityRow(trace.events.at(-1), trace, place); };
+    expect(note("supplier_question_refused", { peerOrigin: "spendwrit-supplier-a.test", problems: ["PRIVATE"] })).toMatchObject({ what: "Stopped a question to Supplier A (spendwrit-supplier-a.test)", result: "Not sent: it held something suppliers must not see" });
+    expect(note("supplier_answer_replaced", { peerOrigin: "spendwrit-supplier-b.test", reason: "catalogue not read" })).toMatchObject({ result: "Its catalogue was not read" });
+  });
+
   it("shows no message, question, argument or answer", () => {
     const secret = "PRIVATE-TEXT";
     const rows = [

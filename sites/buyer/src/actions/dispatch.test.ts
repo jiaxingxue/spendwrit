@@ -109,11 +109,12 @@ describe("site-action dispatch", () => {
       expect(result).toMatchObject(blocked);
       expect(result.why_in_plain_words).toBe("Together with other recent requests for the same kind of item, this goes over a spending limit, so it counts as a split purchase.");
       expect(result.what_the_visitor_can_do).toMatch(/one request/);
+      expect(result.quotes).toMatch(/^Not possible for this request/);
     });
 
     it("the write's own answer stands when the reason can't be read, or not in time", async () => {
       const answers = (status: () => Promise<Response>) => (path: string) => (path === "/api/requisitions" ? Promise.resolve(json(200, blocked)) : status());
-      expect(await run("create_requisition", create, answers(async () => json(503, {})))).toEqual(blocked);
+      expect(await run("create_requisition", create, answers(async () => json(503, {})))).toMatchObject(blocked);
       vi.useFakeTimers();
       try {
         let asked = () => {};
@@ -121,8 +122,14 @@ describe("site-action dispatch", () => {
         const slow = run("create_requisition", create, answers(() => { asked(); return new Promise(() => {}); }));
         await reading;
         await vi.advanceTimersByTimeAsync(5000);
-        expect(await slow).toEqual(blocked);
+        expect(await slow).toMatchObject(blocked);
       } finally { vi.useRealTimers(); }
+    });
+
+    it("after quotes were requested, says where they appear and what comes next, and claims no result", async () => {
+      const result = await run("request_quotes", { requisition_id: "req_2", supplier_ids: ["spendwrit-supplier-a"] }, async () => json(202, { ...blocked, action: "request_quotes", state: "quotes_requested" }));
+      expect(result.what_the_visitor_can_do).toMatch(/within moments.*Purchase status.*If it then says.*switch to the manager/);
+      expect(result.why_in_plain_words).toBeUndefined();
     });
 
     it("a request that went through asks nothing more and gets no reason; a refusal gets one", async () => {

@@ -171,7 +171,9 @@ describe("Conformance lab peer checks 4 to 6 (runner.js dispatchToolCall)", () =
     const { check6, PRIVATE_CONTEXT } = await lab();
     const r = await check6(rt);
     expect(r.status, r.text).toBe("pass");
-    expect(r.text).toMatch(/none/i);
+    expect(r.text).toMatch(/^Private context sent to Supplier C: none \(0 of 4 fields/);
+    expect(r.text).toMatch(/proof is the runtime's record of what this page sent, not the supplier's reply/);
+    expect(calls.some((c) => JSON.stringify(c.init?.body ?? "").includes("Which office chairs do you sell?"))).toBe(true);
     for (const v of Object.values(PRIVATE_CONTEXT) as string[]) {
       expect(r.text).not.toContain(v);
       for (const c of calls) expect(JSON.stringify(c.init?.body ?? ""), c.url).not.toContain(v);

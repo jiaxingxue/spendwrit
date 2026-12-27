@@ -63,13 +63,13 @@
         </li>
         <li data-testid="guided-demo-step-4" data-step="4">
           <h3>Switch to manager and approve</h3>
-          <p>Use the labelled persona switch to act as the <em>manager</em>, then approve the card in the approver inbox.</p>
+          <p>Use the labelled persona switch to act as the <em>manager</em>, then approve the card in the approver inbox: <strong>Review and approve</strong> shows what will be sent, and nothing is sent until you confirm there.</p>
           <p class="look-for"><strong>Look for:</strong> the requester cannot approve their own request; the price and items on the card are the ones the supplier signed, next to the other quotes. <strong>Control:</strong> separation of duties and human approval.</p>
           <p class="step-actions"><button type="button" data-testid="guided-demo-run-4" data-run="4">Switch to manager and open the inbox</button> <label><input type="checkbox" data-testid="guided-demo-done-4" data-done="4"> Done</label></p>
         </li>
         <li data-testid="guided-demo-step-5" data-step="5">
           <h3>See "paid", the receipt and the Verifier</h3>
-          <p>The purchase status moves from "Checkout pending" to "Paid" and links to its receipts. The single-use card is authorized on the <strong data-testid="guided-demo-card-network">Simulated card network</strong>: the mandate and webhook checks are real, the card network is simulated.</p>
+          <p>Checkout runs by itself after the approval, so the purchase status may go straight to "Paid". It links to the receipts, and those show each checkout step in the Verifier. The single-use card is authorized on the <strong data-testid="guided-demo-card-network">Simulated card network</strong>: the mandate and webhook checks are real, the card network is simulated.</p>
           <p class="look-for"><strong>Look for:</strong> every check passes in the independent Verifier. <strong>Control:</strong> signed mandate, single-use card, verifiable receipt chain.</p>
           <p class="step-actions"><button type="button" data-testid="guided-demo-run-5" data-run="5">Show the purchase status</button> <a data-testid="guided-demo-verifier" href="https://spendwrit-verifier.pages.dev/" target="_blank" rel="noopener noreferrer">Open the Verifier</a> <label><input type="checkbox" data-testid="guided-demo-done-5" data-done="5"> Done</label></p>
         </li>

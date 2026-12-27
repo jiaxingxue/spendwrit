@@ -87,6 +87,9 @@ export function activityRow(ev, trace, { home = "", siteOrigin = "https://site.i
     case "remote_fetch": return row("This page", `Loaded agent files from ${siteLabel(ev.peerOrigin)}`, ["Done"]);
     case "remote_call": return row(agentOf(trace, ev.parent, home), `Asked ${siteLabel(ev.peerOrigin)} a question`, ["Answered"]);
     case "composition_limit": return { key: `limit-${ev.seq}`, who: "This page", what: "Stopped at a safety limit", result: String(ev.reason), tone: "warn" };
+    // The fixed checks on supplier questions and answers (src/consent/supplier-guard.js).
+    case "supplier_question_refused": return { key: `guard-${ev.seq}`, who: "This page", what: `Stopped a question to ${siteLabel(ev.peerOrigin)}`, result: "Not sent: it held something suppliers must not see", tone: "warn" };
+    case "supplier_answer_replaced": return { key: `guard-${ev.seq}`, who: "This page", what: `Set aside an answer from ${siteLabel(ev.peerOrigin)}`, result: ev.reason === "catalogue not read" ? "Its catalogue was not read" : "It named something that is not in its catalogue", tone: "warn" };
     default: return null;
   }
 }
