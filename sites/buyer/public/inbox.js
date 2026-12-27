@@ -20,7 +20,7 @@ const OUTCOME = {
   APPROVE_WITHIN_LIMIT: "Within the requester's limit",
   NEEDS_MANAGER: "Needs a manager's approval",
   NEEDS_OWNER: "Needs the owner's approval",
-  ESCALATE_REVIEW: "Needs a review",
+  ESCALATE_REVIEW: "Needs the owner's review",
   BLOCK: "Blocked by policy",
 };
 const STATUS = { pending: "Waiting for a decision", approved: "Approved", denied: "Denied", expired: "Expired" };
@@ -109,7 +109,8 @@ function facts(card, purchase) {
         field("Item codes", ...s.lines.flatMap((l, i) => [...(i ? [el("br")] : []), theirs(l.sku)])),
         field("Quote hash", el("code", { "data-testid": "approval-quote-hash" }, s.quote_hash)),
         field("Signing key", el("code", {}, s.signer_kid)),
-        field("Reason codes", codeList(g.reason_codes, "approval-codes")))),
+        field("Reason codes", codeList(g.reason_codes, "approval-codes")),
+        purchase?.outside_check_version ? field("Outside check version", el("code", { "data-testid": "approval-check-version" }, purchase.outside_check_version)) : null)),
   ];
 }
 

@@ -196,6 +196,7 @@ Known limit: while the outside check is off, unusual wording can slip past the p
 - **Slow or down** (1.5 seconds per question): `JEV_UNAVAILABLE`, and a person must approve. That still holds after a supplier is chosen.
 - **Spending** is counted in D1 (`decision_service_spend`) and stops at $19 in total; the other $1 of the $20 is for the live tests. Each call is reserved at the most it could cost before it is made. After the cap, the check is unavailable.
 - **Version.** Decisions and receipts carry the reason code and the exact model and question version.
+- **On the page:** `sites/buyer/public/index.html` says what is sent, that the checks are off, and hides the reworded split case of guided demo step 6. A test fails if that doesn't match production's `JEV_MODE`, so switching on means changing both in one PR.
 - **Live test:** `live/`, started by hand from the "Jev live test" workflow. It has never run in CI or on a preview.
 
 ## Seams (and their TODOs)

@@ -28,7 +28,7 @@ export const WHY = {
   J4_OFAC_GREY_BAND_REVIEW: "A sanctions check could not be cleared automatically, so a person has to check it.",
   J5_INJECTION_QUARANTINED: "The supplier's note looked like instructions to the software, so it was set aside. It was not used.",
   J6_TIER_RAISED: "An extra check asked for the owner's approval.",
-  JEV_LOW_CONFIDENCE: "An automatic check was not sure enough, so a person has to look at it.",
+  JEV_LOW_CONFIDENCE: "An automatic check was not sure enough, so the owner has to look at it.",
   JEV_UNAVAILABLE: "An automatic check did not answer, so a person has to approve this.",
   JEV_UNAVAILABLE_STRICT_OWNER: "An automatic check did not answer, and this company's settings stop purchases when that happens.",
   KILL_SWITCH_ACTIVE: "The kill switch is on, so nothing can be bought.",
@@ -106,6 +106,7 @@ const WHERE = {
 /** What someone can do next, for the reasons that stop a purchase. */
 const NEXT = {
   SPLIT_AGGREGATED: "Ask for everything you need in one request. If part of it is already ordered, talk to the owner.",
+  SPLIT_DISGUISED_J2: "Ask for everything you need in one request. The owner can turn this one down here but can't approve it, because that needs a passkey, which this sandbox doesn't offer yet.",
   QUOTES_INSUFFICIENT: "Check the reason beside each quote, then start a new request.",
   BUDGET_EXCEEDED: "Ask for less, or ask the owner about the budget.",
   APPROVAL_DENIED: "Talk to the approver, then start a new request if it is still needed.",
@@ -129,6 +130,7 @@ export function explain(codes, about = "purchase") {
   return {
     why: [...new Set(why)],
     passed: list.flatMap((c) => known(PASSED, c) ?? []),
-    next: list.map((c) => known(NEXT, c)).find(Boolean) ?? null,
+    // What stopped a purchase comes before what it would otherwise have waited for.
+    next: [...list.filter((c) => STOPS.has(c)), ...list].map((c) => known(NEXT, c)).find(Boolean) ?? null,
   };
 }

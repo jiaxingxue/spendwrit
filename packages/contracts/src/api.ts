@@ -73,6 +73,8 @@ export interface PurchaseSummary {
   need_by: IsoDate;
   quotes: PurchaseQuote[];
   newest_receipt?: { receipt_id: ReceiptId; event: ReceiptEvent; recorded_at: Timestamp };
+  /** Absent when the outside decision check did not run. */
+  outside_check_version?: string;
   contract_version: "1.0.0";
   synthetic: true;
 }

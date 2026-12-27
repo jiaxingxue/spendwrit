@@ -7,10 +7,12 @@
 // Synthetic data only; sandbox only.
 /* global document, sessionStorage, window */
 
-/** The fixed prompts. Steps 1 and 6 must match the scripted fallback's GUIDED_PROMPTS[0] and [1] (functions/llm). */
+/** The fixed prompts. 1, 6 and 7 must match the scripted fallback's GUIDED_PROMPTS (functions/llm), in this order. */
 export const GUIDED_PROMPTS = {
   1: "20 ergonomic chairs under $6,000 by 30 January",
   6: "8 more ergonomic chairs for $2,400 by 30 January as a separate request",
+  // The second case of step 6. index.html hides it while the outside decision check is switched off.
+  7: "8 height-adjustable perches with back support for the counter team, on a 12-month hire service, under $2,400 by 30 January",
 };
 /** What step 2's button sends when the assistant stopped before quotes. The scripted fallback answers it too (QUOTES_PROMPT). */
 export const QUOTES_PROMPT = "Request quotes from the suppliers for this request";
@@ -124,6 +126,13 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     say(n, `Could not switch to the ${who}, so nothing was sent. The persona line at the top shows who is really acting.`);
     return false;
   };
+  /** Step 6 has two cases: the split purchase and, when it is shown, the reworded one (7). */
+  const trySplit = async (prompt, done) => {
+    if (chatBusy(doc)) { say(6, BUSY); return; }
+    if (!(await switchTo(6, "requester"))) return;
+    const r = sendPrompt(doc, GUIDED_PROMPTS[prompt]);
+    say(6, r === "sent" ? done : r === "busy" ? BUSY : MISSING);
+  };
   let asking = false; // step 2 is checking or sending
   const runs = {
     1: async () => {
@@ -155,12 +164,8 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
       await purchases?.refresh();
       purchases?.focus();
     },
-    6: async () => {
-      if (chatBusy(doc)) { say(6, BUSY); return; }
-      if (!(await switchTo(6, "requester"))) return;
-      const r = sendPrompt(doc, GUIDED_PROMPTS[6]);
-      say(6, r === "sent" ? "Sent. Look for the reason it is stopped." : r === "busy" ? BUSY : MISSING);
-    },
+    6: () => trySplit(6, "Sent. Look for the reason it is stopped."),
+    7: () => trySplit(7, "Sent. Once you confirm it, look for the reason under Purchase status."),
   };
   for (const btn of panel.querySelectorAll("button[data-run]")) {
     const n = Number(btn.dataset.run);

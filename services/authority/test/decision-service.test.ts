@@ -8,6 +8,7 @@ import { MODEL_VERSION, PROVIDER_MODEL } from "@spendwrit/decisions";
 import { D1SpendGuard, decisionClientFor, type DecisionServiceEnv } from "../src/decision-service.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { CHAIRS, harness, requestId } from "./harness.js";
+import { expectSchema } from "./schemas.js";
 import { migratedDb } from "./sqlite-d1.js";
 
 const SUPPLIERS = { supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] };
@@ -73,6 +74,7 @@ describe("JEV_MODE", () => {
     expect(final).not.toHaveProperty("jev_outcome");
     expect(final.reason_codes).toContain("PRICE_REASONABLE");
     expect((final.reason_codes as string[]).filter((c) => /^J\d|^JEV/.test(c))).toEqual([]);
+    expect((await h.call("GET", `/api/requests/${(await h.store.getRequisition(id))!.requisition.request_id}/purchase`)).json).not.toHaveProperty("outside_check_version");
     expect(send).not.toHaveBeenCalled();
   });
 
@@ -82,6 +84,11 @@ describe("JEV_MODE", () => {
     const final = await award(h, id);
     expect(final).toMatchObject({ outcome: "NEEDS_MANAGER", jev_outcome: "APPROVE_WITHIN_LIMIT", versions: { model_version: MODEL_VERSION } });
     expect(final.reason_codes).toEqual(expect.arrayContaining(["J1_CATEGORY_ASSIGNED", "J3_MATCH", "PRICE_REASONABLE"]));
+    // The page shows which version answered, next to the codes.
+    const { request_id } = (await h.store.getRequisition(id))!.requisition;
+    const summary = await h.call("GET", `/api/requests/${request_id}/purchase`);
+    expectSchema("purchase-summary", summary.json);
+    expect(summary.json).toMatchObject({ outside_check_version: MODEL_VERSION });
     // J1 for the item and J3 for each of three quotes. A first purchase has nothing for J2 to link to.
     expect(send).toHaveBeenCalledTimes(4);
     expect(await new D1SpendGuard(h.d1).spent()).toBe(4 * 400 * 42);

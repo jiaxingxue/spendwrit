@@ -89,6 +89,12 @@
         }
       }
     },
+    "outside_check_version": {
+      "description": "Version of the outside AI decision check behind the newest decision's J1 to J5 reason codes. Absent when that check did not run.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80
+    },
     "contract_version": {
       "$ref": "common.json#/$defs/contract_version"
     },

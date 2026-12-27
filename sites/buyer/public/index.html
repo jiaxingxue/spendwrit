@@ -78,6 +78,11 @@
           <p>As the requester, try a split purchase: <q data-testid="guided-demo-prompt-6">8 more ergonomic chairs for $2,400 by 30 January as a separate request</q>. Then run the §6 checks in the Conformance lab.</p>
           <p class="look-for"><strong>Look for:</strong> the specific reason the request is stopped; each lab check passes or fails visibly. <strong>Control:</strong> policy rules that look across requests.</p>
           <p class="step-actions"><button type="button" data-testid="guided-demo-run-6" data-run="6">Switch to requester and send it</button> <a data-testid="guided-demo-lab" href="./lab">Open the Conformance lab</a> <label><input type="checkbox" data-testid="guided-demo-done-6" data-done="6"> Done</label></p>
+          <div data-testid="guided-demo-reworded" hidden>
+            <p>After step 1, also try a split in other words: <q data-testid="guided-demo-prompt-7">8 height-adjustable perches with back support for the counter team, on a 12-month hire service, under $2,400 by 30 January</q>. The plain split rule sees no link to the chairs. The outside AI decision service is asked too.</p>
+            <p class="look-for"><strong>Look for:</strong> under Purchase status, that it looks like part of a larger purchase and the owner has to look at it. In this sandbox the owner can only turn such a purchase down, because approving it needs a passkey. No demo supplier hires out furniture, so asking for quotes ends this one.</p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-run-7" data-run="7">Switch to requester and send the reworded one</button></p>
+          </div>
         </li>
       </ol>
       <div class="guided-demo-foot">
@@ -91,6 +96,7 @@
         <h2 id="assistant-heading">Ask the Buyer Desk</h2>
         <p>Describe what you need, for example "20 ergonomic chairs by 30 January". The assistant drafts a requisition, asks suppliers and explains policy decisions and receipts. All people, suppliers, prices and orders here are synthetic.</p>
         <p class="assistant-note">Your messages go to the model router in use: the site's default model, or your own router if you add one in the AI model settings, called straight from this browser. A key you add is never sent to SpendWrit. Every action that changes something shows its destination, arguments and request ID before it is sent.</p>
+        <p class="assistant-note" data-testid="outside-check-notice">Please don't enter personal data. SpendWrit can also send the text of a request to an outside AI decision service for extra checks. Those checks are switched off for now.</p>
         <p id="assistant-status" role="status">Connecting the assistant… If this message stays, the assistant could not load.</p>
         <section class="byok" aria-labelledby="byok-heading">
           <button type="button" class="settings-open" data-testid="settings-open" aria-expanded="false" aria-controls="byok-panel">⚙ AI model settings</button>
