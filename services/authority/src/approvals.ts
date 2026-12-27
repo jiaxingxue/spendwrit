@@ -8,7 +8,7 @@
  *     (Cedar's separation-of-duties rules run again at the decision), whatever the browser shows.
  *   - The approver names the decision digest they saw. A different one is refused (409).
  *   - The rules run again when someone approves. If they would now block, or ask for a higher role
- *     or a passkey, the approval is refused.
+ *     or a passkey, or found something new to review, the approval is refused.
  *   - Exactly one decision per card, and none after it expires. Waiting costs nothing: a card is
  *     pending until a decision or its expiry time, whichever comes first, so no timer has to fire.
  *   - An approval is signed with the approval key over the digest of exactly what was approved.
@@ -16,7 +16,7 @@
  * Passkey step-up is not built yet: a card that needs one can be denied but not approved.
  */
 import type { ApprovalCard, ApproverSignature, Money, OutcomeLevel, PolicyOutcome, ReasonCode, ReceiptId, RequestState, Role, Supplier, Timestamp, WriteAck } from "@spendwrit/contracts";
-import { CONTRACT_VERSION } from "@spendwrit/contracts";
+import { CONTRACT_VERSION, REASON_CODE_CATALOGUE } from "@spendwrit/contracts";
 import { approvedActionDigest, approvedActionFromCard, signApproval, type ReceiptDraft } from "@spendwrit/receipts";
 import { jcs } from "@spendwrit/policy-guard";
 import { isUniqueViolation, type D1PreparedStatementLike } from "./d1.js";
@@ -40,6 +40,8 @@ export type StoredCard = Omit<ApprovalCard, "status">;
 const MAY_DECIDE: Record<RequiredRole, readonly Role[]> = { manager: ["manager", "owner", "solo_owner"], owner: ["owner", "solo_owner"], reviewer: ["owner", "solo_owner"] };
 const REQUIRED_ROLE: Partial<Record<OutcomeLevel, RequiredRole>> = { NEEDS_MANAGER: "manager", NEEDS_OWNER: "owner", ESCALATE_REVIEW: "reviewer" };
 const RANK: Record<OutcomeLevel, number> = { APPROVE_WITHIN_LIMIT: 0, NEEDS_MANAGER: 1, NEEDS_OWNER: 2, ESCALATE_REVIEW: 3, BLOCK: 4 };
+/** Findings that a person has to look at. */
+const REVIEW_CODES: ReadonlySet<string> = new Set(REASON_CODE_CATALOGUE.filter((e) => e.outcome === "ESCALATE_REVIEW").map((e) => e.code));
 const CLOSED_REASON: Record<Exclude<CardStatus, "pending">, ReasonCode> = { approved: "APPROVAL_GRANTED", denied: "APPROVAL_DENIED", expired: "APPROVAL_EXPIRED" };
 const LIST_LIMIT = 50;
 
@@ -331,15 +333,18 @@ export class Approvals {
   /**
    * The rules again, now with an approver. Passes only if they still ask for no more than they did when
    * the supplier was chosen. The card's own level can be higher, when an outside check raised it; that
-   * must not hide a change in the rules.
+   * must not hide a change in the rules. Nor must a review for one reason, such as the price, hide a
+   * new one, such as a name close to the sanctions list.
    */
   private async mayApprove(persona: Persona, row: CardRow, request_id: string): Promise<void> {
     const now = await this.deps.evaluate(row.requisition_id, { actor_id: persona.actor_id, role: persona.role });
     const sod = now.reason_codes.find((c) => c === "SOD_SELF_APPROVAL" || c === "SOD_RECEIVER_CONFLICT");
     if (sod) throw refuse(sod, "Separation of duties: this persona can't approve this purchase.", request_id);
-    const then = (await this.deps.store.latestDecision(row.requisition_id))?.rules_outcome ?? row.card.gate.outcome;
-    if (now.outcome === "BLOCK" || RANK[now.outcome] > RANK[then]) {
-      throw new ProblemError("approvalRefused", { request_id, reason_code: now.reason_codes[0] ?? "OUTCOME_UNKNOWN", detail: "The spending rules no longer allow this approval. Nothing was approved." });
+    const award = await this.deps.store.latestDecision(row.requisition_id);
+    const then = award?.rules_outcome ?? row.card.gate.outcome;
+    const found = now.reason_codes.find((c) => REVIEW_CODES.has(c) && !award?.reason_codes.includes(c));
+    if (now.outcome === "BLOCK" || RANK[now.outcome] > RANK[then] || found) {
+      throw new ProblemError("approvalRefused", { request_id, reason_code: found ?? now.reason_codes[0] ?? "OUTCOME_UNKNOWN", detail: "The spending rules no longer allow this approval. Nothing was approved." });
     }
     if (row.card.gate.step_up_required || now.step_up_required) {
       throw refuse("STEP_UP_PASSKEY_REQUIRED", "This approval needs a passkey step-up, which this deployment does not offer yet. It can still be denied.", request_id);

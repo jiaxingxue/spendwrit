@@ -390,14 +390,16 @@ export function pushPreviewSecrets(runner, root, worker, env) {
 export const PREVIEW_SIM_NETWORK_SECRET = "preview-only-preview-only-preview-only";
 export const MIN_SIM_NETWORK_SECRET_LENGTH = 32;
 const SIM_SECRET = "SIM_NETWORK_WEBHOOK_SECRET";
+const DECISION_KEY = "JEV_API_KEY";
 
 /**
  * Before any production Worker is deployed: every Worker whose production [vars] sets
  * CARD_NETWORK_MODE = "simulated" must list SIM_NETWORK_WEBHOOK_SECRET in its runtimeSecrets,
  * must not carry a committed value in [vars], and the GitHub production secret must be set.
  * A set value must be at least 32 characters, differ from the public preview value and differ
- * from STRIPE_WEBHOOK_SECRET (the two networks never share a secret). Names only in errors and
- * notes, never a value.
+ * from STRIPE_WEBHOOK_SECRET (the two networks never share a secret). Likewise a Worker with
+ * JEV_MODE = "live" (the outside decision check) needs JEV_API_KEY: listed, set, not in [vars].
+ * Names only in errors and notes, never a value.
  * @returns {string[]} summary lines
  */
 export function checkRuntimeSecrets(root, workers, env) {
@@ -408,6 +410,13 @@ export function checkRuntimeSecrets(root, workers, env) {
   for (const w of workers) {
     const vars = readWorkerConfig(root, w).vars ?? {};
     if (Object.hasOwn(vars, SIM_SECRET)) throw new Error(`${w.dir}/${w.config}: ${SIM_SECRET} must not be in production [vars]; it is a Worker secret (targets.json runtimeSecrets)`);
+    if (Object.hasOwn(vars, DECISION_KEY)) throw new Error(`${w.dir}/${w.config}: ${DECISION_KEY} must not be in production [vars]; it is a Worker secret (targets.json runtimeSecrets)`);
+    if (vars.JEV_MODE === "live") {
+      if (!(w.runtimeSecrets ?? []).includes(DECISION_KEY)) throw new Error(`${w.name}: the outside decision check is on but ${DECISION_KEY} is not in its runtimeSecrets (targets.json)`);
+      if (!env[DECISION_KEY]) throw new Error(`${w.name}: the outside decision check is on but ${DECISION_KEY} is not set in the production environment; set it before deploying (gh secret set ${DECISION_KEY} --env production)`);
+      if (/\s/.test(env[DECISION_KEY])) throw new Error(`${DECISION_KEY} contains a space or a line break; set it again`);
+      notes.push(`- ${w.name}: outside decision check on, ${DECISION_KEY} present`);
+    }
     if (vars.CARD_NETWORK_MODE !== "simulated") continue;
     if (!(w.runtimeSecrets ?? []).includes(SIM_SECRET)) throw new Error(`${w.name}: production runs the simulated card network but ${SIM_SECRET} is not in its runtimeSecrets (targets.json)`);
     if (!isSet) throw new Error(`${w.name}: production runs the simulated card network but ${SIM_SECRET} is not set in the production environment; set it before deploying (gh secret set ${SIM_SECRET} --env production)`);
@@ -472,7 +481,7 @@ export async function main(argv = process.argv.slice(2), env = process.env, root
 
   if (command === "check-runtime-secrets") {
     const notes = checkRuntimeSecrets(root, resolved.workers, env);
-    summary(["## Runtime secret checks", "", ...(notes.length ? notes : ["No Worker runs the simulated card network in production."])].join("\n"));
+    summary(["## Runtime secret checks", "", ...(notes.length ? notes : ["No Worker needs a checked secret in production."])].join("\n"));
     return { resolved, runner, notes };
   }
 

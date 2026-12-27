@@ -1298,21 +1298,41 @@ test("the deploy's preview value matches both Workers' PREVIEW_SIM_NETWORK_SECRE
   }
 });
 
+const DECISION = "synthetic-decision-key";
 test("checkRuntimeSecrets: the real production config needs a usable SIM_NETWORK_WEBHOOK_SECRET", () => {
   const workers = resolveTargets(loadTargets(REPO_ROOT), REPO_ROOT).workers;
-  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, {}), /spendwrit-authority: production runs the simulated card network but SIM_NETWORK_WEBHOOK_SECRET is not set/);
-  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: "" }), /is not set/);
-  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: PREVIEW_SIM_NETWORK_SECRET }), /public preview test value/);
-  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: "x".repeat(MIN_SIM_NETWORK_SECRET_LENGTH - 1) }), /shorter than 32/);
-  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: GOOD_SIM, STRIPE_WEBHOOK_SECRET: GOOD_SIM }), /equals STRIPE_WEBHOOK_SECRET/);
-  const notes = checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: GOOD_SIM, STRIPE_WEBHOOK_SECRET: "whsec_synthetic_other" });
-  assert.deepEqual(notes, [`- spendwrit-authority: simulated card network, ${SIM} present`, `- spendwrit-sim-acquirer: simulated card network, ${SIM} present`]);
+  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { JEV_API_KEY: DECISION }), /spendwrit-authority: production runs the simulated card network but SIM_NETWORK_WEBHOOK_SECRET is not set/);
+  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { JEV_API_KEY: DECISION, [SIM]: "" }), /is not set/);
+  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { JEV_API_KEY: DECISION, [SIM]: PREVIEW_SIM_NETWORK_SECRET }), /public preview test value/);
+  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { JEV_API_KEY: DECISION, [SIM]: "x".repeat(MIN_SIM_NETWORK_SECRET_LENGTH - 1) }), /shorter than 32/);
+  assert.throws(() => checkRuntimeSecrets(REPO_ROOT, workers, { JEV_API_KEY: DECISION, [SIM]: GOOD_SIM, STRIPE_WEBHOOK_SECRET: GOOD_SIM }), /equals STRIPE_WEBHOOK_SECRET/);
+  const notes = checkRuntimeSecrets(REPO_ROOT, workers, { JEV_API_KEY: DECISION, [SIM]: GOOD_SIM, STRIPE_WEBHOOK_SECRET: "whsec_synthetic_other" });
+  assert.deepEqual(notes.filter((n) => n.includes("card network")), [`- spendwrit-authority: simulated card network, ${SIM} present`, `- spendwrit-sim-acquirer: simulated card network, ${SIM} present`]);
   for (const n of notes) assert.ok(!n.includes(GOOD_SIM), "never prints the value");
   try {
-    checkRuntimeSecrets(REPO_ROOT, workers, { [SIM]: PREVIEW_SIM_NETWORK_SECRET });
+    checkRuntimeSecrets(REPO_ROOT, workers, { JEV_API_KEY: DECISION, [SIM]: PREVIEW_SIM_NETWORK_SECRET });
   } catch (err) {
     assert.ok(!err.message.includes(PREVIEW_SIM_NETWORK_SECRET), "errors name the secret, never its value");
   }
+});
+
+test("checkRuntimeSecrets: the outside decision check never goes live without its key", () => {
+  const run = (vars, runtimeSecrets, env) => {
+    const dir = tree({ "services/authority/wrangler.toml": `name = "spendwrit-authority"\n[vars]\n${vars}\n` });
+    try {
+      return checkRuntimeSecrets(dir, [{ name: "spendwrit-authority", dir: "services/authority", config: "wrangler.toml", runtimeSecrets }], env);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const on = 'JEV_MODE = "live"';
+  assert.throws(() => run(on, ["JEV_API_KEY"], {}), /JEV_API_KEY is not set/);
+  assert.throws(() => run(on, ["JEV_API_KEY"], { JEV_API_KEY: "" }), /JEV_API_KEY is not set/);
+  assert.throws(() => run(on, [], { JEV_API_KEY: DECISION }), /not in its runtimeSecrets/);
+  assert.throws(() => run(`${on}\nJEV_API_KEY = "x"`, ["JEV_API_KEY"], { JEV_API_KEY: DECISION }), /must not be in production \[vars\]/);
+  assert.throws(() => run(on, ["JEV_API_KEY"], { JEV_API_KEY: `${DECISION}\n` }), (err) => /line break/.test(err.message) && !err.message.includes(DECISION));
+  assert.deepEqual(run(on, ["JEV_API_KEY"], { JEV_API_KEY: DECISION }), ["- spendwrit-authority: outside decision check on, JEV_API_KEY present"]);
+  assert.deepEqual(run('JEV_MODE = "off"', ["JEV_API_KEY"], {}), []);
 });
 
 test("checkRuntimeSecrets: a committed value, or a simulated Worker without the runtime secret, is refused", () => {
@@ -1345,9 +1365,13 @@ test("deploy-production.yml: every runtimeSecrets name is allowed and passed; se
   }
   const check = yml.indexOf("- name: Check runtime secrets");
   assert.ok(check > 0 && check < yml.indexOf("- name: Deploy workers"), "check runs before the Worker deploy");
-  const step = yml.slice(check, yml.indexOf("- name: Deploy workers"));
+  const keyFirst = yml.indexOf("- name: Push the outside decision check's key first");
+  const step = yml.slice(check, keyFirst);
   assert.match(step, /run: node \.github\/scripts\/deploy\.mjs check-runtime-secrets\n/);
-  assert.deepEqual([...step.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]), [SIM, "STRIPE_WEBHOOK_SECRET"], "only the two secrets it compares; no Cloudflare token");
+  assert.deepEqual([...step.matchAll(/secrets\.([A-Z_]+)/g)].map((m) => m[1]), [SIM, "STRIPE_WEBHOOK_SECRET", "JEV_API_KEY"], "only the secrets it checks; no Cloudflare token");
+  assert.ok(keyFirst > check && keyFirst < yml.indexOf("- name: Deploy workers"), "the outside check's key is there before the Worker that uses it");
+  assert.match(yml.slice(keyFirst), /! grep -q '"JEV_API_KEY"' <<< "\$stored"; then\n/, "a Worker that has the key is left alone, so a rollback can't block the next deploy");
+  assert.match(yml.slice(keyFirst), /^[^\n]*\n[\s\S]*?printf '%s' "\$JEV_API_KEY" \| npx wrangler secret put JEV_API_KEY --name spendwrit-authority > \/dev\/null\n/);
 });
 
 test("nonce ledger: its own Worker, deployed before every Worker that binds it, preview and production apart", () => {
@@ -1401,7 +1425,17 @@ test("Jev live test: started by hand, main only, its own environment and key, an
   }
 });
 
-test("the outside decision check is off in production and on previews", () => {
+test("the outside decision check: previews have it off, and no workflow but the production deploy has its key", () => {
   const toml = readFileSync(new URL("../../../services/authority/wrangler.toml", import.meta.url), "utf8");
-  assert.deepEqual(toml.match(/^JEV_MODE = .*$/gm), ['JEV_MODE = "off"', 'JEV_MODE = "off"']);
+  const [production, preview, ...rest] = toml.match(/^JEV_MODE = .*$/gm);
+  // Production can go back to "off" without touching this test.
+  assert.match(production, /^JEV_MODE = "(live|off)"$/);
+  assert.equal(preview, 'JEV_MODE = "off"');
+  assert.deepEqual(rest, []);
+  assert.ok(toml.indexOf("[env.preview]") < toml.lastIndexOf('JEV_MODE = "off"'));
+  for (const w of JSON.parse(REAL_TARGETS).workers) assert.ok(!(w.previewSecrets ?? []).includes("JEV_API_KEY"), w.name);
+  const dir = new URL("../../workflows/", import.meta.url);
+  for (const name of readdirSync(dir)) {
+    if (name !== "deploy-production.yml") assert.ok(!readFileSync(new URL(name, dir), "utf8").includes("secrets.JEV_API_KEY"), name);
+  }
 });
