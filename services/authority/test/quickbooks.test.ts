@@ -1,4 +1,5 @@
 /** QuickBooks: who can connect, that tokens stay secret, and that a paid purchase is entered once. Synthetic data only. */
+import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MAX_ATTEMPTS, MAX_SYNCS_PER_DAY, MAX_SYNCS_PER_RUN, QuickBooks, quickBooksConfigFrom, RETRY_AFTER_MS } from "../src/quickbooks.js";
 import type { ReceiptId } from "@spendwrit/contracts";
@@ -90,6 +91,12 @@ describe("connecting", () => {
     expect(JSON.stringify(error.mock.calls)).not.toContain("synthetic-client");
     const h = harness();
     expect((await h.app.fetch(new Request(`${BUYER}/admin/qbo/connect`), h.schedule)).status).toBe(404);
+  });
+
+  it("wrangler.toml names the sandbox company for production, and a preview has none", () => {
+    const [production, preview] = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").split("[env.preview]");
+    expect(/^QBO_REALM_ID = "([^"]*)"$/m.exec(production!)?.[1]).toMatch(/^[0-9]{16}$/);
+    expect(preview).not.toMatch(/^QBO_/m);
   });
 });
 
