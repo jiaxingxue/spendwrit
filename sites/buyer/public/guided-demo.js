@@ -10,7 +10,7 @@
 /** The fixed prompts. Steps 1 and 6 must match the scripted fallback's GUIDED_PROMPTS[0] and [1] (functions/llm). */
 export const GUIDED_PROMPTS = {
   1: "20 ergonomic chairs under $6,000 by 30 January",
-  6: "8 more ergonomic chairs for $2,400 as a separate request",
+  6: "8 more ergonomic chairs for $2,400 by 30 January as a separate request",
 };
 export const STEPS = 6;
 const DONE = "spendwrit.demo.done";

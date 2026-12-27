@@ -25,7 +25,7 @@ doesn't have it yet). That's expected.
 
 ## 4. Settings > Environments
 
-Create four environments. In every one with a reviewer, leave **Prevent
+Create five environments. In every one with a reviewer, leave **Prevent
 self-review** unticked: agent pushes run under your identity, so with it ticked
 you couldn't approve your own gate.
 
@@ -35,6 +35,7 @@ you couldn't approve your own gate.
 | `preview` | none | No restriction | `CLOUDFLARE_API_TOKEN` (the narrow **preview** token, from the preview account), `CLOUDFLARE_ACCOUNT_ID` (the preview account's), `SESSION_HMAC_KEY` (preview value, not production's) |
 | `production` | you | Selected branches: `main` only | every secret in build plan section 4 (list below) |
 | `keys` | you | Selected branches: `main` only | `CLOUDFLARE_API_TOKEN` (the production token), `CLOUDFLARE_ACCOUNT_ID` |
+| `live-model-test` | you | No restriction (it also runs on a PR before merge; every run waits for you) | `LIVE_TEST_OPENROUTER_KEY`: a separate OpenRouter key with a small credit limit, never the production key |
 
 - **`tier-a` (no action needed):** `tier-b-approval` uses an environment named
   `tier-a` for Tier A PRs so the job passes at once. GitHub creates it

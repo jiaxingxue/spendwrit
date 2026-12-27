@@ -32,6 +32,28 @@ export function tagChat(root) {
   }).observe(msgs, { childList: true });
 }
 
+/** One sentence with the visitor's own calendar date, for the agents. */
+export function todayText(now = new Date()) {
+  const two = (n) => String(n).padStart(2, "0");
+  const iso = `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+  const long = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  return `Today's date is ${long} (${iso}).`;
+}
+
+/**
+ * Tell every agent of a network today's date. The runtime reads an agent's instructions with
+ * getAgentSpec at each call, so the date is right in a tab that stays open past midnight. The
+ * published network file stays the same for everyone, and the runtime is not changed.
+ */
+export function addToday(network, now = () => new Date()) {
+  const getAgentSpec = network.getAgentSpec.bind(network);
+  network.getAgentSpec = (name) => {
+    const spec = getAgentSpec(name);
+    return spec?.instructions ? { ...spec, instructions: `${spec.instructions.trimEnd()}\n\n${todayText(now())}` } : spec;
+  };
+  return network;
+}
+
 /**
  * Boot the runtime into #agent-app. `siteRouter` is for a site with no default model (BYOK
  * only): the settings suggest the router its manifest names (see ./settings.js).
@@ -55,6 +77,7 @@ export async function startAssistant({ siteRouter = false } = {}) {
       sandboxWorkerUrl: new URL("runtime/sandbox-worker.js", siteBase).href,
     });
     engine = booted.engine;
+    addToday(engine.top.network);
     mountActivity(document, booted.trace, siteOrigin);
     resolveReady({ engine, runtime: { selectTopRouter, LlmClient, normalizeModelName, providers: API_KEY_PROVIDERS } });
     tagChat(document.querySelector("#agent-app"));

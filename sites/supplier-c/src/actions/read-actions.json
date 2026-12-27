@@ -1,5 +1,9 @@
 {
-  "$comment": "Supplier C storefront site actions (WS7 skeleton). Read-only: the storefront's agents answer questions and never write (design v3 §2.3 step 3, Supplier Kit row). 'actions' is copied verbatim into public/agent-manifest.json; each definition is registered by the Buyer Desk's dispatch (sites/buyer/src/actions/dispatch.js) through the generated public/site-actions.js. The Supplier Kit serves both paths (services/supplier-kit/src/router.ts); until it is bound they answer 503. Synthetic data only.",
+  "$comment": "Supplier C storefront site actions (WS7 skeleton). Read-only: the storefront's agents answer questions and never write (design v3 §2.3 step 3, Supplier Kit row). 'actions' is copied verbatim into public/agent-manifest.json; each definition is registered by the Buyer Desk's dispatch (sites/buyer/src/actions/dispatch.js) through the generated public/site-actions.js. The Supplier Kit serves both paths (services/supplier-kit/src/router.ts); until it is bound they answer 503. 'shared_with_buyer' names the reads the Buyer Desk may also use when it runs this network: the build writes them to public/bridge/bridge-actions.js for that one origin. Synthetic data only.",
+  "shared_with_buyer": [
+    "get_catalogue",
+    "get_supplier_facts"
+  ],
   "actions": {
     "version": 1,
     "module": "./site-actions.js",
