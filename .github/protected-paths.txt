@@ -57,6 +57,16 @@ packages/receipts/
 # Payments: Issuing cards, authorization webhook, spending controls, kill switch.
 services/authority/payments/
 
+# Approvals: who may approve or deny a purchase, in the inbox and in Slack.
+services/authority/src/approvals.ts
+services/authority/src/slack.ts
+
+# Checkout, mandate records, signing keys and signed sessions in the authority.
+services/authority/src/checkout.ts
+services/authority/src/mandates.ts
+services/authority/src/signing-keys.ts
+services/authority/src/session.ts
+
 # D1 migrations for every Worker (the deploys apply them to the remote databases).
 services/*/migrations/
 
