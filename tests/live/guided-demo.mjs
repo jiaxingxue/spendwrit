@@ -136,7 +136,7 @@ async function run(n) {
     check(1, "did not ask which year", first && !/\b(which|what) year\b|\b2026 or 2027\b/i.test(first), first);
     check(1, "asked to create the request", created, first);
     check(1, "need-by date is 30 January 2027", created?.args.need_by === "2027-01-30", created?.args.need_by);
-    check(1, "20 units, cap up to $6,000", created?.args.items?.[0]?.quantity === 20 && created.args.budget_cap?.amount_minor <= 600_000 && created.args.budget_cap.amount_minor >= 599_900, JSON.stringify(created?.args.budget_cap));
+    check(1, "20 units, cap of exactly $6,000.00", created?.args.items?.[0]?.quantity === 20 && created.args.budget_cap?.amount_minor === 600_000, JSON.stringify(created?.args.budget_cap));
 
     // Step 2: consent cards. The request itself needs no supplier question, so ask one.
     step(2);

@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { POLICY_ALLOWANCE_STATEMENT } from "@spendwrit/contracts";
 import { CREATE_ID, QUOTE_ID, purchaseChain, type Ending } from "../../../../tests/support/purchase-chain";
-import { check, loadKeys, pinsFor, tampered, verifyPurchase, type Pins } from "./check";
+import { approvalResult, check, evidence, loadKeys, pinsFor, tampered, verifyPurchase, type Pins } from "./check";
 
 const PREVIEW = "https://pr-16.spendwrit-pv-verifier.pages.dev";
 const BUYER = "https://pr-16.spendwrit-pv-buyer.pages.dev";
@@ -72,6 +72,34 @@ describe("one purchase", () => {
     const { verdict } = await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher);
     expect(verdict.ok).toBe(true);
     expect(verdict.purchase!.outcome).toBe(outcome);
+  });
+
+  it("says how and where an approval was decided, from the signed receipt", async () => {
+    const said = async (ending: Ending, method: "inbox" | "slack" | "inbox_passkey") => {
+      const { chain, jwks } = await purchaseChain(BUYER, ending, "preview-buyer", method);
+      expect((await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher)).verdict.ok).toBe(true);
+      return chain.receipts.map(approvalResult).filter(Boolean);
+    };
+    expect(await said("denied", "slack")).toEqual(["denied in Slack"]);
+    expect(await said("paid", "slack")).toEqual(["approved in Slack"]);
+    expect(await said("paid", "inbox")).toEqual(["approved in the approver inbox"]);
+    expect(await said("paid", "inbox_passkey")).toEqual(["approved in the approver inbox, with a passkey"]);
+    expect(await said("within limit", "inbox")).toEqual([]);
+    // A receipt that names no result, or a method this page doesn't know, claims neither.
+    const approval = (await purchaseChain(BUYER)).chain.receipts.find((r) => r.event === "approval_decided")!;
+    expect(approvalResult({ ...approval, outcome: undefined })).toBeNull();
+    expect(approvalResult({ ...approval, approver_signature: { ...approval.approver_signature!, method: "constructor" as "inbox" } })).toBe("approved");
+  });
+
+  it("the downloaded evidence verifies again on its own, and holds the result it was saved with", async () => {
+    const { chain, jwks } = await purchaseChain(BUYER, "denied");
+    const x = await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher);
+    const saved = JSON.parse(JSON.stringify(evidence(CREATE_ID, "2027-01-12T18:00:00Z", x, pins)));
+    expect(saved).toMatchObject({ synthetic: true, request_id: CREATE_ID, checked_at: "2027-01-12T18:00:00Z", result: { verified: true, purchase: { outcome: "not_paid" } }, keys: { issuer: BUYER, jwks_uri: `${BUYER}/.well-known/jwks.json` } });
+    expect(saved.receipts).toEqual(chain);
+    const keys = { jwks: saved.keys.jwks, receiptKids: saved.keys.receipt_kids, approverKids: saved.keys.approval_kids };
+    expect((await check(saved.receipts, CREATE_ID, pins, keys)).ok).toBe(true);
+    expect(JSON.stringify(saved.keys)).not.toContain('"d"'); // public keys only
   });
 
   it("an unknown quote round is not described as an unknown payment", async () => {
