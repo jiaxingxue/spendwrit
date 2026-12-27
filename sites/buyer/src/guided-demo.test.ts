@@ -61,6 +61,12 @@ describe("the outside decision check on the page", () => {
     expect(/switched off for now/.test(notice)).toBe(!on);
     expect(/data-testid="guided-demo-reworded" hidden>/.test(panel)).toBe(!on);
   });
+
+  it("the reworded case says it is blocked, and promises no owner approval", () => {
+    const reworded = panel.match(/data-testid="guided-demo-reworded"[\s\S]*?<\/div>/)?.[0] ?? "";
+    expect(reworded).toMatch(/the keyword rule sees only a service.*recognises furniture and the link to the chairs, so the purchase is blocked/);
+    expect(reworded).not.toMatch(/owner|passkey/);
+  });
 });
 
 type Call = { path: string; method: string; body: unknown };
