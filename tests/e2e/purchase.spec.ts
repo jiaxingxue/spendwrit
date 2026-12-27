@@ -77,7 +77,9 @@ test.describe("approver inbox", () => {
     await expect(card.getByTestId("quotes")).toContainText("Not chosen: $619.20 more.");
     await expect(tid(page, "approval-scope")).toContainText("You approve only the supplier, items and amount");
     await expect(tid(page, "approval-quote-hash")).toBeHidden();
+    await expect(tid(page, "approval-requester")).toHaveText("Rowan (requester)");
     await tid(page, "approval-details").locator("summary").click();
+    await expect(tid(page, "approval-details")).toContainText("usr_requester_rowan");
     await expect(tid(page, "approval-quote-hash")).toBeVisible();
     await expect(tid(page, "approval-codes")).toContainText("DOA_NEEDS_MANAGER");
     const note = tid(page, "approval-note");
@@ -246,6 +248,10 @@ test("design §3 Observable row: the status follows a purchase to paid with the 
   await expect(activity).toContainText("Confirmed in the write dialog");
   await expect(activity.locator("li", { hasText: "Running" })).toHaveCount(0);
   await expect(activity.locator("li", { hasText: "Requisition agent Create the request" })).toContainText("Done"); // from the whole receipt
+  // The write's row began before the dialog, but nothing was sent before the visitor said yes.
+  const said = await activity.locator("li").allInnerTexts();
+  expect(said.findIndex((t) => t.includes("Confirmed in the write dialog"))).toBeLessThan(said.findIndex((t) => t.includes("Create the request") && t.includes("Done")));
+  expect(said.findIndex((t) => t.includes("Confirmed in the write dialog"))).toBeGreaterThan(-1);
   expect(new URL((await tid(page, "activity-verifier").getAttribute("href"))!).hash).toBe(`#request_id=${id}`);
   expect(new URL((await tid(page, "purchase-verifier").getAttribute("href"))!).hash).toBe(`#request_id=${id}`);
   for (const [state, title, tone] of [["checkout_pending", "Checkout pending", "waiting"], ["outcome_unknown", "Outcome unknown", "warn"], ["paid", "Paid", "good"]]) {

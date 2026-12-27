@@ -105,6 +105,9 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 .inbox h2:focus, .purchases h2:focus { outline: none; }
 .inbox button, .purchases button, .verify button { min-height: 40px; padding: 6px 14px; font: inherit; color: var(--sw-green); background: #fff; border: 1px solid var(--sw-green); border-radius: 6px; cursor: pointer; }
 .inbox button.primary { color: #fff; background: var(--sw-green); }
+/* The runtime's write dialog: its two buttons are the dialog's own children. */
+[data-testid="write-confirm-dialog"] > button { min-height: 40px; margin: 0 12px 8px 0; padding: 6px 14px; font: inherit; color: var(--sw-green); background: #fff; border: 1px solid var(--sw-green); border-radius: 6px; cursor: pointer; }
+[data-testid="write-confirm-dialog"] > [data-testid="write-confirm-approve"] { color: #fff; background: var(--sw-green); }
 .inbox button:disabled { color: var(--sw-muted); background: #f3f4f6; border-color: #d0d7de; cursor: not-allowed; }
 .inbox-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .inbox-controls select { min-height: 40px; padding: 6px 8px; font: inherit; }
