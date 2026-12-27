@@ -7,18 +7,39 @@ export const CLOSED_MANDATE_MAX_LIFETIME_SECONDS = 1800 as const;
 /** AP2 v0.2 checkout mandate type (code/sdk/schemas/ap2/checkout_mandate.json). */
 export const AP2_CHECKOUT_MANDATE_VCT = "mandate.checkout.1" as const;
 
-export interface SpendwritClosedMandateClaims {
+/** What a mandate says when nobody approved the purchase because the policy allows it. */
+export const POLICY_ALLOWANCE_STATEMENT = "Within the requester's limit, no approval needed" as const;
+/** The most a mandate without an approver may be for ($500). Suppliers hold every mandate to this. */
+export const POLICY_ALLOWANCE_LIMIT = { amount_minor: 50_000, currency: "USD" } as const;
+
+export interface ApproverSignatureRef {
+  receipt_id: ReceiptId;
+  kid: Kid;
+  method: "inbox" | "slack" | "inbox_passkey";
+}
+
+/** receipt_id: the signed award_made receipt that records the policy's decision. */
+export interface PolicyAllowance {
+  basis: "within_requester_limit";
+  statement: typeof POLICY_ALLOWANCE_STATEMENT;
+  receipt_id: ReceiptId;
+  limit: typeof POLICY_ALLOWANCE_LIMIT;
+}
+
+/** Why a purchase may be paid: exactly one of an approver's signature or the policy's own allowance. */
+export type MandateBasis = { approver_signature_ref: ApproverSignatureRef; policy_allowance?: never } | { policy_allowance: PolicyAllowance; approver_signature_ref?: never };
+
+export type SpendwritClosedMandateClaims = MandateBasis & {
   mandate_id: MandateId;
   request_id: RequestId;
   nonce: Nonce;
   quote_hash: Sha256B64u;
   policy_decision_digest: Sha256B64u;
-  approver_signature_ref: { receipt_id: ReceiptId; kid: Kid; method: "inbox" | "slack" | "inbox_passkey" };
   merchant_id: MerchantId;
   checkout_session_id: string;
   amount: Money;
   line_items: { sku: Sku; quantity: number; unit_amount: Money }[];
-}
+};
 
 /** schemas/closed-mandate-claims.json — decoded ap2.checkout_mandate. */
 export interface ClosedMandate {

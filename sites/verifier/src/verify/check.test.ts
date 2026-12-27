@@ -1,6 +1,7 @@
 // The Verifier's own checks on real signed chains (throwaway keys, synthetic purchases): which keys
 // it trusts, what it refuses, and that a purchase that was not paid never reads as paid.
 import { describe, expect, it } from "vitest";
+import { POLICY_ALLOWANCE_STATEMENT } from "@spendwrit/contracts";
 import { CREATE_ID, QUOTE_ID, purchaseChain, type Ending } from "../../../../tests/support/purchase-chain";
 import { check, loadKeys, pinsFor, tampered, verifyPurchase, type Pins } from "./check";
 
@@ -55,6 +56,15 @@ describe("one purchase", () => {
     expect(s.urls.sort()).toEqual([`/api/receipts/chain?request_id=${CREATE_ID}`, `${BUYER}/.well-known/jwks.json`]);
     expect(verdict.report.breaks).toEqual([]);
     expect(verdict).toMatchObject({ ok: true, bound: true, purchase: { outcome: "paid", networks: ["Simulated card network"] } });
+  });
+
+  it("says when nobody had to approve a paid purchase, in the mandate's words, and only then", async () => {
+    const text = async (ending: Ending) => {
+      const { chain, jwks } = await purchaseChain(BUYER, ending);
+      return (await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher)).verdict.purchase!.text;
+    };
+    expect(await text("within limit")).toContain(`${POLICY_ALLOWANCE_STATEMENT}.`);
+    expect(await text("paid")).not.toContain("no approval");
   });
 
   it.each([["stopped", "not_paid"], ["declined", "not_paid"], ["denied", "not_paid"], ["unknown", "unknown"], ["charged twice", "unknown"], ["no quotes", "unknown"]] as [Ending, string][])("a genuine chain of a purchase that was %s verifies but does not read as paid", async (ending, outcome) => {

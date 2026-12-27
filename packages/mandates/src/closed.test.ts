@@ -1,12 +1,13 @@
 import { beforeAll, describe, expect, it } from "vitest";
+import { POLICY_ALLOWANCE_STATEMENT } from "@spendwrit/contracts";
 import { CLOSED_CLAIMS, SYNTHETIC, chairsCheckout, makeKey, makeKeys, type TestKeys } from "../test/helpers.js";
 import { checkoutHash, checkoutJwtFromCheckout, signCheckout } from "./checkout.js";
-import { issueClosedMandate, presentClosedMandate, verifyClosedMandate, verifyCompleteRequest, type VerifyClosedMandateContext } from "./closed.js";
+import { CLOSED_MANDATE_DISCLOSED, issueClosedMandate, presentClosedMandate, verifyClosedMandate, verifyCompleteRequest, type VerifyClosedMandateContext } from "./closed.js";
 import { b64uDecode, b64uEncodeText, fromUtf8 } from "./encoding.js";
 import { signEs256 } from "./jws.js";
 import { InMemoryNonceStore } from "./nonce-ledger.js";
 import type { Result } from "./result.js";
-import { appendKeyBinding } from "./sd-jwt.js";
+import { appendKeyBinding, issueSdJwt } from "./sd-jwt.js";
 
 let keys: TestKeys;
 let checkout: Record<string, unknown>;
@@ -253,5 +254,63 @@ describe("UCP complete request", () => {
     const payload = fromUtf8(b64uDecode(issued.claims.checkout_jwt.split(".")[1] as string));
     expect(payload.startsWith('{"currency":"USD","expires_at"')).toBe(true);
     expect(payload).not.toContain("ap2");
+  });
+});
+
+describe("a mandate that names no approver", () => {
+  const { approver_signature_ref: approver, ...ids } = CLOSED_CLAIMS;
+  const allowed = { ...ids, policy_receipt_id: "rcpt_award_0001" };
+  const allowance = { basis: "within_requester_limit", statement: POLICY_ALLOWANCE_STATEMENT, receipt_id: "rcpt_award_0001", limit: { amount_minor: 50000, currency: "USD" } };
+
+  /** The supplier's signed checkout for one item at this price. */
+  const priced = async (amount: number, currency = "USD") => {
+    const c = chairsCheckout() as Record<string, unknown> & { line_items: { item: Record<string, unknown>; quantity: number; totals: unknown }[] };
+    const totals = [{ type: "subtotal", amount }, { type: "total", amount }];
+    c.currency = currency;
+    c.line_items = [{ ...c.line_items[0]!, item: { ...c.line_items[0]!.item, price: amount }, quantity: 1, totals }];
+    c.totals = [{ type: "subtotal", amount }, { type: "tax", amount: 0 }, { type: "total", amount }];
+    return signCheckout(c, { kid: keys.supplier.kid, privateKey: keys.supplier.privateKey });
+  };
+  /** A mandate an authority would refuse to issue, signed with the real issuer key: what a supplier must catch by itself. */
+  const forged = async (signed: Awaited<ReturnType<typeof priced>>, change: Record<string, unknown>) => {
+    const good = await issue({ checkout: signed });
+    const claims: Record<string, unknown> & { spendwrit: object } = { ...good.claims };
+    delete claims._sd_alg;
+    const spendwrit = Object.fromEntries(Object.entries({ ...claims.spendwrit, ...change }).filter(([, v]) => v !== undefined));
+    return present(await issueSdJwt({ kid: keys.issuer.kid, claims: { ...claims, spendwrit }, disclose: CLOSED_MANDATE_DISCLOSED, privateKey: keys.issuer.privateKey }));
+  };
+
+  it("is accepted at $500, saying why in words and pointing to the policy receipt", async () => {
+    const signed = await priced(50000);
+    const issued = await issue({ checkout: signed, claims: allowed });
+    expect(issued.claims.spendwrit.policy_allowance).toEqual(allowance);
+    expect(issued.claims.spendwrit).not.toHaveProperty("approver_signature_ref");
+    expect((await verifyClosedMandate(await present(issued.sdJwt), ctx({ checkout: signed }))).ok).toBe(true);
+  });
+
+  it("is refused one cent over, by the issuer and by the supplier", async () => {
+    const signed = await priced(50001);
+    await expect(issue({ checkout: signed, claims: allowed })).rejects.toThrow(/MANDATE_APPROVER_REQUIRED/);
+    const without = { approver_signature_ref: undefined, policy_allowance: allowance };
+    expectReject(await verifyClosedMandate(await forged(signed, without), ctx({ checkout: signed })), "MANDATE_APPROVER_REQUIRED");
+    // The same amount with its approver named is fine: the format for larger purchases is unchanged.
+    expect((await verifyClosedMandate(await forged(signed, {}), ctx({ checkout: signed }))).ok).toBe(true);
+    // Another currency is not under the limit, however small the number.
+    const yen = await priced(400, "JPY");
+    expectReject(await verifyClosedMandate(await forged(yen, without), ctx({ checkout: yen })), "MANDATE_APPROVER_REQUIRED");
+  });
+
+  it("can't raise its own limit, say something else, or name both or neither", async () => {
+    const signed = await priced(60000);
+    for (const change of [
+      { policy_allowance: { ...allowance, limit: { amount_minor: 500000, currency: "USD" } } },
+      { policy_allowance: { ...allowance, statement: "Approved" } },
+      { policy_allowance: { ...allowance, basis: "owner_said_so" } },
+      { policy_allowance: { ...allowance, approver: "usr_manager_avery" } },
+      { policy_allowance: { ...allowance, receipt_id: "" } },
+      { policy_allowance: null },
+      {}
+    ]) expectReject(await verifyClosedMandate(await forged(signed, { approver_signature_ref: undefined, ...change }), ctx({ checkout: signed })), "MANDATE_SIGNATURE_INVALID");
+    expectReject(await verifyClosedMandate(await forged(signed, { approver_signature_ref: approver, policy_allowance: allowance }), ctx({ checkout: signed })), "MANDATE_SIGNATURE_INVALID");
   });
 });

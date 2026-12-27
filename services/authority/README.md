@@ -77,6 +77,7 @@ An approval starts it in the background: `approved` → `checkout_pending` → `
 3. Mint the single-use card, then complete the checkout with the mandate and the card reference.
 4. `paid` needs both the supplier's signed order and our own webhook's approval.
 
+- **Within the requester's limit, no approval needed** (`allowance.ts`). When the policy answers `APPROVE_WITHIN_LIMIT` ($500 or less), the checkout starts from `awarded` with no approval card and no Slack message. It acts only on the signed `award_made` receipt, which records that decision and the digest of the exact award. The mandate says so in words and points to that receipt; it never names an approver, and suppliers refuse this kind over $500 with their own copy of the limit. The award's rules (split, budget, supplier checks, kill switch) run again before the checkout opens and right before the mandate is issued. Anything but the same answer ends `declined`. After a quote round of 8 seconds or more, the next status read starts the checkout instead.
 - **One attempt per award.** The first statement claims it, and no call to a supplier is repeated. Replaying the approval, or reading the status, starts a checkout that never began, and does nothing otherwise. If the approval has expired by then, the purchase is declined instead. A status read starts one only for a reader in the same demo run, and nothing starts in a run that was reset.
 - **Unknown stays unknown.** A supplier call with no clear answer, or a supplier and a webhook that disagree, ends `outcome_unknown`. A checkout still pending after 2 minutes gets there on the next status read. It still counts as spend, unless no card was ever minted for it: then nothing can have been charged. Its mandate and unused card are revoked either way.
 - **Declined means nothing can be charged.** The mandate and its unused card are revoked before `declined` is recorded.
@@ -86,7 +87,7 @@ An approval starts it in the background: `approved` → `checkout_pending` → `
 - **Stored** (migration `0008_mandates.sql`): a summary and the presentation's digest, never the mandate. MCP `get_mandate` reads it, and `verify_receipt` checks `mandate_binding` against it.
 - **Nonce ledger.** The webhook's D1 transaction consumes a nonce. The result is then copied to the `NonceLedger` Durable Object (hosted by `services/nonce-ledger`), which the suppliers read before they ask for money.
 - **Known limits.** If the counter-offer gets no answer, the approval card shows the list price while the supplier's checkout may apply its volume price; the amounts differ, so the purchase is declined and nothing is charged. A kill switch that is engaged and released again before the mandate exists does not stop that purchase.
-- **What stays put.** With `SUPPLIER_MODE = "fixtures"` the suppliers have no checkout: the purchase stays `approved` and the log says why. The same goes for a missing `MANDATE_SIGNING_JWK`. An award that needs no approver stays `awarded`, because the mandate contract requires a reference to an approver's signature.
+- **What stays put.** With `SUPPLIER_MODE = "fixtures"` the suppliers have no checkout: the purchase stays `approved` and the log says why. The same goes for a missing `MANDATE_SIGNING_JWK`. An award within the requester's limit stays `awarded` in the same way.
 
 ### Payments (WS5, `payments/`)
 

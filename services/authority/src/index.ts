@@ -150,6 +150,7 @@ export default {
       suppliers: suppliers instanceof HttpSupplierClient ? suppliers : null,
       issuer,
       supplierTimeoutMs,
+      evaluateAllowance: (id) => service.evaluateAllowance(id),
       ledger: env.NONCE_LEDGER ? new NonceLedgerClient(env.NONCE_LEDGER.get(env.NONCE_LEDGER.idFromName(NONCE_LEDGER_NAME) as never)) : null
     });
     const service: AuthorityService = new AuthorityService({
@@ -166,7 +167,8 @@ export default {
       supplierTimeoutMs,
       jevDeadlineMs: 1500,
       recoverCheckout: (row) => checkout.recover(row),
-      onCard: async (card, scope) => slack?.post(card, scope)
+      onCard: async (card, scope) => slack?.post(card, scope),
+      onAllowed: (requisition_id) => checkout.start(requisition_id)
     });
     const approvals: Approvals = new Approvals({ store, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.evaluateApproval(id, approver) });
     const slackConfig = slackConfigFrom(env);

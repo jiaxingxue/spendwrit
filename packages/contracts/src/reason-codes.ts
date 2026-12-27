@@ -114,6 +114,7 @@ export const REASON_CODE_CATALOGUE = [
   { code: "MANDATE_KB_NONCE_MISMATCH", kind: "mandate", outcome: null, owner: "WS2", source: "design §4 Mandates; F2 key binding", summary: "The KB-JWT nonce differs from the issuer-signed spendwrit.nonce (one nonce per mandate).", ucp_error_code: "mandate_invalid_signature" },
   { code: "MERCHANT_AUTHORIZATION_INVALID", kind: "mandate", outcome: null, owner: "WS6", source: "UCP AP2 extension", summary: "Supplier's detached JWS over the checkout did not verify.", ucp_error_code: "merchant_authorization_invalid" },
   { code: "MERCHANT_AUTHORIZATION_MISSING", kind: "mandate", outcome: null, owner: "WS6", source: "UCP AP2 extension", summary: "Checkout response lacks ap2.merchant_authorization.", ucp_error_code: "merchant_authorization_missing" },
+  { code: "MANDATE_APPROVER_REQUIRED", kind: "mandate", outcome: null, owner: "WS2", source: "Chris, 27 Dec: small purchases", summary: "The mandate names no approver and is for more than the requester's limit ($500).", ucp_error_code: "mandate_scope_mismatch" },
   { code: "MANDATE_REVOKED", kind: "mandate", outcome: null, owner: "WS2", source: "design §4 kill switch revokes mandates", summary: "Mandate was revoked (kill switch or owner)." },
   // Authorization webhook (decline by default)
   { code: "WEBHOOK_APPROVED", kind: "webhook", outcome: null, owner: "WS5", source: "design §2.3 step 8", summary: "Amount, merchant, mandate and nonce all checked; authorization approved." },

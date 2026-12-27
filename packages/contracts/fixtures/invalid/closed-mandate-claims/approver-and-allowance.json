@@ -1,0 +1,84 @@
+{
+  "description": "Names both an approver and a policy allowance.",
+  "expect": {
+    "keyword": "oneOf",
+    "instancePath": "/claims/spendwrit"
+  },
+  "instance": {
+    "issuer_header": {
+      "alg": "ES256",
+      "kid": "authority-mandates-2027-01",
+      "typ": "dc+sd-jwt"
+    },
+    "claims": {
+      "iss": "https://spendwrit-buyer.pages.dev",
+      "vct": "mandate.checkout.1",
+      "checkout_jwt": "eyJhbGciOiJFUzI1NiIsImtpZCI6InN1cHBsaWVyLWEtMjAyNy0wMSJ9.eyJjdXJyZW5jeSI6IlVTRCIsImV4cGlyZXNfYXQiOiIyMDI3LTAxLTEyVDIzOjQxOjAwWiIsImlkIjoiY2hrX3N5bnRoZXRpY19hXzAwMDEiLCJsaW5lX2l0ZW1zIjpbeyJpZCI6ImxpXzEiLCJpdGVtIjp7ImlkIjoiQS1DSEFJUi1FUkdPLTIyMCIsInByaWNlIjoyMzkwNCwidGl0bGUiOiJFcmdvTGluZSAyMjAgZXJnb25vbWljIGNoYWlyLCBsdW1iYXIgc3VwcG9ydCJ9LCJxdWFudGl0eSI6MjAsInRvdGFscyI6W3siYW1vdW50Ijo0NzgwODAsInR5cGUiOiJzdWJ0b3RhbCJ9LHsiYW1vdW50Ijo0NzgwODAsInR5cGUiOiJ0b3RhbCJ9XX1dLCJsaW5rcyI6W3sidHlwZSI6InRlcm1zX29mX3NlcnZpY2UiLCJ1cmwiOiJodHRwczovL3NwZW5kd3JpdC1zdXBwbGllci1hLnBhZ2VzLmRldi90ZXJtcyJ9XSwic3RhdHVzIjoicmVhZHlfZm9yX2NvbXBsZXRlIiwidG90YWxzIjpbeyJhbW91bnQiOjQ3ODA4MCwidHlwZSI6InN1YnRvdGFsIn0seyJhbW91bnQiOjAsInR5cGUiOiJ0YXgifSx7ImFtb3VudCI6NDc4MDgwLCJ0eXBlIjoidG90YWwifV0sInVjcCI6eyJ2ZXJzaW9uIjoiMjAyNi0wOC0yNSJ9fQ.c3ludGhldGljLXNpZ25hdHVyZS1wbGFjZWhvbGRlcjp1Y3AtY2hlY2tvdXQtYQ",
+      "checkout_hash": "sZsu3iaPMtSEEfe847etjRZedpTf-IU9wy9YNYVtFK8",
+      "iat": 1799775720,
+      "exp": 1799777520,
+      "cnf": {
+        "jwk": {
+          "kty": "EC",
+          "crv": "P-256",
+          "alg": "ES256",
+          "use": "sig",
+          "kid": "buyer-holder-2027-01",
+          "x": "SYNTHETIC_BUYER_HOLDER_X_NOT_A_KEY_xxxxxxxx",
+          "y": "SYNTHETIC_BUYER_HOLDER_Y_NOT_A_KEY_xxxxxxxx"
+        }
+      },
+      "_sd_alg": "sha-256",
+      "spendwrit": {
+        "mandate_id": "mdc_small_0001",
+        "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+        "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+        "quote_hash": "4dk0kZYBH0Af3LQH2XoClK9j2pMXWq0XflDdyZgydKo",
+        "policy_decision_digest": "QhynjieWj98QBHvjTpM2J5CQ1bmLx2RbOjdSVkRCbj4",
+        "policy_allowance": {
+          "basis": "within_requester_limit",
+          "statement": "Within the requester's limit, no approval needed",
+          "receipt_id": "rcpt_award_0001",
+          "limit": {
+            "amount_minor": 50000,
+            "currency": "USD"
+          }
+        },
+        "merchant_id": "spendwrit-supplier-a",
+        "checkout_session_id": "chk_synthetic_a_0001",
+        "amount": {
+          "amount_minor": 49800,
+          "currency": "USD"
+        },
+        "line_items": [
+          {
+            "sku": "A-CHAIR-ERGO-220",
+            "quantity": 2,
+            "unit_amount": {
+              "amount_minor": 24900,
+              "currency": "USD"
+            }
+          }
+        ],
+        "approver_signature_ref": {
+          "receipt_id": "rcpt_approval_0001",
+          "kid": "approver-mika-2027-01",
+          "method": "inbox"
+        }
+      }
+    },
+    "key_binding": {
+      "header": {
+        "alg": "ES256",
+        "typ": "kb+jwt"
+      },
+      "claims": {
+        "aud": "https://spendwrit-supplier-a.pages.dev",
+        "nonce": "c3ludGhldGljLW1hbmRhdGUtbm9uY2UtY2hhaXJzLTAwMDE",
+        "iat": 1799775725,
+        "sd_hash": "EctU_RxL7-zTn0HIYZN8DH6V5bIYVrpxgJ8XKQWmc4I"
+      }
+    },
+    "synthetic": true
+  }
+}

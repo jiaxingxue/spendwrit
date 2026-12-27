@@ -149,6 +149,8 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
           const status = await service.getStatus(persona, decodeURIComponent(m[1]!));
           // Approved, but its background work never ran: pick it up, for a reader in the same demo run. It starts once.
           if (checkout && status.state === "approved" && status.requisition_id) schedule(checkout.start(status.requisition_id, demoRun(persona)));
+          // The same for an award within the requester's limit, which waits for nobody.
+          if (checkout && status.state === "awarded" && status.outcome === "APPROVE_WITHIN_LIMIT" && status.requisition_id) schedule(checkout.start(status.requisition_id, demoRun(persona)));
           return json(status);
         }
         if ((m = path.match(/^\/api\/requests\/([^/]+)\/purchase$/)) && request.method === "GET") {

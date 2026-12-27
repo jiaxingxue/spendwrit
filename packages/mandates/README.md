@@ -75,7 +75,7 @@ Closed mandate, header `{ alg: "ES256", kid, typ: "dc+sd-jwt" }`. The claims spl
 |---|---|
 | Issuer-signed payload | `iss`, `vct: "mandate.checkout.1"`, `checkout_hash`, `iat`, `exp` (≤ `iat` + 1800), `cnf.jwk` (holder), `_sd`, `_sd_alg: "sha-256"` |
 | Disclosures (top-level, SD-JWT) | `checkout_jwt`: the supplier's detached `merchant_authorization` with JCS(checkout without `ap2`) re-attached |
-| | `spendwrit`: `{ mandate_id, request_id, nonce, quote_hash, policy_decision_digest, approver_signature_ref, merchant_id, checkout_session_id, amount, line_items }` |
+| | `spendwrit`: `{ mandate_id, request_id, nonce, quote_hash, policy_decision_digest, approver_signature_ref` or `policy_allowance`, `merchant_id, checkout_session_id, amount, line_items }`. Exactly one of the two: `policy_allowance` says the policy allowed the purchase within the requester's limit, names no approver and points to the signed `award_made` receipt |
 
 The KB-JWT has header `{ alg: "ES256", typ: "kb+jwt" }` and claims `{ aud: supplier origin, nonce: spendwrit.nonce, iat, sd_hash }`. There is one nonce per mandate; suppliers issue none.
 
@@ -113,7 +113,8 @@ The open mandate has the same header. The issuer-signed payload holds `iss`, `su
 15. **Currency.** Mandate currency ≠ checkout currency → `MANDATE_CURRENCY_MISMATCH`.
 16. **Amount.** Compared as BigInt: equal passes; ×/÷ 10, 100, 1000 or 10000 → `MANDATE_AMOUNT_EXPONENT_ERROR`; any other difference → `MANDATE_AMOUNT_MISMATCH`.
 17. **Line items.** Same count and order; SKU, quantity, unit amount and currency must match → otherwise `MANDATE_LINE_ITEMS_MISMATCH` (or `MANDATE_CURRENCY_MISMATCH` for a unit currency).
-18. **Nonce.** Already consumed → `MANDATE_NONCE_REPLAYED`. Then, unless `consumeNonce: false`, the nonce is consumed atomically; losing the race also returns `MANDATE_NONCE_REPLAYED`.
+18. **Who allowed it.** Neither or both of `approver_signature_ref` and `policy_allowance`, or a malformed one → `MANDATE_SIGNATURE_INVALID`. With `policy_allowance`, a signed checkout over $500 or not in USD → `MANDATE_APPROVER_REQUIRED`. The verifier uses its own copy of the limit (`POLICY_ALLOWANCE_LIMIT`). `issueClosedMandate` applies the same check.
+19. **Nonce.** Already consumed → `MANDATE_NONCE_REPLAYED`. Then, unless `consumeNonce: false`, the nonce is consumed atomically; losing the race also returns `MANDATE_NONCE_REPLAYED`.
 
 `verifyCompleteRequest` first checks the request body:
 
@@ -139,6 +140,7 @@ The open mandate has the same header. The issuer-signed payload holds `iss`, `su
 | `MANDATE_LIFETIME_TOO_LONG` | Over 30 minutes (closed) or over 90 days (open) |
 | `MANDATE_CURRENCY_MISMATCH` | Different or unknown currency; non-USD in an open mandate |
 | `MANDATE_LINE_ITEMS_MISMATCH` | SKU, quantity or unit amount differs |
+| `MANDATE_APPROVER_REQUIRED` | No approver named, and the signed total is over $500 or not in USD |
 | `MANDATE_KEY_BINDING_MISSING` | No `cnf` or no KB-JWT |
 | `MANDATE_SIGNATURE_INVALID` | Any signature, key, structure or claim failure not listed above |
 | `MANDATE_ALG_NOT_ALLOWED` | Not ES256, or a forbidden or unknown header member |

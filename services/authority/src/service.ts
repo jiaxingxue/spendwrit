@@ -60,6 +60,7 @@ import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
 import { purchaseSummary } from "./purchase-summary.js";
 import type { ReceiptDraft, ReceiptLog, ReceiptScope, StageCondition } from "./receipts.js";
+import { awardDigest, WITHIN_LIMIT, withinLimit, type AwardFacts } from "./allowance.js";
 import { ApprovalStore, buildCard, cardDigest, type StoredCard } from "./approvals.js";
 import type { Persona } from "./session.js";
 import { DEFAULT_DEMO_RUN, quarterOf, type Next, type RequestRow, type SpendRow, type Store, type VendorRow } from "./store.js";
@@ -91,6 +92,8 @@ export interface AuthorityDeps {
   recoverCheckout?: (row: RequestRow) => Promise<boolean>;
   /** Called with each new approval card once it is stored (Slack). Must not throw. */
   onCard?: (card: StoredCard, scope: ReceiptScope) => Promise<void>;
+  /** An award within the requester's limit was made and its receipt is written: it may be bought now. */
+  onAllowed?: (requisition_id: string) => Promise<void>;
 }
 
 export interface WriteResult {
@@ -101,6 +104,8 @@ export interface WriteResult {
 const REQUESTER_ROLES = new Set(["requester", "manager", "owner", "solo_owner"]);
 const SPLIT_WINDOW_MS = 14 * 86_400_000;
 const DEFAULT_QUOTE_ROUND_STALE_MS = 120_000;
+/** Workers end background work 30 s after the response; a checkout may need most of that. */
+const CHECKOUT_AFTER_ROUND_MS = 8_000;
 /** Placeholder IDs for a policy dry run (never stored; the nil-like UUID v4 is never a browser request ID). */
 const DRY_RUN_REQUEST_ID = "00000000-0000-4000-8000-000000000000";
 const DRY_RUN_REQUISITION_ID = "req_dry_run";
@@ -125,8 +130,7 @@ function stateFor(outcome: OutcomeLevel): { state: RequestState; next: Next } {
     case "BLOCK":
       return { state: "blocked", next: "none" };
     case "APPROVE_WITHIN_LIMIT":
-      // Checkout does not start from here: a mandate must name an approver's signature (contracts
-      // closed-mandate-claims.json approver_signature_ref), and this award needs no approver.
+      // Nobody has to approve it: checkout starts from the signed award receipt (allowance.ts).
       return { state: "awarded", next: "system" };
     case "NEEDS_MANAGER":
       return { state: "pending_approval", next: "manager" };
@@ -601,6 +605,7 @@ export class AuthorityService {
   }
 
   private async collectAndAwardUnsafe(request_id: string, requisition: Requisition, precheck: PolicyOutcome, sent: { quote_request_id: string; supplier: Supplier }[]): Promise<void> {
+    const started = this.deps.now();
     const suppliers = this.deps.suppliers!;
     const flags = await this.store.orgFlags(requisition.org_id);
     const strictOwner = flags?.strict_owner ?? false;
@@ -781,6 +786,7 @@ export class AuthorityService {
         recorded_at: at
       }));
     }
+    const allowed = award !== null && decision !== null && withinLimit(decision, award.total as Money);
     if (award && decision) {
       statements.push(this.receipt(scope, {
         receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
@@ -791,7 +797,8 @@ export class AuthorityService {
         amount: award.total as Money,
         outcome: decision.outcome,
         reason_codes: decision.reason_codes,
-        checks: [{ check: "award.best_compliant", result: "pass", reason_code: "AWARD_BEST_COMPLIANT" }, { check: "policy.award", result: decision.outcome === "BLOCK" ? "fail" : "pass" }],
+        checks: [{ check: "award.best_compliant", result: "pass", reason_code: "AWARD_BEST_COMPLIANT" }, { check: "policy.award", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, ...(allowed ? [WITHIN_LIMIT] : [])],
+        ...(allowed ? { approved_action_digest: await awardDigest(award as unknown as AwardFacts) } : {}),
         versions: decision.versions,
         recorded_at: at
       }));
@@ -814,6 +821,8 @@ export class AuthorityService {
     await this.store.db.batch(statements);
     await this.deps.receipts.flush(scope);
     if (card) await this.deps.onCard?.(card, scope);
+    // A slow round leaves too little background time for a checkout: the next status read starts it instead.
+    if (allowed && this.deps.now() - started < CHECKOUT_AFTER_ROUND_MS) await this.deps.onAllowed?.(requisition.requisition_id);
   }
 
   // ================================================================ reads
@@ -952,6 +961,19 @@ export class AuthorityService {
    * with the approver from the session.
    */
   async evaluateApproval(requisition_id: string, approver: Party, receiver?: Party): Promise<PolicyOutcome> {
+    return this.evaluateAwarded(requisition_id, "approval", { approver, ...(receiver ? { receiver } : {}) });
+  }
+
+  /**
+   * The award's rules again, just before a purchase nobody approved is paid. Two small purchases
+   * awarded at the same moment each see the other here, so a split can't slip through between them.
+   * Read-only.
+   */
+  async evaluateAllowance(requisition_id: string): Promise<PolicyOutcome> {
+    return this.evaluateAwarded(requisition_id, "award", {});
+  }
+
+  private async evaluateAwarded(requisition_id: string, stage: "award" | "approval", parties: { approver?: Party; receiver?: Party }): Promise<PolicyOutcome> {
     const found = await this.store.getRequisition(requisition_id);
     const award = (await this.store.getAward(requisition_id)) as { request_id: string; total: Money; quote_hash: string; supplier: Supplier } | null;
     if (!found || !award) {
@@ -968,9 +990,9 @@ export class AuthorityService {
         request_id: award.request_id,
         requisition_id,
         org_id: requisition.org_id,
-        stage: "approval",
+        stage,
         requester: requisition.requester,
-        approver,
+        ...parties,
         category,
         amount: award.total,
         payee: { merchant_id: award.supplier.merchant_id, verified_vendor: vendor?.verified ?? false, agentfacts_valid: vendor?.agentfacts_valid ?? false, ofac: vendor?.ofac ?? "match", payout_details_changed: vendor?.payout_details_changed ?? false },
@@ -981,7 +1003,6 @@ export class AuthorityService {
         policy_version: this.deps.config.policy_version,
         evaluated_at: at
       };
-      if (receiver) input.receiver = receiver;
       return input;
     });
   }

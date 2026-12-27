@@ -1,7 +1,7 @@
 /**
  * From an approval to a paid order (design 2.3 steps 7 to 9):
  *
- *   approved → checkout_pending → paid | declined | outcome_unknown
+ *   approved, or awarded within the requester's limit → checkout_pending → paid | declined | outcome_unknown
  *
  *   1. Open a UCP checkout at the awarded supplier and read it back.
  *   2. Verify the supplier's signature and require exactly what was approved: every line, every
@@ -19,14 +19,16 @@
  *   - Suppliers, mandates and cards see the quote round's request ID only. The ID that created the
  *     purchase opens its receipt chain without a session, so it never leaves here.
  *
- * An award that needs nobody's approval (APPROVE_WITHIN_LIMIT) stops at "awarded": the mandate
- * contract requires a reference to an approver's signature, and there is none to name.
+ * An award within the requester's limit (allowance.ts) needs nobody's approval. Its mandate says so
+ * and points to the signed policy receipt instead of an approver, and the rules run again right
+ * before it is issued: if they would now ask for anyone's approval, nothing is bought.
  */
-import type { Money, ReasonCode, ReceiptCheck, ReceiptId, RequestState, Supplier } from "@spendwrit/contracts";
+import { REASON_CODE_CATALOGUE, type Money, type PolicyOutcome, type ReasonCode, type ReceiptCheck, type ReceiptId, type RequestState, type Supplier } from "@spendwrit/contracts";
 import { CLOSED_MANDATE_MAX_LIFETIME_SECONDS, exportPublicJwk, issueClosedMandate, presentClosedMandate, sha256B64u, summarizeSignedCheckout, verifyMerchantAuthorization, type Jwks, type NonceLedgerPort } from "@spendwrit/mandates";
 import type { ReceiptDraft } from "@spendwrit/receipts";
 import { MintRefused, type MintedCard, type Payments } from "../payments/src/index.js";
-import { ApprovalStore, cardDigest, type CardRow } from "./approvals.js";
+import { awardDigest, loadAllowance, WITHIN_LIMIT } from "./allowance.js";
+import { ApprovalStore, cardDigest } from "./approvals.js";
 import type { D1PreparedStatementLike } from "./d1.js";
 import type { IdSource } from "./ids.js";
 import { MandateStore } from "./mandates.js";
@@ -61,6 +63,8 @@ export interface CheckoutDeps {
   /** The mandate issuer: this deployment's buyer origin (on previews, the PR's own alias). */
   issuer: `https://${string}`;
   supplierTimeoutMs: number;
+  /** The award's rules again, for a purchase nobody approved (AuthorityService.evaluateAllowance). */
+  evaluateAllowance: (requisition_id: string) => Promise<PolicyOutcome>;
   /**
    * The nonce ledger suppliers read. The webhook's D1 transaction is what consumes a nonce; this
    * copies the result so a supplier refuses a used mandate before it asks for money.
@@ -68,6 +72,9 @@ export interface CheckoutDeps {
   ledger?: NonceLedgerPort | null;
   sleep?: (ms: number) => Promise<void>;
 }
+
+/** Codes that ask for an approval or refuse, as opposed to those that say a check passed. */
+const RAISES: ReadonlySet<ReasonCode> = new Set(REASON_CODE_CATALOGUE.filter((c) => c.outcome !== null && c.outcome !== "APPROVE_WITHIN_LIMIT").map((c) => c.code));
 
 /** The purchase will not happen, and nothing was or can be charged. */
 class Refused extends Error {
@@ -82,13 +89,31 @@ class Unknown extends Error {
   }
 }
 
+/** What is bought: from the approved card, or from the award the policy allowed. */
+interface Deal {
+  requisition_id: string;
+  request_id: string;
+  award_id: string;
+  lines: readonly Line[];
+  quote_hash: string;
+  decision_digest: string;
+  reason_codes: readonly ReasonCode[];
+  expires_at: string;
+  /** As recorded when it was approved or allowed, and as computed again now. */
+  approved_action_digest: string;
+  digest: string;
+}
+
+/** Why it may be paid. Exactly one of these ends up in the mandate. */
+type Basis = { approver_signature_ref: { receipt_id: ReceiptId; kid: string; method: "inbox" | "slack" | "inbox_passkey" } } | { policy_receipt_id: ReceiptId };
+
 interface Purchase {
-  row: CardRow;
+  deal: Deal;
   scope: ReceiptScope;
   payee: Supplier;
   total: Money;
   versions: ReceiptDraft["versions"];
-  signature: { receipt_id: string; kid: string; method: "inbox" | "slack" | "inbox_passkey" };
+  basis: Basis;
   session_id?: string;
   mandate?: { id: `mdc_${string}`; nonce: string; expires_at: number };
   card?: MintedCard;
@@ -148,36 +173,76 @@ export class Checkout {
     }
   }
 
-  /** On a status read: a purchase whose background work died becomes outcome_unknown. True if this call recorded it. */
+  /** On a status read: a purchase whose background work died becomes outcome_unknown. True if it has an outcome now, whoever recorded it. */
   async recover(request: Pick<RequestRow, "state" | "requisition_id" | "updated_at">): Promise<boolean> {
     if (request.state !== "checkout_pending" || !request.requisition_id || this.deps.now() - Date.parse(request.updated_at) <= CHECKOUT_STALE_MS) return false;
     const p = await this.#load(request.requisition_id);
     if (!p) return false;
-    return this.#end(p, new Unknown("checkout.stale", "the checkout stopped without an outcome"));
+    await this.#end(p, new Unknown("checkout.stale", "the checkout stopped without an outcome"));
+    return true;
   }
 
-  /** The purchase as approved, or null when there is no signed approval to act on. */
+  /** The purchase as approved or as the policy allowed it, or null when there is neither to act on. */
   async #load(requisition_id: string): Promise<Purchase | null> {
     const row = await this.#cards.forRequisition(requisition_id, this.deps.now());
-    const decided = row?.decided;
-    if (!row || decided?.decision !== "approved" || !decided.approver_signature || !decided.receipt_id) return null;
+    if (!row) return this.#loadAllowed(requisition_id);
+    const decided = row.decided;
+    if (decided?.decision !== "approved" || !decided.approver_signature || !decided.receipt_id) return null;
     const decision = await this.deps.store.latestDecision(requisition_id);
     if (!decision) return null;
     const { kid, method } = decided.approver_signature;
+    const { card } = row;
     return {
-      row,
+      deal: {
+        requisition_id: row.requisition_id,
+        request_id: card.request_id,
+        award_id: card.award_id,
+        lines: card.signed_fields.lines,
+        quote_hash: card.signed_fields.quote_hash,
+        decision_digest: card.gate.decision_digest,
+        reason_codes: [...card.gate.reason_codes, "APPROVAL_GRANTED"],
+        expires_at: card.expires_at,
+        approved_action_digest: row.approved_action_digest,
+        digest: await cardDigest(card)
+      },
       scope: { org_id: row.org_id, demo_run: row.demo_run },
-      payee: row.card.signed_fields.payee,
-      total: row.card.signed_fields.amount,
+      payee: card.signed_fields.payee,
+      total: card.signed_fields.amount,
       versions: decision.versions,
-      signature: { receipt_id: decided.receipt_id, kid, method }
+      basis: { approver_signature_ref: { receipt_id: decided.receipt_id as ReceiptId, kid, method } }
     };
   }
 
-  /** Moves approved → checkout_pending. Null if there is nothing to do here, and then nothing changed. */
+  async #loadAllowed(requisition_id: string): Promise<Purchase | null> {
+    const a = await loadAllowance(this.deps.store, this.deps.receipts, requisition_id);
+    return (
+      a && {
+        deal: {
+          requisition_id,
+          request_id: a.award.request_id,
+          award_id: a.award.award_id,
+          lines: a.award.lines,
+          quote_hash: a.award.quote_hash,
+          decision_digest: a.award.policy_decision_digest,
+          reason_codes: a.decision.reason_codes,
+          expires_at: a.expires_at,
+          approved_action_digest: a.approved_action_digest,
+          digest: await awardDigest(a.award)
+        },
+        scope: a.scope,
+        payee: a.award.supplier,
+        total: a.award.total,
+        versions: a.decision.versions,
+        basis: { policy_receipt_id: a.receipt_id as ReceiptId }
+      }
+    );
+  }
+
+  /** Moves approved (or, within the requester's limit, awarded) → checkout_pending. Null if there is nothing to do here, and then nothing changed. */
   async #claim(requisition_id: string, only_run?: string): Promise<Purchase | null> {
     const p = await this.#load(requisition_id);
-    if (!p || (only_run !== undefined && p.scope.demo_run !== only_run) || (await this.deps.store.getRequest(p.row.card.request_id))?.state !== "approved") return null;
+    const from = p && "policy_receipt_id" in p.basis ? "awarded" : "approved";
+    if (!p || (only_run !== undefined && p.scope.demo_run !== only_run) || (await this.deps.store.getRequest(p.deal.request_id))?.state !== from) return null;
     const missing = !this.deps.suppliers
       ? "these suppliers have no checkout (SUPPLIER_MODE is not \"http\")"
       : !(await this.deps.keys.signer("mandate"))
@@ -186,15 +251,15 @@ export class Checkout {
           ? "CARD_NETWORK_MODE is not set"
           : null;
     if (missing) {
-      console.warn(`authority: the purchase stays approved and nothing is bought: ${missing}`);
+      console.warn(`authority: the purchase stays ${from} and nothing is bought: ${missing}`);
       return null;
     }
     // "Reset demo" ends a run's spend, and what no longer counts as spend is not bought.
     const counted = "EXISTS (SELECT 1 FROM spend_records WHERE requisition_id = ? AND active = 1)";
     const at = iso(this.deps.now());
     const [claimed] = await this.deps.store.db.batch([
-      this.deps.store.db.prepare(`UPDATE requests SET state = 'checkout_pending', next = 'supplier', updated_at = ? WHERE request_id = ? AND state = 'approved' AND ${counted}`).bind(at, p.row.card.request_id, requisition_id),
-      this.deps.store.db.prepare(`UPDATE requisitions SET state = 'checkout_pending' WHERE requisition_id = ? AND state = 'approved' AND ${counted}`).bind(requisition_id, requisition_id)
+      this.deps.store.db.prepare(`UPDATE requests SET state = 'checkout_pending', next = 'supplier', updated_at = ? WHERE request_id = ? AND state = ? AND ${counted}`).bind(at, p.deal.request_id, from, requisition_id),
+      this.deps.store.db.prepare(`UPDATE requisitions SET state = 'checkout_pending' WHERE requisition_id = ? AND state = ? AND ${counted}`).bind(requisition_id, from, requisition_id)
     ]);
     return changed(claimed) ? p : null;
   }
@@ -202,20 +267,24 @@ export class Checkout {
   /** May this still be bought, now? */
   async #allowed(p: Purchase): Promise<void> {
     if (await this.deps.payments.store.killSwitchActive(p.scope.org_id, p.scope.demo_run)) throw new Refused("checkout.kill_switch", "the kill switch is on", ["KILL_SWITCH_ACTIVE"]);
-    if (Date.parse(p.row.card.expires_at) <= this.deps.now()) throw new Refused("checkout.approval_valid", "the approval or the supplier's quote has expired", ["APPROVAL_EXPIRED"]);
+    const approved = "approver_signature_ref" in p.basis;
+    if (Date.parse(p.deal.expires_at) <= this.deps.now()) throw new Refused("checkout.approval_valid", "the approval or the supplier's quote has expired", [approved ? "APPROVAL_EXPIRED" : "QUOTE_EXPIRED"]);
+    if (approved) return;
+    const rules = await this.deps.evaluateAllowance(p.deal.requisition_id);
+    if (rules.outcome !== "APPROVE_WITHIN_LIMIT") throw new Refused(WITHIN_LIMIT.check, "the rules now ask for an approval, or refuse", rules.reason_codes.filter((c) => RAISES.has(c)));
   }
 
   async #buy(p: Purchase): Promise<void> {
-    const { card } = p.row;
+    const { deal } = p;
     const suppliers = this.deps.suppliers!;
-    const request_id = card.request_id;
-    const digest = await cardDigest(p.row.card);
-    if (digest !== p.row.approved_action_digest) throw new Refused("checkout.approved_action", "the approval card does not match its recorded digest");
+    const request_id = deal.request_id;
+    const { digest } = deal;
+    if (digest !== deal.approved_action_digest) throw new Refused("checkout.approved_action", "what is to be bought does not match the digest on record");
     await this.#allowed(p);
 
     const network = await this.deps.payments.store.networkMerchant(p.payee.merchant_id);
     if (!network) throw new Refused("checkout.merchant", "the card network does not know this merchant", ["MANDATE_MERCHANT_MISMATCH"]);
-    const opened = await this.#ask("checkout.opened", (signal) => suppliers.openCheckout(p.payee, card.signed_fields.lines, { request_id, idempotency_key: crypto.randomUUID() }, signal));
+    const opened = await this.#ask("checkout.opened", (signal) => suppliers.openCheckout(p.payee, deal.lines, { request_id, idempotency_key: crypto.randomUUID() }, signal));
     const checkout = await this.#ask("checkout.read", (signal) => suppliers.readCheckout(p.payee, opened.id as string, { request_id }, signal));
     if (checkout.id !== opened.id) throw new Refused("checkout.read", "the supplier returned another checkout", ["MANDATE_CHECKOUT_UNBOUND"]);
 
@@ -235,7 +304,7 @@ export class Checkout {
     // The mandate ends with whichever ends first: 30 minutes, the approval or the checkout.
     const expires = typeof checkout.expires_at === "string" ? Date.parse(checkout.expires_at) : NaN;
     const now = Math.floor(this.deps.now() / 1000);
-    const lifetimeSeconds = Math.min(CLOSED_MANDATE_MAX_LIFETIME_SECONDS, Math.floor(Date.parse(card.expires_at) / 1000) - now, Math.floor(expires / 1000) - now);
+    const lifetimeSeconds = Math.min(CLOSED_MANDATE_MAX_LIFETIME_SECONDS, Math.floor(Date.parse(deal.expires_at) / 1000) - now, Math.floor(expires / 1000) - now);
     if (!(lifetimeSeconds >= MIN_LIFETIME_SECONDS)) throw new Refused("checkout.time_left", "too little time is left to complete this checkout", ["MANDATE_EXPIRED"]);
 
     const issuer = await this.deps.keys.signer("mandate");
@@ -251,8 +320,8 @@ export class Checkout {
       checkout,
       supplierJwks: keys,
       merchantId: p.payee.merchant_id,
-      approved: { amount: p.total, line_items: card.signed_fields.lines.map(({ sku, quantity, unit_amount }) => ({ sku, quantity, unit_amount })) },
-      claims: { mandate_id, request_id, quote_hash: card.signed_fields.quote_hash, policy_decision_digest: card.gate.decision_digest, approver_signature_ref: { ...p.signature, receipt_id: p.signature.receipt_id as ReceiptId } },
+      approved: { amount: p.total, line_items: deal.lines.map(({ sku, quantity, unit_amount }) => ({ sku, quantity, unit_amount })) },
+      claims: { mandate_id, request_id, quote_hash: deal.quote_hash, policy_decision_digest: deal.decision_digest, ...p.basis },
       now,
       lifetimeSeconds
     });
@@ -267,8 +336,8 @@ export class Checkout {
     const [inserted] = await this.deps.store.db.batch([
       this.#mandates.insert({
         mandate_id,
-        requisition_id: p.row.requisition_id,
-        award_id: card.award_id,
+        requisition_id: p.deal.requisition_id,
+        award_id: deal.award_id,
         request_id,
         scope: p.scope,
         checkout_session_id: p.session_id,
@@ -280,7 +349,7 @@ export class Checkout {
         at
       }),
       this.#receipt(p, "checkout_signed", at, { checks: [{ check: "checkout.supplier_signature", result: "pass" }, { check: "checkout.equals_award", result: "pass" }] }, { select: "SELECT 1 FROM mandates WHERE mandate_id = ?", values: [mandate_id] }),
-      this.#receipt(p, "mandate_issued", at, { subject: { mandate_id }, checks: [{ check: "mandate.kill_switch", result: "pass" }, { check: "mandate.approval_valid", result: "pass" }], approved_action_digest: digest }, { select: "SELECT 1 FROM mandates WHERE mandate_id = ?", values: [mandate_id] })
+      this.#receipt(p, "mandate_issued", at, { subject: { mandate_id }, checks: [{ check: "mandate.kill_switch", result: "pass" }, "policy_receipt_id" in p.basis ? { ...WITHIN_LIMIT } : { check: "mandate.approval_valid", result: "pass" }], approved_action_digest: digest }, { select: "SELECT 1 FROM mandates WHERE mandate_id = ?", values: [mandate_id] })
     ]);
     if (!changed(inserted)) {
       await this.#allowed(p);
@@ -323,7 +392,7 @@ export class Checkout {
     const sold = await verifyMerchantAuthorization(answer, keys)
       .then(({ payload }) => summarizeSignedCheckout(payload))
       .catch(() => null);
-    if (!order || !sold || sold.id !== p.session_id || sold.currency !== p.total.currency || sold.total.amount_minor !== p.total.amount_minor || !sameLines(sold.lines, p.row.card.signed_fields.lines)) throw new Unknown("order.supplier_signature", "the supplier's order is not signed for this purchase");
+    if (!order || !sold || sold.id !== p.session_id || sold.currency !== p.total.currency || sold.total.amount_minor !== p.total.amount_minor || !sameLines(sold.lines, p.deal.lines)) throw new Unknown("order.supplier_signature", "the supplier's order is not signed for this purchase");
     const decision = await this.#webhookDecision(card.card_ref);
     if (decision?.decision !== "approve") throw new Unknown("order.payment_authorized", "the supplier reports an order our webhook has no approval for");
 
@@ -350,7 +419,7 @@ export class Checkout {
     let end = error;
     // However it ended, first make sure nothing can be charged from now on. The first run may have
     // recorded a mandate this call does not know of.
-    const mandate = p.mandate ? null : await this.#mandates.forAward(p.row.card.award_id);
+    const mandate = p.mandate ? null : await this.#mandates.forAward(p.deal.award_id);
     if (mandate) {
       p.mandate = { id: mandate.id as `mdc_${string}`, nonce: mandate.nonce, expires_at: mandate.expires_at };
       p.session_id = mandate.checkout_session_id;
@@ -376,8 +445,8 @@ export class Checkout {
       receipt,
       // Not bought: it stops counting as spend. Unknown keeps counting if it may have been paid.
       // A card made just now by a first run that is somehow still going keeps it counting.
-      ...(refused || unpaid ? [this.deps.store.db.prepare(`UPDATE spend_records SET active = 0 WHERE requisition_id = ? AND EXISTS (SELECT 1 FROM requests WHERE request_id = ? AND state = 'checkout_pending')${refused && p.mandate ? "" : " AND NOT EXISTS (SELECT 1 FROM payment_cards c JOIN mandates m ON m.mandate_id = c.mandate_id WHERE m.requisition_id = spend_records.requisition_id)"}`).bind(p.row.requisition_id, p.row.card.request_id)] : []),
-      ...(p.mandate ? [] : this.#mandates.revokeForAward(p.row.card.award_id, at)),
+      ...(refused || unpaid ? [this.deps.store.db.prepare(`UPDATE spend_records SET active = 0 WHERE requisition_id = ? AND EXISTS (SELECT 1 FROM requests WHERE request_id = ? AND state = 'checkout_pending')${refused && p.mandate ? "" : " AND NOT EXISTS (SELECT 1 FROM payment_cards c JOIN mandates m ON m.mandate_id = c.mandate_id WHERE m.requisition_id = spend_records.requisition_id)"}`).bind(p.deal.requisition_id, p.deal.request_id)] : []),
+      ...(p.mandate ? [] : this.#mandates.revokeForAward(p.deal.award_id, at)),
       ...this.#move(p, refused ? "declined" : "outcome_unknown", reasons, "requester", at)
     ]);
     await this.deps.receipts.flush(p.scope);
@@ -386,16 +455,16 @@ export class Checkout {
   }
 
   #pending(p: Purchase) {
-    return { select: "SELECT 1 FROM requests WHERE request_id = ? AND state = 'checkout_pending'", values: [p.row.card.request_id] };
+    return { select: "SELECT 1 FROM requests WHERE request_id = ? AND state = 'checkout_pending'", values: [p.deal.request_id] };
   }
 
   /** checkout_pending → the final state, once. The request row moves last: the others look at it. */
   #move(p: Purchase, state: RequestState, reasons: readonly ReasonCode[], next: Next, at: string): D1PreparedStatementLike[] {
-    const codes = [...new Set<ReasonCode>([...p.row.card.gate.reason_codes, "APPROVAL_GRANTED", ...reasons])];
+    const codes = [...new Set<ReasonCode>([...p.deal.reason_codes, ...reasons])];
     const db = this.deps.store.db;
     return [
-      db.prepare("UPDATE requisitions SET state = ? WHERE requisition_id = ? AND state = 'checkout_pending'").bind(state, p.row.requisition_id),
-      db.prepare("UPDATE requests SET state = ?, reason_codes = ?, next = ?, updated_at = ? WHERE request_id = ? AND state = 'checkout_pending'").bind(state, JSON.stringify(codes), next, at, p.row.card.request_id)
+      db.prepare("UPDATE requisitions SET state = ? WHERE requisition_id = ? AND state = 'checkout_pending'").bind(state, p.deal.requisition_id),
+      db.prepare("UPDATE requests SET state = ?, reason_codes = ?, next = ?, updated_at = ? WHERE request_id = ? AND state = 'checkout_pending'").bind(state, JSON.stringify(codes), next, at, p.deal.request_id)
     ];
   }
 
@@ -404,7 +473,7 @@ export class Checkout {
       p.scope,
       {
         receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
-        request_id: p.row.card.request_id,
+        request_id: p.deal.request_id,
         event,
         actor: ACTOR,
         amount: { amount_minor: p.total.amount_minor, currency: p.total.currency },
@@ -412,7 +481,7 @@ export class Checkout {
         recorded_at,
         synthetic: true,
         ...draft,
-        subject: { requisition_id: p.row.requisition_id, award_id: p.row.card.award_id, ...(p.session_id !== undefined ? { checkout_session_id: p.session_id } : {}), ...draft.subject }
+        subject: { requisition_id: p.deal.requisition_id, award_id: p.deal.award_id, ...(p.session_id !== undefined ? { checkout_session_id: p.session_id } : {}), ...draft.subject }
       },
       onlyIf
     );

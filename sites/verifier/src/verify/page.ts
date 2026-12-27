@@ -4,7 +4,7 @@
 // whoever holds it can read the receipts of that sandbox run up to that purchase.
 import type { ChainExport, Receipt } from "@spendwrit/contracts";
 import type { ChainVerification, CheckResult } from "@spendwrit/receipts";
-import { REQUEST_ID, check, pinsFor, tampered, verifyPurchase, type Pins, type PinnedKeys, type Verdict } from "./check";
+import { NO_APPROVAL, REQUEST_ID, check, noApproval, pinsFor, tampered, verifyPurchase, type Pins, type PinnedKeys, type Verdict } from "./check";
 
 type Child = Node | string | null;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
@@ -21,7 +21,7 @@ const RECEIPT_CHECK: Record<string, string> = {
   prev_link: "Linked to the receipt before it",
   seq: "In sequence, none missing",
   chain_id: "Belongs to this chain",
-  approved_action_digest: "Names the exact action approved",
+  approved_action_digest: "Names the exact purchase allowed",
   approver_signature: "Signature by the approval key",
 };
 const EXPORT_CHECK: Record<string, string> = {
@@ -54,7 +54,8 @@ function receiptItem(receipt: Receipt | undefined, index: number, report: ChainV
   const bad = checks.some((c) => c.result === "fail");
   const item = el("details", { "data-testid": "verify-receipt", "data-result": bad ? "fail" : "pass" },
     el("summary", {}, el("span", { class: "verify-result" }, bad ? "Fail" : "Pass"), ` ${checks[0]?.seq ?? index} · ${String(receipt?.event ?? "unreadable").replaceAll("_", " ")}`,
-      receipt?.amount && !bad ? ` · ${money(receipt.amount)}` : null),
+      receipt?.amount && !bad ? ` · ${money(receipt.amount)}` : null,
+      !bad && noApproval(receipt) ? ` · ${NO_APPROVAL}` : null),
     el("p", { class: "note" }, `${receipt?.receipt_id ?? "no ID"} · ${receipt?.recorded_at ? when(String(receipt.recorded_at)) : "no time"} · signed with ${receipt?.signature?.kid ?? "no key"}`, receipt?.card_network_label ? ` · ${receipt.card_network_label}` : null),
     checkList(checks, RECEIPT_CHECK));
   item.open = bad;

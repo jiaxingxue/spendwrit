@@ -63,7 +63,7 @@
       }
     },
     "approved_action_digest": {
-      "description": "SHA-256 (base64url) of the JCS form of the exact action approved: {payee merchant_id, amount, lines, quote_hash, decision_digest}. Required on approval_decided, mandate_issued, card_minted and authorization_decided.",
+      "description": "SHA-256 (base64url) of the JCS form of the exact action approved: {payee merchant_id, amount, lines, quote_hash, decision_digest}. For a purchase within the requester's limit nobody approved it: this is the exact action the policy allowed, also on its award_made receipt. Required on approval_decided, mandate_issued, card_minted and authorization_decided.",
       "$ref": "common.json#/$defs/sha256_b64u"
     },
     "approver_signature": {

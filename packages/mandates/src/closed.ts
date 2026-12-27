@@ -2,7 +2,7 @@
  * Closed mandate: UCP 2026-08-25 AP2 `ap2.checkout_mandate`, an ES256 SD-JWT with key binding
  * over the supplier-signed checkout, carrying SpendWrit's claims under `spendwrit`.
  */
-import { AP2_CHECKOUT_MANDATE_VCT, CLOSED_MANDATE_MAX_LIFETIME_SECONDS, type ClosedMandate, type Money, type PublicJwk, type SpendwritClosedMandateClaims, type UcpCheckout } from "@spendwrit/contracts";
+import { AP2_CHECKOUT_MANDATE_VCT, CLOSED_MANDATE_MAX_LIFETIME_SECONDS, POLICY_ALLOWANCE_LIMIT, POLICY_ALLOWANCE_STATEMENT, type ApproverSignatureRef, type ClosedMandate, type Money, type PublicJwk, type ReceiptId, type SpendwritClosedMandateClaims, type UcpCheckout } from "@spendwrit/contracts";
 import { checkoutHash, checkoutJwtFromCheckout, summarizeSignedCheckout, verifyCheckoutJwt, verifyMerchantAuthorization, type SignedCheckoutSummary } from "./checkout.js";
 import { randomB64u, timingSafeEqual } from "./encoding.js";
 import { importEs256PublicKey, verifyEs256, type Jwks } from "./jws.js";
@@ -19,7 +19,8 @@ export const CLOSED_MANDATE_DISCLOSED = ["checkout_jwt", "spendwrit"] as const;
 
 const CLAIM_MEMBERS = new Set(["iss", "vct", "checkout_jwt", "checkout_hash", "iat", "exp", "cnf", "_sd_alg", "spendwrit"]);
 const KB_MEMBERS = new Set(["aud", "nonce", "iat", "sd_hash"]);
-const SPENDWRIT_MEMBERS = new Set(["mandate_id", "request_id", "nonce", "quote_hash", "policy_decision_digest", "approver_signature_ref", "merchant_id", "checkout_session_id", "amount", "line_items"]);
+const SPENDWRIT_MEMBERS = new Set(["mandate_id", "request_id", "nonce", "quote_hash", "policy_decision_digest", "approver_signature_ref", "policy_allowance", "merchant_id", "checkout_session_id", "amount", "line_items"]);
+const ALLOWANCE_MEMBERS = new Set(["basis", "statement", "receipt_id", "limit"]);
 const APPROVER_METHODS = new Set(["inbox", "slack", "inbox_passkey"]);
 const DEFAULT_CLOCK_SKEW_SECONDS = 60;
 
@@ -36,7 +37,8 @@ export interface IssueClosedMandateInput {
   merchantId: string;
   /** If given, the signed checkout must equal the approved award (step 7). */
   approved?: { amount: Money; line_items?: { sku: string; quantity: number; unit_amount: Money }[] };
-  claims: Pick<SpendwritClosedMandateClaims, "mandate_id" | "request_id" | "quote_hash" | "policy_decision_digest" | "approver_signature_ref">;
+  /** Names the approver's signature, or the signed policy receipt that allowed it without one (up to POLICY_ALLOWANCE_LIMIT). */
+  claims: Pick<SpendwritClosedMandateClaims, "mandate_id" | "request_id" | "quote_hash" | "policy_decision_digest"> & ({ approver_signature_ref: ApproverSignatureRef; policy_receipt_id?: never } | { policy_receipt_id: ReceiptId; approver_signature_ref?: never });
   /** Unix seconds. */
   now: number;
   /** Default and maximum 1800 (30 minutes). */
@@ -74,6 +76,24 @@ function checkAmount(claimed: Money, signed: SignedCheckoutSummary, what: string
   if (claimed.currency !== signed.currency) reject("MANDATE_CURRENCY_MISMATCH", `${what} currency ${claimed.currency} differs from the signed checkout (${signed.currency})`);
   const code = compareAmounts(claimed, signed.total);
   if (code !== null) reject(code, `${what} ${claimed.amount_minor} ${claimed.currency} differs from the signed checkout total ${signed.total.amount_minor} ${signed.currency}`);
+}
+
+/**
+ * Why this may be paid: the approver it names, or the policy's allowance. Exactly one, and never an
+ * allowance above our own copy of the limit, whatever the mandate says.
+ */
+function checkBasis(spendwrit: Record<string, unknown>, signed: SignedCheckoutSummary): void {
+  const { approver_signature_ref: ref, policy_allowance: allowance } = spendwrit;
+  if ((ref === undefined) === (allowance === undefined)) reject("MANDATE_SIGNATURE_INVALID", "the mandate must name either an approver's signature or a policy allowance");
+  if (allowance === undefined) {
+    if (!isRecord(ref) || !matches(PATTERNS.receipt_id, ref.receipt_id) || typeof ref.kid !== "string" || ref.kid.length === 0 || !APPROVER_METHODS.has(ref.method as string)) reject("MANDATE_SIGNATURE_INVALID", "spendwrit.approver_signature_ref is malformed");
+    return;
+  }
+  const limit = isRecord(allowance) && isRecord(allowance.limit) ? allowance.limit : null;
+  if (!isRecord(allowance) || !limit || Object.keys(allowance).some((k) => !ALLOWANCE_MEMBERS.has(k)) || Object.keys(limit).length !== 2 || allowance.basis !== "within_requester_limit" || allowance.statement !== POLICY_ALLOWANCE_STATEMENT || !matches(PATTERNS.receipt_id, allowance.receipt_id) || limit.amount_minor !== POLICY_ALLOWANCE_LIMIT.amount_minor || limit.currency !== POLICY_ALLOWANCE_LIMIT.currency) {
+    reject("MANDATE_SIGNATURE_INVALID", "spendwrit.policy_allowance is malformed");
+  }
+  if (signed.currency !== POLICY_ALLOWANCE_LIMIT.currency || signed.total.amount_minor > POLICY_ALLOWANCE_LIMIT.amount_minor) reject("MANDATE_APPROVER_REQUIRED", `${signed.total.amount_minor} ${signed.currency} is over the ${POLICY_ALLOWANCE_LIMIT.amount_minor} ${POLICY_ALLOWANCE_LIMIT.currency} allowed without an approver`);
 }
 
 function checkMerchant(claimed: unknown, expected: string): void {
@@ -117,12 +137,15 @@ export function issueClosedMandate(input: IssueClosedMandateInput): Promise<Resu
       nonce,
       quote_hash: c.quote_hash,
       policy_decision_digest: c.policy_decision_digest,
-      approver_signature_ref: { receipt_id: c.approver_signature_ref.receipt_id, kid: c.approver_signature_ref.kid, method: c.approver_signature_ref.method },
+      ...(c.approver_signature_ref
+        ? { approver_signature_ref: { receipt_id: c.approver_signature_ref.receipt_id, kid: c.approver_signature_ref.kid, method: c.approver_signature_ref.method } }
+        : { policy_allowance: { basis: "within_requester_limit", statement: POLICY_ALLOWANCE_STATEMENT, receipt_id: c.policy_receipt_id, limit: POLICY_ALLOWANCE_LIMIT } }),
       merchant_id: input.merchantId,
       checkout_session_id: signed.id,
       amount: signed.total,
       line_items: signed.lines.map((l) => ({ sku: l.sku, quantity: l.quantity, unit_amount: l.unit_amount }))
     };
+    checkBasis(spendwrit as unknown as Record<string, unknown>, signed);
     const claims: ClosedMandate["claims"] = {
       iss: input.issuer.iss,
       vct: AP2_CHECKOUT_MANDATE_VCT,
@@ -257,10 +280,6 @@ export function verifyClosedMandate(presentation: string, ctx: VerifyClosedManda
     if (ctx.expectedMandateId !== undefined && spendwrit.mandate_id !== ctx.expectedMandateId) reject("MANDATE_CHECKOUT_UNBOUND", "the payment instrument names a different mandate");
     if (!matches(PATTERNS.request_id, spendwrit.request_id)) reject("MANDATE_SIGNATURE_INVALID", "spendwrit.request_id is malformed");
     if (!matches(PATTERNS.sha256_b64u, spendwrit.quote_hash) || !matches(PATTERNS.sha256_b64u, spendwrit.policy_decision_digest)) reject("MANDATE_SIGNATURE_INVALID", "spendwrit digests are malformed");
-    const ref = spendwrit.approver_signature_ref;
-    if (!isRecord(ref) || !matches(PATTERNS.receipt_id, ref.receipt_id) || typeof ref.kid !== "string" || ref.kid.length === 0 || !APPROVER_METHODS.has(ref.method as string)) {
-      reject("MANDATE_SIGNATURE_INVALID", "spendwrit.approver_signature_ref is malformed");
-    }
     if (typeof spendwrit.checkout_session_id !== "string" || spendwrit.checkout_session_id.length === 0) reject("MANDATE_CHECKOUT_UNBOUND", "spendwrit.checkout_session_id missing");
     const amount = checkMoney(spendwrit.amount, "spendwrit.amount");
 
@@ -285,6 +304,9 @@ export function verifyClosedMandate(presentation: string, ctx: VerifyClosedManda
     // 9-11. Currency, amount (exponent table), line items: recomputed from the signed checkout only.
     checkAmount(amount, signed, "spendwrit.amount");
     checkLines(spendwrit.line_items, signed.lines, "spendwrit.line_items");
+
+    // Who allowed it. Without an approver, only up to the limit, judged on the signed checkout's total.
+    checkBasis(spendwrit, signed);
 
     // 12. Single use.
     const nonce = spendwrit.nonce as string;
