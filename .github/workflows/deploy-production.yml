@@ -102,12 +102,29 @@ jobs:
       # Before any Worker changes: a Worker whose production config runs the simulated card
       # network needs SIM_NETWORK_WEBHOOK_SECRET set, at least 32 characters, not the public
       # preview test value and not equal to STRIPE_WEBHOOK_SECRET (deploy.mjs
-      # checkRuntimeSecrets). Values are compared in memory only; never printed.
+      # checkRuntimeSecrets). With the outside decision check on, JEV_API_KEY must be set too.
+      # Values are compared in memory only; never printed.
       - name: Check runtime secrets
         env:
           SIM_NETWORK_WEBHOOK_SECRET: ${{ secrets.SIM_NETWORK_WEBHOOK_SECRET }}
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+          JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
         run: node .github/scripts/deploy.mjs check-runtime-secrets
+      # Before the Workers, unlike the other secrets below: the deploy that switches the outside
+      # decision check on must find its key already there. The Worker running now doesn't use it.
+      # Only if the Worker has none yet: after a rollback in the dashboard Cloudflare refuses a
+      # secret change until the next deploy. The step after the deploy stores a changed key.
+      - name: Push the outside decision check's key first
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          JEV_API_KEY: ${{ secrets.JEV_API_KEY }}
+        run: |
+          set -euo pipefail
+          stored="$(npx wrangler secret list --name spendwrit-authority --format json)"
+          if [ -n "$JEV_API_KEY" ] && ! grep -q '"JEV_API_KEY"' <<< "$stored"; then
+            printf '%s' "$JEV_API_KEY" | npx wrangler secret put JEV_API_KEY --name spendwrit-authority > /dev/null
+          fi
       - name: Deploy workers
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

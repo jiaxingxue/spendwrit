@@ -63,6 +63,7 @@ services/authority/src/slack.ts
 
 # Checkout, mandate records, signing keys and signed sessions in the authority.
 services/authority/src/checkout.ts
+services/authority/src/allowance.ts
 services/authority/src/mandates.ts
 services/authority/src/signing-keys.ts
 services/authority/src/session.ts

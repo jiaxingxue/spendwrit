@@ -421,6 +421,23 @@ describe("J3: the wrong item in a quote", () => {
     }
   });
 
+  it("a price review doesn't hide a later sanctions near-match, with the check on or off", async () => {
+    const owner: Persona = { actor_id: "usr_owner_june", role: "owner", org_id: "org_juniper_bakery" };
+    for (const mode of ["off", "live"]) {
+      for (const changed of [false, true]) {
+        const { h } = deployed({ JEV_MODE: mode, JEV_API_KEY: KEY });
+        await h.d1.prepare("UPDATE price_references SET band_high_minor = 19000").run();
+        const { id } = await create(h, wants("Ergonomic office chairs", 240000));
+        expect(await award(h, id)).toMatchObject({ rules_outcome: "ESCALATE_REVIEW", reason_codes: expect.arrayContaining(["PRICE_UNREASONABLE"]), step_up_required: false });
+        if (changed) await h.d1.prepare("UPDATE vendors SET ofac = 'grey_band'").run();
+        const card = (await h.approvals.list(owner, "pending")).items[0]!;
+        const res = await h.call("POST", `/api/approvals/${card.card_id}/decision`, { persona: owner, key: requestId(), body: { decision: "approve", decision_digest: card.gate.decision_digest } });
+        expect(res.status).toBe(changed ? 409 : 201);
+        if (changed) expect(res.json!.reason_code).toBe("OFAC_GREY_BAND");
+      }
+    }
+  });
+
   it("an unchecked losing quote counts against the purchase only when its quote is needed", async () => {
     const chosen = live(() => "match");
     const { id } = await create(chosen.h, CHAIRS);

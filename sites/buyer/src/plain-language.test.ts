@@ -37,6 +37,12 @@ describe("reason codes in words", () => {
     for (const { code, outcome } of codes) if (outcome && outcome !== "APPROVE_WITHIN_LIMIT") expect(Object.hasOwn(PASSED, code), code).toBe(false);
   });
 
+  it("a check that was unsure or gave no answer is never listed as passed", () => {
+    const fine = ["J1_CATEGORY_ASSIGNED", "J2_NO_SPLIT_INTENT", "J3_MATCH"];
+    expect(explain(fine).passed).toHaveLength(3);
+    for (const doubt of ["JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE", "JEV_UNAVAILABLE_STRICT_OWNER"]) expect(explain([...fine, doubt]).passed).toEqual(["A spending category was assigned."]);
+  });
+
   it("puts why first, says what to do next, and never drops a code it does not know", () => {
     const split = explain(["SPLIT_AGGREGATED", "VENDOR_VERIFIED"]);
     expect(split.why).toEqual([expect.stringMatching(/split purchase/)]);

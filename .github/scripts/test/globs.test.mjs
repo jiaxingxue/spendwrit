@@ -129,6 +129,7 @@ test("the real protected-paths.txt covers each protected area and nothing obviou
     "services/authority/src/approvals.ts",
     "services/authority/src/slack.ts",
     "services/authority/src/checkout.ts",
+    "services/authority/src/allowance.ts",
     "services/authority/src/mandates.ts",
     "services/authority/src/signing-keys.ts",
     "services/authority/src/session.ts",

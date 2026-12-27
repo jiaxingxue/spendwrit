@@ -48,7 +48,8 @@ you couldn't approve your own gate.
   `SLACK_SIGNING_SECRET`, `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `QBO_TOKEN_KEY` (32 random bytes in base64url;
   encrypts the stored QuickBooks refresh token), `JEV_API_KEY`.
   The production deploy pushes each one into its Worker or Pages project only
-  when it is set, so missing Batch C secrets don't break a deploy. One exception:
+  when it is set, so missing Batch C secrets don't break a deploy. Two are exceptions.
+  `JEV_API_KEY`: see the next item.
   `SIM_NETWORK_WEBHOOK_SECRET` (a random value of at least 32 characters; goes to
   `spendwrit-authority` and `spendwrit-sim-acquirer`) is required while production
   runs the Simulated card network. The deploy refuses to start without it, or if it
@@ -57,7 +58,10 @@ you couldn't approve your own gate.
   `openssl rand -hex 32 | gh secret set SIM_NETWORK_WEBHOOK_SECRET --env production --repo jiaxingxue/spendwrit`.
   The deploy pushes it into both Workers; don't run `wrangler secret put` for it.
 - **`JEV_API_KEY`** goes into `production` only after the live tests pass (Actions > Jev live
-  test > Run workflow, from `main`). `JEV_TEST_KEY` is only for those tests.
+  test > Run workflow, from `main`). `JEV_TEST_KEY` is only for those tests. While production has
+  the outside decision check on (`JEV_MODE = "live"`), the deploy refuses to start without
+  `JEV_API_KEY`, and stores it before it deploys the Worker that uses it. No preview gets it. To
+  switch the check off: `services/authority/README.md`, "Switching the outside check off".
 - **Where the LLM site key goes:** `LLM_DEFAULT_KEY` and `LLM_DEFAULT_BASE_URL`
   go only into the **`spendwrit-buyer` Pages project, production environment**
   (`runtimeSecrets` of the buyer page in `.github/deploy/targets.json`), because
