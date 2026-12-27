@@ -190,16 +190,20 @@ Known limit: while the outside check is off, unusual wording can slip past the p
 | anything else, or `live` without the key | Unavailable: a person must approve |
 
 - **J1 (category)** gets the item's description and nothing else. Its category is only ever added. An item that no keyword matches is checked as `other` and under J1's category, which is the one shown. So purchases that the plain rule links as a split stay linked, whatever J1 answers.
-- **Slow, down or unsure** (1.5 seconds; a probability under 0.6): `JEV_UNAVAILABLE`, and a person must approve. That still holds after a supplier is chosen.
+- **J2 (disguised split)** compares the items' descriptions with those of the run's recent purchases (14 days), one question each. Long purchases and long histories are sent in several calls, at most 12 per purchase. If that isn't enough, a person must approve. It gets no IDs, people, suppliers or amounts. A link goes to the owner and names the earlier requests. An owner-tier card can only be denied for now, since passkey step-up isn't built. It isn't asked for a first purchase, or when everything together stays within the staff limit.
+- **J3 (item match)** compares each quoted title and its attributes with the request. A substitute or a different item leaves that quote out, with the reason on the award. If too few quotes are left, the purchase stops (`QUOTES_INSUFFICIENT`), and the buyer has to start a new request. If none is left, the buyer can ask for quotes again on the same request.
+- **Unsure:** J1 under 0.6 counts as no answer. J2 under 0.7, or J3 under 0.8, goes to review (`JEV_LOW_CONFIDENCE`). For J3 that means the chosen quote, and any other quote needed to reach the required number. The same quotes count when J3 gives no answer. A quote left out by an unsure answer stays out, and the purchase goes to review.
+- **Slow or down** (1.5 seconds per question): `JEV_UNAVAILABLE`, and a person must approve. That still holds after a supplier is chosen.
 - **Spending** is counted in D1 (`decision_service_spend`) and stops at $19 in total; the other $1 of the $20 is for the live tests. Each call is reserved at the most it could cost before it is made. After the cap, the check is unavailable.
 - **Version.** Decisions and receipts carry the reason code and the exact model and question version.
+- **On the page:** `sites/buyer/public/index.html` says what is sent, that the checks are off, and hides the reworded split case of guided demo step 6. A test fails if that doesn't match production's `JEV_MODE`, so switching on means changing both in one PR.
 - **Live test:** `live/`, started by hand from the "Jev live test" workflow. It has never run in CI or on a preview.
 
 ## Seams (and their TODOs)
 
 | Seam | Today | Real one |
 |---|---|---|
-| `DecisionClient` (contracts) | `JEV_MODE` picks it (`src/decision-service.ts`): `off` (now), `recorded`, or `live` | Only J1 is connected. J2, J3 and J5 are recorded as `skipped` |
+| `DecisionClient` (contracts) | `JEV_MODE` picks it (`src/decision-service.ts`): `off` (now), `recorded`, or `live` | J1, J2 and J3 are connected. J5 is recorded as `skipped` |
 | `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production runs `"http"` against the live supplier sites |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 

@@ -328,12 +328,17 @@ export class Approvals {
     return { status: 201, ack };
   }
 
-  /** The rules again, now with an approver. Passes only if they still ask for no more than the card did. */
+  /**
+   * The rules again, now with an approver. Passes only if they still ask for no more than they did when
+   * the supplier was chosen. The card's own level can be higher, when an outside check raised it; that
+   * must not hide a change in the rules.
+   */
   private async mayApprove(persona: Persona, row: CardRow, request_id: string): Promise<void> {
     const now = await this.deps.evaluate(row.requisition_id, { actor_id: persona.actor_id, role: persona.role });
     const sod = now.reason_codes.find((c) => c === "SOD_SELF_APPROVAL" || c === "SOD_RECEIVER_CONFLICT");
     if (sod) throw refuse(sod, "Separation of duties: this persona can't approve this purchase.", request_id);
-    if (now.outcome === "BLOCK" || RANK[now.outcome] > RANK[row.card.gate.outcome]) {
+    const then = (await this.deps.store.latestDecision(row.requisition_id))?.rules_outcome ?? row.card.gate.outcome;
+    if (now.outcome === "BLOCK" || RANK[now.outcome] > RANK[then]) {
       throw new ProblemError("approvalRefused", { request_id, reason_code: now.reason_codes[0] ?? "OUTCOME_UNKNOWN", detail: "The spending rules no longer allow this approval. Nothing was approved." });
     }
     if (row.card.gate.step_up_required || now.step_up_required) {

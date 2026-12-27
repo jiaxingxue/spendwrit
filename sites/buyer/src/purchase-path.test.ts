@@ -102,6 +102,7 @@ describe("purchase status", () => {
     expect(small).toMatchObject({ title: "Stopped at supplier chosen: not paid", tone: "warn", final: true });
     expect(small.text).toContain("No payment was made.");
     expect(show({ state: "pending_approval", next: "owner" }).title).toBe("Waiting for owner approval");
+    expect(show({ state: "pending_approval", next: "reviewer" }).title).toBe("Waiting for the owner's review");
     expect(show({ state: "denied", reason_codes: ["APPROVAL_EXPIRED"] }).title).toBe("Approval expired");
   });
 

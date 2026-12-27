@@ -77,6 +77,8 @@ export async function purchaseSummary(store: Store, receipts: ReceiptLog, person
     .bind(requisition_id, org_id, demo_run)
     .first<{ receipt_id: ReceiptId; event: ReceiptEvent; recorded_at: string }>();
 
+  const checked = (await store.latestDecision(requisition_id))?.versions.model_version ?? "none";
+
   return {
     request_id,
     requisition_id,
@@ -85,6 +87,7 @@ export async function purchaseSummary(store: Store, receipts: ReceiptLog, person
     need_by: requisition.need_by,
     quotes: rows.map((r) => toQuote(r, chosen, stopped)).filter((q) => q !== null).sort(byRank),
     ...(latest ? { newest_receipt: { receipt_id: latest.receipt_id, event: latest.event, recorded_at: latest.recorded_at } } : {}),
+    ...(checked !== "none" ? { outside_check_version: checked } : {}),
     contract_version: CONTRACT_VERSION,
     synthetic: true
   };
