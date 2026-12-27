@@ -24,6 +24,7 @@ import { HttpSupplierClient, SupplierKeyCache } from "../src/http-suppliers.js";
 import { MandateStore } from "../src/mandates.js";
 import { SUPPLIER_DIRECTORY } from "../src/suppliers.js";
 import { CHAIRS, harness, MANAGER, REQUESTER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
+import { fakeIntuit, REALM } from "./quickbooks-support.js";
 import { clickSlack, fakeSlack } from "./slack-support.js";
 
 const BUYER = "https://spendwrit-buyer.pages.dev";
@@ -38,7 +39,7 @@ const isRead = (s: Sent) => s.method === "GET" && s.url.includes("/checkout-sess
 const isComplete = (s: Sent) => s.url.endsWith("/complete");
 const never = (init: RequestInit) => new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
 
-async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[]; slack?: HarnessOptions["slack"] } = {}) {
+async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[]; slack?: HarnessOptions["slack"]; quickbooks?: HarnessOptions["quickbooks"] } = {}) {
   const key = await makeWbaKey();
   const now = () => Math.floor((h?.clock.now ?? T0) / 1000);
   const sent: Sent[] = [];
@@ -65,7 +66,7 @@ async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: Mi
     })
   );
   const client = new HttpSupplierClient({ routes, key, agent: BUYER, now: () => h.clock.now, keyCache: new SupplierKeyCache() });
-  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000, ...(options.slack ? { slack: options.slack } : {}) });
+  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000, ...(options.slack ? { slack: options.slack } : {}), ...(options.quickbooks ? { quickbooks: options.quickbooks } : {}) });
   // The sim-acquirer's simulated network delivers to this authority's own webhook.
   const authority = { fetch: (url: string, init?: RequestInit) => h.payments.webhook(new Request(new URL(WEBHOOK_PATH, url).href, init), (work) => void work) };
   const network = new SimulatedCardNetwork(authority, SIM_SECRET, () => h.clock.now);
@@ -131,6 +132,21 @@ describe("an approved purchase", () => {
     expect(new Set(receipts.flatMap((r) => r.approved_action_digest ?? []))).toEqual(new Set([(await p.mandate())!.approved_action_digest]));
     // The suppliers' ledger learned that the nonce is used.
     expect(await p.h.ledger.isConsumed((await p.mandate())!.nonce!)).toBe(true);
+  });
+
+  it("is entered in QuickBooks once it is paid, and is paid all the same when that fails", async () => {
+    for (const works of [true, false]) {
+      const intuit = fakeIntuit((c) => (c.path === "purchaseorder" && !works ? new Response("", { status: 500 }) : null));
+      const p = await awarded({ quickbooks: intuit });
+      const start = await p.h.app.fetch(new Request(`${BUYER}/admin/qbo/connect`), p.h.schedule);
+      const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+      await p.h.app.fetch(new Request(`${BUYER}/admin/qbo/callback?code=synthetic&realmId=${REALM}&state=${state}`, { headers: { cookie: start.headers.get("set-cookie")!.split(";")[0]! } }), p.h.schedule);
+      if (!works) vi.spyOn(console, "error").mockImplementation(() => {});
+      await p.approve();
+      expect(p.events().slice(works ? -2 : -1)).toEqual(works ? ["order_confirmed", "ledger_synced"] : ["order_confirmed"]);
+      expect(await p.status()).toMatchObject({ state: "paid" });
+      expect(intuit.books.Bill).toHaveLength(works ? 1 : 0);
+    }
   });
 
   it("is paid the same way when it was approved in Slack", async () => {

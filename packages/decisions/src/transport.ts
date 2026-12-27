@@ -32,7 +32,7 @@ export interface ProviderTransportOptions {
 const OVERHEAD_TOKENS = 2_000;
 
 /** QuickBooks account per category. Chosen here, not by the model. */
-const LEDGER_ACCOUNTS: Record<Category, string> = {
+export const LEDGER_ACCOUNTS: Record<Category, string> = {
   office_furniture: "Office Furniture and Equipment",
   it_equipment: "Computer Equipment",
   general_supplies: "Office and General Supplies",

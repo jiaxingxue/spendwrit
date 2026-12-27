@@ -56,6 +56,19 @@ A card that needs a manager is also posted to one private channel in a sandbox S
 - **Limits.** 100 messages in 24 hours and 10 per demo run, because any visitor's purchase can post one. A failed or unclear post is not repeated. The inbox always has the card.
 - Scope: `chat:write`. Table: migration `0009_slack_messages.sql`.
 
+### QuickBooks (`src/quickbooks.ts`)
+
+A paid purchase is entered in one Intuit **sandbox** company: a vendor, a purchase order, a bill linked to it, and the signed `order_confirmed` receipt attached as a text file. Production only, never on a preview; off unless `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `QBO_TOKEN_KEY` (Worker secrets) and `QBO_REALM_ID` (`wrangler.toml`) are all set.
+
+- **Connecting, once.** `GET /admin/qbo/connect` goes to Intuit, which returns to `/admin/qbo/callback`. Any visitor can open these, so the company is pinned: the callback needs the state cookie of the browser that started, refuses any other company ID, and stores the tokens only after they have opened the pinned company.
+- **Tokens** are stored with AES-GCM under `QBO_TOKEN_KEY`, and never logged. One caller refreshes at a time, because Intuit replaces the refresh token.
+- **After "paid", never before.** A failure can't change the purchase. The next status read tries again, three tries in all.
+- **Once.** One caller holds a purchase at a time, and every create carries a `requestid`, for which QuickBooks returns its first answer again. The attachment is tried once.
+- **Receipt.** `ledger_synced`, with the bill's ID in `ledger_ref`. If the attachment failed, `ledger.receipt_attached` says so.
+- **Limits.** 100 purchases in 24 hours and 10 per demo run.
+- **Known limits.** The bill stays open in QuickBooks: no bill payment is entered, and its note says how it was paid. If QuickBooks refuses the link between the two, the bill stands alone.
+- Scope: `com.intuit.quickbooks.accounting`. Tables: migration `0011_quickbooks.sql`.
+
 ### Supplier connection (`src/http-suppliers.ts`)
 
 `SUPPLIER_MODE = "http"` sends each quote request to the real Supplier Kit origin: `POST /api/quotes`, then at most one `POST /api/quotes/counter`.

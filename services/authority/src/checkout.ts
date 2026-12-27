@@ -70,6 +70,8 @@ export interface CheckoutDeps {
    * copies the result so a supplier refuses a used mandate before it asks for money.
    */
   ledger?: NonceLedgerPort | null;
+  /** After a purchase is paid and its receipt is sealed. Nothing it does can change the purchase. */
+  onPaid?: (requisition_id: string) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
 }
 
@@ -411,6 +413,7 @@ export class Checkout {
     await this.deps.store.db.batch([receipt, this.#mandates.setOrder(p.mandate!.id, order, at), ...this.#move(p, "paid", ["WEBHOOK_APPROVED"], "receiver", at)]);
     await this.deps.receipts.flush(p.scope);
     await this.#mirrorNonce(p);
+    await this.deps.onPaid?.(p.deal.requisition_id).catch((error: unknown) => console.error("authority: after paid", (error as Error)?.message));
   }
 
   /** Records how a purchase that was not paid ended. False if it already had an outcome. */

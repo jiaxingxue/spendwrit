@@ -33,6 +33,7 @@
 /services/authority/src/mandates.ts  @jiaxingxue
 /services/authority/src/signing-keys.ts @jiaxingxue
 /services/authority/src/session.ts   @jiaxingxue
+/services/authority/src/quickbooks.ts @jiaxingxue
 # Sim-acquirer
 /services/*/migrations/             @jiaxingxue
 /services/sim-acquirer/             @jiaxingxue

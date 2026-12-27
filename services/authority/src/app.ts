@@ -29,6 +29,7 @@ import { json, problem, ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
 import { demoRun, type AuthorityService } from "./service.js";
 import type { PersonaSwitch } from "./persona-switch.js";
+import { QBO_CALLBACK_PATH, QBO_CONNECT_PATH, type QuickBooks } from "./quickbooks.js";
 import type { ReceiptRoutes } from "./receipt-routes.js";
 import type { PersonaResolver } from "./session.js";
 import { SLACK_PATH, type SlackApprovals } from "./slack.js";
@@ -63,8 +64,8 @@ function idempotencyKey(request: Request): string {
   return key;
 }
 
-export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null, checkout: Checkout | null = null, slack: SlackApprovals | null = null): App {
-  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack);
+export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null, checkout: Checkout | null = null, slack: SlackApprovals | null = null, quickbooks: QuickBooks | null = null): App {
+  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack, quickbooks);
   if (!payments) return inner;
   return {
     // Every response names the card network (SpendWrit-Card-Network, and the label "Simulated card
@@ -78,7 +79,7 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver, 
   };
 }
 
-function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null, checkout: Checkout | null, slack: SlackApprovals | null): App {
+function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null, checkout: Checkout | null, slack: SlackApprovals | null, quickbooks: QuickBooks | null): App {
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);
@@ -89,6 +90,12 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
         }
         if (path === "/mcp" && mcp) {
           return await mcp.fetch(request);
+        }
+        if (quickbooks && request.method === "GET" && path === QBO_CONNECT_PATH) {
+          return quickbooks.connect();
+        }
+        if (quickbooks && request.method === "GET" && path === QBO_CALLBACK_PATH) {
+          return await quickbooks.callback(request);
         }
         if (!path.startsWith("/api/")) {
           throw new ProblemError("notFound");
@@ -151,6 +158,8 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
           if (checkout && status.state === "approved" && status.requisition_id) schedule(checkout.start(status.requisition_id, demoRun(persona)));
           // The same for an award within the requester's limit, which waits for nobody.
           if (checkout && status.state === "awarded" && status.outcome === "APPROVE_WITHIN_LIMIT" && status.requisition_id) schedule(checkout.start(status.requisition_id, demoRun(persona)));
+          // Paid, but not in QuickBooks yet: the first try died or failed. Each purchase is entered once.
+          if (quickbooks && status.state === "paid" && status.requisition_id) schedule(quickbooks.sync(status.requisition_id, demoRun(persona)));
           return json(status);
         }
         if ((m = path.match(/^\/api\/requests\/([^/]+)\/purchase$/)) && request.method === "GET") {

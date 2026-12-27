@@ -20,6 +20,7 @@ import { HttpSupplierClient, SupplierKeyCache } from "./http-suppliers.js";
 import { isKeyDirectory, keyDirectory } from "./key-directory.js";
 import { MandateStore } from "./mandates.js";
 import { atPreview, previewPr, supplierTransport } from "./preview-origin.js";
+import { QuickBooks, quickBooksConfigFrom, type QuickBooksEnv } from "./quickbooks.js";
 import type { RateLimitEnv } from "./rate-limit.js";
 import { D1ReceiptLog } from "./receipts.js";
 import { signedReceiptChains } from "./receipt-chains.js";
@@ -35,7 +36,7 @@ import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "
 /** The one ledger instance; the Supplier Kit reads the same name (services/supplier-kit/src/index.ts). */
 const NONCE_LEDGER_NAME = "closed-mandate-nonces-v1";
 
-export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv, SlackEnv, DecisionServiceEnv {
+export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv, SlackEnv, DecisionServiceEnv, QuickBooksEnv {
   AUTHORITY_DB: D1DatabaseLike;
   /** "production" | "preview" | "local" (wrangler vars). */
   DEPLOYMENT: string;
@@ -140,6 +141,8 @@ export default {
     const timeout = Number(env.SUPPLIER_TIMEOUT_MS ?? "8000");
     const supplierTimeoutMs = Number.isSafeInteger(timeout) && timeout >= 100 && timeout <= 20000 ? timeout : 8000;
     const suppliers = await supplierClient(env, keys, issuer, pr);
+    const quickBooksConfig = quickBooksConfigFrom(env);
+    const quickbooks = quickBooksConfig && new QuickBooks({ config: quickBooksConfig, store, receipts, ids: randomIds, now: () => Date.now(), origin: buyerOrigin, limiter: env.SESSION_LIMITER });
     const checkout = new Checkout({
       store,
       receipts,
@@ -150,6 +153,7 @@ export default {
       suppliers: suppliers instanceof HttpSupplierClient ? suppliers : null,
       issuer,
       supplierTimeoutMs,
+      ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}),
       evaluateAllowance: (id) => service.evaluateAllowance(id),
       ledger: env.NONCE_LEDGER ? new NonceLedgerClient(env.NONCE_LEDGER.get(env.NONCE_LEDGER.idFromName(NONCE_LEDGER_NAME) as never)) : null
     });
@@ -181,7 +185,7 @@ export default {
     });
     const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer });
     const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: new MandateStore(env.AUTHORITY_DB), receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now(), limits: { run: env.MCP_RUN_LIMITER, address: env.MCP_ADDRESS_LIMITER } });
-    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack);
+    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack, quickbooks);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };

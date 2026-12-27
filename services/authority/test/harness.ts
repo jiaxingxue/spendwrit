@@ -13,6 +13,7 @@ import { Checkout } from "../src/checkout.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { base64url, type IdPrefix, type IdSource } from "../src/ids.js";
 import { AuthorityService } from "../src/service.js";
+import { QuickBooks, type QuickBooksDeps } from "../src/quickbooks.js";
 import { hmacSessionResolver, signSession, type Persona } from "../src/session.js";
 import { SlackApprovals, type SlackDeps } from "../src/slack.js";
 import { Store } from "../src/store.js";
@@ -71,6 +72,8 @@ export interface HarnessOptions {
   checkout?: CheckoutClient;
   /** Slack on, with these settings and this stand-in for Slack's API. */
   slack?: Required<Pick<SlackDeps, "config" | "fetch">>;
+  /** QuickBooks on, with these settings and this stand-in for Intuit. */
+  quickbooks?: Required<Pick<QuickBooksDeps, "config" | "fetch">>;
 }
 
 /** The simulated card network's signing secret in these tests; it guards nothing. */
@@ -98,7 +101,8 @@ export function harness(options: HarnessOptions = {}) {
     versions: { policy_version: JUNIPER_BAKERY_POLICY.policy_version, model_version: "none", runtime_version: "authority-0.1.0+test", contract_version: "1.0.0" }
   });
   const ledger = new InMemoryNonceStore(() => Math.floor(clock.now / 1000));
-  const checkout = new Checkout({ store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger, evaluateAllowance: (id) => service.evaluateAllowance(id) });
+  const quickbooks = options.quickbooks ? new QuickBooks({ ...options.quickbooks, store, receipts, ids, now: () => clock.now, origin: "https://spendwrit-buyer.pages.dev", sleep: () => new Promise((resolve) => setTimeout(resolve, 1)) }) : null;
+  const checkout = new Checkout({ ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}), store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger, evaluateAllowance: (id) => service.evaluateAllowance(id) });
   const service: AuthorityService = new AuthorityService({
     store,
     engine: (options.engine ?? ((e) => e))(createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-0.1.0+test" })),
@@ -121,7 +125,7 @@ export function harness(options: HarnessOptions = {}) {
   const sessions = hmacSessionResolver(secret, () => Math.floor(clock.now / 1000));
   const approvals: Approvals = new Approvals({ store, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver) => service.evaluateApproval(id, approver) });
   const slack: SlackApprovals | null = options.slack ? new SlackApprovals({ ...options.slack, db: d1, cards: approvals.cards, approvals, checkout, now: () => clock.now }) : null;
-  const app = createApp(service, sessions, null, null, null, null, approvals, checkout, slack);
+  const app = createApp(service, sessions, null, null, null, null, approvals, checkout, slack, quickbooks);
   const schedule = (work: Promise<unknown>) => {
     background.push(work);
   };
@@ -155,5 +159,5 @@ export function harness(options: HarnessOptions = {}) {
     return ((await d1.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n ?? 0) as number;
   }
 
-  return { d1, store, service, approvals, payments, checkout, ledger, app, schedule, sessions, receipts, fixtures, clock, call, cookie, settle, count };
+  return { d1, store, service, approvals, payments, checkout, quickbooks, ledger, app, schedule, sessions, receipts, fixtures, clock, call, cookie, settle, count };
 }

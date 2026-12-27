@@ -175,6 +175,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
         ...(headline(summary) ?? []),
         el("p", { "data-testid": "purchase-text" }, view.text),
         withinLimit(now) ? el("p", { "data-testid": "purchase-no-approval" }, `${NO_APPROVAL}.`) : null,
+        summary?.newest_receipt?.event === "ledger_synced" ? el("p", { "data-testid": "purchase-ledger" }, "Entered in the QuickBooks sandbox company as a purchase order and a bill.") : null,
         view.step === null ? null : el("ol", { class: "purchase-steps", "aria-label": "Progress" }, ...STEPS.map((name, i) => el("li", { "data-step": i < view.step || view.tone === "good" ? "done" : i === view.step ? "current" : "later", ...(i === view.step ? { "aria-current": "step" } : {}) }, name === "Approval" && withinLimit(now) ? "No approval needed" : name))),
         quotesTable(summary),
         reasonsList(now?.reason_codes, "purchase-reasons"),
