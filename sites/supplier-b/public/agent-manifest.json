@@ -30,7 +30,7 @@
   "peer_policy": {
     "mode": "closed",
     "deny_origins": [],
-    "note": "Calls no partner sites and shares no actions with them. Q&A only: a buyer site that loads this network shows its answers as \"supplier says\", never as a quote or a decision input."
+    "note": "Calls no partner sites. Shares two read actions (get_catalogue, get_supplier_facts) with the SpendWrit Buyer Desk's own origin only. Q&A only: a buyer site that loads this network shows its answers as \"supplier says\", never as a quote or a decision input."
   },
   "agent_mcp": {
     "protocol": "nsdeploy-agent-mcp/v1",

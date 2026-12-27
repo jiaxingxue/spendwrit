@@ -56,7 +56,7 @@ Supplier Kit reads); the Verifier uses the Buyer Desk's `/api` allowlist.
 | `network/<network>.hocon` | Network source. Edit this, never the JSON |
 | `src/actions/read-actions.json` | The manifest's `actions` block plus each action's definition and same-origin GET path (protected) |
 | `public/agent-manifest.json`, `public/links.json`, `public/index.html` | Hand-written |
-| `public/<network>.network.json`, `public/_headers`, `public/bridge/*`, `public/404.html` | Generated and committed; `--check` fails if they are stale |
+| `public/<network>.network.json`, `public/_headers`, `public/bridge/*`, `public/404.html` | Generated and committed; `--check` fails if they are stale. On the suppliers, `bridge/bridge-actions.js` shares the reads listed in `read-actions.json` `shared_with_buyer` with production's Buyer Desk only; a preview build names the same PR's Buyer Desk instead |
 | `functions/` | Thin route files that call `sites/shared/forward.ts` |
 
 ## Commands (from the repository root)
