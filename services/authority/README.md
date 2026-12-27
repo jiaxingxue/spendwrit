@@ -47,7 +47,7 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 
 ### Approvals in Slack (`src/slack.ts`)
 
-A card that needs a manager is also posted to one private channel in a sandbox Slack workspace, where one named person can approve or deny it. Production only; off unless `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` (Worker secrets), `SLACK_APPROVALS_CHANNEL` and `SLACK_APPROVER_USER_ID` (`wrangler.toml`) are all set.
+A card that needs a manager is also posted to one private channel in a sandbox Slack workspace, where one named person can approve or deny it. Production only, never on a preview; off unless `SLACK_BOT_TOKEN`, `SLACK_SIGNING_SECRET` (Worker secrets), `SLACK_APPROVALS_CHANNEL` and `SLACK_APPROVER_USER_ID` (`wrangler.toml`) are all set.
 
 - **`POST /api/slack/interactions`** has no session: Slack's `X-Slack-Signature` authenticates it (HMAC-SHA256 over the raw body, five-minute window; anything else answers 401). A click is acknowledged first and decided after, because Slack waits three seconds.
 - **Who.** Only `SLACK_APPROVER_USER_ID`'s clicks count. They act as the manager persona of the card's own demo run and go through the inbox's `decide`, so every rule above holds. The receipt's approver signature says `"method": "slack"`.
@@ -156,7 +156,7 @@ Counts are per Cloudflare location and approximate (Workers rate limiting bindin
 | Rate limit | `tools/call` only: see "Rate limits" above. One `verify_receipt` call also checks at most 40 receipts, ending at the one asked for (`src/receipt-chains.ts`, `packages/receipts/BENCH.md`), and says when it skipped earlier ones. |
 | Persona | `server/discover` and `tools/list` need none. `tools/call` reads the session cookie; without one it answers a tool error and reads nothing. ID reads (`requisition_id`, `mandate_id`) are scoped to the persona's org and demo run: another org's or run's IDs look unknown (the REST `GET` decision route is run-scoped the same way). |
 | `check_purchase_authority` | `requisition_id`: the recorded decision. Otherwise `AuthorityService.dryRunPolicy`: the pre-check rules for the proposal in the caller's org and demo run, read-only, no Jev call (Jev can only raise). Unknown `merchant_id`: tool error. |
-| `get_mandate`, `verify_receipt` | Behind read seams (`mcp/src/sources.ts`). There is no mandate store yet, so `get_mandate` answers a plain tool error saying so. `verify_receipt` reads the caller's own demo run from the signed chain in D1 and runs `@spendwrit/receipts` `verifyChain` against the pinned JWKS and kids. |
+| `get_mandate`, `verify_receipt` | Behind read seams (`mcp/src/sources.ts`). `get_mandate` reads the summary of a mandate from D1 (`src/mandates.ts`), never the mandate itself. `verify_receipt` reads the caller's own demo run from the signed chain in D1 and runs `@spendwrit/receipts` `verifyChain` against the pinned JWKS and kids. |
 
 `tools/list` serves the contract schemas with every `$ref` inlined; the root `oneOf` of `check_purchase_authority` and `verify_receipt` is moved into the description and enforced by the server (several model providers refuse a root composition keyword). Argument validators are hand-written (no `new Function` on Workers) and a unit test checks them against ajv and the contract.
 
@@ -200,7 +200,7 @@ Known limit: while the outside check is off, unusual wording can slip past the p
 | Seam | Today | Real one |
 |---|---|---|
 | `DecisionClient` (contracts) | `JEV_MODE` picks it (`src/decision-service.ts`): `off` (now), `recorded`, or `live` | Only J1 is connected. J2, J3 and J5 are recorded as `skipped` |
-| `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production leaves `SUPPLIER_MODE` unset until the supplier sites are live |
+| `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production runs `"http"` against the live supplier sites |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 
 Not today, by build-plan day: passkey step-up and solo mode (Day 11); QBO (WS8, Day 11). The API works with no MCP.

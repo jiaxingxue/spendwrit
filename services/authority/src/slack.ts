@@ -35,6 +35,7 @@ const SLACK_TIMEOUT_MS = 5000;
 const MAX_LINES_TEXT = 2900;
 
 export interface SlackEnv {
+  DEPLOYMENT?: string;
   /** Worker secrets, production only. */
   SLACK_BOT_TOKEN?: string;
   SLACK_SIGNING_SECRET?: string;
@@ -52,8 +53,9 @@ export interface SlackConfig {
 
 let warned = false;
 
-/** The settings, or null (Slack is off) unless all four are present and well formed. */
+/** The settings, or null (Slack is off) unless all four are present and well formed. Always null on a preview. */
 export function slackConfigFrom(env: SlackEnv): SlackConfig | null {
+  if (env.DEPLOYMENT === "preview") return null;
   const checks: [keyof SlackEnv, RegExp][] = [["SLACK_BOT_TOKEN", /^xoxb-\S+$/], ["SLACK_SIGNING_SECRET", /^\S{16,}$/], ["SLACK_APPROVALS_CHANNEL", /^[CG][A-Z0-9]{6,}$/], ["SLACK_APPROVER_USER_ID", /^[UW][A-Z0-9]{6,}$/]];
   const bad = checks.filter(([name, pattern]) => !pattern.test(env[name] ?? "")).map(([name]) => name);
   if (bad.length === 0) return { token: env.SLACK_BOT_TOKEN!, signingSecret: env.SLACK_SIGNING_SECRET!, channel: env.SLACK_APPROVALS_CHANNEL!, approver: env.SLACK_APPROVER_USER_ID! };

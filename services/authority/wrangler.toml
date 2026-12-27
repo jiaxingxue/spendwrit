@@ -30,11 +30,10 @@ DEPLOYMENT = "production"
 RUNTIME_VERSION = "authority-0.1.0"
 BUYER_ORIGIN = "https://spendwrit-buyer.pages.dev"
 SUPPLIER_TIMEOUT_MS = "8000"
-# SUPPLIER_MODE is unset, so quote requests answer 503 and nothing is written. Set "http" once all of
-# these are live in production: the supplier sites with their SUPPLIER_KIT bindings, the three
-# Supplier Kit Workers with their keys, and WEB_BOT_AUTH_SIGNING_JWK with its public key directory
-# on the buyer site.
-# SUPPLIER_MODE = "http"
+# Quotes and checkout go to the three supplier sites, with signed requests. It needs those sites with
+# their SUPPLIER_KIT bindings, the Supplier Kit Workers with their keys, and the buyer site's
+# /.well-known/ key files. Unset, quote requests answer 503 and nothing is written.
+SUPPLIER_MODE = "http"
 # Payments (WS5). STRIPE_SECRET_KEY (sandbox sk_test_/rk_test_) and STRIPE_WEBHOOK_SECRET are Worker
 # secrets from targets.json runtimeSecrets, never here. STRIPE_ISSUING_CARDHOLDER (the sandbox
 # cardholder ich_... cards are issued to; an identifier, not a secret) is added here once Chris
@@ -54,11 +53,12 @@ CARD_NETWORK_MODE = "simulated"
 # approve every purchase. To switch it off again, set "off" and deploy. Turn it on only after the
 # live tests pass (.github/workflows/jev-live-test.yml).
 JEV_MODE = "off"
-# Approvals in Slack (src/slack.ts), production only. The channel's ID and the one Slack user who may
-# decide there are identifiers, not secrets. Off until both are here and SLACK_BOT_TOKEN and
-# SLACK_SIGNING_SECRET are Worker secrets; the approver inbox works either way.
-# SLACK_APPROVALS_CHANNEL = "C..."
-# SLACK_APPROVER_USER_ID = "U..."
+# Approvals in Slack (src/slack.ts), production only: the private channel's ID in a sandbox
+# workspace, and the one Slack user who may decide there. Identifiers, not secrets. It also needs the
+# Worker secrets SLACK_BOT_TOKEN and SLACK_SIGNING_SECRET; without all four Slack is off. The approver
+# inbox works either way. Never set these for a preview: Wrangler warns that it lacks them, on purpose.
+SLACK_APPROVALS_CHANNEL = "C0D03F92YH1"
+SLACK_APPROVER_USER_ID = "U0D07NBUZJS"
 
 [[d1_databases]]
 binding = "AUTHORITY_DB"
