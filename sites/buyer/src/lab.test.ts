@@ -165,6 +165,12 @@ describe("Conformance lab peer checks 4 to 6 (runner.js dispatchToolCall)", () =
     expect(r.text).toContain("supplier-b-router.test");
   });
 
+  it("shows a supplier's reply without Markdown marks, and changes nothing else", async () => {
+    const { withoutMarks } = await lab();
+    expect(withoutMarks("## Chairs\n* **Standard ergonomic office chair** (`C-CHAIR-ERGO-STD`), *list* price $271.00\n* [Site](https://c.test/x)")).toBe("Chairs\n- Standard ergonomic office chair (C-CHAIR-ERGO-STD), list price $271.00\n- Site (https://c.test/x)");
+    for (const same of ["2 * 3 * 4 chairs", "req_a__b and snake_case", "one ** alone", "2**8 or 3**2", "__init__ and __main__", "$271.00 - in stock"]) expect(withoutMarks(same)).toBe(same);
+  });
+
   it("check 6: Supplier C receives none of the private context, and the result says none", async () => {
     const calls = web("Received private context: none");
     const { rt } = await runtime();

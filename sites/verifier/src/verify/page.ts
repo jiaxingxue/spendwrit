@@ -37,6 +37,13 @@ function money(amount: Receipt["amount"]): string {
   return format.format(amount.amount_minor / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
 }
 
+/** A receipt's time in the visitor's own time zone: "30 January 2027, 5:00:12 PM". Anything else as it is. */
+function when(timestamp: string): string {
+  const at = new Date(timestamp);
+  if (Number.isNaN(at.getTime())) return timestamp;
+  return `${at.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}, ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", second: "2-digit" })}`;
+}
+
 function checkList(checks: { check: string; result: CheckResult; detail?: string }[], names: Record<string, string>, skipped = "Not needed"): HTMLElement {
   return el("ul", { class: "verify-checks" }, ...checks.map((c) =>
     el("li", { "data-check": c.check, "data-result": c.result }, el("span", { class: "verify-result" }, c.result === "skipped" ? skipped : WORD[c.result]), ` ${names[c.check] ?? c.check}`, c.result === "fail" && c.detail ? el("span", { class: "verify-detail" }, c.detail) : null)));
@@ -48,7 +55,7 @@ function receiptItem(receipt: Receipt | undefined, index: number, report: ChainV
   const item = el("details", { "data-testid": "verify-receipt", "data-result": bad ? "fail" : "pass" },
     el("summary", {}, el("span", { class: "verify-result" }, bad ? "Fail" : "Pass"), ` ${checks[0]?.seq ?? index} · ${String(receipt?.event ?? "unreadable").replaceAll("_", " ")}`,
       receipt?.amount && !bad ? ` · ${money(receipt.amount)}` : null),
-    el("p", { class: "note" }, `${receipt?.receipt_id ?? "no ID"} · ${receipt?.recorded_at ?? "no time"} · signed with ${receipt?.signature?.kid ?? "no key"}`, receipt?.card_network_label ? ` · ${receipt.card_network_label}` : null),
+    el("p", { class: "note" }, `${receipt?.receipt_id ?? "no ID"} · ${receipt?.recorded_at ? when(String(receipt.recorded_at)) : "no time"} · signed with ${receipt?.signature?.kid ?? "no key"}`, receipt?.card_network_label ? ` · ${receipt.card_network_label}` : null),
     checkList(checks, RECEIPT_CHECK));
   item.open = bad;
   return item;

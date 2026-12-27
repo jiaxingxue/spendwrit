@@ -23,6 +23,8 @@ import type { D1DatabaseLike } from "./d1.js";
 import { ProblemError } from "./http.js";
 import { DEMO_ORG, DEMO_PERSONAS } from "./persona-switch.js";
 import type { ReceiptScope } from "./receipts.js";
+// @ts-expect-error: plain JavaScript without types. The buyer's page and this card say the same in the same words.
+import * as words from "../../../sites/buyer/public/reasons.js";
 
 export const SLACK_PATH = "/api/slack/interactions";
 /** Messages in any 24 hours, over every demo run, and in one run. */
@@ -78,6 +80,24 @@ export async function verifySlackSignature(rawBody: string, timestamp: string | 
 
 type Block = Record<string, unknown>;
 
+const { explain, outcomeText, personText } = words as {
+  explain: (codes: string[]) => { why: string[]; passed: string[] };
+  outcomeText: (outcome: string) => string;
+  personText: (actor_id: string) => string;
+};
+
+/** The reasons as the inbox gives them: why first, then what was found in order. */
+function reasons(codes: string[]): string {
+  const { why, passed } = explain(codes);
+  return [...why.map((w) => `• ${w}`), ...(passed.length ? [`Also checked: ${passed.join(" ")}`] : [])].join("\n") || "No reason was recorded.";
+}
+
+/** "30 January 2027, 17:00 UTC": Slack shows one text to everyone, so the time zone is named. */
+function when(timestamp: string): string {
+  const at = new Date(timestamp);
+  return `${at.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}, ${at.toISOString().slice(11, 16)} UTC`;
+}
+
 function amount(m: Money): string {
   const format = new Intl.NumberFormat("en-US", { style: "currency", currency: m.currency });
   return format.format(m.amount_minor / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
@@ -132,11 +152,21 @@ export function cardMessage(card: StoredCard, status: ApprovalCard["status"]): {
         type: "section",
         fields: [
           field("Payee ID", `${s.payee.merchant_id}\n${s.payee.origin}`),
-          field("Policy result", `${g.outcome}\n${g.reason_codes.join(", ")}`.slice(0, 1900)),
-          field("Requested by", g.requester_id),
-          field("Decide before", card.expires_at.replace("T", " ").replace("Z", " UTC")),
-          field("Quote hash", s.quote_hash),
-          field("Signing key", theirs(s.signer_kid))
+          field("Policy result", outcomeText(g.outcome)),
+          field("Requested by", personText(g.requester_id)),
+          field("Decide before", when(card.expires_at))
+        ]
+      },
+      { type: "section", text: plain(`Why\n${reasons(g.reason_codes)}`.slice(0, 3000)) },
+      // The inbox's "Details". Slack can't collapse text, so these are small, at the end of the facts.
+      {
+        type: "context",
+        elements: [
+          plain("Details"),
+          plain(`Requester ID: ${g.requester_id}`),
+          plain(`Quote hash: ${s.quote_hash}`),
+          plain(`Signing key: ${theirs(s.signer_kid)}`.slice(0, 1900)),
+          plain(`Reason codes: ${g.reason_codes.join(", ")}`.slice(0, 1900))
         ]
       },
       { type: "context", elements: [plain("Everything above comes from the supplier's signed quote and the policy result. The agent's note isn't shown: it isn't verified and decides nothing.")] },

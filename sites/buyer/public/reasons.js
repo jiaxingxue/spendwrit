@@ -1,6 +1,23 @@
 // What each reason code of the contract (packages/contracts/catalogue/reason-codes.json) means in
 // plain words, for the purchase status and the approval card. The words explain a decision the
 // authority already made; they decide nothing. The codes themselves stay under "Details".
+// The authority's Slack card imports this file too, so that both cards say the same.
+
+/** The policy result of an approval card. */
+const OUTCOME = {
+  APPROVE_WITHIN_LIMIT: "Within the requester's limit",
+  NEEDS_MANAGER: "Needs a manager's approval",
+  NEEDS_OWNER: "Needs the owner's approval",
+  ESCALATE_REVIEW: "Needs a review",
+  BLOCK: "Blocked by policy",
+};
+export const outcomeText = (outcome) => (Object.hasOwn(OUTCOME, outcome) ? OUTCOME[outcome] : "Needs a decision");
+
+/** A person of the demo by name: "usr_requester_rowan" is "Rowan (requester)". Any other ID stays as it is. */
+export function personText(actor_id) {
+  const [, role, name] = /^usr_([a-z]+)_([a-z]+)$/.exec(actor_id) ?? [];
+  return name ? `${name[0].toUpperCase()}${name.slice(1)} (${role})` : actor_id;
+}
 
 /** Why a purchase needs someone, was stopped, or changed: worth reading first. */
 export const WHY = {
@@ -115,7 +132,7 @@ const NEXT = {
 };
 
 /** Codes that end a purchase, and those that only say who would have had to approve or check it: moot once it is stopped. */
-const STOPS = new Set(["QUOTES_INSUFFICIENT", "VENDOR_UNVERIFIED", "VENDOR_AGENTFACTS_INVALID", "OFAC_MATCH", "SPLIT_AGGREGATED", "BUDGET_EXCEEDED", "JEV_UNAVAILABLE_STRICT_OWNER", "KILL_SWITCH_ACTIVE", "APPROVAL_DENIED", "APPROVAL_EXPIRED"]);
+const STOPS = new Set(["QUOTES_INSUFFICIENT", "VENDOR_UNVERIFIED", "VENDOR_AGENTFACTS_INVALID", "OFAC_MATCH", "SPLIT_AGGREGATED", "BUDGET_EXCEEDED", "JEV_UNAVAILABLE_STRICT_OWNER", "KILL_SWITCH_ACTIVE", "APPROVAL_DENIED", "APPROVAL_EXPIRED", "SOD_SELF_APPROVAL", "SOD_RECEIVER_CONFLICT"]);
 const STOPPED_AT_CHECKOUT = /^(?:WEBHOOK_DECLINE|MANDATE|MERCHANT)_/;
 const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "BUDGET_STEP_UP", "PRICE_UNREASONABLE"]);
 
@@ -128,7 +145,8 @@ export function explain(codes, about = "purchase") {
   const why = list.filter((c) => !known(PASSED, c) && !(stopped && APPROVER.has(c))).map((c) => known(WHERE[about], c) ?? known(WHY, c) ?? "Another rule applied. Its code is under Details.");
   return {
     why: [...new Set(why)],
-    passed: list.flatMap((c) => known(PASSED, c) ?? []),
+    // How many quotes the amount needs is no finding once the purchase is stopped.
+    passed: list.flatMap((c) => (stopped && c === "QUOTES_THREE_REQUIRED" ? [] : known(PASSED, c) ?? [])),
     next: list.map((c) => known(NEXT, c)).find(Boolean) ?? null,
   };
 }

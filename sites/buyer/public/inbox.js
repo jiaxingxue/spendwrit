@@ -10,19 +10,13 @@
 /* global document, fetch, crypto, setInterval */
 import { el, money, readStatus, requestJson, when } from "./dom.js";
 import { chosenQuote, codeList, day, quotesTable, readPurchase, reasonsList } from "./quotes.js";
+import { outcomeText, personText } from "./reasons.js";
 
 export const NOTE_LABEL = "agent's note, not verified";
 const APPROVERS = ["manager", "owner", "solo_owner"];
 const REFRESH_MS = 15_000;
 /** A decision with no answer may still be on its way for this long; until then "no record" proves nothing. */
 const STILL_ARRIVING_MS = 60_000;
-const OUTCOME = {
-  APPROVE_WITHIN_LIMIT: "Within the requester's limit",
-  NEEDS_MANAGER: "Needs a manager's approval",
-  NEEDS_OWNER: "Needs the owner's approval",
-  ESCALATE_REVIEW: "Needs a review",
-  BLOCK: "Blocked by policy",
-};
 const STATUS = { pending: "Waiting for a decision", approved: "Approved", denied: "Denied", expired: "Expired" };
 
 const isMoney = (m) => Number.isSafeInteger(m?.amount_minor) && m.amount_minor >= 0 && /^[A-Z]{3}$/.test(m?.currency ?? "");
@@ -97,14 +91,15 @@ function facts(card, purchase) {
       el("tbody", {}, ...s.lines.map((l) => el("tr", {}, el("td", {}, theirs(l.title)), el("td", {}, String(l.quantity)), el("td", {}, money(l.unit_amount))))))),
     el("dl", { class: "card-facts" },
       ...(purchase ? dates(purchase) : []),
-      field("Policy result", el("span", { "data-testid": "approval-outcome" }, OUTCOME[g.outcome] ?? "Needs a decision")),
+      field("Policy result", el("span", { "data-testid": "approval-outcome" }, outcomeText(g.outcome))),
       field("Why", reasonsList(g.reason_codes, "approval-reasons") ?? "No reason was recorded."),
-      field("Requested by", g.requester_id),
+      field("Requested by", el("span", { "data-testid": "approval-requester" }, personText(g.requester_id))),
       field("Decide before", when(card.expires_at))),
     ...(purchase ? [quotesTable(purchase), el("p", { class: "note", "data-testid": "approval-scope" }, "The date needed and the other quotes are background. You approve only the supplier, items and amount that the supplier signed.")] : [el("p", { class: "note", "data-testid": "approval-no-quotes" }, "The other quotes and the date needed could not be loaded. Select Refresh to try again before you decide.")]),
     el("details", { class: "card-note", "data-testid": "approval-note" }, el("summary", {}, NOTE_LABEL), el("p", {}, theirs(String(card.agent_note?.text ?? "") || "The agent left no note."))),
     el("details", { class: "card-note", "data-testid": "approval-details" }, el("summary", {}, "Details"),
       el("dl", { class: "card-facts" },
+        field("Requester ID", g.requester_id),
         field("Payee ID", s.payee.merchant_id, el("br"), s.payee.origin),
         field("Item codes", ...s.lines.flatMap((l, i) => [...(i ? [el("br")] : []), theirs(l.sku)])),
         field("Quote hash", el("code", { "data-testid": "approval-quote-hash" }, s.quote_hash)),

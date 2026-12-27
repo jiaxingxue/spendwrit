@@ -18,9 +18,17 @@ const TOOLS = {
   check_purchase_authority: "Check whether a purchase would be allowed",
   verify_receipt: "Check a receipt",
   get_mandate: "Read a payment permission",
+  get_catalogue: "Read the catalogue",
+  get_supplier_facts: "Read the supplier's facts",
 };
 
-const words = (name) => { const text = String(name ?? "").replace(/_/g, " ").trim(); return text ? text[0].toUpperCase() + text.slice(1) : "Unknown"; };
+/** A name from the runtime in words. Prefixes that only the software needs go: "spendwrit_supplier_a" is "Supplier A". */
+function words(name) {
+  const supplier = /(?:^|_)supplier_([a-z])$/.exec(String(name))?.[1];
+  if (supplier) return `Supplier ${supplier.toUpperCase()}`;
+  const text = String(name ?? "").replace(/^(?:website|spendwrit)_/, "").replace(/_/g, " ").trim();
+  return text ? text[0].toUpperCase() + text.slice(1) : "Unknown";
+}
 /** A tool's name in words. The runtime prefixes names (website_, a server's name), so match the end. */
 export const toolLabel = (name) => TOOLS[Object.keys(TOOLS).find((t) => String(name).endsWith(t))] ?? words(name);
 /** "Supplier A (its host)" for a known supplier's host, else the host. */
@@ -66,7 +74,7 @@ export function activityRow(ev, trace, { home = "", siteOrigin = "https://site.i
   const failed = ending && ev.status === "error" ? [["Failed", /\bHTTP \d{3}\b/.exec(String(ev.error))?.[0]].filter(Boolean).join(": "), "bad"] : null;
   const row = (who, what, done, extra = {}) => {
     const [result, tone = "plain"] = failed ?? (ending ? done : ["Running…"]);
-    return { key: ev.id, who, what, result, tone, ...extra };
+    return { key: ev.id, who, what, result, tone, running: !ending, ...extra };
   };
   switch (ev.kind) {
     case "run": return row("You", "Sent a message", ["Answered"]);
@@ -131,6 +139,19 @@ export function mountActivityLog(doc = document) {
     while (rows.size > KEEP) { const [first, { item: gone }] = rows.entries().next().value; gone.remove(); rows.delete(first); }
   }
 
+  /**
+   * The visitor answered the write dialog for `action`. Its row began before the dialog opened, so it moves
+   * below the answer, with the answer's time: nothing was sent before that.
+   */
+  function answered(action) {
+    const [key, found] = [...rows].find(([, { row }]) => row.running && !row.answered && row.what === toolLabel(action)) ?? [];
+    if (!found) return;
+    rows.delete(key);
+    rows.set(key, found);
+    list.append(found.item);
+    add({ key, at: Date.now(), answered: true });
+  }
+
   function follow({ engine, trace, siteOrigin }) {
     redact = redactor(() => engine.byokKey || "");
     const outcomes = new Map(); // request ID → what its receipt says came of it
@@ -151,6 +172,7 @@ export function mountActivityLog(doc = document) {
     if (confirm) engine.onActionConfirm = async (items, ...rest) => {
       const yes = await confirm(items, ...rest);
       for (const i of items) add({ who: "You", what: yes ? "Confirmed in the write dialog" : "Declined in the write dialog", result: `${toolLabel(i.action)}${yes ? "" : ": nothing was sent"}`, tone: yes ? "good" : "warn" });
+      for (const i of items) answered(i.action);
       return yes;
     };
     const consent = engine.onConsent;
