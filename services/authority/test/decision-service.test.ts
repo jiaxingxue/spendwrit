@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Category, DecisionClient, DecisionRequest, DecisionResponse } from "@spendwrit/contracts";
 import { MODEL_VERSION, PROVIDER_MODEL } from "@spendwrit/decisions";
 import { D1SpendGuard, decisionClientFor, type DecisionServiceEnv } from "../src/decision-service.js";
+import type { Persona } from "../src/session.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { CHAIRS, harness, requestId } from "./harness.js";
 import { expectSchema } from "./schemas.js";
@@ -263,6 +264,22 @@ describe("J2: a disguised split", () => {
     const linked = [(await h.store.getRequisition(first.id))!.requisition.request_id];
     expect(decision).toMatchObject({ rules_outcome: "NEEDS_MANAGER", outcome: "NEEDS_OWNER", linked_request_ids: linked, reason_codes: expect.arrayContaining(["SPLIT_DISGUISED_J2"]) });
     expect(await award(h, id)).toMatchObject({ outcome: "NEEDS_OWNER", required_approver_role: "owner", step_up_required: true, linked_request_ids: linked });
+  });
+
+  it("a further doubt doesn't make a split approvable", async () => {
+    const answer = service((d) => (d.includes("Posture") ? "general_supplies" : "office_furniture"), { same: () => true });
+    const unsure = vi.fn(async (url: string, init: RequestInit) => {
+      const reply = (await (await answer(url, init)).json()) as { answers: Record<string, { probabilities: Record<string, number> }> };
+      for (const a of Object.values(reply.answers)) if (a.probabilities.same_need) a.probabilities.same_need = 0.6;
+      return Response.json(reply);
+    });
+    const { h } = deployed({ JEV_MODE: "live", JEV_API_KEY: KEY }, unsure as typeof answer);
+    await create(h, wants("Ergonomic office chairs", 240000));
+    const { id } = await create(h, wants("Posture kits for the counter team", 240000));
+    expect(await award(h, id)).toMatchObject({ outcome: "ESCALATE_REVIEW", step_up_required: true, reason_codes: expect.arrayContaining(["SPLIT_DISGUISED_J2", "JEV_LOW_CONFIDENCE", "STEP_UP_PASSKEY_REQUIRED"]) });
+    const owner: Persona = { actor_id: "usr_owner_june", role: "owner", org_id: "org_juniper_bakery" };
+    const card = (await h.approvals.list(owner, "pending")).items[0]!;
+    expect((await h.call("POST", `/api/approvals/${card.card_id}/decision`, { persona: owner, key: requestId(), body: { decision: "approve", decision_digest: card.gate.decision_digest } })).status).toBe(403);
   });
 
   it("sends descriptions only: no IDs, people, suppliers or amounts", async () => {

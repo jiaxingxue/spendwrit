@@ -90,7 +90,7 @@
       }
     },
     "outside_check_version": {
-      "description": "Version of the outside AI decision check behind the newest decision's J1 to J5 reason codes. Absent when that check did not run.",
+      "description": "Version of the outside AI decision check behind the newest decision's J1 to J5 reason codes. Absent when that check did not run or never answered.",
       "type": "string",
       "minLength": 1,
       "maxLength": 80
