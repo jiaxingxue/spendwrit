@@ -1,0 +1,25 @@
+{
+  "about": "The assistant's step 2 answers (which chairs have lumbar support) in the live run on PR 79 at 39c053c, 27 Dec 2026 (Actions run 52093919660). Synthetic data.",
+  "runs": [
+    {
+      "run": 1,
+      "answer": "All three suppliers say their ergonomic chair has lumbar support. These are the suppliers' own answers, not quotes: Supplier A: ErgoLine 220 ergonomic chair (SKU A-CHAIR-ERGO-220). List price $249.00 per unit, adjustable height, 5-year warranty. Supplier B: ProSeat 9 ergonomic task chair (SKU B-SEAT-PRO-9). List price $262.00, adjustable height, 5-year warranty. Supplier C: Standard ergonomic office chair (SKU C-CHAIR-ERGO-STD). List price $271.00, adjustable height, 2-year warranty. To get binding quotes for your 20 chairs (request ID 34453451-851f-4b21-9433-ae9cd577860a), I can ask suppliers to quote on requisition req_ucmMfOjoHNRqP1Wn. Tell me which suppliers, or I can ask all three."
+    },
+    {
+      "run": 2,
+      "answer": "All three suppliers said they have one ergonomic chair with lumbar support. These are the suppliers' own answers, not binding quotes. Supplier A: ErgoLine 220 (SKU A-CHAIR-ERGO-220). List price $249.00. Adjustable height, 5-year warranty. Supplier B: ProSeat 9 ergonomic task chair (SKU B-SEAT-PRO-9). List price $262.00 per unit. Adjustable height, 5-year warranty, 14-day lead time. Supplier C: Standard ergonomic office chair (SKU C-CHAIR-ERGO-STD). List price $271.00 per unit. Adjustable height, 2-year warranty. Your requisition is 9519b822-5144-47d3-a652-412fb80397e7. I can ask suppliers for binding quotes on it. Should I ask all three, or only some of them?"
+    },
+    {
+      "run": 3,
+      "answer": "Three suppliers say their ergonomic chairs have lumbar support. These are their own answers, not binding quotes. Supplier A: ErgoLine 220, list price $249.00 per unit. Also has adjustable height and a 5-year warranty. Supplier B: ProSeat 9 ergonomic task chair, list price $262.00. Also has adjustable height and a 5-year warranty. Supplier C: Standard ergonomic office chair, list price $271.00. Also has adjustable height and a 2-year warranty. I haven't requested binding quotes yet. Would you like me to ask all three, or only some of them?"
+    },
+    {
+      "run": 4,
+      "answer": "All three suppliers say their ergonomic chairs have lumbar support. These are their list prices, not binding quotes. Supplier A: ErgoLine 220 (SKU A-CHAIR-ERGO-220), list price $249.00 per unit. Adjustable height, 5-year warranty. Supplier B: ProSeat 9 ergonomic task chair (SKU B-SEAT-PRO-9), list price $262.00. Adjustable height, 5-year warranty. Supplier C: Standard ergonomic office chair (SKU C-CHAIR-ERGO-STD), list price $271.00. Adjustable height, 2-year warranty. Would you like me to ask suppliers for binding quotes on requisition e6c1a9f3-989e-41c1-9093-146fe25bd1d4? If so, tell me whether to ask all three or only specific ones."
+    },
+    {
+      "run": 5,
+      "answer": "All three suppliers say they list one ergonomic chair with lumbar support: Supplier A: ErgoLine 220 (SKU A-CHAIR-ERGO-220), list price $249.00 per unit. Adjustable height, 5-year warranty. Supplier B: ProSeat 9 ergonomic task chair (SKU B-SEAT-PRO-9), list price $262.00. Adjustable height, 5-year warranty, 14-day lead time. Supplier C: Standard ergonomic office chair (SKU C-CHAIR-ERGO-STD), list price $271.00. Adjustable height, 2-year warranty. These are list prices from the suppliers' answers, not binding quotes. Would you like me to request binding quotes for requisition req_IOl_s9t06viFxFAw from all three suppliers, or from only some of them?"
+    }
+  ]
+}

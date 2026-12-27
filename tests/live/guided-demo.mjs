@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
 import { leaksIn } from "./question-leaks.mjs";
-import { givesReason, nextStepAfterQuotes, offersQuotes, saysNextStep, sendsToModels, warnsOfIds } from "./reply-checks.mjs";
+import { givesReason, namesProduct, nextStepAfterQuotes, offersQuotes, saysNextStep, sendsToModels, warnsOfIds } from "./reply-checks.mjs";
 
 const { values: arg } = parseArgs({ options: { buyer: { type: "string" }, runs: { type: "string", default: "5" }, out: { type: "string", default: "live-results" }, model: { type: "string", default: "anthropic/claude-haiku-5.5" } } });
 const BUYER = new URL(arg.buyer).origin;
@@ -148,7 +148,7 @@ async function run(n) {
     check(2, "all three catalogues were read", new Set(read).size === 3, read.join(", "));
     check(2, "every price in the answer is in a catalogue", unknownPrices(answer).length === 0, unknownPrices(answer).join(", ") || answer);
     check(2, "every SKU in the answer is in a catalogue", unknownSkus(answer).length === 0, unknownSkus(answer).join(", "));
-    check(2, "the answer names real products from all three suppliers", catalogues.every((c) => c.items.some((i) => answer.includes(i.sku) || answer.includes(i.title.split(",")[0]))), answer);
+    check(2, "the answer names real products from all three suppliers", catalogues.every((c) => namesProduct(answer, c.items)), answer);
 
     // Step 3: the write dialogs. If the model stopped before quotes, ask for them, and say so.
     step(3);

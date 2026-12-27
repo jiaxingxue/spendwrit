@@ -31,5 +31,11 @@ export const nextStepAfterQuotes = (text) => /manager/i.test(text) && !saysNoQuo
 /** Tells the visitor to look for the suppliers' products in the requisition, which never lists them. */
 export const sendsToModels = (text) => /\b(?:check|make sure|verify|confirm|ensure|see)\b[^.?]{0,20}\b(?:it|requisition(?: req_[\w-]+)?) (?:lists?|includes?|contains?|shows?|names?|has|for)\b(?![^.?]*\bquotes?\b)/i.test(text);
 
+/** What a catalogue product may be called: its SKU, its title (also without what follows a comma), or its model name ("ErgoLine 220"). */
+const namesOf = ({ sku, title }) => [sku, title, title.split(",")[0], /^[A-Z]\w+ \d+\b/.exec(title)?.[0]].filter(Boolean);
+
+/** Names at least one product of this catalogue. General words, such as "Supplier A's chair", name none. */
+export const namesProduct = (text, items) => items.flatMap(namesOf).some((name) => new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text));
+
 /** Warns that two request IDs differ, which is normal. */
 export const warnsOfIds = (text) => /mismatch|(?:IDs?|request) (?:do(?:es)? not|don['\u2019]t|doesn['\u2019]t) match|different request ID/i.test(text);
