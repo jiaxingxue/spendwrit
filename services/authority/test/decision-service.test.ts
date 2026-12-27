@@ -302,6 +302,18 @@ describe("J2: a disguised split", () => {
     expect((await create(h, wants("Laptops for the office", 60000, 1))).decision.reason_codes).not.toContain("JEV_UNAVAILABLE");
   });
 
+  it("costs at most 12 calls per purchase, and what doesn't fit goes to a person", async () => {
+    const { h, send } = live(() => false);
+    await create(h, wants("Ergonomic office chairs", 240000));
+    const many = { ...wants("", 20000), items: Array.from({ length: 13 }, () => wants(`Whisks ${"and more ".repeat(20)}`, 1, 1).items[0]!) };
+    send.mockClear();
+    expect((await create(h, many)).decision.reason_codes).toContain("JEV_UNAVAILABLE");
+    expect(send.mock.calls.filter(([, init]) => (init.body as string).includes("earlier_purchases"))).toHaveLength(12);
+    const off = deployed({});
+    await create(off.h, wants("Ergonomic office chairs", 240000));
+    expect((await create(off.h, many)).decision).not.toHaveProperty("jev_outcome");
+  });
+
   it("compares with every recent purchase, also when there are more than one call can hold", async () => {
     const { h } = live((earlier) => earlier.includes("chairs"));
     await create(h, wants("Ergonomic office chairs", 40000));
@@ -337,6 +349,19 @@ describe("J3: the wrong item in a quote", () => {
     const { id } = await create(h, wants("Desk stapler", 30000, 1));
     expect(await award(h, id)).toMatchObject({ rules_outcome: "APPROVE_WITHIN_LIMIT", outcome: "NEEDS_MANAGER", reason_codes: expect.arrayContaining(["JEV_UNAVAILABLE"]) });
     expect(await h.store.compliantQuoteCount(id)).toBe(3);
+  });
+
+  it("an unsure substitute stays out, and a person checks", async () => {
+    const send = service(() => "general_supplies", { item: (title) => (fromA(title) ? "substitute" : "match") });
+    const unsure = vi.fn(async (url: string, init: RequestInit) => {
+      const reply = (await (await send(url, init)).json()) as { answers: Record<string, { probabilities: Record<string, number> }> };
+      for (const a of Object.values(reply.answers)) if (a.probabilities.substitute) a.probabilities.substitute = 0.4;
+      return Response.json(reply);
+    });
+    const { h } = deployed({ JEV_MODE: "live", JEV_API_KEY: KEY }, unsure as typeof send);
+    const { id } = await create(h, wants("Desk stapler", 30000, 1));
+    expect(await award(h, id)).toMatchObject({ rules_outcome: "APPROVE_WITHIN_LIMIT", outcome: "ESCALATE_REVIEW", reason_codes: expect.arrayContaining(["J3_SUBSTITUTE", "JEV_LOW_CONFIDENCE"]) });
+    expect(await h.store.compliantQuoteCount(id)).toBe(2);
   });
 
   it("an unchecked losing quote counts against the purchase only when its quote is needed", async () => {

@@ -12,7 +12,7 @@ export const WHY = {
   OFAC_MATCH: "The supplier matches a name on the sanctions list.",
   OFAC_GREY_BAND: "The supplier's name is close to one on the sanctions list, so a person has to check it.",
   SPLIT_AGGREGATED: "Together with other recent requests for the same kind of item, this goes over a spending limit, so it counts as a split purchase.",
-  SPLIT_DISGUISED_J2: "This looks like part of a larger purchase that was split up, so the owner has to look at it.",
+  SPLIT_DISGUISED_J2: "This looks like part of a larger purchase that was split up, so it needs the owner's approval.",
   SOD_SELF_APPROVAL: "The person who asked for a purchase can't also approve it.",
   SOD_RECEIVER_CONFLICT: "The person who receives the goods can't also be the one who asked for or approved them.",
   BUDGET_EXCEEDED: "The total is more than the budget that is left.",
@@ -106,7 +106,7 @@ const WHERE = {
 /** What someone can do next, for the reasons that stop a purchase. */
 const NEXT = {
   SPLIT_AGGREGATED: "Ask for everything you need in one request. If part of it is already ordered, talk to the owner.",
-  SPLIT_DISGUISED_J2: "Ask for everything you need in one request. The owner can turn this one down here but can't approve it, because that needs a passkey, which this sandbox doesn't offer yet.",
+  SPLIT_DISGUISED_J2: "Ask for everything you need in one request. If this one reaches approval, the owner can turn it down but can't approve it, because that needs a passkey, which this sandbox doesn't offer yet.",
   QUOTES_INSUFFICIENT: "Check the reason beside each quote, then start a new request.",
   BUDGET_EXCEEDED: "Ask for less, or ask the owner about the budget.",
   APPROVAL_DENIED: "Talk to the approver, then start a new request if it is still needed.",
@@ -118,7 +118,7 @@ const NEXT = {
 /** Codes that end a purchase, and those that only say who would have had to approve or check it: moot once it is stopped. */
 const STOPS = new Set(["QUOTES_INSUFFICIENT", "VENDOR_UNVERIFIED", "VENDOR_AGENTFACTS_INVALID", "OFAC_MATCH", "SPLIT_AGGREGATED", "BUDGET_EXCEEDED", "JEV_UNAVAILABLE_STRICT_OWNER", "KILL_SWITCH_ACTIVE", "APPROVAL_DENIED", "APPROVAL_EXPIRED"]);
 const STOPPED_AT_CHECKOUT = /^(?:WEBHOOK_DECLINE|MANDATE|MERCHANT)_/;
-const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "BUDGET_STEP_UP", "PRICE_UNREASONABLE"]);
+const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "BUDGET_STEP_UP", "PRICE_UNREASONABLE", "SPLIT_DISGUISED_J2", "JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE"]);
 
 const known = (table, code) => (Object.hasOwn(table, code) ? table[code] : null);
 

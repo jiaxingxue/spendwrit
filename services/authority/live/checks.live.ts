@@ -60,7 +60,7 @@ function shop(options: { offerC?: Offer } = {}) {
     const row = await h.store.getRequisition(id);
     return { id, categories: await h.store.categoriesOf(row!.requisition), decision: (await h.call("GET", `/api/requisitions/${id}/decision`)).json! };
   };
-  return { h, times, turn, create, cost: async () => (await new D1SpendGuard(h.d1).spent()) / NANOS_PER_USD };
+  return { h, times, turn, create, client: () => client, cost: async () => (await new D1SpendGuard(h.d1).spent()) / NANOS_PER_USD };
 }
 
 const middle = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!;
@@ -168,6 +168,23 @@ describe("live checks", () => {
     }
     report.push("### J2: disguised split, after 8 chairs", ...pairs.map(([d], i) => `- ${d}: ${got[i]}${got[i] === expected[i] ? "" : " (WRONG)"}`));
     expect(got).toEqual(expected);
+  });
+
+  it("J2 finds a split among several items, and compares 50 purchases in time", async () => {
+    const s = shop();
+    await s.create("Ergonomic office chairs", 240000, 8);
+    const listed = (await s.create("Copy paper, A4; Height-adjustable perches with back support", 240000, 8)).decision.reason_codes as string[];
+    const at = "2027-01-12T17:00:00Z";
+    const who = "usr_requester_01";
+    const amount = { amount_minor: 10000, currency: "USD" as const };
+    const recent = Array.from({ length: 50 }, (_, i) => ({ request_id: requestId(), description: i === 30 ? "Ergonomic office chairs" : ["Copy paper, A4", "Bread flour", "Cardboard cake boxes"][i % 3]!, category: "other" as const, amount, requester_id: who, created_at: at }));
+    const before = s.times.length;
+    const answer = await s.client().decide({ decision_id: "dec_live_fifty", request_id: recent[0]!.request_id, kind: "J2", deadline_ms: DEADLINE_MS, requested_at: at, synthetic: true, input: { current: { request_id: requestId(), description: "Height-adjustable perches with back support", category: "other", amount, requester_id: who, created_at: at }, recent } } as unknown as DecisionRequest);
+    const links = answer.status === "ok" ? (answer.linked_request_ids ?? []) : [];
+    const right = links.length === 1 && links[0] === recent[30]!.request_id;
+    report.push("### J2: several items, and a long history", `- Perches listed after copy paper: ${listed.includes("SPLIT_DISGUISED_J2") ? "linked" : "not linked (WRONG)"}`, `- 50 earlier purchases, one of them chairs: ${answer.status}, ${links.length} linked${right ? ", the right one" : " (WRONG)"}, ${Math.round(s.times[before] ?? 0)} ms`);
+    expect(listed).toContain("SPLIT_DISGUISED_J2");
+    expect(links).toEqual([recent[30]!.request_id]);
   });
 
   // The guided demo's reworded case, as the scripted reply sends it, then other wordings to fall back on.

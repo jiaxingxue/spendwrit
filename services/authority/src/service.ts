@@ -114,6 +114,9 @@ const MAX_DESCRIPTION = 200;
 /** Questions sent at once. The Workers runtime makes more wait, and each question's clock would run meanwhile. */
 const ASK_AT_ONCE = 6;
 
+/** The most J2 questions one purchase may cost. What doesn't fit goes to a person. */
+const MAX_J2_CALLS = 12;
+
 /** A purchase's items ("a; b; c") in as few pieces as fit the contract. Nothing is cut off. */
 function pieces(items: string): string[] {
   const out: string[] = [];
@@ -143,6 +146,12 @@ async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T)
 /** The check to put on the receipt when a question was asked several times: a failed one if there is one. */
 const worst = (answers: readonly JevAnswer[]) => (answers.find((a) => a.check.result === "fail") ?? answers[0]!).check;
 const NOT_ASKED = new NoOpinionDecisionClient();
+const NO_ANSWER: DecisionClient = {
+  isAvailable: async () => false,
+  decide: async () => {
+    throw new Error("not asked: too much to compare");
+  }
+};
 
 /** The persona's sandbox demo run (DEFAULT_DEMO_RUN when the session names none). */
 export function demoRun(persona: Persona): string {
@@ -363,9 +372,11 @@ export class AuthorityService {
     // Every piece of this purchase against every recent one, in as many questions as that takes.
     const batches = Array.from({ length: Math.max(1, Math.ceil(recent.length / MAX_RECENT)) }, (_, i) => recent.slice(i * MAX_RECENT, (i + 1) * MAX_RECENT));
     const compare = pieces(wanted).flatMap((description) => batches.map((batch) => ({ description, batch })));
-    const j2 = await mapLimit(compare, ASK_AT_ONCE, ({ description, batch }) =>
-      askJev(matters ? this.deps.decisions : NOT_ASKED, this.jevRequest("J2", request_id, { current: { request_id, description, category, amount: body.budget_cap, requester_id: persona.actor_id, created_at }, recent: batch }), strictOwner)
-    );
+    const askJ2 = (client: DecisionClient, { description, batch }: (typeof compare)[number]) =>
+      askJev(client, this.jevRequest("J2", request_id, { current: { request_id, description, category, amount: body.budget_cap, requester_id: persona.actor_id, created_at }, recent: batch }), strictOwner);
+    const j2 = await mapLimit(compare.slice(0, MAX_J2_CALLS), ASK_AT_ONCE, (part) => askJ2(matters ? this.deps.decisions : NOT_ASKED, part));
+    // Skipped answers (the check is off, or not needed) leave nothing open. Otherwise the rest counts as unanswered.
+    if (compare.length > MAX_J2_CALLS && j2.some((a) => a.response !== null)) j2.push(await askJ2(NO_ANSWER, compare[MAX_J2_CALLS]!));
 
     let rules: PolicyOutcome;
     try {
@@ -757,13 +768,16 @@ export class AuthorityService {
       // J3 applies per quote (WS10 S15): a substitute or mismatch excludes that quote only, and adds
       // its J3 code as an explanation (it raises nothing). The awarded quote's own Jev answers reach
       // the request-level decision. So do a losing quote's unsure or missing J3 answers, but only
-      // when the purchase needs that quote to reach its number of quotes. The pre-check's Jev result
+      // when the purchase needs that quote to reach its number of quotes. An unsure substitute or
+      // mismatch always does: the quote stays out, but a person checks. The pre-check's Jev result
       // still counts.
       const doubts = compliant.filter((a) => a !== best).map((a) => a.answers.filter((j) => j.kind === "J3" && j.check.result === "fail"));
       const certain = 1 + doubts.filter((d) => d.length === 0).length;
       const relied = certain < quotesNeeded ? doubts.flat() : [];
+      // Its answer itself isn't passed on: a substitute's own level would block the whole purchase.
+      const unsureExclusion = assessed.some((a) => a.answers.some((j) => (j.label === "substitute" || j.label === "mismatch") && j.codes.includes("JEV_LOW_CONFIDENCE")));
       const excludedJ3 = [...new Set(assessed.filter((a) => a !== best && !a.compliant).flatMap((a) => a.codes.filter((c) => J3_EXCLUSION_CODES.has(c))))].sort();
-      decision = await applyJev(rules, [...best.answers, ...relied], { strictOwner, extraCodes: [...awardCodes, ...excludedJ3], precheck });
+      decision = await applyJev(rules, [...best.answers, ...relied], { strictOwner, extraCodes: [...awardCodes, ...excludedJ3], precheck, unsureExclusion });
       ({ state: finalState, next } = stateFor(decision.outcome));
       const award_id = this.deps.ids.next("awd");
       const currency = requisition.budget_cap.currency;

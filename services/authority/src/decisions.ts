@@ -159,6 +159,8 @@ export interface ApplyOptions {
   extraCodes?: readonly ReasonCode[];
   /** The pre-check's decision. Its Jev result still counts when a supplier is chosen. */
   precheck?: PolicyOutcome;
+  /** Jev left out a quote without being sure: at least a review. */
+  unsureExclusion?: boolean;
 }
 
 /**
@@ -167,10 +169,13 @@ export interface ApplyOptions {
  * below the rules outcome.
  */
 export async function applyJev(rules: PolicyOutcome, answers: readonly JevAnswer[], options: ApplyOptions): Promise<PolicyOutcome> {
-  const { strictOwner, extraCodes = [], precheck } = options;
+  const { strictOwner, extraCodes = [], precheck, unsureExclusion = false } = options;
   const responses = answers.flatMap((a) => (a.response ? [a.response] : []));
   const earlier = earlierJev(precheck);
-  const combined = combine({ rules: strictest([rules.rules_outcome, rules.outcome]), decisions: responses, strictOwner, ...(earlier ? { earlier } : {}) });
+  const known: EarlierJev | undefined = unsureExclusion
+    ? { outcome: strictest([earlier?.outcome ?? "APPROVE_WITHIN_LIMIT", "ESCALATE_REVIEW"]), reason_codes: [...(earlier?.reason_codes ?? []), "JEV_LOW_CONFIDENCE"], linked_request_ids: earlier?.linked_request_ids ?? [] }
+    : earlier;
+  const combined = combine({ rules: strictest([rules.rules_outcome, rules.outcome]), decisions: responses, strictOwner, ...(known ? { earlier: known } : {}) });
   const { outcome } = combined;
   const codes: ReasonCode[] = [...rules.reason_codes];
   let stepUp = rules.step_up_required;

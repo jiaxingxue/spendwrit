@@ -50,6 +50,8 @@ describe("reason codes in words", () => {
     // A split in other words waits for the owner, who can't approve it here; once stopped, what stopped it comes first.
     expect(explain(["SPLIT_DISGUISED_J2"]).next).toMatch(/can't approve it, because that needs a passkey/);
     expect(explain(["SPLIT_DISGUISED_J2", "QUOTES_INSUFFICIENT"]).next).toMatch(/start a new request/);
+    // And nobody is still asked to approve it.
+    expect(explain(["QUOTES_INSUFFICIENT", "J3_MISMATCH", "SPLIT_DISGUISED_J2", "JEV_UNAVAILABLE", "JEV_LOW_CONFIDENCE"]).why).toHaveLength(2);
   });
 });
 
