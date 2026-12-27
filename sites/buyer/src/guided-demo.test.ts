@@ -33,7 +33,7 @@ describe("guided demo panel (static)", () => {
 
   it("shows the exact fixed prompts the step buttons send (step 1 is the judge-path request)", () => {
     expect(GUIDED_PROMPTS[1]).toBe("20 ergonomic chairs under $6,000 by 30 January");
-    for (const n of [1, 6]) {
+    for (const n of [1, 6, 7]) {
       expect(decode(panel.match(new RegExp(`data-testid="guided-demo-prompt-${n}">([^<]+)<`))?.[1] ?? "")).toBe(GUIDED_PROMPTS[n]);
       expect(panel).toMatch(new RegExp(`data-testid="guided-demo-run-${n}"`));
     }
@@ -43,6 +43,23 @@ describe("guided demo panel (static)", () => {
     expect(html).toMatch(/data-testid="synthetic-data-banner"[^>]*>SANDBOX, no real money · Synthetic data</);
     const select = html.match(/<select id="persona-switch"[\s\S]*?<\/select>/)?.[0] ?? "";
     expect([...select.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1])).toEqual(PERSONAS);
+  });
+});
+
+describe("the outside decision check on the page", () => {
+  // One switch: the page may not call the check active, or offer its demo case, while production has it off.
+  const wrangler = readFileSync(resolve(import.meta.dirname, "../../../services/authority/wrangler.toml"), "utf8");
+  const on = wrangler.split("[env.preview]")[0]!.includes('\nJEV_MODE = "live"');
+  const notice = html.match(/data-testid="outside-check-notice">([^<]+)</)?.[1] ?? "";
+
+  it("says what is sent, and asks for no personal data", () => {
+    expect(notice).toMatch(/^Please don't enter personal data\. .*the text of a request.* outside AI decision service/);
+    expect(html).not.toMatch(/typesafe|\bjev\b/i);
+  });
+
+  it("matches the production switch", () => {
+    expect(/switched off for now/.test(notice)).toBe(!on);
+    expect(/data-testid="guided-demo-reworded" hidden>/.test(panel)).toBe(!on);
   });
 });
 
@@ -294,6 +311,15 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
     expect(f.notes[1]?.textContent).toMatch(/^Sent/);
   });
 
+  it("step 6's second case sends the reworded split and says so in step 6", async () => {
+    const f = busyPanel(false);
+    const persona = { set: async (who: string) => view(who), reset: async () => null, lastFailure: () => null };
+    const demo = mountGuidedDemo({ doc: f.doc, storage: f.storage, persona, reload: () => {} });
+    await demo.runs[7]();
+    expect(f.sent).toEqual([GUIDED_PROMPTS[7]]);
+    expect(f.notes[6]?.textContent).toMatch(/^Sent\. .*Purchase status/);
+  });
+
   it("step 2 asks for quotes only when the newest purchase is waiting for them, and only once", async () => {
     const f = busyPanel(false);
     const persona = { set: async (who: string) => view(who), reset: async () => null, lastFailure: () => null };
@@ -317,9 +343,9 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
     expect(QUOTES_PROMPT).not.toMatch(/\b(?:all|three|3)\b/);
   });
 
-  it("steps 1 and 6 are exactly the prompts /llm/default's scripted fallback answers (functions/llm GUIDED_PROMPTS)", async () => {
+  it("steps 1 and 6 (both cases) are exactly the prompts /llm/default's scripted fallback answers (functions/llm GUIDED_PROMPTS)", async () => {
     const script = await import("../functions/llm/lib/script");
-    expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6]]).toEqual([...script.GUIDED_PROMPTS]);
+    expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6], GUIDED_PROMPTS[7]]).toEqual([...script.GUIDED_PROMPTS]);
     expect(QUOTES_PROMPT).toBe(script.QUOTES_PROMPT);
     expect(decode(panel.match(/data-testid="guided-demo-prompt-2">([^<]+)</)?.[1] ?? "")).toBe(QUOTES_PROMPT);
     expect(panel).toMatch(/data-testid="guided-demo-run-2" data-run="2"/);

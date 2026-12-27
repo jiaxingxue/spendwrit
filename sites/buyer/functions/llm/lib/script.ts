@@ -17,11 +17,12 @@ const norm = (s: string) => s.toLowerCase().replace(/[\s\u00a0]+/g, " ").replace
 /**
  * The guided demo's fixed prompts (design §1 judge path), in step order: [0] is step 1, the
  * pre-filled chair request; [1] is step 6, the blocked case (a split purchase: more of
- * the same). The guided demo panel (public/guided-demo.js) sends exactly these strings.
+ * the same); [2] is step 6's second case, a split in other words. The guided demo panel (public/guided-demo.js) sends exactly these strings.
  */
 export const GUIDED_PROMPTS = [
   "20 ergonomic chairs under $6,000 by 30 January",
   "8 more ergonomic chairs for $2,400 by 30 January as a separate request",
+  "8 height-adjustable perches with back support for the counter team, on a 12-month hire service, under $2,400 by 30 January",
 ] as const;
 
 /** Step 2's button (public/guided-demo.js QUOTES_PROMPT): quotes for the request this chat already made. */
@@ -37,6 +38,11 @@ const DRAFTS: Record<(typeof GUIDED_PROMPTS)[number], object> = {
   // Step 6: the policy, not the script, decides that this is a split and stops it.
   [GUIDED_PROMPTS[1]]: {
     items: [{ description: "Ergonomic office chairs", quantity: 8, requirements: ["lumbar support"] }],
+    budget_cap: { amount_minor: 240000, currency: "USD" },
+    need_by: "2027-01-30",
+  },
+  [GUIDED_PROMPTS[2]]: {
+    items: [{ description: "Height-adjustable perches with back support for the counter team, 12-month hire service", quantity: 8, requirements: [] }],
     budget_cap: { amount_minor: 240000, currency: "USD" },
     need_by: "2027-01-30",
   },
@@ -143,7 +149,7 @@ export function scriptedMessage(body: ChatBody): AssistantMessage | null {
       const created = find("create_requisition") && precheckedId(result);
       if (created) return { role: "assistant", content: `${readyText(created)} ${NOTE}` };
     }
-    const done = prompt === GUIDED_PROMPTS[1]
+    const done = prompt !== GUIDED_PROMPTS[0]
       ? "The requisition step has finished; its result is shown above, including the reason if the policy stopped it."
       : "The requisition step has finished; its result and request ID are shown above.";
     return { role: "assistant", content: `${done} ${NOTE}` };

@@ -2,11 +2,11 @@
 
 The Jev decision layer for the authority service: the `DecisionClient` implementations, the option sets for J1, J2, J3 and J5, θ (theta) config, recorded-decision replay and the stricter-only combiner. It runs on the server only. **Jev can only make an outcome stricter, and it is never in the payment authorization path**: the 2-second webhook re-checks the mandate and never calls Jev (design §4). All sample data is synthetic.
 
-Status: J1 can call the outside decision service, and is switched off until its live tests pass (`JEV_MODE`, see `services/authority/README.md`). J2, J3 and J5 aren't connected.
+Status: J1, J2 and J3 can call the outside decision service, and are switched off until their live tests pass (`JEV_MODE`, see `services/authority/README.md`). J5 isn't connected.
 
 ## Prompts are in their own folder, and WS10 never reads them
 
-The prompt templates live only in [`prompts/`](prompts/README.md). J1's is in use (`j1.ts`); the others are placeholders marked TODO. **WS10 (evaluation) must never read `packages/decisions/prompts/`** (build plan §1, blind evaluation), and `src/boundaries.test.ts` fails if anything under `eval/` refers to it. Everything else in this package is ordinary code that reviewers, WS4 and WS10 may read.
+The prompt templates live only in [`prompts/`](prompts/README.md). J1's, J2's and J3's are in use (`j1.ts` to `j3.ts`); J5's is a placeholder marked TODO. **WS10 (evaluation) must never read `packages/decisions/prompts/`** (build plan §1, blind evaluation), and `src/boundaries.test.ts` fails if anything under `eval/` refers to it. Everything else in this package is ordinary code that reviewers, WS4 and WS10 may read.
 
 ## What is here
 
@@ -57,6 +57,6 @@ Never call it from `services/authority/payments` or the sim-acquirer.
 
 ## Not done yet
 
-- J2, J3 and J5: questions and connection.
+- J5: question and connection.
 - θ chosen on WS10's calibration split under the daily approval budget: Day 13 (Wed 30 Dec).
 - J4 and J6 (Should): option sets and prompts.

@@ -104,8 +104,13 @@ describe("Jev through the authority", () => {
   });
 
   it("J1 adds its category to the keyword one; J2 split intent raises to NEEDS_OWNER; Jev never sees the policy input", async () => {
-    const client = scripted({ J1: { category: "office_furniture", reason_code: "J1_CATEGORY_ASSIGNED" }, J2: { label: "split_intent", outcome_floor: "NEEDS_OWNER", reason_code: "SPLIT_DISGUISED_J2" } });
+    const answers: Parameters<typeof scripted>[0] = { J2: { label: "split_intent", outcome_floor: "NEEDS_OWNER", reason_code: "SPLIT_DISGUISED_J2" } };
+    const client = scripted(answers);
     const h = harness({ decisions: client });
+    // Something earlier that J2 can link to; the first purchase of all is never asked about.
+    await h.call("POST", "/api/requisitions", { key: requestId(), body: { ...STAPLER, items: [{ description: "Laptops", quantity: 1, requirements: [] }] } });
+    expect(client.asked.splice(0).map((r) => r.kind)).toEqual(["J1"]);
+    answers.J1 = { category: "office_furniture", reason_code: "J1_CATEGORY_ASSIGNED" };
     const res = await h.call("POST", "/api/requisitions", { key: requestId(), body: STAPLER });
     const decision = await h.call("GET", `/api/requisitions/${res.json!.requisition_id}/decision`);
     expect(decision.json).toMatchObject({ rules_outcome: "APPROVE_WITHIN_LIMIT", outcome: "NEEDS_OWNER", step_up_required: false });

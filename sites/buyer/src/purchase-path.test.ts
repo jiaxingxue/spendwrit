@@ -112,6 +112,7 @@ describe("purchase status", () => {
     // Not before the award, not once stopped, and never where someone had to approve.
     expect([said("prechecked"), said("declined"), said("pending_approval", "NEEDS_MANAGER"), said("paid", "NEEDS_MANAGER")]).toEqual([false, false, false, false]);
     expect(show({ state: "pending_approval", next: "owner" }).title).toBe("Waiting for owner approval");
+    expect(show({ state: "pending_approval", next: "reviewer" }).title).toBe("Waiting for the owner's review");
     expect(show({ state: "denied", reason_codes: ["APPROVAL_EXPIRED"] }).title).toBe("Approval expired");
   });
 

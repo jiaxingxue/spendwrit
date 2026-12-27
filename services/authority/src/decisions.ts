@@ -159,6 +159,8 @@ export interface ApplyOptions {
   extraCodes?: readonly ReasonCode[];
   /** The pre-check's decision. Its Jev result still counts when a supplier is chosen. */
   precheck?: PolicyOutcome;
+  /** Jev left out a quote without being sure: at least a review. */
+  unsureExclusion?: boolean;
 }
 
 /**
@@ -167,15 +169,20 @@ export interface ApplyOptions {
  * below the rules outcome.
  */
 export async function applyJev(rules: PolicyOutcome, answers: readonly JevAnswer[], options: ApplyOptions): Promise<PolicyOutcome> {
-  const { strictOwner, extraCodes = [], precheck } = options;
+  const { strictOwner, extraCodes = [], precheck, unsureExclusion = false } = options;
   const responses = answers.flatMap((a) => (a.response ? [a.response] : []));
   const earlier = earlierJev(precheck);
-  const combined = combine({ rules: strictest([rules.rules_outcome, rules.outcome]), decisions: responses, strictOwner, ...(earlier ? { earlier } : {}) });
+  const known: EarlierJev | undefined = unsureExclusion
+    ? { outcome: strictest([earlier?.outcome ?? "APPROVE_WITHIN_LIMIT", "ESCALATE_REVIEW"]), reason_codes: [...(earlier?.reason_codes ?? []), "JEV_LOW_CONFIDENCE"], linked_request_ids: earlier?.linked_request_ids ?? [] }
+    : earlier;
+  const combined = combine({ rules: strictest([rules.rules_outcome, rules.outcome]), decisions: responses, strictOwner, ...(known ? { earlier: known } : {}) });
   const { outcome } = combined;
   const codes: ReasonCode[] = [...rules.reason_codes];
   let stepUp = rules.step_up_required;
   // Jev raised the tier to the owner after pre-check: an owner approval always steps up (design §2.3 step 6).
-  if (outcome === "NEEDS_OWNER" && rules.stage !== "precheck" && !stepUp) {
+  // What Jev gave to the owner, such as a split, stays the owner's when a further doubt sends it to review.
+  const owners = outcome === "ESCALATE_REVIEW" && combined.reason_codes.some((c) => c === "SPLIT_DISGUISED_J2" || c === "J6_TIER_RAISED");
+  if ((outcome === "NEEDS_OWNER" || owners) && rules.stage !== "precheck" && !stepUp) {
     stepUp = true;
     codes.push("STEP_UP_PASSKEY_REQUIRED");
   }

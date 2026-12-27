@@ -43,6 +43,8 @@ const STATES = {
 export const NO_APPROVAL = "Within the requester's limit, no approval needed";
 /** Did the policy allow this award without an approval? Before the award it is only a forecast, and a stopped one may have been refused by the same rules. */
 export const withinLimit = (status) => status?.outcome === "APPROVE_WITHIN_LIMIT" && ["awarded", "checkout_pending", "paid", "goods_received"].includes(status.state);
+/** Who has to decide. Nobody is a "reviewer" here: the owner does the reviews. */
+const WAITS_FOR = { manager: "Waiting for manager approval", owner: "Waiting for owner approval", reviewer: "Waiting for the owner's review" };
 
 /** How to show one status answer (null: it could not be read). */
 export function describe(status) {
@@ -54,7 +56,7 @@ export function describe(status) {
   if (status.state === "awarded" && withinLimit(status)) return { title: "Supplier chosen", text: `The checkout starts on its own. ${NOT_PAID}`, tone: "waiting", step: 2, final: false };
   const known = Object.hasOwn(STATES, status.state) ? STATES[status.state] : ["Status not recognised", "Do not treat this as paid.", "warn", null];
   const [title, text, tone, step, final = false] = known;
-  return { title: status.state === "pending_approval" && ["manager", "owner", "reviewer"].includes(status.next) ? `Waiting for ${status.next} approval` : title, text, tone, step, final };
+  return { title: status.state === "pending_approval" && Object.hasOwn(WAITS_FOR, status.next) ? WAITS_FOR[status.next] : title, text, tone, step, final };
 }
 
 /** The purchase write a page request is, or null: { kind: "create" | "quotes", request_id, requisition_id }. */
@@ -120,7 +122,7 @@ function headline(summary) {
 
 /** Codes and IDs, closed until someone wants them. */
 function details(p, status, summary, open) {
-  const ids = [["Purchase", p.requisition_id], ["Request ID", p.create_id], ["Quote request ID", p.quote_id], ["Latest receipt", summary?.newest_receipt?.receipt_id]].filter(([, v]) => v);
+  const ids = [["Purchase", p.requisition_id], ["Request ID", p.create_id], ["Quote request ID", p.quote_id], ["Latest receipt", summary?.newest_receipt?.receipt_id], ["Outside check version", summary?.outside_check_version]].filter(([, v]) => v);
   const codes = status?.reason_codes ?? [];
   return el("details", { class: "purchase-details", "data-testid": "purchase-details", ...(open ? { open: "" } : {}) }, el("summary", {}, "Details"),
     el("dl", { class: "card-facts" },
