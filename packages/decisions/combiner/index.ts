@@ -146,6 +146,13 @@ export function jevVerdict(decision: DecisionResponse, options: CombineOptions):
   return { floor, reason_codes: codes, unavailable: false };
 }
 
+/** What Jev already said about this purchase at an earlier stage. It can only raise, like any answer. */
+export interface EarlierJev {
+  outcome: OutcomeLevel;
+  reason_codes: readonly ReasonCode[];
+  linked_request_ids?: readonly RequestId[];
+}
+
 export interface CombineInput {
   /** The rules outcome from policy-guard (PolicyOutcome.rules_outcome). */
   rules: OutcomeLevel;
@@ -153,6 +160,8 @@ export interface CombineInput {
   decisions: readonly DecisionResponse[];
   /** Kinds that had to be decided at this stage. A kind with no answer counts as Jev unavailable. */
   expectedKinds?: readonly DecisionKind[];
+  /** The pre-check's Jev result, so that choosing a supplier can't drop a warning or an outage. */
+  earlier?: EarlierJev;
   strictOwner: boolean;
   /** θ config (validated here); the decisions' own `threshold` fields are ignored. Defaults to DEFAULT_THETA. */
   theta?: ThetaConfig;
@@ -193,6 +202,9 @@ export function combine(input: CombineInput): CombinedOutcome {
     }
   }
 
+  if (input.earlier !== undefined) {
+    rank(input.earlier.outcome);
+  }
   let outcome = rules;
   let jev: OutcomeLevel | undefined;
   const codes = new Set<ReasonCode>();
@@ -214,6 +226,19 @@ export function combine(input: CombineInput): CombinedOutcome {
     if (kind === "J5") {
       const clean = decision !== undefined && isUsableOk(decision) && decision.label === "clean" && !verdict.reason_codes.includes("JEV_LOW_CONFIDENCE");
       quarantine ||= !clean;
+    }
+  }
+
+  if (input.earlier !== undefined) {
+    outcome = max(outcome, input.earlier.outcome);
+    jev = jev === undefined ? input.earlier.outcome : max(input.earlier.outcome, jev);
+    for (const code of input.earlier.reason_codes) {
+      if (JEV_CODES.has(code)) {
+        codes.add(code);
+      }
+    }
+    for (const id of input.earlier.linked_request_ids ?? []) {
+      linked.add(id);
     }
   }
 

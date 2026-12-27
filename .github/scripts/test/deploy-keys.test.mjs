@@ -1370,3 +1370,22 @@ test("nonce ledger: its own Worker, deployed before every Worker that binds it, 
   });
   assert.equal(bound, 5, "the authority twice, and the three preview Supplier Kits");
 });
+
+test("Jev live test: started by hand, main only, its own environment and key, and no other workflow has that key", () => {
+  const dir = new URL("../../workflows/", import.meta.url);
+  const yml = readFileSync(new URL("jev-live-test.yml", dir), "utf8");
+  const triggers = yml.slice(yml.indexOf("\non:") + 4, yml.indexOf("\npermissions:")).split("\n").filter((l) => l.trim());
+  assert.deepEqual(triggers, ["  workflow_dispatch:"]);
+  assert.match(yml, /^ {4}if: github\.ref == 'refs\/heads\/main'$/m);
+  assert.match(yml, /^ {4}environment: jev-test$/m);
+  assert.match(yml, /^permissions:\n {2}contents: read\n/m);
+  assert.deepEqual(yml.match(/secrets\.\w+/g), ["secrets.JEV_TEST_KEY"]);
+  for (const name of readdirSync(dir)) {
+    if (name !== "jev-live-test.yml") assert.ok(!readFileSync(new URL(name, dir), "utf8").includes("JEV_TEST_KEY"), name);
+  }
+});
+
+test("the outside decision check is off in production and on previews", () => {
+  const toml = readFileSync(new URL("../../../services/authority/wrangler.toml", import.meta.url), "utf8");
+  assert.deepEqual(toml.match(/^JEV_MODE = .*$/gm), ['JEV_MODE = "off"', 'JEV_MODE = "off"']);
+});

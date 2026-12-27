@@ -3,9 +3,12 @@
  * stricter, and it is never in the payment authorization path. See README.md.
  */
 export { combine, jevVerdict, rank, strictest, SAFETY_KINDS } from "../combiner/index.js";
-export type { CombineInput, CombineOptions, CombinedOutcome, JevVerdict } from "../combiner/index.js";
-export { createJevClient, PROMPTS_VERSION } from "./jev-client.js";
+export type { CombineInput, CombineOptions, CombinedOutcome, EarlierJev, JevVerdict } from "../combiner/index.js";
+export { createJevClient } from "./jev-client.js";
 export type { JevClientOptions, JevTransport } from "./jev-client.js";
+export { createProviderTransport } from "./transport.js";
+export type { ProviderTransportOptions, SpendGuard } from "./transport.js";
+export { MODEL_VERSION, NANOS_PER_USD, PROVIDER_MODEL, PROVIDER_URL } from "./provider.js";
 export { createReplayClient, canonicalJson, recordingKey, RecordingError } from "./replay-client.js";
 export type { RecordedDecision, ReplayClient, ReplayClientOptions } from "./replay-client.js";
 export { interpret } from "./interpret.js";
