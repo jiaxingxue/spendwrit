@@ -2,7 +2,7 @@
 
 The Jev decision layer for the authority service: the `DecisionClient` implementations, the option sets for J1, J2, J3 and J5, θ (theta) config, recorded-decision replay and the stricter-only combiner. It runs on the server only. **Jev can only make an outcome stricter, and it is never in the payment authorization path**: the 2-second webhook re-checks the mandate and never calls Jev (design §4). All sample data is synthetic.
 
-Status: J1, J2 and J3 can call the outside decision service, and are switched off until their live tests pass (`JEV_MODE`, see `services/authority/README.md`). J5 isn't connected.
+Status: J1, J2 and J3 can call the outside decision service, since their live tests passed on 27 Dec. Production has them on, previews off (`JEV_MODE`, see `services/authority/README.md`). J5 isn't connected.
 
 ## Prompts are in their own folder, and WS10 never reads them
 

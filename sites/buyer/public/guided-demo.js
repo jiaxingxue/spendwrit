@@ -11,7 +11,7 @@
 export const GUIDED_PROMPTS = {
   1: "20 ergonomic chairs under $6,000 by 30 January",
   6: "8 more ergonomic chairs for $2,400 by 30 January as a separate request",
-  // The second case of step 6. index.html hides it while the outside decision check is switched off.
+  // The second case of step 6. Its result needs the outside decision check, so index.html hides it if that is switched off.
   7: "8 height-adjustable perches with back support for the counter team, on a 12-month hire service, under $2,400 by 30 January",
 };
 /** What step 2's button sends when the assistant stopped before quotes. The scripted fallback answers it too (QUOTES_PROMPT). */

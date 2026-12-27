@@ -138,17 +138,21 @@ const STOPS = new Set(["QUOTES_INSUFFICIENT", "VENDOR_UNVERIFIED", "VENDOR_AGENT
 const STOPPED_AT_CHECKOUT = /^(?:WEBHOOK_DECLINE|MANDATE|MERCHANT)_/;
 const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "BUDGET_STEP_UP", "PRICE_UNREASONABLE", "SPLIT_DISGUISED_J2", "JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE"]);
 
+/** Findings of checks that can also be unsure or give no answer. The codes don't say which one did, so then none counts as passed. */
+const UNSURE = new Set(["J2_NO_SPLIT_INTENT", "J3_MATCH"]);
+
 const known = (table, code) => (Object.hasOwn(table, code) ? table[code] : null);
 
 /** Reason codes in words: { why, passed, next }, for a whole "purchase" or one "quote". A code without words is never dropped silently. */
 export function explain(codes, about = "purchase") {
   const list = Array.isArray(codes) ? codes.map(String) : [];
   const stopped = list.some((c) => STOPS.has(c) || STOPPED_AT_CHECKOUT.test(c));
+  const unsure = list.some((c) => c === "JEV_LOW_CONFIDENCE" || c.startsWith("JEV_UNAVAILABLE"));
   const why = list.filter((c) => !known(PASSED, c) && !(stopped && APPROVER.has(c))).map((c) => known(WHERE[about], c) ?? known(WHY, c) ?? "Another rule applied. Its code is under Details.");
   return {
     why: [...new Set(why)],
     // How many quotes the amount needs is no finding once the purchase is stopped.
-    passed: list.flatMap((c) => (stopped && c === "QUOTES_THREE_REQUIRED" ? [] : known(PASSED, c) ?? [])),
+    passed: list.flatMap((c) => ((stopped && c === "QUOTES_THREE_REQUIRED") || (unsure && UNSURE.has(c)) ? [] : known(PASSED, c) ?? [])),
     // What stopped a purchase comes before what it would otherwise have waited for.
     next: [...list.filter((c) => STOPS.has(c)), ...list].map((c) => known(NEXT, c)).find(Boolean) ?? null,
   };

@@ -181,30 +181,42 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 
 Known limit: while the outside check is off, unusual wording can slip past the plain split rule. "Perches for the front counter" matches no keyword, so it is filed under `other` and isn't linked to an earlier chair purchase. The limits on amount and the three-quote rule still apply to it.
 
-**The outside decision check** (Jev) is an outside AI decision service that can only make a decision stricter. **It is off.** One switch, `JEV_MODE` in `wrangler.toml`, with a deploy to change it:
+**The outside decision check** (Jev) is an outside AI decision service that can only make a decision stricter. It is on in production (its eight live tests passed on 27 Dec) and off on previews, which never get its key. One switch, `JEV_MODE` in `wrangler.toml`, with a deploy to change it:
 
 | `JEV_MODE` | What happens |
 |---|---|
 | `off` or unset | Nothing is asked. Its checks are recorded as `skipped` |
 | `recorded` | Recorded answers, no network. Refused in production |
 | `live` | Real calls, with the Worker secret `JEV_API_KEY` |
-| anything else, or `live` without the key | Unavailable: a person must approve |
+| anything else, or `live` without the key | Unavailable: a person must approve. The production deploy refuses to start without the key |
 
 - **J1 (category)** gets the item's description and nothing else. Its category is only ever added. An item that no keyword matches is checked as `other` and under J1's category, which is the one shown. So purchases that the plain rule links as a split stay linked, whatever J1 answers.
-- **J2 (disguised split)** compares the items' descriptions with those of the run's recent purchases (14 days), one question each. Long purchases and long histories are sent in several calls, at most 12 per purchase. If that isn't enough, a person must approve. It gets no IDs, people, suppliers or amounts. A link goes to the owner and names the earlier requests. So far only offline tests show that path by itself: in the live run of 27 Dec, the plain split rule also stopped every reworded demo case, because J1 recognised furniture. An owner-tier card can only be denied for now, since passkey step-up isn't built. It isn't asked for a first purchase, or when everything together stays within the staff limit.
+- **J2 (disguised split)** compares the items' descriptions with those of the run's recent purchases (14 days), one question each. Long purchases and long histories are sent in several calls, at most 12 per purchase. If that isn't enough, a person must approve. It gets no IDs, people, suppliers or amounts. A link goes to the owner and names the earlier requests. So far only offline tests show that path by itself: in the live runs of 27 Dec, the plain split rule also stopped every reworded demo case, because J1 recognised furniture. An owner-tier card can only be denied for now, since passkey step-up isn't built. It isn't asked for a first purchase, or when everything together stays within the staff limit.
 - **J3 (item match)** compares each quoted title and its attributes with the request. A substitute or a different item leaves that quote out, with the reason on the award. If too few quotes are left, the purchase stops (`QUOTES_INSUFFICIENT`), and the buyer has to start a new request. If none is left, the buyer can ask for quotes again on the same request.
 - **Unsure:** J1 under 0.6 counts as no answer. J2 under 0.7, or J3 under 0.8, goes to review (`JEV_LOW_CONFIDENCE`). For J3 that means the chosen quote, and any other quote needed to reach the required number. The same quotes count when J3 gives no answer. A quote left out by an unsure answer stays out, and the purchase goes to review.
 - **Slow or down** (1.5 seconds per question): `JEV_UNAVAILABLE`, and a person must approve. That still holds after a supplier is chosen.
 - **Spending** is counted in D1 (`decision_service_spend`) and stops at $19 in total; the other $1 of the $20 is for the live tests. Each call is reserved at the most it could cost before it is made. After the cap, the check is unavailable.
 - **Version.** Decisions and receipts carry the reason code and the exact model and question version.
-- **On the page:** `sites/buyer/public/index.html` says what is sent, that the checks are off, and hides the reworded split case of guided demo step 6 (a hire service for perches: the keywords see only a service; J1 adds furniture and J2 the link to the chairs, so it is blocked). A test fails if that doesn't match production's `JEV_MODE`, so switching on means changing both in one PR.
+- **On the page:** `sites/buyer/public/index.html` says what is sent and shows the reworded split case of guided demo step 6 (a hire service for perches: the keywords see only a service; J1 adds furniture and J2 the link to the chairs, so it is blocked). A test fails if that doesn't match production's `JEV_MODE`, so both change in one PR.
 - **Live test:** `live/`, started by hand from the "Jev live test" workflow. It has never run in CI or on a preview.
+
+### Switching the outside check off
+
+At once, without a deploy: in the Cloudflare dashboard of the production account, open Workers & Pages > `spendwrit-authority` > Settings > Variables and Secrets, change `JEV_MODE` to `off` and deploy the change there. From the next request on nothing is asked, and the checks are recorded as skipped. The page still says that text is sent until the steps below are done, and the next production deploy puts back what `wrangler.toml` says.
+
+For good, in one PR and then one production deploy:
+
+1. `services/authority/wrangler.toml`, under `[vars]`: `JEV_MODE = "off"`.
+2. `sites/buyer/public/index.html`, `outside-check-notice`: "SpendWrit can also send the text of a request to an outside AI decision service for extra checks. Those checks are switched off for now."
+3. The same file: `<div data-testid="guided-demo-reworded" hidden>`.
+
+The buyer site's tests fail if only some of these are done. `JEV_API_KEY` can stay where it is: nothing uses it while the check is off. Purchases already waiting for an approval keep the decision they have.
 
 ## Seams (and their TODOs)
 
 | Seam | Today | Real one |
 |---|---|---|
-| `DecisionClient` (contracts) | `JEV_MODE` picks it (`src/decision-service.ts`): `off` (now), `recorded`, or `live` | J1, J2 and J3 are connected. J5 is recorded as `skipped` |
+| `DecisionClient` (contracts) | `JEV_MODE` picks it (`src/decision-service.ts`): `live` in production, `off` on previews, `recorded` for tests | J1, J2 and J3 are connected. J5 is recorded as `skipped` |
 | `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production runs `"http"` against the live supplier sites |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
 

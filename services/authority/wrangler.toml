@@ -50,9 +50,10 @@ WEBHOOK_DEADLINE_MS = "1500"
 CARD_NETWORK_MODE = "simulated"
 # The outside decision check, Jev (src/decision-service.ts). "off": nothing is asked, and its checks
 # are recorded as skipped. "live" needs the Worker secret JEV_API_KEY; without it, a person must
-# approve every purchase. To switch it off again, set "off" and deploy. Turn it on only after the
-# live tests pass (.github/workflows/jev-live-test.yml).
-JEV_MODE = "off"
+# approve every purchase, so the production deploy refuses to start. To switch it off again: README.md,
+# "Switching the outside check off". Turn it on only after the
+# live tests pass (.github/workflows/jev-live-test.yml); all 8 passed on 27 Dec.
+JEV_MODE = "live"
 # Approvals in Slack (src/slack.ts), production only: the private channel's ID in a sandbox
 # workspace, and the one Slack user who may decide there. Identifiers, not secrets. It also needs the
 # Worker secrets SLACK_BOT_TOKEN and SLACK_SIGNING_SECRET; without all four Slack is off. The approver
