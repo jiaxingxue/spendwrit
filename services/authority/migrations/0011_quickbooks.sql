@@ -25,6 +25,7 @@ CREATE TABLE qbo_syncs (
   lease_until INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   attach_tried INTEGER NOT NULL DEFAULT 0 CHECK (attach_tried IN (0, 1)),
+  bill_unlinked INTEGER NOT NULL DEFAULT 0 CHECK (bill_unlinked IN (0, 1)),
   purchase_order_id TEXT,
   bill_id TEXT
 );

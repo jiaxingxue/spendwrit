@@ -15,6 +15,8 @@ const FAST_MS = 3000;
 const SLOW_MS = 15_000;
 const FAST_FOR = 40;
 const NOT_STARTED_MS = 120_000;
+/** How long a paid purchase is still read, for its QuickBooks entry to show. Where QuickBooks is off, nothing more comes. */
+const BOOKING_MS = 60_000;
 const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export const STEPS = ["Requested", "Quotes", "Award", "Approval", "Checkout", "Paid"];
@@ -45,6 +47,13 @@ export const NO_APPROVAL = "Within the requester's limit, no approval needed";
 export const withinLimit = (status) => status?.outcome === "APPROVE_WITHIN_LIMIT" && ["awarded", "checkout_pending", "paid", "goods_received"].includes(status.state);
 /** Who has to decide. Nobody is a "reviewer" here: the owner does the reviews. */
 const WAITS_FOR = { manager: "Waiting for manager approval", owner: "Waiting for owner approval", reviewer: "Waiting for the owner's review" };
+
+/** Nothing more to wait for: the end of the purchase, and for a paid one also its entry in the books, for a short while. */
+export function settled(s) {
+  const status = s?.status ?? null;
+  const booking = status?.state === "paid" && s.summary?.newest_receipt?.event !== "ledger_synced" && Date.now() - Date.parse(status.updated_at) < BOOKING_MS;
+  return describe(status).final && !booking;
+}
 
 /** How to show one status answer (null: it could not be read). */
 export function describe(status) {
@@ -210,7 +219,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
       await Promise.all(purchases.map(async (p) => {
         const before = seen.get(key(p));
         const of = p.quote_id ?? p.create_id;
-        if (!every && before?.status && before.summary && !before.stale && describe(before.status).final && before.of === of) return;
+        if (!every && before?.status && before.summary && !before.stale && settled(before) && before.of === of) return;
         // The status first: reading it can move the purchase on, and the summary should show that.
         const status = await readStatus(api, of);
         const summary = status?.known ? await readPurchase(api, of) : null;
@@ -225,7 +234,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
       draw();
       sayChecked(failed);
     }
-    if (purchases.some((p) => seen.get(key(p))?.stale || !describe(seen.get(key(p))?.status ?? null).final)) timer = setTimeout(() => void read(), polls < FAST_FOR ? FAST_MS : SLOW_MS);
+    if (purchases.some((p) => seen.get(key(p))?.stale || !settled(seen.get(key(p))))) timer = setTimeout(() => void read(), polls < FAST_FOR ? FAST_MS : SLOW_MS);
   }
   const refresh = () => { polls = 0; return read(true); };
 

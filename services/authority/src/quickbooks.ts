@@ -3,7 +3,7 @@
  * receipt as an attachment, for each purchase that was paid.
  *
  *   - It runs after "paid" and can't change a purchase. If it fails, the purchase stays paid, the
- *     next status read tries again, and after three tries it stops.
+ *     next status read after a pause tries again, and after five tries it stops.
  *   - Nothing is entered twice. One caller at a time holds a purchase, and every create carries a
  *     `requestid` made from the purchase, for which QuickBooks returns the first answer again. An
  *     upload may not honour that, so the attachment is tried once.
@@ -28,7 +28,9 @@ export const QBO_CALLBACK_PATH = "/admin/qbo/callback";
 /** Purchases entered in any 24 hours, over every demo run, and in one run. */
 export const MAX_SYNCS_PER_DAY = 100;
 export const MAX_SYNCS_PER_RUN = 10;
-export const MAX_ATTEMPTS = 3;
+export const MAX_ATTEMPTS = 5;
+/** After a failed try, times the number of tries so far. */
+export const RETRY_AFTER_MS = 15_000;
 
 const AUTHORIZE_URL = "https://appcenter.intuit.com/connect/oauth2";
 const TOKEN_URL = "https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer";
@@ -201,15 +203,19 @@ export class QuickBooks {
   /** A usable access token. One caller refreshes; the others wait for what it stores. */
   async #access(): Promise<string> {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
-    for (let tries = 0; tries < 10; tries++) {
+    for (let tries = 0; tries < 20; tries++) {
       const row = await this.#connection();
       if (!row) throw new Error("not connected");
       const now = this.deps.now();
       if (row.access_expires_at - ACCESS_MARGIN_MS > now) return this.#box.open("access", row.access_token);
       const claimed = await this.#db.prepare("UPDATE qbo_connection SET refresh_lease = ? WHERE id = 1 AND refresh_lease < ? AND refresh_token = ?").bind(now + REFRESH_LEASE_MS, now, row.refresh_token).run();
       if (claimed.meta.changes === 1) {
-        const tokens = await this.#token({ grant_type: "refresh_token", refresh_token: await this.#box.open("refresh", row.refresh_token) });
-        await this.#save(tokens);
+        const tokens = await this.#token({ grant_type: "refresh_token", refresh_token: await this.#box.open("refresh", row.refresh_token) }).catch(async (error: unknown) => {
+          await this.#db.prepare("UPDATE qbo_connection SET refresh_lease = 0 WHERE id = 1 AND refresh_token = ?").bind(row.refresh_token).run();
+          throw error;
+        });
+        // Not if someone connected again meanwhile: what they brought is newer.
+        await this.#db.prepare("UPDATE qbo_connection SET access_token = ?, access_expires_at = ?, refresh_token = ?, refresh_lease = 0, updated_at = ? WHERE id = 1 AND refresh_token = ?").bind(await this.#box.seal("access", tokens.access), tokens.expires_at, await this.#box.seal("refresh", tokens.refresh), new Date(now).toISOString(), row.refresh_token).run();
         return tokens.access;
       }
       await sleep(500);
@@ -274,7 +280,7 @@ export class QuickBooks {
         await this.#enter(requisition_id, award, scope);
       } catch (error) {
         console.error("quickbooks: purchase not entered yet", (error as Error)?.message);
-        await this.#db.prepare(`UPDATE qbo_syncs SET lease_until = 0, state = CASE WHEN attempts >= ${MAX_ATTEMPTS} THEN 'failed' ELSE state END WHERE requisition_id = ? AND state = 'pending'`).bind(requisition_id).run();
+        await this.#db.prepare(`UPDATE qbo_syncs SET lease_until = ? + attempts * ${RETRY_AFTER_MS}, state = CASE WHEN attempts >= ${MAX_ATTEMPTS} THEN 'failed' ELSE state END WHERE requisition_id = ? AND state = 'pending'`).bind(this.deps.now(), requisition_id).run();
       }
     } catch (error) {
       console.error("quickbooks: sync stopped", (error as Error)?.message);
@@ -309,8 +315,8 @@ export class QuickBooks {
     // A colon separates a parent account from its child in QuickBooks, so a name can't hold one.
     const account = LEDGER_ACCOUNTS[spend?.category ?? "other"].replace(/:\s*/g, " - ");
     const [vendor, expense, payable] = await Promise.all([
-      this.#named(access, "Vendor", "DisplayName", award.supplier.name, `vendor-${award.supplier.merchant_id}`, {}),
-      this.#named(access, "Account", "Name", account, `account-${spend?.category ?? "other"}`, { AccountType: "Expense" }),
+      this.#named(access, "Vendor", "DisplayName", award.supplier.name, `${requisition_id}-vendor`, {}),
+      this.#named(access, "Account", "Name", account, `${requisition_id}-account`, { AccountType: "Expense" }),
       this.#find(access, "Account", "AccountType = 'Accounts Payable'")
     ]);
 
@@ -332,10 +338,14 @@ export class QuickBooks {
     const lineIds = (Array.isArray(order.Line) ? order.Line : []).filter((l): l is Record<string, unknown> => isRecord(l) && l.DetailType === detail.DetailType).map((l) => String(l.Id));
     const link = (TxnLineId?: string) => ({ LinkedTxn: [{ TxnId: order.Id, TxnType: "PurchaseOrder", ...(TxnLineId ? { TxnLineId } : {}) }] });
     // If QuickBooks refuses the link to the order, the bill stands alone. A refusal created nothing.
-    const bill = await this.#create(access, "Bill", `${requisition_id}-bill`, { ...entry, ...link(), Line: lines.map((l, i) => ({ ...l, ...(lineIds[i] ? link(lineIds[i]) : {}) })) }).catch((error: unknown) => {
+    // Recorded first, so that a later try can't enter the linked bill as well.
+    const alone = () => this.#create(access, "Bill", `${requisition_id}-bill2`, { ...entry, Line: lines });
+    const refused = await this.#db.prepare("SELECT bill_unlinked FROM qbo_syncs WHERE requisition_id = ?").bind(requisition_id).first<{ bill_unlinked: number }>();
+    const bill = refused?.bill_unlinked ? await alone() : await this.#create(access, "Bill", `${requisition_id}-bill`, { ...entry, ...link(), Line: lines.map((l, i) => ({ ...l, ...(lineIds[i] ? link(lineIds[i]) : {}) })) }).catch(async (error: unknown) => {
       if (!(error instanceof Refused)) throw error;
+      await this.#db.prepare("UPDATE qbo_syncs SET bill_unlinked = 1 WHERE requisition_id = ?").bind(requisition_id).run();
       console.warn("quickbooks: the bill was refused with its link to the order; entering it without", error.message);
-      return this.#create(access, "Bill", `${requisition_id}-bill2`, { ...entry, Line: lines });
+      return alone();
     });
     await this.#db.prepare("UPDATE qbo_syncs SET purchase_order_id = ?, bill_id = ? WHERE requisition_id = ?").bind(order.Id, bill.Id, requisition_id).run();
 
@@ -364,21 +374,22 @@ export class QuickBooks {
     await this.deps.receipts.flush(scope);
   }
 
-  /** The signed receipt as a text file on the bill. Tried once; the bill counts without it. */
+  /** The signed receipt as a text file on the bill. Tried once; the bill counts without it. "skipped" means we don't know: there was no clear answer. */
   async #attach(access: string, requisition_id: string, bill: string, receipt: Receipt): Promise<ReceiptCheck["result"]> {
     const first = await this.#db.prepare("UPDATE qbo_syncs SET attach_tried = 1 WHERE requisition_id = ? AND attach_tried = 0").bind(requisition_id).run();
     if (first.meta.changes !== 1) return "skipped"; // an earlier try may have attached it
     const FileName = `spendwrit-${receipt.receipt_id}.txt`;
     const ContentType = "text/plain";
     const form = new FormData();
-    form.set("file_metadata_0", new File([JSON.stringify({ AttachableRef: [{ EntityRef: { type: "Bill", value: bill } }], FileName, ContentType })], "attachment.json", { type: "application/json" }));
-    form.set("file_content_0", new File([JSON.stringify(receipt, null, 2)], FileName, { type: ContentType }));
+    form.set("file_metadata_01", new File([JSON.stringify({ AttachableRef: [{ EntityRef: { type: "Bill", value: bill } }], FileName, ContentType })], "attachment.json", { type: "application/json" }));
+    form.set("file_content_01", new File([JSON.stringify(receipt, null, 2)], FileName, { type: ContentType }));
     try {
       const answer = await this.#send("POST", "upload", access, { body: form });
-      return isRecord(answer.Attachable) ? "pass" : "fail";
+      const refs = isRecord(answer.Attachable) && Array.isArray(answer.Attachable.AttachableRef) ? (answer.Attachable.AttachableRef as unknown[]) : [];
+      return refs.some((r) => isRecord(r) && isRecord(r.EntityRef) && r.EntityRef.value === bill) ? "pass" : "skipped";
     } catch (error) {
       console.error("quickbooks: receipt not attached", (error as Error)?.message);
-      return "fail";
+      return error instanceof Refused ? "fail" : "skipped";
     }
   }
 
@@ -398,6 +409,16 @@ export class QuickBooks {
   /** The vendor or account of that name, made if it isn't there. */
   async #named(access: string, entity: "Vendor" | "Account", field: "DisplayName" | "Name", name: string, requestid: string, extra: Record<string, unknown>): Promise<string> {
     const text = theirs(name).slice(0, 100);
-    return (await this.#find(access, entity, `${field} = ${quoted(text)}`)) ?? (await this.#create(access, entity, requestid, { [field]: text, ...extra })).Id;
+    const find = () => this.#find(access, entity, `${field} = ${quoted(text)}`);
+    const known = await find();
+    if (known) return known;
+    try {
+      return (await this.#create(access, entity, requestid, { [field]: text, ...extra })).Id;
+    } catch (error) {
+      // Names are unique: another purchase may have made it a moment ago.
+      const made = error instanceof Refused ? await find() : null;
+      if (made) return made;
+      throw error;
+    }
   }
 }

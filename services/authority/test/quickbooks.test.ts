@@ -1,6 +1,6 @@
 /** QuickBooks: who can connect, that tokens stay secret, and that a paid purchase is entered once. Synthetic data only. */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MAX_SYNCS_PER_DAY, MAX_SYNCS_PER_RUN, QuickBooks, quickBooksConfigFrom } from "../src/quickbooks.js";
+import { MAX_ATTEMPTS, MAX_SYNCS_PER_DAY, MAX_SYNCS_PER_RUN, QuickBooks, quickBooksConfigFrom, RETRY_AFTER_MS } from "../src/quickbooks.js";
 import type { ReceiptId } from "@spendwrit/contracts";
 import { CHAIRS, harness, REQUESTER, requestId } from "./harness.js";
 import { fakeIntuit, REALM, refusal, type QboCall } from "./quickbooks-support.js";
@@ -112,7 +112,7 @@ describe("a paid purchase", () => {
     const paid = r.h.receipts.records.find((x) => x.event === "order_confirmed")!;
     expect(JSON.parse(await (Attachable![0]!.file as File).text())).toEqual(paid);
     const upload = r.intuit.calls.find((c) => c.path === "upload")!;
-    expect(JSON.parse(await (upload.form!.get("file_metadata_0") as File).text())).toMatchObject({ AttachableRef: [{ EntityRef: { type: "Bill", value: bill.Id } }], ContentType: "text/plain" });
+    expect(JSON.parse(await (upload.form!.get("file_metadata_01") as File).text())).toMatchObject({ AttachableRef: [{ EntityRef: { type: "Bill", value: bill.Id } }], ContentType: "text/plain" });
 
     expect(r.synced()).toMatchObject([{ request_id: round, subject: { requisition_id, ledger_ref: `qbo_bill_${bill.Id}` }, amount: { amount_minor: 478080 }, checks: [{ check: "ledger.purchase_order", result: "pass" }, { check: "ledger.bill", result: "pass" }, { check: "ledger.receipt_attached", result: "pass" }] }]);
     // The ID that created the purchase opens its receipts, so it never leaves.
@@ -155,7 +155,9 @@ describe("a paid purchase", () => {
     await flaky.sync(requisition_id);
     expect(await r.row(requisition_id)).toMatchObject({ state: "pending", attempts: 1 });
     expect(r.synced()).toHaveLength(0);
-    r.h.clock.now += 1000;
+    await flaky.sync(requisition_id); // too soon
+    expect(r.intuit.calls.filter((c) => c.path === "bill")).toHaveLength(1);
+    r.h.clock.now += RETRY_AFTER_MS + 1;
     await flaky.sync(requisition_id);
     expect(r.intuit.books.PurchaseOrder).toHaveLength(1);
     expect(r.intuit.books.Bill).toHaveLength(1);
@@ -173,18 +175,57 @@ describe("a paid purchase", () => {
     expect(r.intuit.calls.filter((c) => c.path === "upload")).toHaveLength(1);
   });
 
-  it("stops after three failed tries; the purchase stays paid and no receipt says otherwise", async () => {
+  it("an unlinked bill whose answer got lost is not followed by a linked one", async () => {
+    let refuse = true;
+    let lost = true;
+    const r = rig((c) => (c.path === "bill" && c.body!.LinkedTxn && refuse ? refusal() : null));
+    const send = r.intuit.fetch;
+    r.intuit.fetch = async (url, init) => {
+      const response = await send(url, init);
+      if (url.includes("-bill2") && lost) {
+        lost = refuse = false; // the refusal does not repeat
+        throw new Error("connection reset");
+      }
+      return response;
+    };
+    const qbo = new QuickBooks({ config: r.intuit.config, store: r.h.store, receipts: r.h.receipts, ids: { next: (p) => `${p}_again0001` }, now: () => r.h.clock.now, origin: BUYER, fetch: r.intuit.fetch });
+    await r.connect();
+    const { requisition_id } = await r.paid();
+    quiet();
+    await qbo.sync(requisition_id);
+    r.h.clock.now += RETRY_AFTER_MS + 1;
+    await qbo.sync(requisition_id);
+    expect(r.intuit.books.Bill).toHaveLength(1);
+    expect(r.synced()).toHaveLength(1);
+  });
+
+  it("an attachment with no clear answer is recorded as not known, not as failed", async () => {
+    const r = rig(on("upload", () => new Response("", { status: 504 })));
+    await r.connect();
+    const { requisition_id } = await r.paid();
+    quiet();
+    await r.qbo.sync(requisition_id);
+    expect(r.synced()[0]!.checks).toContainEqual({ check: "ledger.receipt_attached", result: "skipped" });
+  });
+
+  it("pauses between tries and stops after five; the purchase stays paid and no receipt says otherwise", async () => {
     const r = rig(on("purchaseorder", () => refusal()));
     await r.connect();
     const { requisition_id, round } = await r.paid();
     quiet();
-    for (let i = 0; i < 5; i++) {
-      r.h.clock.now += 1000;
+    const read = async () => {
       expect((await r.h.call("GET", `/api/requests/${round}/status`)).json).toMatchObject({ state: "paid" });
       await r.h.settle();
+    };
+    const tries = () => r.intuit.calls.filter((c) => c.path === "purchaseorder").length;
+    for (let i = 0; i < 3; i++) await read();
+    expect(tries()).toBe(1);
+    for (let i = 0; i < 7; i++) {
+      r.h.clock.now += MAX_ATTEMPTS * RETRY_AFTER_MS + 1;
+      await read();
     }
-    expect(r.intuit.calls.filter((c) => c.path === "purchaseorder")).toHaveLength(3);
-    expect(await r.row(requisition_id)).toMatchObject({ state: "failed", attempts: 3 });
+    expect(tries()).toBe(MAX_ATTEMPTS);
+    expect(await r.row(requisition_id)).toMatchObject({ state: "failed", attempts: MAX_ATTEMPTS });
     expect(r.synced()).toHaveLength(0);
   });
 
@@ -245,9 +286,33 @@ describe("tokens", () => {
     quiet();
     await r.qbo.sync(requisition_id);
     expect(r.synced()).toHaveLength(0);
-    r.h.clock.now += 1000;
+    r.h.clock.now += RETRY_AFTER_MS + 1;
     await r.qbo.sync(requisition_id);
     expect(r.synced()).toHaveLength(1);
+  });
+
+  it("a refresh that finishes after someone connected again does not undo it", async () => {
+    let meanwhile: (() => Promise<unknown>) | null = null;
+    const r = rig(async (c) => {
+      if (c.path === "token" && c.raw.includes("grant_type=refresh_token") && meanwhile) {
+        const go = meanwhile;
+        meanwhile = null;
+        await go();
+        return Response.json({ access_token: "access-1", refresh_token: "refresh-old-chain", expires_in: 3600 });
+      }
+      return null;
+    });
+    await r.connect();
+    const { requisition_id } = await r.paid();
+    r.h.clock.now += HOUR;
+    let connected: unknown;
+    meanwhile = async () => {
+      await r.connect();
+      connected = await r.connection();
+    };
+    await r.qbo.sync(requisition_id);
+    expect(connected).toBeTruthy();
+    expect(await r.connection()).toEqual(connected);
   });
 
   it("nothing secret is logged when Intuit refuses", async () => {

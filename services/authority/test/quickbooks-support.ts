@@ -52,14 +52,16 @@ export function fakeIntuit(answer: (call: QboCall) => Response | null | Promise<
       return Response.json({ QueryResponse: row ? { [entity!]: [{ Id: row.Id }] } : {} });
     }
     if (call.path === "upload") {
-      const made = { Id: String(nextId++), file: call.form!.get("file_content_0") };
+      const made = { Id: String(nextId++), file: call.form!.get("file_content_01") };
       books.Attachable!.push(made);
-      return Response.json({ AttachableResponse: [{ Attachable: { Id: made.Id } }] });
+      return Response.json({ AttachableResponse: [{ Attachable: { ...(JSON.parse(await (call.form!.get("file_metadata_01") as File).text()) as object), Id: made.Id } }] });
     }
     const entity = Object.keys(books).find((k) => k.toLowerCase() === call.path)!;
     const requestid = url.searchParams.get("requestid")!;
     const before = byRequest.get(requestid);
     if (before) return before.clone();
+    const name = ["DisplayName", "Name"].find((f) => call.body![f]);
+    if (name && books[entity]!.some((e) => e[name] === call.body![name])) return refusal();
     const made: Entity = { ...call.body, Id: String(nextId++) };
     if (Array.isArray(made.Line)) made.Line = [...(made.Line as object[]).map((l, i) => ({ ...l, Id: String(i + 1) })), { DetailType: "SubTotalLineDetail" }];
     books[entity]!.push(made);
