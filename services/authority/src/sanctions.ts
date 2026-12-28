@@ -15,7 +15,7 @@
  *   - Vessels and aircraft are left out: a supplier is a company or a person.
  *   - Receipts and pages name an entry by the Treasury's number for it. No name on the list is stored.
  */
-import type { OfacResult, ReasonCode, ReceiptCheck, SanctionsList } from "@spendwrit/contracts";
+import type { OfacResult, ReasonCode, ReceiptCheck, SanctionsList, SanctionsListStatus } from "@spendwrit/contracts";
 import type { D1DatabaseLike, D1PreparedStatementLike } from "./d1.js";
 import { base64url } from "./ids.js";
 import { MATCHER_VERSION, NameCheck, normalizeName, type NameResult } from "./sanctions-match.js";
@@ -24,7 +24,7 @@ const SOURCE = "https://sanctionslistservice.ofac.treas.gov/api/PublicationPrevi
 /** The entries, then their other names. Neither file has a header line. */
 export const FILES = [`${SOURCE}/SDN.CSV`, `${SOURCE}/ALT.CSV`] as const;
 /** What one call can compare in the free plan's 10 ms with room to spare (measured: README.md). */
-export const PART_BYTES = 65_536;
+export const PART_BYTES = 49_152;
 const LEAST_PART_BYTES = 16_384;
 
 const HOUR = 3_600_000;
@@ -86,6 +86,9 @@ interface Progress {
   left_out: number[];
   names: { name: string; same: number[]; near: number[] }[];
 }
+
+/** Can a list checked this long ago still clear a name? */
+const usable = (age_ms: number) => age_ms >= 0 && age_ms <= TOO_OLD_MS;
 
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
@@ -282,12 +285,29 @@ export class Sanctions {
     return false;
   }
 
+  /**
+   * GET /api/sanctions-list, for anyone: how old the list in use is, and how far a new one has come. No
+   * name, and nothing about any purchase.
+   */
+  async status(): Promise<SanctionsListStatus> {
+    const row = await this.deps.db.prepare("SELECT l.checked_at, l.list_date, l.entries, l.other_names, r.failures, json_extract(r.progress_json, '$.started_at') AS started_at, json_extract(r.progress_json, '$.entries') AS entries_read, json_extract(r.progress_json, '$.other_names') AS other_names_read, json_extract(r.progress_json, '$.part_bytes') AS part_bytes FROM sanctions_read r LEFT JOIN sanctions_list l ON l.id = 1 WHERE r.id = 1").first<Pick<ListRow, "list_date" | "entries" | "other_names"> & { checked_at: string | null; failures: number; started_at: string | null; entries_read: number; other_names_read: number; part_bytes: number }>();
+    if (!row) return { source: "OFAC_SDN", status: "missing", failures: 0 };
+    const age = row.checked_at === null ? 0 : this.deps.now() - Date.parse(row.checked_at);
+    return {
+      source: "OFAC_SDN",
+      status: row.checked_at === null ? "missing" : usable(age) ? "current" : "too_old",
+      ...(row.checked_at === null ? {} : { checked_at: row.checked_at, age_minutes: Math.max(0, Math.floor(age / 60_000)), list_date: row.list_date, entries: row.entries, other_names: row.other_names }),
+      failures: row.failures,
+      ...(row.started_at === null ? {} : { reading: { started_at: row.started_at, entries: row.entries_read, other_names: row.other_names_read, part_bytes: row.part_bytes } })
+    };
+  }
+
   /** What the list in use says about one name, now. */
   async screen(name: string): Promise<Screening> {
     const row = await this.deps.db.prepare("SELECT l.digest, l.list_date, l.checked_at, r.result, r.entries_json FROM sanctions_list l LEFT JOIN sanctions_results r ON r.name = ? WHERE l.id = 1").bind(name).first<Pick<ListRow, "digest" | "list_date" | "checked_at"> & { result: NameResult["result"] | null; entries_json: string | null }>();
     if (!row) return { result: "unavailable", list: { source: "OFAC_SDN", status: "missing" } };
     const age = this.deps.now() - Date.parse(row.checked_at);
-    const current = age >= 0 && age <= TOO_OLD_MS;
+    const current = usable(age);
     const entries = JSON.parse(row.entries_json ?? "[]") as number[];
     const list: SanctionsList = { source: "OFAC_SDN", status: current ? "current" : "too_old", checked_at: row.checked_at, list_date: row.list_date, digest: row.digest, ...(entries.length > 0 ? { entries } : {}) };
     // An old list can still tell that a name is on it. It can't tell that a name isn't.

@@ -43,6 +43,8 @@ export interface PolicyInput {
   approver?: Party;
   receiver?: Party;
   category: Category;
+  /** A gift card or another item that works like cash is in the purchase: always the owner. */
+  cash_like_item?: boolean;
   amount: Money;
   previously_approved_amount?: Money;
   payee?: {

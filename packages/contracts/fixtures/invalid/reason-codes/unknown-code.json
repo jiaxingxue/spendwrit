@@ -33,6 +33,14 @@
         "summary": "Total is above the manager limit; the owner must approve."
       },
       {
+        "code": "CASH_LIKE_NEEDS_OWNER",
+        "kind": "policy",
+        "outcome": "NEEDS_OWNER",
+        "owner": "WS1",
+        "source": "Chris, 28 Dec 2026 (next round, item 5)",
+        "summary": "The purchase holds a gift card or another item that works like cash; the owner must approve it, whatever the amount."
+      },
+      {
         "code": "QUOTES_THREE_REQUIRED",
         "kind": "policy",
         "outcome": null,

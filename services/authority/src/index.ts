@@ -15,7 +15,7 @@ import { Checkout } from "./checkout.js";
 import type { D1DatabaseLike } from "./d1.js";
 import { decisionClientFor, type DecisionServiceEnv } from "./decision-service.js";
 import { GoodsReceipts } from "./goods.js";
-import { problem } from "./http.js";
+import { json, problem } from "./http.js";
 import { randomIds } from "./ids.js";
 import { HttpSupplierClient, SupplierKeyCache } from "./http-suppliers.js";
 import { isKeyDirectory, keyDirectory } from "./key-directory.js";
@@ -145,6 +145,7 @@ export default {
     if (payments.isWebhook(request)) {
       return payments.webhook(request, (work) => ctx.waitUntil(work));
     }
+    if (request.method === "GET" && new URL(request.url).pathname === "/api/sanctions-list") return json(await sanctionsFor(env).status());
     if (isKeyDirectory(request)) return keyDirectory(request, keys);
     const buyerOrigin = env.BUYER_ORIGIN as HttpsOrigin;
     const pr = previewPr(request.url, buyerOrigin, env.DEPLOYMENT);

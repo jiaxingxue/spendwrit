@@ -268,16 +268,17 @@ The Workers free plan allows 10 ms of computing per call and, for the whole acco
 
 | | Calls | Rows read | Rows written | Requests to the Treasury |
 |---|---|---|---|---|
-| The whole list read and put into use | 108, one a minute | 443 | 223 | 110 |
+| The whole list read and put into use | 143, one a minute | 583 | 293 | 145 |
 | The daily check, files unchanged | 1 | 14 | 3 | 2 |
 | Any other minute | 1 | 2 | 0 | 0 |
 | A whole day, files unchanged | 1,440 | about 2,900 | 3 | 2 |
-| A whole day, files changed | 1,440 | about 3,300 | about 220 | 110 |
+| A whole day, files changed | 1,440 | about 3,450 | about 290 | 145 |
 
 - Each request to the Treasury is redirected once to its storage, so it counts twice: at most 4 of the 50 a call may make.
-- Computing, in Node on build machines: 1.6 to 3 ms for a usual part of 64 KB, and 8 to 11 ms for the first one after a cold start, which can touch the limit. If Cloudflare cuts a call short, that read goes on with smaller parts, down to 16 KB (about 4 ms cold). Cloudflare's own figure is under Workers, Metrics, CPU time.
+- Computing, in Node on build machines: 1.2 to 2.5 ms for a usual part of 48 KB, and 7 to 9 ms for the first one after a cold start. If Cloudflare cuts a call short, that read goes on with smaller parts, down to 16 KB (about 4 ms cold). Cloudflare's own figure is under Workers, Metrics, CPU time.
 - After a failure the timer waits 5 minutes, then 10, 20, up to two hours: fewer than 20 attempts a day while nothing works. A good part starts that count again; a read that had to start over does not.
-- After the first deploy, every purchase goes to the owner until the first list is complete, about 1 hour 50 minutes.
+- After the first deploy, every purchase goes to the owner until the first list is complete, about 2 hours 25 minutes.
+- `GET /api/sanctions-list` tells anyone how old the list in use is, how far a new one has come and how many attempts failed.
 - A supplier added to `vendors` goes to a person until the next daily check, which then reads the whole list.
 
 Not today, by build-plan day: passkey step-up and solo mode (Day 11); QBO (WS8, Day 11). The API works with no MCP.

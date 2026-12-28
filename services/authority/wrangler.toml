@@ -112,6 +112,10 @@ name = "spendwrit-authority-preview"
 workers_dev = false
 preview_urls = false
 
+# Workers Logs, on previews only: they show Cloudflare's own computing time for every run of the timer.
+[env.preview.observability]
+enabled = true
+
 [env.preview.vars]
 DEPLOYMENT = "preview"
 # "off", or "recorded" for recorded answers. A preview never gets the live key.

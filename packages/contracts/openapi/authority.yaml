@@ -332,6 +332,19 @@ paths:
             application/json:
               schema:
                 $ref: "../schemas/chain-export.json"
+  /api/sanctions-list:
+    get:
+      tags: [receipts]
+      operationId: getSanctionsListStatus
+      summary: How old the sanctions list in use is, and how far a new one has come. No name from it.
+      security: []
+      responses:
+        "200":
+          description: The list's status.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SanctionsListStatus"
   /.well-known/jwks.json:
     get:
       tags: [keys]
@@ -398,6 +411,29 @@ components:
           schema:
             $ref: "../schemas/api-error.json"
   schemas:
+    SanctionsListStatus:
+      type: object
+      additionalProperties: false
+      required: [source, status, failures]
+      properties:
+        source: { type: string, const: OFAC_SDN }
+        status: { type: string, enum: [current, too_old, missing], description: As on receipts. }
+        checked_at: { $ref: "../schemas/common.json#/$defs/timestamp" }
+        age_minutes: { type: integer, minimum: 0, description: Since checked_at. }
+        list_date: { $ref: "../schemas/common.json#/$defs/date" }
+        entries: { type: integer, minimum: 1 }
+        other_names: { type: integer, minimum: 0 }
+        failures: { type: integer, minimum: 0, description: Attempts to read it that failed since the last good one. }
+        reading:
+          type: object
+          description: A new list being read. It is not used before it is complete.
+          additionalProperties: false
+          required: [started_at, entries, other_names, part_bytes]
+          properties:
+            started_at: { $ref: "../schemas/common.json#/$defs/timestamp" }
+            entries: { type: integer, minimum: 0 }
+            other_names: { type: integer, minimum: 0 }
+            part_bytes: { type: integer, minimum: 1 }
     CreateRequisitionBody:
       description: What create_requisition sends. Mirrors site-actions/buyer-actions.json create_requisition inputSchema.
       type: object

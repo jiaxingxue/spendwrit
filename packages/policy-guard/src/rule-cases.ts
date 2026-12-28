@@ -42,6 +42,16 @@ export const RULE_CASES: RuleCase[] = [
   { rule: "doa", name: "owner at $5,000.01 (award: passkey)", input: awardInput({ amount: usd(500_001) }), codes: ["DOA_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED", ...BASE_TAIL], outcome: "NEEDS_OWNER", step_up: true },
   { rule: "doa", name: "owner at precheck: provisional, no passkey yet", input: precheckInput(), codes: ["DOA_NEEDS_OWNER", "QUOTES_THREE_REQUIRED", "BUDGET_WITHIN"], outcome: "NEEDS_OWNER", step_up: false, quotes_required: 3 },
 
+  // Gift cards and other cash-like items
+  { rule: "cash-like", name: "$450.00, within the staff limit: owner with passkey", input: small(45_000, { cash_like_item: true }), codes: ["CASH_LIKE_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED", "DOA_WITHIN_STAFF_LIMIT", ...BASE_TAIL], outcome: "NEEDS_OWNER", step_up: true },
+  { rule: "cash-like", name: "one cent: still the owner", input: small(1, { cash_like_item: true }), codes: ["CASH_LIKE_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED", "DOA_WITHIN_STAFF_LIMIT", ...BASE_TAIL], outcome: "NEEDS_OWNER", step_up: true },
+  { rule: "cash-like", name: "manager tier: the owner, not the manager", input: awardInput({ cash_like_item: true }), codes: ["CASH_LIKE_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED", "DOA_NEEDS_MANAGER", ...BASE_TAIL], outcome: "NEEDS_OWNER", step_up: true },
+  { rule: "cash-like", name: "a manager approving: still the owner", input: small(45_000, { stage: "approval", approver: MANAGER, cash_like_item: true }), codes: ["CASH_LIKE_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED", "DOA_WITHIN_STAFF_LIMIT", ...BASE_TAIL], outcome: "NEEDS_OWNER", step_up: true },
+  { rule: "cash-like", name: "at precheck: provisional, no passkey yet", input: precheckInput({ amount: usd(45_000), cash_like_item: true }), codes: ["CASH_LIKE_NEEDS_OWNER", "DOA_WITHIN_STAFF_LIMIT", "BUDGET_WITHIN"], outcome: "NEEDS_OWNER", step_up: false },
+  { rule: "cash-like", name: "inside an open mandate: still the owner", input: flour({ cash_like_item: true }), codes: ["CASH_LIKE_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED", "OPEN_MANDATE_WITHIN_ENVELOPE", "VENDOR_VERIFIED", "OFAC_CLEAR", "BUDGET_WITHIN"], outcome: "NEEDS_OWNER", step_up: true },
+  { rule: "cash-like", name: "never softens a block", input: small(45_000, { cash_like_item: true, payee: { ...PAYEE_A, ofac: "match" } }), codes: ["OFAC_MATCH", "CASH_LIKE_NEEDS_OWNER", "VENDOR_VERIFIED", "PRICE_REASONABLE", "BUDGET_WITHIN"], outcome: "BLOCK" },
+  { rule: "cash-like", name: "none in the purchase", input: small(45_000, { cash_like_item: false }), codes: ["DOA_WITHIN_STAFF_LIMIT", ...BASE_TAIL], outcome: "APPROVE_WITHIN_LIMIT", step_up: false },
+
   // Three quotes
   { rule: "quotes", name: "precheck above $2,500: three required", input: precheckInput({ amount: usd(250_001), quotes: { required_count: 0, compliant_count: 0 } }), codes: ["DOA_NEEDS_MANAGER", "QUOTES_THREE_REQUIRED", "BUDGET_WITHIN"], outcome: "NEEDS_MANAGER", quotes_required: 3 },
   { rule: "quotes", name: "precheck at $2,500: not required", input: precheckInput({ amount: usd(250_000), quotes: { required_count: 0, compliant_count: 0 } }), codes: ["DOA_NEEDS_MANAGER", "BUDGET_WITHIN"], outcome: "NEEDS_MANAGER", quotes_required: 0 },

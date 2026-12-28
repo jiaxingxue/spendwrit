@@ -53,6 +53,18 @@ export interface SanctionsList {
   entries?: number[];
 }
 
+/** GET /api/sanctions-list: how old the list in use is, and how far a new one has come. */
+export interface SanctionsListStatus extends Omit<SanctionsList, "digest" | "entries"> {
+  /** Since checked_at. */
+  age_minutes?: number;
+  /** How many entries and other names the list in use has. */
+  entries?: number;
+  other_names?: number;
+  /** Attempts to read it that failed since the last good one. */
+  failures: number;
+  reading?: { started_at: Timestamp; entries: number; other_names: number; part_bytes: number };
+}
+
 /** schemas/receipt.json */
 export interface Receipt {
   receipt_id: ReceiptId;

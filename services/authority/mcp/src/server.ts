@@ -56,7 +56,7 @@ const META_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
 const META_SERVER = "io.modelcontextprotocol/serverInfo";
 const SERVER_INFO = { name: CONTRACT.server.name, title: CONTRACT.server.title, version: CONTRACT.server.version };
 const INSTRUCTIONS =
-  "Read-only SpendWrit authority on synthetic sandbox data. check_purchase_authority dry-runs the buyer's spending policy (or reads a requisition's recorded decision); get_mandate summarises a mandate; verify_receipt checks receipts against the hash chain and the authority's JWKS. Nothing here creates, approves, pays or changes anything. Explain only from the outcome and reason codes returned.";
+  "Read-only SpendWrit authority on synthetic sandbox data. check_purchase_authority dry-runs the buyer's spending policy (or reads a requisition's recorded decision); the dry run sees no items, and gift cards or other cash-like items always need the owner, whatever the amount; get_mandate summarises a mandate; verify_receipt checks receipts against the hash chain and the authority's JWKS. Nothing here creates, approves, pays or changes anything. Explain only from the outcome and reason codes returned.";
 
 export interface McpDeps {
   service: AuthorityService;

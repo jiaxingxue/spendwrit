@@ -342,6 +342,8 @@ describe("a whole purchase on a preview", () => {
     const list = () => one("SELECT entries, other_names, list_date, checked_at FROM sanctions_list");
     for (let i = 0; i < 60 && (await list())?.entries !== 12_000; i++) await authority.scheduled({ cron: "* * * * *" });
     expect(await list()).toMatchObject({ entries: 12_000, other_names: 6_000, list_date: "2026-12-18" });
+    const { status, json } = await visitor().call(null, "GET", "/api/sanctions-list");
+    expect({ status, json }).toMatchObject({ status: 200, json: { status: "current", age_minutes: 0, entries: 12_000, failures: 0 } });
     // And a purchase goes through on it.
     expect((await purchase(visitor())).status.state).toBe("paid");
   });

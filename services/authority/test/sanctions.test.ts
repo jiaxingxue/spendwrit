@@ -151,6 +151,18 @@ describe("reading the list", () => {
     expect(await t.sanctions.readPart()).toBe("read");
   });
 
+  it("tells anyone how old the list is and how far a new one has come, and no name", async () => {
+    const t = treasury();
+    expect(await t.sanctions.status()).toEqual({ source: "OFAC_SDN", status: "missing", failures: 0 });
+    await t.sanctions.readPart();
+    expect(await t.sanctions.status()).toEqual({ source: "OFAC_SDN", status: "missing", failures: 0, reading: { started_at: "2027-01-13T17:00:00Z", entries: 0, other_names: 0, part_bytes: 40_000 } });
+    await t.run();
+    t.clock.now = T0 + 25 * HOUR;
+    expect(await t.sanctions.status()).toEqual({ source: "OFAC_SDN", status: "current", checked_at: "2027-01-13T17:00:00Z", age_minutes: 1500, list_date: "2027-01-12", entries: 3, other_names: 2, failures: 0 });
+    t.clock.now = T0 + 48 * HOUR;
+    expect((await t.sanctions.status()).status).toBe("too_old");
+  });
+
   it("lets only one of two calls at the same moment go on", async () => {
     const t = treasury();
     expect((await Promise.all([t.sanctions.readPart(), t.sanctions.readPart()])).sort()).toEqual(["idle", "read"]);
