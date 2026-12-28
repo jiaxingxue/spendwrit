@@ -47,6 +47,7 @@ export const REASON_CODE_CATALOGUE = [
   { code: "VENDOR_VERIFIED", kind: "vendor", outcome: null, owner: "WS1", source: "design §4 verified vendors", summary: "Supplier is on the verified-vendor list and its AgentFacts signature checks." },
   { code: "VENDOR_UNVERIFIED", kind: "vendor", outcome: "BLOCK", owner: "WS1", source: "design §4 verified vendors; §2.4 unverified vendor", summary: "Supplier is not a verified vendor." },
   { code: "VENDOR_AGENTFACTS_INVALID", kind: "vendor", outcome: "BLOCK", owner: "WS6", source: "design §2.3 step 4; §2.4 unverified vendor", summary: "Supplier AgentFacts signature did not verify; its quote is rejected." },
+  { code: "PAYOUT_DETAILS_UNVERIFIED", kind: "vendor", outcome: null, owner: "WS4", source: "design §4 payee or bank-detail change", summary: "Supplier's signed payout details could not be read or verified, so nothing is bought from it." },
   { code: "OFAC_CLEAR", kind: "vendor", outcome: null, owner: "WS1", source: "design §2.3 step 4", summary: "Deterministic OFAC snapshot matcher found no match." },
   { code: "OFAC_MATCH", kind: "vendor", outcome: "BLOCK", owner: "WS1", source: "design §2.3 step 4; §2.4 unverified vendor", summary: "Supplier or payee matched the OFAC snapshot; quote rejected." },
   { code: "OFAC_GREY_BAND", kind: "vendor", outcome: "ESCALATE_REVIEW", owner: "WS1", source: "design §2.3 step 4", summary: "Fuzzy OFAC score in the grey band; a human reviews (J4 may assist)." },

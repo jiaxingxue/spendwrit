@@ -9,6 +9,7 @@
  *   GET  /api/supplier                            public supplier facts (merchant, payout ref)
  *   POST /api/quotes                              signed quote (RFC 9421 admission first)
  *   POST /api/quotes/counter                      the one counter-offer on a quote (same admission)
+ *   POST /api/payout-details                      where to pay this supplier, signed (same admission)
  *   POST /ucp/v1/checkout-sessions                create
  *   GET  /ucp/v1/checkout-sessions/{id}           get
  *   PUT  /ucp/v1/checkout-sessions/{id}           update
@@ -24,7 +25,8 @@ import { publicCatalogue } from "./catalogue.js";
 import { forDemoTest } from "./demo-tests.js";
 import type { KitDeps } from "./deps.js";
 import { publicJwks } from "./keys.js";
-import { CHANGED_PAYOUT, DEFAULT_TIMEOUT_MS } from "./misbehaviour.js";
+import { DEFAULT_TIMEOUT_MS } from "./misbehaviour.js";
+import { parsePayoutRead, payoutNow, signedPayoutDetails } from "./payout.js";
 import { buildSignedQuote, counterSignedQuote, parseCounterOffer, parseQuoteRequest, QuoteRequestError, type CounterOfferBody } from "./quotes.js";
 import { handleCheckout } from "./ucp/checkout.js";
 import { businessProfile, UCP_BASE_PATH } from "./ucp/profile.js";
@@ -74,13 +76,22 @@ async function quotes(base: KitDeps, request: Request, kind: "quote" | "counter"
   }
 }
 
+async function payoutDetails(base: KitDeps, request: Request): Promise<Response> {
+  const admission = await base.admission(request);
+  if (!admission.allowed) return problem(admissionStatus(admission.code), "Payout details denied", "QUOTE_REQUEST_DENIED", `${admission.code}: ${admission.detail}`, `admission-${slug(admission.code)}`);
+  const deps = forDemoTest(base, request, "payout");
+  if (!deps) return problem(422, "Payout details denied", "QUOTE_REQUEST_DENIED", "this supplier runs no such test here");
+  const asked = parsePayoutRead(await request.json().catch(() => null), deps.config);
+  if (!asked) return problem(422, "Payout details denied", "QUOTE_REQUEST_DENIED", "the body must name the buyer, this supplier and one read_id");
+  if (admission.agentOrigin !== undefined && asked.buyer_origin !== admission.agentOrigin) return problem(401, "Payout details denied", "QUOTE_REQUEST_DENIED", "signature_agent_untrusted: buyer.origin differs from the Signature-Agent", "admission-signature-agent-untrusted");
+  return new Response(JSON.stringify(await signedPayoutDetails(deps.config, deps.signer, deps.misbehaviour, asked.read_id, deps.now())), { status: 200, headers: NO_STORE });
+}
+
 function supplierFacts(deps: KitDeps) {
-  // Misbehaviour (Supplier C): payout details change; the authority must hold for review.
-  const payout = deps.misbehaviour.has("change_payee") ? CHANGED_PAYOUT : deps.config.payout;
   return {
     supplier: deps.config.supplier,
     merchant: { merchant_id: deps.config.supplier.merchant_id, ...deps.config.merchant },
-    payout: { ...payout },
+    payout: { ...payoutNow(deps.config, deps.misbehaviour) },
     ucp_profile: `${deps.config.supplier.origin}/.well-known/ucp`,
     notice: "Synthetic supplier for the SpendWrit sandbox. Not a real company; no real money.",
     synthetic: true
@@ -99,6 +110,8 @@ export async function route(deps: KitDeps, request: Request): Promise<Response> 
   if (path === "/api/supplier") return method === "GET" ? new Response(JSON.stringify(supplierFacts(deps)), { headers: NO_STORE }) : methodNotAllowed("GET");
   if (path === "/api/quotes") return method === "POST" ? quotes(deps, request, "quote") : methodNotAllowed("POST");
   if (path === "/api/quotes/counter") return method === "POST" ? quotes(deps, request, "counter") : methodNotAllowed("POST");
+
+  if (path === "/api/payout-details") return method === "POST" ? payoutDetails(deps, request) : methodNotAllowed("POST");
 
   const base = `${UCP_BASE_PATH}/checkout-sessions`;
   if (path === base) return method === "POST" ? handleCheckout(deps, "create", request) : methodNotAllowed("POST");

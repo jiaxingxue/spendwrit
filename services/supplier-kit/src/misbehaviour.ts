@@ -18,7 +18,7 @@
  * the private-context echo belong to the storefront network (TODO(build plan Day 4, WS6/WS7)).
  *
  * MISBEHAVIOUR in wrangler.c.toml sets a mode for the whole deployment. For a visitor's own test
- * purchase, the buyer can ask for `overcharge` or `send_injection_note` on one request it signs
+ * purchase, the buyer can ask for `overcharge`, `send_injection_note` or `change_payee` on one request it signs
  * (demo-tests.ts); nobody else can.
  */
 import type { SupplierConfig } from "./configs.js";

@@ -131,6 +131,8 @@ export interface ApprovalCard {
     requester_id: ActorId;
     decision_digest: Sha256B64u;
   };
+  /** Only where the supplier's payout details changed. */
+  payout_change?: { before: string; now: string; changed_at: Timestamp; test: boolean };
   agent_note: { label: "agent's note, not verified"; collapsed: true; text: string };
   status: "pending" | "approved" | "denied" | "expired";
   created_at: Timestamp;
