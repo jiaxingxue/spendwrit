@@ -28,7 +28,8 @@ export const PART_BYTES = 49_152;
 const LEAST_PART_BYTES = 16_384;
 
 const HOUR = 3_600_000;
-export const REFRESH_AFTER_MS = 24 * HOUR;
+/** Early enough that a changed list, which takes over two hours to read, is in use before the old one is a day old. */
+export const REFRESH_AFTER_MS = 20 * HOUR;
 /** The Verifier allows 48 hours at the time of the receipt, which is written a little later than this is asked. */
 export const TOO_OLD_MS = 47 * HOUR;
 /** A read that isn't done by then starts over. */

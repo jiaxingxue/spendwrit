@@ -269,7 +269,7 @@ The Workers free plan allows 10 ms of computing per call and, for the whole acco
 | | Calls | Rows read | Rows written | Requests to the Treasury |
 |---|---|---|---|---|
 | The whole list read and put into use | 143, one a minute | 583 | 293 | 145 |
-| The daily check, files unchanged | 1 | 14 | 3 | 2 |
+| The check 20 hours after the last one, files unchanged | 1 | 14 | 3 | 2 |
 | Any other minute | 1 | 2 | 0 | 0 |
 | A whole day, files unchanged | 1,440 | about 2,900 | 3 | 2 |
 | A whole day, files changed | 1,440 | about 3,450 | about 290 | 145 |
@@ -279,7 +279,7 @@ The Workers free plan allows 10 ms of computing per call and, for the whole acco
 - After a failure the timer waits 5 minutes, then 10, 20, up to two hours: fewer than 20 attempts a day while nothing works. A good part starts the wait again, but each time a read has to start over waits longer.
 - After the first deploy, every purchase goes to the owner until the first list is complete, about 2 hours 25 minutes.
 - `GET /api/sanctions-list` tells anyone how old the list in use is, how far a new one has come and how many attempts failed.
-- A supplier added to `vendors` goes to a person until the next daily check, which then reads the whole list.
+- A supplier added to `vendors` goes to a person until the next check, which then reads the whole list.
 
 Not today, by build-plan day: passkey step-up and solo mode (Day 11); QBO (WS8, Day 11). The API works with no MCP.
 

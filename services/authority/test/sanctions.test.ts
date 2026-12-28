@@ -126,13 +126,13 @@ describe("reading the list", () => {
     await t.run();
     const digest = (await t.sanctions.screen(B)).list.digest;
     t.asked.length = 0;
-    t.clock.now = T0 + 23 * HOUR;
+    t.clock.now = T0 + 20 * HOUR - MINUTE;
     expect(await t.sanctions.readPart()).toBe("idle");
     expect(t.asked).toEqual([]);
-    t.clock.now = T0 + 24 * HOUR;
+    t.clock.now = T0 + 20 * HOUR;
     expect(await t.sanctions.readPart()).toBe("unchanged");
     expect(t.asked).toEqual(["bytes=0-0", "bytes=0-0"]);
-    expect((await t.sanctions.screen(B)).list).toMatchObject({ checked_at: "2027-01-14T17:00:00Z", digest });
+    expect((await t.sanctions.screen(B)).list).toMatchObject({ checked_at: "2027-01-14T13:00:00Z", digest });
     expect(await t.sanctions.readPart()).toBe("idle");
   });
 
