@@ -103,14 +103,15 @@
 .agents ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
 .agents li { position: relative; min-width: 0; padding: 6px 10px 6px 32px; font-size: 0.875rem; line-height: 1.3; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
 .agents li::before { content: ""; position: absolute; top: 9px; left: 9px; width: 15px; height: 15px; font-size: 11px; font-weight: 700; line-height: 12px; text-align: center; color: #fff; background: #fff; border: 1.5px solid #7d8b84; border-radius: 50%; }
-.agent-name { display: block; font-weight: 600; }
+.agent-name { display: block; font-weight: 600; overflow-wrap: anywhere; }
 .agent-state { font-size: 0.8125rem; color: var(--sw-muted); }
 .agents [data-state="working"] { background: #fff6d6; border-color: var(--sw-ink); }
 .agents [data-state="working"]::before { background: var(--tape); border-color: var(--sw-ink); animation: agent-works 1.2s ease-in-out infinite; }
 .agents [data-state="working"] .agent-state { font-weight: 600; color: var(--sw-ink); }
 .agents [data-state="waiting"]::before { background: var(--line); }
-.agents [data-state="finished"]::before { content: "✓"; background: var(--sw-green); border-color: var(--sw-green); }
-.agents [data-state="stopped"]::before { content: "!"; background: #b42318; border-color: #b42318; }
+/* The empty text after "/" keeps the marks silent: the state is there in words. */
+.agents [data-state="finished"]::before { content: "✓" / ""; background: var(--sw-green); border-color: var(--sw-green); }
+.agents [data-state="stopped"]::before { content: "!" / ""; background: #b42318; border-color: #b42318; }
 .agents-site { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 8px; }
 .agents-site p { margin: 0; font-size: 0.875rem; font-weight: 600; }
 @keyframes agent-works { 50% { box-shadow: 0 0 0 4px rgba(255, 210, 77, 0.6); } }

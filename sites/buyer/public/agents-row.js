@@ -101,7 +101,7 @@ export function mountAgentsRow(doc = document) {
     const id = `${host} ${network.name}`;
     if (groups.has(id)) return;
     const site = siteLabel(host).replace(/ \(.*/, "");
-    const list = el("ul", { "aria-label": `${site}'s agents` });
+    const list = el("ul", { role: "list", "aria-label": `${site}'s agents` });
     const group = el("div", { class: "agents-site", "data-testid": "agents-supplier" }, el("p", {}, site), list);
     group.hidden = true; // until its call starts
     add(list, host, network, site);
