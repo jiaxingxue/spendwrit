@@ -4,6 +4,7 @@
  * (one transaction: all or nothing).
  */
 import type { Category, CurrencyCode, OutcomeLevel, PolicyOutcome, ReasonCode, Requisition, RequestState, Timestamp, WriteAck, WriteAction } from "@spendwrit/contracts";
+import type { DemoTest } from "./demo-tests.js";
 import type { D1DatabaseLike, D1PreparedStatementLike } from "./d1.js";
 import { purchaseCategories } from "./categories.js";
 
@@ -309,6 +310,15 @@ export class Store {
   async demoRunOf(requisition_id: string): Promise<string> {
     const row = await this.db.prepare("SELECT demo_run FROM spend_records WHERE requisition_id = ?").bind(requisition_id).first<{ demo_run: string }>();
     return row?.demo_run ?? DEFAULT_DEMO_RUN;
+  }
+
+  insertDemoTest(requisition_id: string, test: DemoTest): D1PreparedStatementLike {
+    return this.db.prepare("INSERT INTO demo_tests (requisition_id, test) VALUES (?, ?)").bind(requisition_id, test);
+  }
+
+  /** The test this purchase was created as, or null for a normal purchase. */
+  async demoTest(requisition_id: string): Promise<DemoTest | null> {
+    return (await this.db.prepare("SELECT test FROM demo_tests WHERE requisition_id = ?").bind(requisition_id).first<{ test: DemoTest }>())?.test ?? null;
   }
 
   /** "Reset demo": the run's spend stops counting as history or budget use. Other runs are untouched. */

@@ -14,6 +14,8 @@ import type { SessionStore } from "./store.js";
 export interface KitDeps {
   config: SupplierConfig;
   misbehaviour: Misbehaviour;
+  /** The buyer may ask for one test per request (demo-tests.ts). Absent: refused. */
+  demoTests?: boolean;
   signer: SupplierSigner;
   store: SessionStore;
   /** Absent → complete fails closed (no payment is attempted). */

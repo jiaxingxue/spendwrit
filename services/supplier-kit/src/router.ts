@@ -19,6 +19,7 @@
 import type { ApiError, QuoteRequest } from "@spendwrit/contracts";
 import { admissionStatus } from "./admission.js";
 import { publicCatalogue } from "./catalogue.js";
+import { forDemoTest } from "./demo-tests.js";
 import type { KitDeps } from "./deps.js";
 import { publicJwks } from "./keys.js";
 import { CHANGED_PAYOUT, DEFAULT_TIMEOUT_MS } from "./misbehaviour.js";
@@ -44,10 +45,12 @@ function methodNotAllowed(allow: string): Response {
   return new Response(JSON.stringify({ error: "method not allowed" }), { status: 405, headers: { ...NO_STORE, allow } });
 }
 
-async function quotes(deps: KitDeps, request: Request, kind: "quote" | "counter"): Promise<Response> {
-  const admission = await deps.admission(request);
+async function quotes(base: KitDeps, request: Request, kind: "quote" | "counter"): Promise<Response> {
+  const admission = await base.admission(request);
   // RFC 9421 admission refusal: the specific check is in `type` (…/problems/admission-<code>) and leads `detail`.
   if (!admission.allowed) return problem(admissionStatus(admission.code), "Quote request denied", "QUOTE_REQUEST_DENIED", `${admission.code}: ${admission.detail}`, `admission-${slug(admission.code)}`);
+  const deps = forDemoTest(base, request, kind === "quote" ? "quote" : null);
+  if (!deps) return problem(422, "Quote request denied", "QUOTE_REQUEST_DENIED", "this supplier runs no such test here");
   let raw: unknown;
   try {
     raw = JSON.parse(await request.text());

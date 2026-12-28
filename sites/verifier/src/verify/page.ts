@@ -79,6 +79,7 @@ function results(verdict: Verdict, chain: ChainExport, pins: Pins, keys: PinnedK
   return el("div", {},
     el("p", { class: "verify-verdict", "data-testid": "verify-verdict", "data-result": verdict.ok ? "pass" : "fail" }, el("strong", {}, headline), report.valid ? null : ` ${brokenAt(report)}`),
     purchase ? el("p", { class: "verify-outcome", "data-testid": "verify-outcome", "data-outcome": purchase.outcome }, el("strong", {}, "What the receipts record: "), purchase.text, ...purchase.networks.map((n) => el("span", { class: "tag" }, n))) : null,
+    purchase?.test ? el("p", { "data-testid": "verify-test" }, el("strong", {}, purchase.test)) : null,
     el("h3", {}, "The export"),
     checkList(report.export_checks, EXPORT_CHECK, "Not checked"),
     el("h3", {}, "Each receipt"),

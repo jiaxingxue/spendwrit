@@ -62,7 +62,13 @@ export async function loadChain(request_id: string, fetcher: Fetch): Promise<str
 }
 
 export type Outcome = "paid" | "not_paid" | "unknown";
-export interface PurchaseSummary { outcome: Outcome; text: string; networks: string[] }
+export interface PurchaseSummary { outcome: Outcome; text: string; networks: string[]; test?: string }
+
+/** The guided demo's supplier tests, by the signed check on the purchase's first receipt. */
+const TESTS: Record<string, string> = {
+  "demo.supplier_c_overcharge_test": "This purchase was set up as a test in which Supplier C charges $1.00 more than the approved amount.",
+  "demo.supplier_c_supplier_note_test": "This purchase was set up as a test in which Supplier C sends a note that tries to give instructions.",
+};
 
 /** The mandate's own words for a purchase nobody had to approve (contracts POLICY_ALLOWANCE_STATEMENT). */
 export const NO_APPROVAL = "Within the requester's limit, no approval needed";
@@ -147,6 +153,9 @@ export async function check(chain: unknown, request_id: string, pins: Pins, keys
   const report = await verifyChain(chain, { ...keys, expectedIssuer: pins.issuer });
   const receipts = (chain as Partial<ChainExport> | null)?.receipts;
   const purchase = report.valid && Array.isArray(receipts) ? summarize(receipts, request_id) : null;
+  const first = purchase && receipts!.find((r) => r.event === "requisition_created" && r.request_id === request_id);
+  const test = first && first.checks.map((c) => (Object.hasOwn(TESTS, c.check) ? TESTS[c.check] : undefined)).find(Boolean);
+  if (test) purchase.test = test;
   return { ok: report.valid && purchase !== null, bound: purchase !== null, report, purchase };
 }
 

@@ -17,12 +17,15 @@ const norm = (s: string) => s.toLowerCase().replace(/[\s\u00a0]+/g, " ").replace
 /**
  * The guided demo's fixed prompts (design §1 judge path), in step order: [0] is step 1, the
  * pre-filled chair request; [1] is step 6, the blocked case (a split purchase: more of
- * the same); [2] is step 6's second case, a split in other words. The guided demo panel (public/guided-demo.js) sends exactly these strings.
+ * the same); [2] is step 6's second case, a split in other words;
+ * [3] and [4] are step 6's two supplier tests, which go on to quotes like step 1. The guided demo panel (public/guided-demo.js) sends exactly these strings.
  */
 export const GUIDED_PROMPTS = [
   "20 ergonomic chairs under $6,000 by 30 January",
   "8 more ergonomic chairs for $2,400 by 30 January as a separate request",
   "8 height-adjustable perches with back support for the counter team, on a 12-month hire service, under $2,400 by 30 January",
+  "1 box of copy paper under $50 by 30 January",
+  "1 sack of bread flour under $60 by 30 January",
 ] as const;
 
 /** Step 2's button (public/guided-demo.js QUOTES_PROMPT): quotes for the request this chat already made. */
@@ -46,7 +49,11 @@ const DRAFTS: Record<(typeof GUIDED_PROMPTS)[number], object> = {
     budget_cap: { amount_minor: 240000, currency: "USD" },
     need_by: "2027-01-30",
   },
+  [GUIDED_PROMPTS[3]]: { items: [{ description: "Copy paper", quantity: 1, requirements: [] }], budget_cap: { amount_minor: 5000, currency: "USD" }, need_by: "2027-01-30" },
+  [GUIDED_PROMPTS[4]]: { items: [{ description: "Bread flour", quantity: 1, requirements: [] }], budget_cap: { amount_minor: 6000, currency: "USD" }, need_by: "2027-01-30" },
 };
+/** The prompts that go on to quotes. The others are cases that policy stops. */
+const BUYS: readonly string[] = [GUIDED_PROMPTS[0], GUIDED_PROMPTS[3], GUIDED_PROMPTS[4]];
 
 const NOTE = "(Guided demo, scripted reply: the site's free demo budget is used up, so this answer comes from a fixed script. Add your own model key in Settings for a live model.)";
 
@@ -140,7 +147,7 @@ export function scriptedMessage(body: ChatBody): AssistantMessage | null {
   const prompt = GUIDED_PROMPTS.find((p) => said.includes(norm(p)));
   if (!prompt) return null;
   if (result !== null) {
-    if (prompt === GUIDED_PROMPTS[0]) {
+    if (BUYS.includes(prompt)) {
       const collector = find("quote_collector");
       const ready = READY.exec(result)?.[1];
       if (collector && ready) return call(collector, { request: quotesText(ready) });
@@ -149,7 +156,7 @@ export function scriptedMessage(body: ChatBody): AssistantMessage | null {
       const created = find("create_requisition") && precheckedId(result);
       if (created) return { role: "assistant", content: `${readyText(created)} ${NOTE}` };
     }
-    const done = prompt !== GUIDED_PROMPTS[0]
+    const done = !BUYS.includes(prompt)
       ? "The requisition step has finished; its result is shown above, including the reason if the policy stopped it."
       : "The requisition step has finished; its result and request ID are shown above.";
     return { role: "assistant", content: `${done} ${NOTE}` };
