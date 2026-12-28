@@ -111,8 +111,21 @@ test("the real protected-paths.txt covers each protected area and nothing obviou
   const ps = parsePatterns(readFileSync(new URL("../../protected-paths.txt", import.meta.url), "utf8"));
   const prot = (p) => matchPaths(ps, [p]).length > 0;
   for (const p of [
-    "packages/contracts/schemas/quote.json",
     "packages/contracts/fixtures/must-reject/cases.json",
+    "packages/contracts/site-actions/buyer-actions.json",
+    "packages/contracts/fixtures/must-reject.ts",
+    "packages/mandates/vitest.must-reject.config.ts",
+    "packages/mandates/test/must-reject.test.ts",
+    "packages/mandates/test/reissue.ts",
+    "sites/buyer/scripts/build.mjs",
+    "sites/shared/origin-build.mjs",
+    "services/authority/payments/src/stripe.ts",
+    "services/sim-acquirer/src/stripe.ts",
+    "services/supplier-kit/src/keys.ts",
+    "services/authority/src/decision-service.ts",
+    "services/llm-budget/src/index.ts",
+    "sites/shared/keys.ts",
+    "sites/supplier-a/functions/.well-known/jwks.json.ts",
     "sites/buyer/runtime/vendor/runtime.js",
     "sites/supplier/runtime/patch.js",
     "sites/buyer/src/consent/ConsentCard.ts",
@@ -123,21 +136,9 @@ test("the real protected-paths.txt covers each protected area and nothing obviou
     "sites/buyer/public/.well-known/agent-card.json",
     "agent-card.v1.json",
     "services/authority/agent-manifest.dev.json",
-    "packages/mandates/src/verify.ts",
-    "packages/receipts/src/chain.ts",
-    "services/authority/payments/webhook.ts",
-    "services/authority/src/approvals.ts",
-    "services/authority/src/slack.ts",
-    "services/authority/src/checkout.ts",
-    "services/authority/src/allowance.ts",
-    "services/authority/src/mandates.ts",
     "services/authority/src/signing-keys.ts",
     "services/authority/src/session.ts",
     "services/authority/src/quickbooks.ts",
-    "services/sim-acquirer/src/index.ts",
-    "packages/policy-guard/policies/doa.cedar",
-    "packages/decisions/combiner.ts",
-    "packages/decisions/combiner/lattice.ts",
     "sites/buyer/public/agent-manifest.json",
     "sites/supplier/configs/b/public/agent-manifest.json",
     "sites/buyer/network/peer_policy.json",
@@ -156,6 +157,22 @@ test("the real protected-paths.txt covers each protected area and nothing obviou
     assert.equal(prot(p), true, `${p} should be protected`);
   }
   for (const p of [
+    // Agents may merge these since 28 Dec (DECISIONS.md D31).
+    "packages/contracts/schemas/quote.json",
+    "packages/mandates/src/verify.ts",
+    "packages/receipts/src/chain.ts",
+    "services/authority/payments/webhook.ts",
+    "services/authority/src/approvals.ts",
+    "services/authority/src/slack.ts",
+    "services/authority/src/checkout.ts",
+    "services/authority/src/allowance.ts",
+    "services/authority/src/mandates.ts",
+    "services/sim-acquirer/src/index.ts",
+    "packages/policy-guard/policies/doa.cedar",
+    "packages/decisions/combiner.ts",
+    "packages/decisions/combiner/lattice.ts",
+    "services/nonce-ledger/src/index.ts",
+    "services/supplier-kit/src/quotes.ts",
     "README.md",
     "docs/STATUS.md",
     "tests/e2e/buyer.spec.ts",
@@ -170,4 +187,13 @@ test("the real protected-paths.txt covers each protected area and nothing obviou
   ]) {
     assert.equal(prot(p), false, `${p} should not be protected`);
   }
+});
+
+test("CODEOWNERS lists the same areas as protected-paths.txt, plus migrations", () => {
+  const read = (f) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8").split("\n").filter((l) => l && !l.startsWith("#"));
+  const owners = read("CODEOWNERS").map((l) => {
+    assert.match(l, /^\S+ +@jiaxingxue$/);
+    return l.split(" ")[0].replace(/^\//, "");
+  });
+  assert.deepEqual(owners.sort(), [...read("protected-paths.txt"), "services/*/migrations/"].sort());
 });
