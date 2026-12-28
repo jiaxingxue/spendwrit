@@ -9,7 +9,7 @@
   "properties": {
     "request_id": { "$ref": "common.json#/$defs/request_id" },
     "receipt_id": { "$ref": "common.json#/$defs/receipt_id" },
-    "action": { "type": "string", "enum": ["create_requisition", "request_quotes", "approval_decision", "kill_switch"] },
+    "action": { "type": "string", "enum": ["create_requisition", "request_quotes", "approval_decision", "confirm_goods_received", "kill_switch"] },
     "state": { "$ref": "request-status.json#/$defs/state" },
     "requisition_id": { "$ref": "common.json#/$defs/id" },
     "accepted_at": { "$ref": "common.json#/$defs/timestamp" },

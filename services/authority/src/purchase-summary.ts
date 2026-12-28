@@ -12,7 +12,7 @@ import { REQUEST_ID_PATTERN } from "./ids.js";
 import { signedDeliveryDate } from "./quotes.js";
 import type { ReceiptLog } from "./receipts.js";
 import type { Persona } from "./session.js";
-import { DEFAULT_DEMO_RUN, type Store } from "./store.js";
+import { DEFAULT_DEMO_RUN, PURCHASE_REQUEST_IDS, type Store } from "./store.js";
 import { SUPPLIER_DIRECTORY } from "./suppliers.js";
 
 interface QuoteRow {
@@ -51,7 +51,7 @@ const byRank = (a: PurchaseQuote, b: PurchaseQuote) => ORDER[a.status] - ORDER[b
 
 export async function purchaseSummary(store: Store, receipts: ReceiptLog, persona: Persona, request_id: string): Promise<PurchaseSummary> {
   const missing = () => new ProblemError("notFound", { detail: "No purchase for that request." });
-  const request = REQUEST_ID_PATTERN.test(request_id) ? await store.getRequest(request_id) : null;
+  const request = REQUEST_ID_PATTERN.test(request_id) ? ((await store.getRequest(request_id)) ?? (await store.goodsReceipt({ request_id }))) : null;
   const found = request?.requisition_id ? await store.getRequisition(request.requisition_id) : null;
   if (!found) throw missing();
   const { requisition } = found;
@@ -72,10 +72,14 @@ export async function purchaseSummary(store: Store, receipts: ReceiptLog, person
 
   // Seal what is queued first, so that the newest receipt named here is the one the Verifier shows.
   await receipts.flush({ org_id, demo_run });
-  const latest = await store.db
-    .prepare("SELECT r.receipt_id, r.event, r.recorded_at FROM requests q JOIN receipts r ON r.request_id = q.request_id WHERE q.requisition_id = ? AND r.org_id = ? AND r.demo_run = ? ORDER BY r.seq DESC LIMIT 1")
-    .bind(requisition_id, org_id, demo_run)
-    .first<{ receipt_id: ReceiptId; event: ReceiptEvent; recorded_at: string }>();
+  const newest = (event?: ReceiptEvent) =>
+    store.db
+      .prepare(`SELECT receipt_id, event, recorded_at FROM receipts WHERE request_id IN (${PURCHASE_REQUEST_IDS}) AND org_id = ? AND demo_run = ?${event ? " AND event = ?" : ""} ORDER BY seq DESC LIMIT 1`)
+      .bind(requisition_id, requisition_id, org_id, demo_run, ...(event ? [event] : []))
+      .first<{ receipt_id: ReceiptId; event: ReceiptEvent; recorded_at: string }>();
+  const latest = await newest();
+  // The goods can be confirmed after the purchase was entered in the books, or before.
+  const ledger = await newest("ledger_synced");
 
   const checked = (await store.latestDecision(requisition_id))?.versions.model_version ?? "none";
 
@@ -87,6 +91,7 @@ export async function purchaseSummary(store: Store, receipts: ReceiptLog, person
     need_by: requisition.need_by,
     quotes: rows.map((r) => toQuote(r, chosen, stopped)).filter((q) => q !== null).sort(byRank),
     ...(latest ? { newest_receipt: { receipt_id: latest.receipt_id, event: latest.event, recorded_at: latest.recorded_at } } : {}),
+    ...(ledger ? { ledger_receipt_id: ledger.receipt_id } : {}),
     ...(checked !== "none" ? { outside_check_version: checked } : {}),
     contract_version: CONTRACT_VERSION,
     synthetic: true

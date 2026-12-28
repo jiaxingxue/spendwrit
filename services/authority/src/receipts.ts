@@ -23,6 +23,7 @@ import { checkDraft, DEFAULT_MAX_RECEIPTS, exportChain, genesisHead, headAfter, 
 import { isUniqueViolation, type D1DatabaseLike, type D1PreparedStatementLike, type D1Value } from "./d1.js";
 import { base64url } from "./ids.js";
 import type { SigningKeys } from "./signing-keys.js";
+import { PURCHASE_REQUEST_IDS } from "./store.js";
 
 export type { ReceiptDraft };
 
@@ -154,7 +155,7 @@ export class D1ReceiptLog implements ReceiptLog {
 
   /** The position of a purchase's last receipt, over every request made for its requisition. */
   async lastOfPurchase(scope: ReceiptScope, requisition_id: string): Promise<number | null> {
-    const row = await this.db.prepare("SELECT MAX(r.seq) AS seq FROM requests q JOIN receipts r ON r.request_id = q.request_id WHERE q.requisition_id = ? AND r.org_id = ? AND r.demo_run = ?").bind(requisition_id, scope.org_id, scope.demo_run).first<{ seq: number | null }>();
+    const row = await this.db.prepare(`SELECT MAX(seq) AS seq FROM receipts WHERE request_id IN (${PURCHASE_REQUEST_IDS}) AND org_id = ? AND demo_run = ?`).bind(requisition_id, requisition_id, scope.org_id, scope.demo_run).first<{ seq: number | null }>();
     return row?.seq == null ? null : Number(row.seq);
   }
 

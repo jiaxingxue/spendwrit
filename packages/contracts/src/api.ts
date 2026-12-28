@@ -22,7 +22,7 @@ export type RequestState =
   | "frozen"
   | "outcome_unknown";
 
-export type WriteAction = "create_requisition" | "request_quotes" | "approval_decision" | "kill_switch";
+export type WriteAction = "create_requisition" | "request_quotes" | "approval_decision" | "confirm_goods_received" | "kill_switch";
 
 /** The header every write carries; its value is the browser-generated request ID. */
 export const IDEMPOTENCY_HEADER = "Idempotency-Key" as const;
@@ -73,6 +73,8 @@ export interface PurchaseSummary {
   need_by: IsoDate;
   quotes: PurchaseQuote[];
   newest_receipt?: { receipt_id: ReceiptId; event: ReceiptEvent; recorded_at: Timestamp };
+  /** The signed receipt of the purchase's entry in the books. Absent until it was entered. */
+  ledger_receipt_id?: ReceiptId;
   /** Absent when the outside decision check did not run or never answered. */
   outside_check_version?: string;
   contract_version: "1.0.0";

@@ -22,8 +22,10 @@ import { WEBHOOK_PATH } from "../payments/src/index.js";
 import { Checkout, CHECKOUT_STALE_MS } from "../src/checkout.js";
 import { HttpSupplierClient, SupplierKeyCache } from "../src/http-suppliers.js";
 import { MandateStore } from "../src/mandates.js";
+import type { Persona } from "../src/session.js";
 import { SUPPLIER_DIRECTORY } from "../src/suppliers.js";
-import { CHAIRS, harness, MANAGER, REQUESTER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
+import { CHAIRS, harness, MANAGER, RECEIVER, REQUESTER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
+import { expectSchema } from "./schemas.js";
 import { fakeIntuit, REALM } from "./quickbooks-support.js";
 import { clickSlack, fakeSlack } from "./slack-support.js";
 
@@ -650,5 +652,145 @@ describe("a purchase within the requester's limit, which nobody has to approve",
     await p.h.checkout.start(p.requisition_id);
     expect(await p.status()).toMatchObject({ state: "awarded" });
     expect(p.sent.filter(isOpen)).toHaveLength(0);
+  });
+});
+
+describe("goods received, after a purchase is paid", () => {
+  const TWO = { items: [{ description: "Ergonomic office chairs with lumbar support", quantity: 2, requirements: ["ergonomic", "lumbar support"] }], budget_cap: { amount_minor: 50000, currency: "USD" }, need_by: "2027-01-30" };
+  type P = Awaited<ReturnType<typeof awarded>>;
+  const confirm = (p: P, x: { persona?: Persona; key?: string; body?: unknown; id?: string } = {}) =>
+    p.h.call("POST", `/api/requisitions/${x.id ?? p.requisition_id}/goods-received`, { persona: x.persona ?? RECEIVER, key: x.key ?? requestId(), body: x.body ?? { received: true } });
+  const goods = (p: P) => p.h.receipts.records.filter((r) => r.event === "goods_received");
+  const paid = async (body: object = CHAIRS, options: Parameters<typeof awarded>[0] = {}) => {
+    const p = await awarded(options, body);
+    if (p.card) await p.approve();
+    expect(await p.status()).toMatchObject({ state: "paid", next: "receiver" });
+    return p;
+  };
+
+  it.each([["approved by a manager", CHAIRS, 478080], ["within the requester's limit, with no approver", TWO, 49800]])("a purchase %s: the receiver confirms once, with a signed receipt", async (_, body, total) => {
+    const p = await paid(body);
+    const key = requestId();
+    const first = await confirm(p, { key });
+    expect(first.status).toBe(201);
+    expectSchema("write-ack", first.json);
+    expect(first.json).toMatchObject({ request_id: key, action: "confirm_goods_received", state: "goods_received", requisition_id: p.requisition_id, replayed: false });
+
+    expect(goods(p)).toHaveLength(1);
+    expect(goods(p)[0]).toMatchObject({ receipt_id: first.json!.receipt_id, request_id: key, actor: { actor_id: RECEIVER.actor_id, role: "receiver" }, subject: { requisition_id: p.requisition_id }, amount: { amount_minor: total, currency: "USD" } });
+    expect(goods(p)[0]!.checks.map((c) => c.result)).toEqual(["pass", "pass", "pass"]);
+
+    // The purchase's own status and the confirmation's say the same, and the newest receipt is this one.
+    const status = await p.status();
+    expectSchema("request-status", status);
+    expect(status).toMatchObject({ state: "goods_received", next: "none", reason_codes: expect.arrayContaining(["WEBHOOK_APPROVED"]) });
+    const own = (await p.h.call("GET", `/api/requests/${key}/status`)).json!;
+    expectSchema("request-status", own);
+    expect(own).toMatchObject({ known: true, state: "goods_received", action: "confirm_goods_received", receipt_id: first.json!.receipt_id });
+    for (const id of [p.round, p.creating, key]) expect((await p.h.call("GET", `/api/requests/${id}/purchase`)).json).toMatchObject({ requisition_id: p.requisition_id, newest_receipt: { event: "goods_received" } });
+    // The Verifier's export, opened with the creating request's ID, runs up to the confirmation.
+    const purchase = (await p.h.receipts.purchase(p.creating))!;
+    expect(await p.h.receipts.lastOfPurchase(purchase.scope, purchase.requisition_id)).toBe(goods(p)[0]!.seq);
+
+    // The same request again gets the same answer; any other is refused, and nothing is added.
+    expect((await confirm(p, { key }))).toMatchObject({ status: 200, json: { receipt_id: first.json!.receipt_id, replayed: true } });
+    expect(await confirm(p)).toMatchObject({ status: 409, json: { type: "https://spendwrit.dev/problems/goods-already-received" } });
+    expect(goods(p)).toHaveLength(1);
+  });
+
+  it("refuses whoever asked for or approved it, in any role, and anyone who is not the receiver", async () => {
+    const p = await paid();
+    const refused = async (persona: Persona, detail: RegExp) => expect(await confirm(p, { persona })).toMatchObject({ status: 403, json: { reason_code: "SOD_RECEIVER_CONFLICT", detail: expect.stringMatching(detail) } });
+    await refused(REQUESTER, /asked for/);
+    await refused({ ...REQUESTER, role: "receiver" }, /asked for/);
+    await refused(MANAGER, /approved/);
+    await refused({ ...MANAGER, role: "receiver" }, /approved/);
+    await refused({ ...MANAGER, actor_id: "usr_owner_june", role: "owner" }, /Only the receiver/);
+    await refused({ ...REQUESTER, role: "solo_owner" }, /asked for/);
+    expect(goods(p)).toHaveLength(0);
+    expect(await p.status()).toMatchObject({ state: "paid" });
+  });
+
+  it("a small purchase has no approver, so only the requester and other roles are ruled out", async () => {
+    const p = await paid(TWO);
+    expect((await confirm(p, { persona: { ...REQUESTER, role: "receiver" } })).status).toBe(403);
+    expect((await confirm(p, { persona: MANAGER })).status).toBe(403);
+    expect((await confirm(p)).status).toBe(201);
+  });
+
+  it("refuses a purchase that is not paid, another run's, an unknown one, and a malformed body", async () => {
+    const waiting = await awarded();
+    expect(await confirm(waiting)).toMatchObject({ status: 409, json: { type: "https://spendwrit.dev/problems/not-paid" } });
+    const p = await paid();
+    expect((await confirm(p, { persona: { ...RECEIVER, demo_run: "run_someone_else" } })).status).toBe(404);
+    expect((await confirm(p, { id: "req_unknown0001" })).status).toBe(404);
+    for (const body of [{}, { received: false }, { received: true, actor_id: RECEIVER.actor_id }, []]) expect((await confirm(p, { body })).status).toBe(400);
+    expect((await p.h.call("POST", `/api/requisitions/${p.requisition_id}/goods-received`, { persona: null, key: requestId(), body: { received: true } })).status).toBe(401);
+    expect((await p.h.call("POST", `/api/requisitions/${p.requisition_id}/goods-received`, { persona: RECEIVER, body: { received: true } })).status).toBe(400);
+    expect(goods(p)).toHaveLength(0);
+  });
+
+  it("a request ID used for another write is refused, and so is one used for another purchase", async () => {
+    const p = await paid(TWO);
+    expect(await confirm(p, { key: p.round })).toMatchObject({ status: 409, json: { reason_code: "IDEMPOTENCY_KEY_REUSED" } });
+    const key = requestId();
+    await confirm(p, { key });
+    const other = (await p.h.call("POST", "/api/requisitions", { key: requestId(), body: STAPLER })).json!.requisition_id as string;
+    expect(await confirm(p, { key, id: other })).toMatchObject({ status: 409, json: { reason_code: "IDEMPOTENCY_KEY_REUSED" } });
+  });
+
+  it("a confirmation's request ID can't be used again by any other write", async () => {
+    const p = await paid(TWO);
+    const key = requestId();
+    const receipt_id = (await confirm(p, { key })).json!.receipt_id;
+    const before = p.h.receipts.records.length;
+    const writes = ["/api/requisitions", `/api/requisitions/${p.requisition_id}/quote-requests`, "/api/approvals/card_0001/decision"];
+    // The kill switch isn't mounted here; workerd/purchase.workerd.ts tries it.
+    for (const path of writes) expect(await p.h.call("POST", path, { key, body: STAPLER }), path).toMatchObject({ status: 409, json: { reason_code: "IDEMPOTENCY_KEY_REUSED" } });
+    expect(p.h.receipts.records).toHaveLength(before);
+    expect((await p.h.call("GET", `/api/requests/${key}/status`)).json).toMatchObject({ action: "confirm_goods_received", receipt_id });
+  });
+
+  it("many confirmations at once: one is recorded", async () => {
+    const p = await paid();
+    const key = requestId();
+    const answers = await Promise.all([confirm(p, { key }), confirm(p, { key }), confirm(p), confirm(p)]);
+    expect(answers.filter((a) => a.status === 201)).toHaveLength(1);
+    expect(answers.every((a) => [200, 201, 409].includes(a.status))).toBe(true);
+    expect(goods(p)).toHaveLength(1);
+  });
+
+  it("changes nothing about the payment or the spend, and the kill switch does not stop it", async () => {
+    const p = await paid();
+    const before = [await p.mandate(), await p.cardRow(), await p.activeSpend(), p.sent.length];
+    await p.h.d1.prepare("UPDATE org_settings SET kill_switch_active = 1").bind().run();
+    expect((await confirm(p)).status).toBe(201);
+    await p.status();
+    await p.h.settle();
+    expect([await p.mandate(), await p.cardRow(), await p.activeSpend(), p.sent.length]).toEqual(before);
+    expect(await p.h.d1.prepare("SELECT state FROM requisitions WHERE requisition_id = ?").bind(p.requisition_id).first()).toEqual({ state: "paid" });
+  });
+
+  it("a purchase whose books entry failed is still entered after the goods were confirmed, and the summary keeps naming that entry", async () => {
+    let works = false;
+    const intuit = fakeIntuit((c) => (c.path === "purchaseorder" && !works ? new Response("", { status: 500 }) : null));
+    const p = await awarded({ quickbooks: intuit });
+    const start = await p.h.app.fetch(new Request(`${BUYER}/admin/qbo/connect`), p.h.schedule);
+    const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+    await p.h.app.fetch(new Request(`${BUYER}/admin/qbo/callback?code=synthetic&realmId=${REALM}&state=${state}`, { headers: { cookie: start.headers.get("set-cookie")!.split(";")[0]! } }), p.h.schedule);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await p.approve();
+    expect((await confirm(p)).status).toBe(201);
+    const summary = async () => (await p.h.call("GET", `/api/requests/${p.round}/purchase`)).json!;
+    expect(await summary()).not.toHaveProperty("ledger_receipt_id");
+    works = true;
+    p.h.clock.now += 3_600_000;
+    expect(await p.status()).toMatchObject({ state: "goods_received" });
+    await p.h.settle();
+    expect(p.events().slice(-2)).toEqual(["goods_received", "ledger_synced"]);
+    expect(intuit.books.Bill).toHaveLength(1);
+    const after = await summary();
+    expectSchema("purchase-summary", after);
+    expect(after.ledger_receipt_id).toBe(p.h.receipts.records.at(-1)!.receipt_id);
   });
 });

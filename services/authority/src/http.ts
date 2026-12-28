@@ -26,6 +26,8 @@ export const PROBLEMS = {
   idempotencyKeyReused: { status: 409, slug: "idempotency-key-reused", title: "This request ID was already used for a different request", reason_code: "IDEMPOTENCY_KEY_REUSED" },
   quoteRoundRefused: { status: 409, slug: "quote-round-refused", title: "Quotes cannot be requested for this requisition now", reason_code: "QUOTE_REQUEST_DENIED" },
   approvalRefused: { status: 409, slug: "approval-refused", title: "This card can't be decided that way now", reason_code: "PRICE_RISE_RECONFIRM" },
+  notPaid: { status: 409, slug: "not-paid", title: "This purchase is not paid, so its goods can't be confirmed", reason_code: "RECEIPT_REQUEST_MISMATCH" },
+  goodsAlreadyReceived: { status: 409, slug: "goods-already-received", title: "The goods of this purchase were already confirmed as received", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   policyInputRejected: { status: 422, slug: "policy-input-rejected", title: "The policy engine refused this request; nothing was created", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   misconfigured: { status: 503, slug: "authority-misconfigured", title: "The authority is not configured on this deployment", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   rateLimited: { status: 429, slug: "rate-limited", title: "Too many requests in the last minute; wait a minute and try again", reason_code: "RECEIPT_REQUEST_MISMATCH" },

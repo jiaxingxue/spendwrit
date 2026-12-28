@@ -107,7 +107,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 .inbox h2, .purchases h2 { scroll-margin-top: 48px; }
 .inbox h2:focus, .purchases h2:focus { outline: none; }
 .inbox button, .purchases button, .verify button { min-height: 40px; padding: 6px 14px; font: inherit; color: var(--sw-green); background: #fff; border: 1px solid var(--sw-green); border-radius: 6px; cursor: pointer; }
-.inbox button.primary { color: #fff; background: var(--sw-green); }
+:is(.inbox, .purchases) button.primary { color: #fff; background: var(--sw-green); }
 /* The runtime's write dialog: its two buttons are the dialog's own children. */
 [data-testid="write-confirm-dialog"] > button { min-height: 40px; margin: 0 12px 8px 0; padding: 6px 14px; font: inherit; color: var(--sw-green); background: #fff; border: 1px solid var(--sw-green); border-radius: 6px; cursor: pointer; }
 [data-testid="write-confirm-dialog"] > [data-testid="write-confirm-approve"] { color: #fff; background: var(--sw-green); }
@@ -149,7 +149,10 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 [data-tone="good"] { --tone: #1a7f37; }
 [data-tone="bad"] { --tone: #b42318; }
 [data-tone="warn"] { --tone: var(--sw-amber); }
-.approval-card [data-tone] p, .purchase-title strong { color: var(--tone, inherit); }
+.goods { margin: 12px 0; }
+.goods [data-testid="goods-result"]:focus { outline: none; }
+.goods [data-tone="plain"] { --tone: initial; }
+:is(.approval-card, .goods) [data-tone] p, .purchase-title strong { color: var(--tone, inherit); }
 .purchase p { margin: 0 0 8px; }
 .purchase-title { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .purchase-title strong { font-size: 1.125rem; }

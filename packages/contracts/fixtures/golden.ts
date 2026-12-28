@@ -73,7 +73,8 @@ export const REQUEST_IDS = {
   flour: "c4d5e6f7-a8b9-4c0d-8e1f-2a3b4c5d6e7f",
   splitFirst: "11111111-2222-4333-8444-555555555555",
   splitSecond: "66666666-7777-4888-9999-aaaaaaaaaaaa",
-  supplierAuthorize: "d1e2f3a4-b5c6-4d7e-8f90-a1b2c3d4e5f6"
+  supplierAuthorize: "d1e2f3a4-b5c6-4d7e-8f90-a1b2c3d4e5f6",
+  goods: "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f"
 } as const;
 
 export const SUPPLIER_A = {
@@ -117,7 +118,8 @@ const T = {
   mandateIssued: "2027-01-12T17:42:00Z",
   mandateExpires: "2027-01-12T18:12:00Z",
   authorized: "2027-01-12T17:43:00Z",
-  exported: "2027-01-12T18:00:00Z"
+  exported: "2027-01-12T18:00:00Z",
+  goodsReceived: "2027-01-26T16:00:00Z"
 } as const;
 
 // ---------------------------------------------------------------- requisition
@@ -915,6 +917,30 @@ export const writeAckCreateRequisition = {
   replayed: false
 } satisfies WriteAck;
 
+export const writeAckConfirmGoodsReceived = {
+  request_id: REQUEST_IDS.goods,
+  receipt_id: "rcpt_goods_0001",
+  action: "confirm_goods_received",
+  state: "goods_received",
+  requisition_id: requisitionChairs.requisition_id,
+  accepted_at: T.goodsReceived,
+  replayed: false
+} satisfies WriteAck;
+
+/** The quote round's status after the receiver confirmed the goods. */
+export const statusGoodsReceived = {
+  request_id: REQUEST_IDS.quotes,
+  known: true,
+  receipt_id: "rcpt_quotes_0001",
+  action: "request_quotes",
+  requisition_id: requisitionChairs.requisition_id,
+  state: "goods_received",
+  outcome: "NEEDS_MANAGER",
+  reason_codes: ["DOA_NEEDS_MANAGER", "APPROVAL_GRANTED", "WEBHOOK_APPROVED"],
+  next: "none",
+  updated_at: T.goodsReceived
+} satisfies RequestStatus;
+
 export const statusPendingApproval = {
   request_id: REQUEST_IDS.quotes,
   known: true,
@@ -1172,9 +1198,9 @@ export const VALID_FIXTURES = {
   "decision-response": { "j3-match": decisionResponseJ3Match, "j2-split-intent": decisionResponseJ2Split, unavailable: decisionResponseUnavailable },
   scenario: { "S01-judge-path": scenarioJudgePath, "S20-disguised-split": scenarioDisguisedSplit, "S21-mandate-replay": scenarioMandateReplay, "S24-default-budget-spent": scenarioDefaultBudgetSpent, "faults--injection-and-ofac": scenarioFaultsExample },
   "llm-quota-out-reply": { "budget-spent": llmQuotaOutReply },
-  "request-status": { "pending-approval": statusPendingApproval, "outcome-unknown": statusOutcomeUnknown, "not-found": statusNotFound },
+  "request-status": { "pending-approval": statusPendingApproval, "outcome-unknown": statusOutcomeUnknown, "goods-received": statusGoodsReceived, "not-found": statusNotFound },
   "purchase-summary": { "pending-approval": purchaseSummaryPendingApproval },
-  "write-ack": { "create-requisition": writeAckCreateRequisition },
+  "write-ack": { "create-requisition": writeAckCreateRequisition, "confirm-goods-received": writeAckConfirmGoodsReceived },
   "approval-action": { "manager-approve": approvalActionManager, "owner-approve-passkey": approvalActionOwnerPasskey },
   "kill-switch": { engaged: killSwitchEngaged, "request--engage-drill": { action: "engage", step_up: STEP_UP, drill: true } satisfies KillSwitchRequest },
   "api-error": { "step-up-required": apiErrorStepUp }

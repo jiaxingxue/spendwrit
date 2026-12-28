@@ -10,7 +10,7 @@
     "request_id": { "$ref": "common.json#/$defs/request_id" },
     "known": { "description": "False when the authority never received this request ID (the write did not happen; the visitor may start again with a new request ID).", "type": "boolean" },
     "receipt_id": { "$ref": "common.json#/$defs/receipt_id" },
-    "action": { "type": "string", "enum": ["create_requisition", "request_quotes", "approval_decision", "kill_switch"] },
+    "action": { "type": "string", "enum": ["create_requisition", "request_quotes", "approval_decision", "confirm_goods_received", "kill_switch"] },
     "requisition_id": { "$ref": "common.json#/$defs/id" },
     "state": { "$ref": "#/$defs/state" },
     "outcome": { "$ref": "policy-outcome.json#/$defs/outcome_level" },

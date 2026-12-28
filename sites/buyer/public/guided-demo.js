@@ -14,6 +14,8 @@ export const GUIDED_PROMPTS = {
   // The second case of step 6. Its result needs the outside decision check, so index.html hides it if that is switched off.
   7: "8 height-adjustable perches with back support for the counter team, on a 12-month hire service, under $2,400 by 30 January",
 };
+/** Run button 8 is in step 5: it switches to the receiver, who confirms the goods. */
+const RECEIVE = 8;
 /** What step 2's button sends when the assistant stopped before quotes. The scripted fallback answers it too (QUOTES_PROMPT). */
 export const QUOTES_PROMPT = "Request quotes from the suppliers for this request";
 export const STEPS = 6;
@@ -61,13 +63,21 @@ export function quotesNotNow(latest) {
   return null;
 }
 
+/** Why step 5's goods button has nothing to do yet, or null when the newest purchase is paid and waits for its goods. */
+export function goodsNotNow(latest) {
+  if (!latest) return "There is no purchase yet. Do steps 1 to 4 first.";
+  if (latest.state === "goods_received") return "The goods of this purchase were already confirmed. That can be done only once.";
+  if (latest.state === null) return "The purchase's status could not be read. Try again in a moment.";
+  return latest.state === "paid" ? null : "The purchase is not paid yet, so there are no goods to confirm. Purchase status shows where it stands.";
+}
+
 const BUSY = "The assistant is still working on the last request, so nothing was sent. Wait until the chat button says Send again, then press this step again.";
 const MISSING = "The assistant has not loaded yet; type the request into the chat instead.";
 
 /**
  * Wire the panel. `persona` is the object mountPersonaSwitch returns (null when it is missing).
  * `inbox` and `purchases` are what mountInbox and mountPurchases return: steps 4 and 5 open them, and
- * step 2 asks `purchases` whether the newest purchase still needs quotes.
+ * steps 2 and 5 ask `purchases` whether the newest purchase still needs quotes, or its goods confirmed.
  * `reload` restarts the page after a reset (the runtime keeps chat history in memory only).
  */
 export function mountGuidedDemo({ doc = document, storage = sessionStorage, persona = null, inbox = null, purchases = null, reload = () => window.location.reload() } = {}) {
@@ -165,6 +175,14 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     5: async () => {
       await purchases?.refresh();
       purchases?.focus();
+    },
+    [RECEIVE]: async () => {
+      await purchases?.refresh();
+      const why = goodsNotNow(purchases?.latest() ?? null);
+      if (why) { say(5, why); return; }
+      if (!(await switchTo(5, "receiver"))) return;
+      say(5, "Now acting as the receiver. Press Confirm the goods arrived under Purchase status.");
+      purchases.focus();
     },
     6: () => trySplit(6, "Sent. Look for the reason it is stopped."),
     7: () => trySplit(7, "Sent. Once you confirm it, look for the reason under Purchase status."),
