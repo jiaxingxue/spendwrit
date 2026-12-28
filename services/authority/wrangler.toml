@@ -60,6 +60,10 @@ JEV_MODE = "live"
 # inbox works either way. Never set these for a preview: Wrangler warns that it lacks them, on purpose.
 SLACK_APPROVALS_CHANNEL = "C0D03F92YH1"
 SLACK_APPROVER_USER_ID = "U0D07NBUZJS"
+# QuickBooks (src/quickbooks.ts), production only and an Intuit sandbox company only. It also needs
+# the Worker secrets QBO_CLIENT_ID, QBO_CLIENT_SECRET and QBO_TOKEN_KEY, and QBO_REALM_ID here: the
+# sandbox company's ID, an identifier. Without all four it is off. Then open /admin/qbo/connect once.
+QBO_REALM_ID = "9341458983505741"
 
 [[d1_databases]]
 binding = "AUTHORITY_DB"

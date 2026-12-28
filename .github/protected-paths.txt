@@ -68,6 +68,9 @@ services/authority/src/mandates.ts
 services/authority/src/signing-keys.ts
 services/authority/src/session.ts
 
+# QuickBooks: the connection and its stored tokens.
+services/authority/src/quickbooks.ts
+
 # D1 migrations for every Worker (the deploys apply them to the remote databases).
 services/*/migrations/
 
