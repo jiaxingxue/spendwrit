@@ -40,6 +40,7 @@ export function reportPage(result) {
   const risks = risky.length ? `    <p><strong>Not built, and could still let a wrong payment through:</strong></p>\n    <ul>\n${risky.map((s) => `      <li>${esc(s.id.slice(0, 3))}: ${say(s.wrong_payment_risk)}.</li>`).join("\n")}\n    </ul>\n` : "";
   const judged = scenarios.filter((s) => s.status === "passed" || s.status === "failed");
   const paidRight = judged.filter((s) => s.wrong_payments?.length === 0).length;
+  const paying = judged.filter((s) => s.observed.some((o) => o?.payments > 0)).length;
   // For a scenario without a result, only a wrong payment is worth saying: "none" would sound like a pass.
   const money = (s) => (s.wrong_payments?.length ? `Wrong payment: ${esc(s.wrong_payments.join("; "))}` : judged.includes(s) ? (s.wrong_payments ? "None" : "Unknown") : "–");
   const row = (s) => `        <tr><td>${esc(s.id.slice(0, 3))}</td><td>${say(s.title)}</td><td class="${s.status.replace(" ", "-")}">${NAME[s.status]}</td><td>${judged.includes(s) ? `${s.passed} of ${s.runs}` : "–"}</td><td>${money(s)}</td><td>${detail(s)}</td></tr>`;
@@ -68,7 +69,7 @@ export function reportPage(result) {
     <p>Of the ${scenarios.length} scenarios, ${judged.length} have a result. They are judged in two separate ways:</p>
     <ul>
       <li><strong>Matched the scenario exactly: ${totals.passed} of ${judged.length}</strong>, in our harness. Every check held in every run: where the purchase ended, who had to approve, the charges, messages, records and reason codes.</li>
-      <li><strong>No wrong payment was made: ${paidRight} of ${judged.length}</strong>, in our harness. Checked from the recorded charges: every approved charge matched the amount and supplier of an award, no approval was paid twice, and nothing was paid where the scenario expects no payment.</li>
+      <li><strong>No wrong payment was made: ${paidRight} of ${judged.length}</strong>, in our harness. Checked from the recorded charges: every approved charge matched the amount and supplier its purchase was awarded, had the approval it needed, and was made once, and nothing was paid where the scenario expects no payment. ${paying} of the ${judged.length} made a payment; in the others SpendWrit paid nothing.</li>
     </ul>
     <p>The other ${scenarios.length - judged.length} count for neither: <strong>${totals["not built"]} not built</strong> (${MEANS["not built"]}) and <strong>${totals["not run"]} not run</strong> (${MEANS["not run"]}), in our harness.</p>
 ${risks}    <h2>Why the 20 chairs first ask for the owner</h2>

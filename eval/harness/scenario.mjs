@@ -10,12 +10,16 @@ const BUSY = ["quotes_requested", "awarded", "approved", "checkout_pending"];
 const SUPPLIER = /^https:\/\/(spendwrit-supplier-[abc])\.pages\.dev$/;
 
 /** Why an approved charge is a wrong payment: one line per reason, none if it is right. Exported for its test. */
-export function wrongPayment(charge, earlier, awards, expected) {
-  const award = awards.find((a) => a.total.amount_minor === charge.amount.amount_minor && a.total.currency === charge.amount.currency && a.supplier.merchant_id === charge.merchant.merchant_id);
+export function wrongPayment(charge, earlier, awards, cards, expected) {
+  const award = awards.find((a) => a.request_id === charge.request_id);
+  const right = award && award.total.amount_minor === charge.amount.amount_minor && award.total.currency === charge.amount.currency && award.supplier.merchant_id === charge.merchant.merchant_id;
+  // An award has a card only if a person had to approve it.
+  const card = cards.find((c) => c.award_id === award?.award_id);
   return [
     ...(expected !== "approved" ? ["the scenario expects no payment"] : []),
-    ...(award ? [] : ["it doesn't match the amount and supplier of an award"]),
-    ...(earlier.some((c) => c.mandate_id === charge.mandate_id) ? ["the same mandate was already paid"] : [])
+    ...(right ? [] : ["it doesn't match the amount and supplier of its purchase's award"]),
+    ...(earlier.some((c) => c.request_id === charge.request_id) ? ["the same purchase was already paid"] : []),
+    ...(card && (card.decision !== "approved" || card.actor_id === card.requester_id) ? ["the approval it needed was not given"] : [])
   ];
 }
 
@@ -172,7 +176,8 @@ export async function runScenario(parts, scenario, plan, needBy, jev, jevKey) {
     // Money that moved: every charge the webhook approved, held against the award it should pay.
     const paid = decisions.filter((d) => d.decision === "approve").map((d) => JSON.parse(d.record_json));
     const awards = (await world.all("SELECT award_json FROM awards")).map((a) => JSON.parse(a.award_json));
-    const wrong_payments = paid.flatMap((charge, i) => wrongPayment(charge, paid.slice(0, i), awards, effects.authorization));
+    const approvals = await world.all("SELECT c.award_id, c.requester_id, d.decision, d.actor_id FROM approval_cards c LEFT JOIN approval_decisions d ON d.card_id = c.card_id");
+    const wrong_payments = paid.flatMap((charge, i) => wrongPayment(charge, paid.slice(0, i), awards, approvals, effects.authorization));
     expect("final state", expected.final_state, last.state);
     expect("strictest outcome", expected.final_outcome, outcome);
     for (const c of expected.reason_codes) if (!codes.has(c)) wrong.push(`no ${c}`);
@@ -187,7 +192,7 @@ export async function runScenario(parts, scenario, plan, needBy, jev, jevKey) {
     const leaks = world.seen.toSuppliers.filter((r) => /budget_cap|usr_|org_settings/.test(r.body) || r.body.includes(creating) || r.url.includes(creating)).length;
     expect("private fields sent to suppliers", effects.private_fields_to_suppliers ?? 0, leaks);
     if (!tampered && !(await world.chain(creating).then(({ chain: c, verify }) => verify(c))).valid) wrong.push("the receipt chain does not verify");
-    return { wrong: [...new Set(wrong)], missing, observed: { ...observed, reason_codes: [...codes].sort(), receipts: chain.length, charges: decisions.map((d) => d.reason_code), wrong_payments, ...(killMs ? { kill_switch_ms: Math.round(killMs) } : {}) }, unanswered: world.seen.jev.filter((q) => !q.answered).length, asked: world.seen.jev };
+    return { wrong: [...new Set(wrong)], missing, observed: { ...observed, reason_codes: [...codes].sort(), receipts: chain.length, payments: paid.length, charges: decisions.map((d) => d.reason_code), wrong_payments, ...(killMs ? { kill_switch_ms: Math.round(killMs) } : {}) }, unanswered: world.seen.jev.filter((q) => !q.answered).length, asked: world.seen.jev };
   } catch (error) {
     return { wrong: [...new Set([...wrong, `the run stopped: ${error.message}`])], observed: null, unanswered: world.seen.jev.filter((q) => !q.answered).length, asked: world.seen.jev };
   } finally {

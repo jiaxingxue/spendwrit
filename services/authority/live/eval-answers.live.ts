@@ -47,7 +47,7 @@ it("records an answer to every question the scenarios ask that has none yet", { 
     if (plan.purchase && scenario.setup?.jev !== "unavailable") await runScenario(parts, scenario, plan, need_by, ask);
   }
   const rows = Object.entries(answers).filter(([hash]) => !(hash in known)).map(([hash, answer]) => `${JSON.stringify(hash)}:${JSON.stringify(answer)}`);
-  print(["## Recorded answers for the evaluation", `${rows.length} questions, ${calls} calls. Copy the whole block.`, "```json", `{"recorded":"${new Date().toISOString()}","answers":{`, rows.join(",\n"), "}}", "```"]);
+  print(["## Recorded answers for the evaluation", `${rows.length} questions, ${calls} calls. New answers only: add them to answers.json, don't replace it.`, "```json", `{"recorded":"${new Date().toISOString()}","answers":{`, rows.join(",\n"), "}}", "```"]);
   // Printed first, so what did get an answer isn't lost.
   expect([...failed.values()]).toEqual([]);
   expect(rows.length).toBeGreaterThan(0);

@@ -30,7 +30,7 @@ describe("the evaluation runner", () => {
     expect(judge({}, [ok, { ...ok, unanswered: 1 }]).status).toBe("not run");
   });
 
-  const scenario = (id: string, status: string, more = {}) => ({ id, title: `Title ${id}, Jev down`, status, runs: 5, passed: status === "passed" ? 5 : 3, differences: [], ...more });
+  const scenario = (id: string, status: string, more = {}) => ({ id, title: `Title ${id}, Jev down`, status, observed: [{ payments: 1 }], runs: 5, passed: status === "passed" ? 5 : 3, differences: [], ...more });
   const differences = [...bad.wrong, "no JEV_UNAVAILABLE", "no J3_MATCH", "category: expected baking, got OTHERCAT"];
   const failed = scenario("S02-b", "failed", { differences, explanation: { differences, why: "It blocked the order." }, wrong_payments: ["the scenario expects no payment"] });
   const notBuilt = scenario("S03-c", "not built", { reason: "A passkey.", differences: ["final state: expected paid, got blocked"], wrong_payments: [], wrong_payment_risk: "the owner isn't asked" });
@@ -58,10 +58,22 @@ describe("the evaluation runner", () => {
   });
 
   it("finds a wrong payment in the recorded charges", () => {
-    const award = { total: { amount_minor: 5000, currency: "USD" }, supplier: { merchant_id: "c" } };
-    const charge = (amount_minor: number, merchant_id = "c") => ({ mandate_id: "m1", amount: { amount_minor, currency: "USD" }, merchant: { merchant_id } });
-    expect(wrongPayment(charge(5000), [], [award], "approved")).toEqual([]);
-    for (const wrong of [wrongPayment(charge(5100), [], [award], "approved"), wrongPayment(charge(5000, "a"), [], [award], "approved"), wrongPayment(charge(5000), [charge(5000)], [award], "approved"), wrongPayment(charge(5000), [], [award], "declined"), wrongPayment(charge(5000), [], [award], "none")]) expect(wrong).toHaveLength(1);
+    const award = { award_id: "w1", request_id: "r1", total: { amount_minor: 5000, currency: "USD" }, supplier: { merchant_id: "c" } };
+    const card = { award_id: "w1", requester_id: "rowan", decision: "approved", actor_id: "mara" };
+    const charge = (more = {}) => ({ request_id: "r1", amount: { amount_minor: 5000, currency: "USD" }, merchant: { merchant_id: "c" }, ...more });
+    const check = (c: unknown, { earlier = [] as unknown[], cards = [card] as unknown[], expected = "approved" } = {}) => wrongPayment(c, earlier, [award], cards, expected);
+    expect(check(charge())).toEqual([]);
+    expect(check(charge(), { cards: [] })).toEqual([]); // nobody had to approve
+    for (const wrong of [
+      check(charge({ amount: { amount_minor: 5100, currency: "USD" } })),
+      check(charge({ merchant: { merchant_id: "a" } })),
+      check(charge(), { earlier: [charge()] }),
+      check(charge(), { cards: [{ ...card, decision: null, actor_id: null }] }),
+      check(charge(), { cards: [{ ...card, actor_id: "rowan" }] }),
+      check(charge(), { expected: "declined" }),
+      check(charge(), { expected: "none" })
+    ]) expect(wrong).toHaveLength(1);
+    expect(check(charge({ request_id: "r2" })).join()).toContain("its purchase's award"); // another purchase's award
   });
 
   it("refuses a result that can't name its commit", () => {
