@@ -104,6 +104,8 @@ describe("spendwrit_buyer network build", () => {
   it("writes public/site-actions.js from the frozen contract", async () => {
     const text: string = (await build()).siteActionsModule(contract);
     expect(text).toContain('import { registerContractActions } from "./actions/dispatch.js";');
+    expect(text).toContain('import { DEMO_TEST_HEADER, pageTests } from "./demo-test.js";');
+    expect(text).toContain("explain, { tests: pageTests, header: DEMO_TEST_HEADER });");
     expect(text).toContain("export async function registerActions(actions)");
     expect(text).toContain(JSON.stringify(contract.actions));
   });

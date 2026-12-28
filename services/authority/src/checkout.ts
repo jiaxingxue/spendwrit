@@ -70,6 +70,8 @@ export interface CheckoutDeps {
    * copies the result so a supplier refuses a used mandate before it asks for money.
    */
   ledger?: NonceLedgerPort | null;
+  /** DEMO_TESTS = "on" (demo-tests.ts). */
+  demoTests?: boolean;
   /** After a purchase is paid and its receipt is sealed. Nothing it does can change the purchase. */
   onPaid?: (requisition_id: string) => Promise<void>;
   sleep?: (ms: number) => Promise<void>;
@@ -382,7 +384,10 @@ export class Checkout {
       ap2: { checkout_mandate: presentation },
       payment: { instruments: [{ id: `instr_${crypto.randomUUID().replaceAll("-", "")}`, handler_id, type: "card", selected: true, credential: { type: "spendwrit_issuing_card_ref", token: p.card.card_ref, expiry: p.card.expires_at, mandate_id } }] }
     };
-    const answer = await this.#ask("checkout.completed", (signal) => suppliers.completeCheckout(p.payee, p.session_id!, body, { request_id, idempotency_key: complete_key }, signal));
+    // A visitor's own test: Supplier C is told to ask for more than this mandate allows. Nothing here,
+    // in the card or in the webhook treats the purchase differently.
+    const overcharge = this.deps.demoTests === true && p.payee.merchant_id === "spendwrit-supplier-c" && (await this.deps.store.demoTest(deal.requisition_id)) === "overcharge";
+    const answer = await this.#ask("checkout.completed", (signal) => suppliers.completeCheckout(p.payee, p.session_id!, body, { request_id, idempotency_key: complete_key, ...(overcharge ? { demo_test: "overcharge" as const } : {}) }, signal));
     await this.#settle(p, p.card, answer, keys);
   }
 
