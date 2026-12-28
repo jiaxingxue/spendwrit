@@ -19,8 +19,8 @@ export const GUIDED_PROMPTS = {
 export const OWNER_PROMPT = "25 ergonomic chairs under $7,000 by 30 January";
 /** Run button 8 is in step 5: it switches to the receiver, who confirms the goods. */
 const RECEIVE = 8;
-/** Run buttons 9 and 10 are in step 6: one supplier test each. */
-const SUPPLIER_TESTS = { 9: "overcharge", 10: "supplier_note" };
+/** Run buttons 9, 10 and 13 are in step 6: one supplier test each. */
+const SUPPLIER_TESTS = { 9: "overcharge", 10: "supplier_note", 13: "payout_change" };
 /** What step 2's button sends when the assistant stopped before quotes. The scripted fallback answers it too (QUOTES_PROMPT). */
 export const QUOTES_PROMPT = "Request quotes from the suppliers for this request";
 export const STEPS = 6;
@@ -222,6 +222,7 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
       lead(inbox);
     },
   };
+  runs[14] = runs[12]; // the payout test ends at the owner's inbox too
   for (const btn of panel.querySelectorAll("button[data-run]")) {
     const n = Number(btn.dataset.run);
     btn.addEventListener("click", () => { void runs[n]?.(); });

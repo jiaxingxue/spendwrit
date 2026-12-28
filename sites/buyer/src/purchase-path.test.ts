@@ -99,6 +99,10 @@ describe("approver inbox", () => {
     const changed = { ...passkey, gate: { ...passkey.gate, reason_codes: ["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED"] } };
     expect(whyNot(changed, june, "approve")).toMatch(/payout details changed/);
     expect(whyNot(changed, june, "deny")).toBeNull();
+    const shown = { ...changed, payout_change: { before: "SYNTHETIC-PAYOUT-A-0001", now: "SYNTHETIC-PAYOUT-A-0002", changed_at: "2027-01-12T16:00:00Z", test: false } };
+    expect(whyNot(shown, june, "approve")).toBeNull();
+    expect(whyNot(shown, mara, "approve")).toMatch(/Only the owner/);
+    expect([readable(shown), readable({ ...shown, payout_change: { before: "SYNTHETIC-PAYOUT-A-0001" } })]).toEqual([true, false]);
     expect(whyNot(passkey, { ...june, actor_id: card.gate.requester_id }, "approve")).toMatch(/someone else/);
     expect(whyNot(passkey, { ...june, role: "solo_owner" }, "approve")).toMatch(/waiting time/);
   });
@@ -108,6 +112,8 @@ describe("approver inbox", () => {
     const step_up = { method: "webauthn_passkey" };
     await decide(api, card, "approve", ID, 1000, step_up);
     expect(JSON.parse(api.mock.calls[0]![1]!.body as string)).toEqual({ decision: "approve", decision_digest: card.gate.decision_digest, step_up });
+    await decide(api, card, "approve", ID, 1000, step_up, true);
+    expect(JSON.parse(api.mock.calls[1]![1]!.body as string)).toEqual({ decision: "approve", decision_digest: card.gate.decision_digest, step_up, payout_change_confirmed: true });
   });
 
   it("labels the agent's note exactly as the contract does and offers no card with missing facts", () => {

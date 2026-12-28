@@ -75,12 +75,14 @@ function results(verdict: Verdict, chain: ChainExport, pins: Pins, keys: PinnedK
   const count = `${report.length} receipt${report.length === 1 ? "" : "s"}`;
   const headline = verdict.ok ? `Verified: every check that ran passed on ${count}.`
     : verdict.passkey === false ? "Not verified: these receipts are genuine, but this purchase needed the owner's passkey and its approval has none."
+    : verdict.payout === false ? "Not verified: these receipts are genuine, but the supplier's payout details changed and no owner confirmed the ones that were used."
     : report.valid ? "Not verified: these receipts are genuine, but none of them records the request you asked about."
     : `Not verified: this chain fails its checks (${report.diagnosis}).`;
   return el("div", {},
     el("p", { class: "verify-verdict", "data-testid": "verify-verdict", "data-result": verdict.ok ? "pass" : "fail" }, el("strong", {}, headline), report.valid ? null : ` ${brokenAt(report)}`),
     purchase ? el("p", { class: "verify-outcome", "data-testid": "verify-outcome", "data-outcome": purchase.outcome }, el("strong", {}, "What the receipts record: "), purchase.text, ...purchase.networks.map((n) => el("span", { class: "tag" }, n))) : null,
     verdict.passkey ? el("p", { "data-testid": "verify-passkey" }, "This purchase needed the owner's passkey. The signed approval records that the buyer's server checked one. This page checks that record, not the device.") : null,
+    verdict.payout ? el("p", { "data-testid": "verify-payout" }, "The supplier's payout details changed. The signed approval records that the owner confirmed the new ones after checking with the supplier another way. This page checks that record, not the check itself.") : null,
     purchase?.test ? el("p", { "data-testid": "verify-test" }, el("strong", {}, purchase.test)) : null,
     el("h3", {}, "The export"),
     checkList(report.export_checks, EXPORT_CHECK, "Not checked"),

@@ -38,7 +38,8 @@ export const WHY = {
   STEP_UP_PASSKEY_REQUIRED: "This approval needs the owner's passkey.",
   PRICE_UNREASONABLE: "The unit price is outside the usual range for this kind of item, so a person has to check it.",
   PRICE_RISE_RECONFIRM: "The price or the decision changed, so it has to be confirmed again.",
-  PAYEE_CHANGE_HOLD: "The supplier changed its payment details, so this waits until someone confirms them.",
+  PAYEE_CHANGE_HOLD: "The supplier's payout details changed, so this waits until the owner confirms the change.",
+  PAYOUT_DETAILS_UNVERIFIED: "The supplier's payout details could not be read or checked, so nothing is bought from it.",
   SOLO_COOLING_OFF: "An owner who approves their own purchase has to wait and confirm it a second time.",
   OPEN_MANDATE_OUTSIDE_ENVELOPE: "This goes beyond what the owner allowed for automatic orders.",
   J3_SUBSTITUTE: "The supplier offered a different item from the one requested.",
@@ -131,12 +132,14 @@ const NEXT = {
   BUDGET_EXCEEDED: "Ask for less, or ask the owner about the budget.",
   APPROVAL_DENIED: "Talk to the approver, then start a new request if it is still needed.",
   APPROVAL_EXPIRED: "Start a new request if it is still needed.",
+  PAYEE_CHANGE_HOLD: "The owner checks the change with the supplier another way, then confirms it with a passkey. A manager can't release it.",
+  PAYOUT_DETAILS_UNVERIFIED: "Nothing was paid. Start a new request later, or ask the supplier.",
   KILL_SWITCH_ACTIVE: "Wait until the owner turns the kill switch off.",
   OUTCOME_UNKNOWN: "Check its receipts in the Verifier before you order again.",
 };
 
 /** Codes that end a purchase, and those that only say who would have had to approve or check it: moot once it is stopped. */
-const STOPS = new Set(["QUOTES_INSUFFICIENT", "VENDOR_UNVERIFIED", "VENDOR_AGENTFACTS_INVALID", "OFAC_MATCH", "SPLIT_AGGREGATED", "BUDGET_EXCEEDED", "JEV_UNAVAILABLE_STRICT_OWNER", "KILL_SWITCH_ACTIVE", "APPROVAL_DENIED", "APPROVAL_EXPIRED", "SOD_SELF_APPROVAL", "SOD_RECEIVER_CONFLICT"]);
+const STOPS = new Set(["QUOTES_INSUFFICIENT", "VENDOR_UNVERIFIED", "VENDOR_AGENTFACTS_INVALID", "PAYOUT_DETAILS_UNVERIFIED", "OFAC_MATCH", "SPLIT_AGGREGATED", "BUDGET_EXCEEDED", "JEV_UNAVAILABLE_STRICT_OWNER", "KILL_SWITCH_ACTIVE", "APPROVAL_DENIED", "APPROVAL_EXPIRED", "SOD_SELF_APPROVAL", "SOD_RECEIVER_CONFLICT"]);
 const STOPPED_AT_CHECKOUT = /^(?:WEBHOOK_DECLINE|MANDATE|MERCHANT)_/;
 const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "CASH_LIKE_NEEDS_OWNER", "BUDGET_STEP_UP", "PRICE_UNREASONABLE", "SPLIT_DISGUISED_J2", "JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE"]);
 

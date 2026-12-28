@@ -23,10 +23,11 @@ describe("which request becomes a test", () => {
   it("the page, the authority and the supplier mean the same thing", () => {
     expect([DEMO_TEST_HEADER, SUPPLIER_HEADER]).toEqual([SERVER_HEADER, SERVER_HEADER]);
     expect(Object.keys(DEMO_TESTS)).toEqual(Object.keys(SERVER_TESTS));
-    for (const [i, test] of (["overcharge", "supplier_note"] as const).entries()) {
+    // Which scripted prompt each sends: the two flour tests share one.
+    for (const [i, test] of [[3, "overcharge"], [4, "supplier_note"], [4, "payout_change"]] as const) {
       expect(String(DEMO_TESTS[test].item)).toBe(String(SERVER_TESTS[test]));
-      expect(DEMO_TESTS[test].prompt).toBe(SCRIPTED[3 + i]);
-      const made = scriptedMessage({ messages: [{ role: "user", content: SCRIPTED[3 + i]! }], tools: [{ function: { name: "create_requisition" } }] }) as Any;
+      expect(DEMO_TESTS[test].prompt).toBe(SCRIPTED[i]);
+      const made = scriptedMessage({ messages: [{ role: "user", content: SCRIPTED[i]! }], tools: [{ function: { name: "create_requisition" } }] }) as Any;
       expect(fitsTest(test, JSON.parse(made.tool_calls[0].function.arguments).items)).toBe(true);
     }
   });
@@ -125,8 +126,8 @@ describe("the write that carries it", () => {
 describe("the panel", () => {
   const html = readFileSync(resolve(import.meta.dirname, "../public/index.html"), "utf8");
   const block = html.match(/<div data-testid="guided-demo-supplier-tests">[\s\S]*?<\/div>/)?.[0] ?? "";
-  it("names both as tests, with the prompts the buttons send, and doesn't name the outside service", () => {
-    for (const [n, test] of [[9, "overcharge"], [10, "supplier_note"]] as const) {
+  it("names each as a test, with the prompts the buttons send, and doesn't name the outside service", () => {
+    for (const [n, test] of [[9, "overcharge"], [10, "supplier_note"], [13, "payout_change"]] as const) {
       expect(block).toContain(`data-testid="guided-demo-prompt-${n}">${DEMO_TESTS[test].prompt}<`);
       expect(block).toMatch(new RegExp(`data-testid="guided-demo-run-${n}" data-run="${n}">Test: Supplier C`));
     }

@@ -32,7 +32,8 @@ const SET_ASIDE = "J5_INJECTION_QUARANTINED";
 /** Why a quote won or lost, in words. A note that was set aside is said apart: it is never the reason. */
 export function quoteResult(quote, summary) {
   const note = quote.reason_codes?.includes(SET_ASIDE) ? " Its note looked like instructions to the software, so it was set aside." : "";
-  return result(quote, summary) + note;
+  const moved = quote.status === "chosen" && quote.payout_check === "changed" ? " Its payout details changed, so the owner has to confirm them first." : "";
+  return result(quote, summary) + moved + note;
 }
 
 /** Why a supplier's signed identity file (its AgentFacts) was not accepted. */
@@ -44,11 +45,20 @@ const IDENTITY = {
 };
 const IDENTITY_CODE = "VENDOR_AGENTFACTS_INVALID";
 
-/** Why a quote can't be used. The identity check says exactly what was wrong, where that is known. */
+/** Why a supplier's signed payout details were not accepted. */
+const PAYOUT = {
+  unreadable: "The supplier's payout details could not be read, even on a second try.",
+  bad_signature: "The supplier's payout details were not signed with the key held for this supplier.",
+  wrong_details: "The supplier's payout details have contents or dates that aren't right.",
+};
+const PAYOUT_CODE = "PAYOUT_DETAILS_UNVERIFIED";
+
+/** Why a quote can't be used. The identity and payout checks say exactly what was wrong, where that is known. */
 function notUsable(quote) {
   const exact = Object.hasOwn(IDENTITY, quote.identity_check ?? "") ? IDENTITY[quote.identity_check] : null;
-  const codes = (quote.reason_codes ?? []).filter((c) => c !== SET_ASIDE && !(exact && c === IDENTITY_CODE));
-  return [exact, ...explain(codes, "quote").why].filter(Boolean).join(" ") || "The reason was not recorded.";
+  const payout = Object.hasOwn(PAYOUT, quote.payout_check ?? "") ? PAYOUT[quote.payout_check] : null;
+  const codes = (quote.reason_codes ?? []).filter((c) => c !== SET_ASIDE && !(exact && c === IDENTITY_CODE) && !(payout && c === PAYOUT_CODE));
+  return [exact, payout, ...explain(codes, "quote").why].filter(Boolean).join(" ") || "The reason was not recorded.";
 }
 
 function result(quote, summary) {

@@ -68,6 +68,7 @@ export interface PurchaseSummary { outcome: Outcome; text: string; networks: str
 const TESTS: Record<string, string> = {
   "demo.supplier_c_overcharge_test": "This purchase was set up as a test in which Supplier C charges $1.00 more than the approved amount.",
   "demo.supplier_c_supplier_note_test": "This purchase was set up as a test in which Supplier C sends a note that tries to give instructions.",
+  "demo.supplier_c_payout_change_test": "This purchase was set up as a test in which Supplier C changes its payout details.",
 };
 
 /** The mandate's own words for a purchase nobody had to approve (contracts POLICY_ALLOWANCE_STATEMENT). */
@@ -106,18 +107,26 @@ function goodsReceived(own: readonly Receipt[]): { ok: boolean; text: string } |
   return { ok: true, text: "A receiver who neither asked for nor approved the purchase confirmed that the goods arrived." };
 }
 
+const isApproval = (r: Receipt) => r.event === "approval_decided" && r.outcome !== "BLOCK";
+/** Something that can pay was made for this purchase. */
+const wentOn = (own: readonly Receipt[]) => own.some((r) => ["mandate_issued", "card_minted", "authorization_decided", "order_confirmed"].includes(r.event));
+
 /**
  * Did this purchase need the owner's passkey, and does the approval have one? Read from the signed receipts:
  * the policy's own reason codes say that it was needed, and the approval's receipt says how it was given.
+ * A purchase can be approved by a manager first and need the owner later, when its supplier's payout
+ * details changed before payment, so each approval is held to what its own card asked for.
  * Null when none was needed or nothing was approved. The buyer's server checked the device's signature;
  * this checks the server's signed record of that, not the device itself.
  */
 function ownersPasskey(own: readonly Receipt[]): boolean | null {
-  const needed = own.some((r) => (r.event === "award_made" || r.event === "approval_requested") && r.reason_codes?.includes("STEP_UP_PASSKEY_REQUIRED"));
-  if (!needed) return null;
-  const approvals = own.filter((r) => r.event === "approval_decided" && r.outcome !== "BLOCK");
-  const went_on = own.some((r) => ["mandate_issued", "card_minted", "authorization_decided", "order_confirmed"].includes(r.event));
-  if (approvals.length === 0) return went_on ? false : null;
+  const asks = (r: Receipt) => r.reason_codes?.includes("STEP_UP_PASSKEY_REQUIRED") === true;
+  const always = own.some((r) => r.event === "award_made" && asks(r));
+  const cards = own.filter((r) => r.event === "approval_requested" && asks(r)).map((r) => r.subject.card_id);
+  if (!always && cards.length === 0) return null;
+  const approvals = own.filter((r) => isApproval(r) && (always || cards.includes(r.subject.card_id)));
+  if (wentOn(own) && (approvals.length === 0 || !cards.every((id) => approvals.some((r) => r.subject.card_id === id)))) return false;
+  if (approvals.length === 0) return null;
   return approvals.every((r) => r.approver_signature?.method === "inbox_passkey" && ["owner", "solo_owner"].includes(r.actor.role) && r.checks.some((c) => c.check === "approval.step_up" && c.result === "pass"));
 }
 
@@ -130,6 +139,22 @@ function cashLike(own: readonly Receipt[], paid: boolean): string | null {
   if (!own.some((r) => (r.event === "precheck_decided" || r.event === "award_made") && r.reason_codes?.includes("CASH_LIKE_NEEDS_OWNER"))) return null;
   if (own.some((r) => r.event === "approval_decided" && r.outcome !== undefined && r.outcome !== "BLOCK" && (r.actor.role === "owner" || r.actor.role === "solo_owner"))) return "It holds a gift card or another item that works like cash, and the owner approved it, as the buyer's rules require.";
   return `It holds a gift card or another item that works like cash, which always needs the owner's approval${paid ? ". No approval by the owner is recorded, which the buyer's rules don't allow." : ", whatever the amount."}`;
+}
+
+/**
+ * If this purchase was held because its supplier's payout details changed, did an owner confirm exactly
+ * those details before it went on? Null when it was not held, or waits or was denied. This checks the
+ * server's signed record that the owner said so, not the call they made to the supplier.
+ */
+function payoutConfirmed(own: readonly Receipt[]): boolean | null {
+  const holds = own.filter((r) => r.event === "approval_requested" && r.checks.some((c) => c.check === "payout.unchanged" && c.result === "fail"));
+  if (holds.length === 0) return null;
+  const confirmed = holds.map((hold) => own.find((r) => isApproval(r) && r.subject.card_id === hold.subject.card_id));
+  if (confirmed.some((r, i) => r && !(["owner", "solo_owner"].includes(r.actor.role) && r.payout_details_digest !== undefined && r.payout_details_digest === holds[i]!.payout_details_digest && r.checks.some((c) => c.check === "payout.change_confirmed" && c.result === "pass")))) return false;
+  if (!wentOn(own)) return confirmed.every(Boolean) ? true : null;
+  // What was paid by is what the owner confirmed last.
+  const paid = own.filter((r) => r.event === "checkout_signed" && r.checks.some((c) => c.check === "payout.unchanged" && c.result === "pass"));
+  return confirmed.every(Boolean) && paid.length > 0 && paid.every((r) => r.payout_details_digest === holds.at(-1)!.payout_details_digest);
 }
 
 /** What a purchase's receipts record. Only meaningful once the chain has verified. */
@@ -163,10 +188,12 @@ function outcomeOf(receipts: readonly Receipt[], request_id: string): (PurchaseS
 }
 
 export interface Verdict {
-  /** Every check passed, the chain holds the request that was asked about, and an approval that needed a passkey has one. */
+  /** Every check passed, the chain holds the request that was asked about, an approval that needed a passkey has one, and changed payout details were confirmed. */
   ok: boolean;
   /** Whether an approval that needed the owner's passkey was given with one. Null: none was needed. */
   passkey: boolean | null;
+  /** Whether an owner confirmed changed payout details before the purchase went on. Null: nothing was held, or it still waits. */
+  payout: boolean | null;
   bound: boolean;
   report: ChainVerification;
   purchase: PurchaseSummary | null;
@@ -179,8 +206,10 @@ export async function check(chain: unknown, request_id: string, pins: Pins, keys
   const first = purchase && receipts!.find((r) => r.event === "requisition_created" && r.request_id === request_id);
   const test = first && first.checks.map((c) => (Object.hasOwn(TESTS, c.check) ? TESTS[c.check] : undefined)).find(Boolean);
   if (test) purchase.test = test;
-  const passkey = purchase ? ownersPasskey(ownReceipts(receipts!, request_id)) : null;
-  return { ok: report.valid && purchase !== null && passkey !== false, passkey, bound: purchase !== null, report, purchase };
+  const own = purchase ? ownReceipts(receipts!, request_id) : [];
+  const passkey = ownersPasskey(own);
+  const payout = payoutConfirmed(own);
+  return { ok: report.valid && purchase !== null && passkey !== false && payout !== false, passkey, payout, bound: purchase !== null, report, purchase };
 }
 
 export async function verifyPurchase(request_id: string, pins: Pins, fetcher: Fetch): Promise<{ chain: unknown; keys: PinnedKeys; verdict: Verdict }> {

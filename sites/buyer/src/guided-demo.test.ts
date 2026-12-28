@@ -47,7 +47,7 @@ describe("guided demo panel (static)", () => {
       expect(panel).toMatch(new RegExp(`data-testid="guided-demo-run-${n}"`));
     }
     expect(panel).toContain(`data-testid="guided-demo-prompt-11">${OWNER_PROMPT}<`);
-    for (const n of [11, 12]) expect(panel).toMatch(new RegExp(`data-testid="guided-demo-run-${n}" data-run="${n}"`));
+    for (const n of [11, 12, 13, 14]) expect(panel).toMatch(new RegExp(`data-testid="guided-demo-run-${n}" data-run="${n}"`));
   });
 
   it("keeps the shell's synthetic banner and the four-persona switch", () => {
@@ -393,7 +393,7 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
     expect(f.sent).toEqual([]); // the confirmation itself is always the visitor's own press
   });
 
-  it.each([[9, "overcharge"], [10, "supplier_note"]] as const)("step 6's supplier test %i arms only its own request, and any other message drops it", async (n, test) => {
+  it.each([[9, "overcharge"], [10, "supplier_note"], [13, "payout_change"]] as const)("step 6's supplier test %i arms only its own request, and any other message drops it", async (n, test) => {
     const f = busyPanel(false);
     const listeners: Record<string, (e: unknown) => void> = {};
     const doc = { ...f.doc, addEventListener: (t: string, fn: (e: unknown) => void) => void (listeners[t] = fn) };
@@ -430,6 +430,7 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
   it("steps 1 and 6 (all cases) are exactly the prompts /llm/default's scripted fallback answers (functions/llm GUIDED_PROMPTS)", async () => {
     const script = await import("../functions/llm/lib/script");
     expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6], GUIDED_PROMPTS[7], DEMO_TESTS.overcharge.prompt, DEMO_TESTS.supplier_note.prompt, OWNER_PROMPT]).toEqual([...script.GUIDED_PROMPTS]);
+    expect(script.GUIDED_PROMPTS).toContain(DEMO_TESTS.payout_change.prompt);
     expect(QUOTES_PROMPT).toBe(script.QUOTES_PROMPT);
     expect(decode(panel.match(/data-testid="guided-demo-prompt-2">([^<]+)</)?.[1] ?? "")).toBe(QUOTES_PROMPT);
     expect(panel).toMatch(/data-testid="guided-demo-run-2" data-run="2"/);

@@ -109,6 +109,19 @@ describe("quotes", () => {
     expect(excluded("valid", ["VENDOR_VERIFIED", "J3_SUBSTITUTE"])).toBe("Not usable. The supplier offered a different item from the one requested.");
   });
 
+  it("says what the check of the payout details found", () => {
+    const [a, c] = summary.quotes;
+    expect(quoteResult({ ...a, payout_check: "changed" }, summary)).toBe("Chosen: the lowest usable quote. Its payout details changed, so the owner has to confirm them first.");
+    expect(quoteResult({ ...a, payout_check: "same" }, summary)).toBe("Chosen: the lowest usable quote.");
+    expect(quoteResult({ ...c, payout_check: "changed" }, summary)).toBe("Not chosen: $619.20 more.");
+    const excluded = (payout_check?: string) => quoteResult({ ...c, status: "excluded", reason_codes: ["VENDOR_VERIFIED", "PAYOUT_DETAILS_UNVERIFIED"], ...(payout_check ? { payout_check } : {}) }, summary);
+    expect(excluded("unreadable")).toBe("Not usable. The supplier's payout details could not be read, even on a second try.");
+    expect(excluded("bad_signature")).toBe("Not usable. The supplier's payout details were not signed with the key held for this supplier.");
+    expect(excluded("wrong_details")).toBe("Not usable. The supplier's payout details have contents or dates that aren't right.");
+    expect(excluded()).toBe("Not usable. The supplier's payout details could not be read or checked, so nothing is bought from it.");
+    expect(explain(["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED"])).toMatchObject({ next: expect.stringContaining("A manager can't release it") as unknown });
+  });
+
   it("writes items and dates as people do", () => {
     expect(itemsText(summary.items)).toBe("20 × Ergonomic office chairs");
     expect(day("2027-01-30")).toBe("30 January 2027");
