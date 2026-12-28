@@ -244,7 +244,24 @@ The buyer site's tests fail if only some of these are done. `JEV_API_KEY` can st
 | `DecisionClient` (contracts) | `JEV_MODE` picks it (`src/decision-service.ts`): `live` in production, `off` on previews, `recorded` for tests | J1, J2, J3 and J5 are connected |
 | `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production runs `"http"` against the live supplier sites |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check |
-| Sanctions list (`src/sanctions.ts`) | The US Treasury's OFAC SDN list, kept in D1 and read again once it is a day old. No list, or none read for two days: a person decides. A local run never calls the Treasury | In place |
+| Sanctions list (`src/sanctions.ts`) | Each supplier's name compared with the US Treasury's OFAC SDN list, by a one-minute timer that reads the list in parts (below). No list, or one older than 47 hours: a person decides | Built; not live until it is deployed and the first list is read |
+
+### Reading the sanctions list on the free plan
+
+The Workers free plan allows 10 ms of computing per call and, for the whole account, 5 million D1 rows read and 100,000 written a day. Measured on 28 Dec 2026 with the Treasury's real files (6.9 MB, 19,635 entries and 20,245 other names) and three suppliers, rows as D1 itself counts them, index rows included:
+
+| | Calls | Rows read | Rows written | Requests to the Treasury |
+|---|---|---|---|---|
+| The whole list read and put into use | 107, one a minute | 439 | 221 | 110 |
+| The daily check, files unchanged | 1 | 14 | 3 | 2 |
+| Any other minute | 1 | 2 | 0 | 0 |
+| A whole day, files unchanged | 1,440 | about 2,900 | 3 | 2 |
+| A whole day, files changed | 1,440 | about 3,300 | about 220 | 110 |
+
+- Computing, in Node on a build machine: 1.6 ms for a usual part of 64 KB and about 8 ms for the first one after a cold start. If Cloudflare cuts a call short, the next parts are smaller, down to 16 KB (about 4 ms cold). Cloudflare's own figure is under Workers, Metrics, CPU time.
+- After a failure the timer waits 5 minutes, then 10, 20, up to two hours: fewer than 20 attempts a day.
+- After the first deploy, every purchase goes to the owner until the first list is complete, about 1 hour 50 minutes.
+- A supplier added to `vendors` goes to a person until the next daily check, which then reads the whole list.
 
 Not today, by build-plan day: passkey step-up and solo mode (Day 11); QBO (WS8, Day 11). The API works with no MCP.
 

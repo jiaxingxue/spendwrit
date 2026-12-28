@@ -2,34 +2,43 @@
  * The sanctions check: every supplier's name against the US Treasury's list of Specially Designated
  * Nationals (OFAC's SDN list), read from the Treasury itself.
  *
- *   - Read again once it is a day old. A read counts only if both files arrive whole: a short,
- *     broken or refused answer changes nothing, and the list in use simply gets older.
- *   - No list, or none read in full for two days: the answer is "unavailable" and a person decides.
- *     It is never taken as clear.
+ *   - Workers on the free plan get 10 ms of computing per call, and the list is 7 MB. So a timer reads
+ *     it a small part at a time, one part a minute, and compares each part with the registered
+ *     suppliers' names on the way. A purchase only looks the result up. Nothing here runs inside one.
+ *   - Once a day the timer asks the Treasury whether its files changed. If they didn't, only the time
+ *     of that check is written. If they did, it reads them, and the list in use stays until the new
+ *     one was read to its end mark, unchanged from the first part to the last, and is not far smaller.
+ *   - A failure waits longer each time, up to two hours, and asks for smaller parts.
+ *   - No list, or one too old, or a name it wasn't compared with: the answer is "unavailable" and a
+ *     person decides. It is never taken as clear.
  *   - Vessels and aircraft are left out: a supplier is a company or a person.
- *   - Receipts and pages name an entry by the Treasury's number for it, never by a name on the list.
+ *   - Receipts and pages name an entry by the Treasury's number for it. No name on the list is stored.
  */
-import type { OfacResult, SanctionsList } from "@spendwrit/contracts";
+import type { OfacResult, ReasonCode, ReceiptCheck, SanctionsList } from "@spendwrit/contracts";
 import type { D1DatabaseLike, D1PreparedStatementLike } from "./d1.js";
-import { sha256b64uOf } from "./quotes.js";
-import { compareName, MATCHER_VERSION, normalizeName, type ListedName, type NameResult } from "./sanctions-match.js";
+import { base64url } from "./ids.js";
+import { MATCHER_VERSION, NameCheck, normalizeName, type NameResult } from "./sanctions-match.js";
 
 const SOURCE = "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports";
-/** The entries, and their other names. Neither file has a header line. */
-export const SDN_URL = `${SOURCE}/SDN.CSV`;
-export const ALT_URL = `${SOURCE}/ALT.CSV`;
+/** The entries, then their other names. Neither file has a header line. */
+export const FILES = [`${SOURCE}/SDN.CSV`, `${SOURCE}/ALT.CSV`] as const;
+/** What one call can compare in the free plan's 10 ms with room to spare (measured: README.md). */
+export const PART_BYTES = 65_536;
+const LEAST_PART_BYTES = 16_384;
 
 const HOUR = 3_600_000;
 export const REFRESH_AFTER_MS = 24 * HOUR;
-export const TOO_OLD_MS = 48 * HOUR;
-/** After a read that failed, or while one runs, wait this long before the next. */
-const RETRY_AFTER_MS = 15 * 60_000;
-const FETCH_TIMEOUT_MS = 15_000;
-/** The real files hold far more. Fewer means that something else, or only a part, was sent. */
-const LEAST_ENTRIES = 10_000;
-const LEAST_OTHER_NAMES = 5_000;
-/** D1 allows 2 MB in a row; a letter can take three bytes. */
-const PART_LENGTH = 500_000;
+/** The Verifier allows 48 hours at the time of the receipt, which is written a little later than this is asked. */
+export const TOO_OLD_MS = 47 * HOUR;
+/** A read that isn't done by then starts over. */
+const READ_WITHIN_MS = 12 * HOUR;
+/** After a failure: 5 minutes, 10, 20 and so on, up to two hours. Longer than a part can take. */
+const waitMs = (failures: number) => Math.min(5 * 60_000 * 2 ** Math.min(failures, 10), 2 * HOUR);
+const FETCH_TIMEOUT_MS = 20_000;
+/** The real files hold about 19,600 and 20,200. Far fewer means that something else was sent. */
+const LEAST = { entries: 10_000, other_names: 5_000 };
+/** A list that lost more than this share since the last one is not believed either. */
+const MOST_LOST = 0.1;
 
 export interface Screening {
   result: OfacResult;
@@ -37,170 +46,230 @@ export interface Screening {
   list: SanctionsList;
 }
 
+export const OFAC_CODE = { match: "OFAC_MATCH", grey_band: "OFAC_GREY_BAND", unavailable: "OFAC_LIST_UNAVAILABLE", clear: "OFAC_CLEAR" } as const satisfies Record<OfacResult, ReasonCode>;
+
+/** How a receipt records the check. */
+export function sanctionsCheck(result: OfacResult): ReceiptCheck {
+  return { check: "vendor.sanctions_list", result: result === "clear" ? "pass" : result === "unavailable" ? "skipped" : "fail", reason_code: OFAC_CODE[result] };
+}
+
+/** A read in progress, between two parts. */
+interface Progress {
+  started_at: string;
+  file: 0 | 1;
+  /** Where the next part of `file` starts: always the start of a line. */
+  offset: number;
+  /** Both files as first seen. Another one means that the Treasury published meanwhile. */
+  etags: readonly [string, string];
+  list_date: string | null;
+  entries: number;
+  other_names: number;
+  /** SHA-256 over the previous value and the part's bytes. */
+  digest: string;
+  /** Entry numbers of vessels and aircraft, whose other names don't count either. */
+  left_out: number[];
+  names: { name: string; same: number[]; near: number[] }[];
+}
+
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-/** The rows of a CSV file. Quoted fields may hold commas, line ends and doubled quotes. */
-export function csvRows(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
+/** Which files, compared by which rules. */
+const sourceOf = (etags: readonly string[]) => JSON.stringify([MATCHER_VERSION, ...etags]);
+
+/** The answer can't be used, now or by asking for the same part again. */
+class Unusable extends Error {}
+
+const NAME = '"((?:[^"\\r\\n]|"")*)"';
+/** One whole line of each file: the entry's number, its name and its type; the entry's number and another name. */
+const LINE = [new RegExp(`([1-9][0-9]{0,8}),${NAME},(-0- |"[^"\\r\\n]*"),[^\\r\\n]*\\r\\n`, "y"), new RegExp(`([1-9][0-9]{0,8}),[0-9]+,(?:-0- |"[^"\\r\\n]*"),${NAME},[^\\r\\n]*\\r\\n`, "y")] as const;
+const LEFT_OUT = new Set(['"vessel"', '"aircraft"']);
+
+/** Compare the whole lines in `text` with every name, and count them. Anything that isn't such a line is refused. */
+export function readLines(p: Progress, text: string): void {
+  const checks = p.names.map(({ name, same, near }) => new NameCheck(name, { same, near }));
+  const leftOut = new Set(p.left_out);
+  const line = LINE[p.file];
+  line.lastIndex = 0;
   let at = 0;
-  // The Treasury's files end with the old end-of-file mark.
-  const end = text.endsWith("\u001a") ? text.length - 1 : text.length;
-  while (at < end) {
-    let field: string;
-    if (text[at] === '"') {
-      let close = at + 1;
-      for (;;) {
-        close = text.indexOf('"', close);
-        if (close === -1 || close >= end) throw new Error("the file ends inside a quoted field");
-        if (text[close + 1] !== '"') break;
-        close += 2;
+  while (at < text.length) {
+    const found = line.exec(text);
+    if (!found || found[2] === "") throw new Unusable("a line is not what the Treasury's file holds");
+    at = line.lastIndex;
+    const entry = Number(found[1]);
+    if (p.file === 1) p.other_names++;
+    else {
+      p.entries++;
+      if (LEFT_OUT.has(found[3]!)) {
+        p.left_out.push(entry);
+        continue;
       }
-      field = text.slice(at + 1, close).replaceAll('""', '"');
-      at = close + 1;
-      while (at < end && text[at] === " ") at++;
-      if (at < end && text[at] !== "," && text[at] !== "\r" && text[at] !== "\n") throw new Error("text follows a quoted field");
-    } else {
-      const start = at;
-      while (at < end && text[at] !== "," && text[at] !== "\n") at++;
-      field = text.slice(start, at).trim();
     }
-    row.push(field);
-    if (text[at] === "\r") at++;
-    if (at >= end) throw new Error("the file ends inside a line");
-    if (text[at] === "\n") {
-      if (row.length > 1 || row[0] !== "") rows.push(row);
-      row = [];
-    }
-    at++;
+    if (p.file === 1 && leftOut.has(entry)) continue;
+    const normalized = normalizeName(found[2]!.replaceAll('""', '"'));
+    for (const check of checks) check.compare(entry, normalized);
   }
-  if (row.length > 0) throw new Error("the file ends inside a line");
-  return rows;
 }
 
-const NUMBER = /^[1-9][0-9]{0,8}$/;
-const NOT_A_SUPPLIER = new Set(["vessel", "aircraft"]);
-
-/** The names in the Treasury's two files. Throws if either isn't what it should be. */
-export function readFiles(sdn: string, alt: string, least = { entries: LEAST_ENTRIES, other: LEAST_OTHER_NAMES }): ListedName[] {
-  const names: ListedName[] = [];
-  const all = new Set<number>();
-  const kept = new Set<number>();
-  for (const [id, name, type] of csvRows(sdn)) {
-    if (!NUMBER.test(id ?? "") || !name || name === "-0-" || type === undefined) throw new Error("an entry has no number, name or type");
-    all.add(Number(id));
-    if (NOT_A_SUPPLIER.has(type.trim().toLowerCase())) continue;
-    kept.add(Number(id));
-    names.push({ entry: Number(id), name });
-  }
-  let other = 0;
-  for (const [id, , , name] of csvRows(alt)) {
-    if (!NUMBER.test(id ?? "") || !name || name === "-0-" || !all.has(Number(id))) throw new Error("another name has no number or name, or belongs to no entry");
-    other++;
-    if (kept.has(Number(id))) names.push({ entry: Number(id), name });
-  }
-  if (all.size < least.entries || other < least.other) throw new Error(`only ${all.size} entries and ${other} other names`);
-  return names;
+interface ListRow {
+  digest: string;
+  source: string;
+  list_date: string;
+  checked_at: string;
+  entries: number;
+  other_names: number;
 }
 
-/**
- * The statements that put a list into use, in one batch: its names, and the time it was read. Tests
- * and the evaluation load their synthetic lists with this too.
- */
-export async function listStatements(db: D1DatabaseLike, names: readonly ListedName[], list_date: string | null, now_ms: number): Promise<D1PreparedStatementLike[]> {
-  const lines = [...new Set(names.map((n) => [n.entry, normalizeName(n.name)] as const).filter(([, name]) => name !== "").map(([entry, name]) => `${entry} ${name}`))].sort();
-  if (lines.length === 0) throw new Error("the list holds no names");
-  const body = lines.join("\n");
-  const digest = await sha256b64uOf(body);
-  const at = iso(now_ms);
-  const parts: string[] = [];
-  for (let i = 0; i < body.length; i += PART_LENGTH) parts.push(body.slice(i, i + PART_LENGTH));
+/** The statements that put a finished read into use, all at once. Results that stay the same are not written again. */
+export function useList(db: D1DatabaseLike, list: ListRow, results: readonly ({ name: string } & NameResult)[]): D1PreparedStatementLike[] {
   return [
-    db.prepare("INSERT INTO sanctions_lists (digest, list_date, names, loaded_at) VALUES (?, ?, ?, ?) ON CONFLICT (digest) DO UPDATE SET list_date = excluded.list_date").bind(digest, list_date, lines.length, at),
-    ...parts.map((part, i) => db.prepare("INSERT INTO sanctions_parts (digest, part, body) VALUES (?, ?, ?) ON CONFLICT (digest, part) DO NOTHING").bind(digest, i, part)),
-    db.prepare("UPDATE sanctions_state SET digest = ?, checked_at = ? WHERE id = 1").bind(digest, at),
-    db.prepare("DELETE FROM sanctions_parts WHERE digest != ?").bind(digest),
-    db.prepare("DELETE FROM sanctions_results WHERE digest != ?").bind(digest)
+    db.prepare("INSERT INTO sanctions_list (id, digest, source, list_date, checked_at, entries, other_names) VALUES (1, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET digest = excluded.digest, source = excluded.source, list_date = excluded.list_date, checked_at = excluded.checked_at, entries = excluded.entries, other_names = excluded.other_names").bind(list.digest, list.source, list.list_date, list.checked_at, list.entries, list.other_names),
+    db.prepare("DELETE FROM sanctions_results WHERE name NOT IN (SELECT value FROM json_each(?))").bind(JSON.stringify(results.map((r) => r.name))),
+    ...results.map((r) => db.prepare("INSERT INTO sanctions_results (name, result, entries_json) VALUES (?, ?, ?) ON CONFLICT (name) DO UPDATE SET result = excluded.result, entries_json = excluded.entries_json WHERE result <> excluded.result OR entries_json <> excluded.entries_json").bind(r.name, r.result, JSON.stringify(r.entries)))
   ];
-}
-
-interface Current {
-  digest: string | null;
-  checked_at: string | null;
-  list_date: string | null;
 }
 
 export interface SanctionsDeps {
   db: D1DatabaseLike;
   now: () => number;
-  /** Null: never read the Treasury (a local run). The list then has to be loaded by hand. */
-  fetch: ((url: string, init: RequestInit) => Promise<Response>) | null;
-  least?: { entries: number; other: number };
+  fetch: (url: string, init: RequestInit) => Promise<Response>;
+  part_bytes?: number;
+  least?: { entries: number; other_names: number };
 }
-
-/** The names of the list in use, kept while this Worker stays warm. */
-let warm: { digest: string; names: { entry: number; normalized: string }[] } | undefined;
 
 export class Sanctions {
   constructor(private readonly deps: SanctionsDeps) {}
 
-  #current(): Promise<Current | null> {
-    return this.deps.db.prepare("SELECT s.digest, s.checked_at, l.list_date FROM sanctions_state s LEFT JOIN sanctions_lists l ON l.digest = s.digest WHERE s.id = 1").first<Current>();
-  }
-
-  /** Read the Treasury's list if ours is a day old. Never throws: a failure leaves the list as it was. */
-  async refreshIfDue(): Promise<void> {
+  /**
+   * One tick of the timer: ask for one part, if a read is due or under way. Never throws. A failure
+   * leaves the list in use as it was.
+   */
+  async readPart(): Promise<"idle" | "unchanged" | "read" | "finished" | "failed"> {
+    const { db } = this.deps;
     const now = this.deps.now();
     try {
-      if (!this.deps.fetch) return;
-      // One caller at a time: only the one whose UPDATE changes the row goes on.
-      const claim = await this.deps.db
-        .prepare("UPDATE sanctions_state SET tried_at = ? WHERE id = 1 AND (checked_at IS NULL OR checked_at <= ?) AND (tried_at IS NULL OR tried_at <= ?)")
-        .bind(iso(now), iso(now - REFRESH_AFTER_MS), iso(now - RETRY_AFTER_MS))
-        .run();
-      if ((claim.meta.changes ?? 0) === 0) return;
-      const [sdn, alt] = await Promise.all([this.#get(SDN_URL), this.#get(ALT_URL)]);
-      const names = readFiles(sdn.text, alt.text, this.deps.least);
-      // The newer of the two dates: either file can change alone.
-      const dates = [sdn.date, alt.date].filter((d) => d !== null).sort();
-      await this.deps.db.batch(await listStatements(this.deps.db, names, dates.at(-1) ?? null, now));
+      const state = await db.prepare("SELECT r.progress_json, r.next_at, r.failures, l.* FROM sanctions_read r LEFT JOIN sanctions_list l ON l.id = 1 WHERE r.id = 1").first<{ progress_json: string | null; next_at: string; failures: number } & { [K in keyof ListRow]: ListRow[K] | null }>();
+      if (!state || state.next_at > iso(now)) return "idle";
+      const list = state.checked_at === null ? null : (state as ListRow);
+      let p = state.progress_json === null ? null : (JSON.parse(state.progress_json) as Progress);
+      if (p && now - Date.parse(p.started_at) > READ_WITHIN_MS) p = null;
+      if (!p && list && now - Date.parse(list.checked_at) < REFRESH_AFTER_MS) return "idle";
+      // One call at a time: only the one whose UPDATE changes the row goes on. It counts as a failure
+      // until it is done, so that a call which is cut short waits like any other failure.
+      const { failures } = state;
+      const claimed = iso(now + waitMs(failures));
+      const claim = await db.prepare("UPDATE sanctions_read SET next_at = ?, failures = failures + 1 WHERE id = 1 AND next_at = ? AND failures = ? AND progress_json IS ?").bind(claimed, state.next_at, failures, state.progress_json).run();
+      if ((claim.meta.changes ?? 0) === 0) return "idle";
+      const done = (progress: Progress | null, left: number) => db.prepare("UPDATE sanctions_read SET progress_json = ?, next_at = '', failures = ? WHERE id = 1 AND next_at = ?").bind(progress && JSON.stringify(progress), left, claimed);
+      try {
+        if (!p) {
+          const names = await this.#names();
+          const etags = [await this.#etag(0), await this.#etag(1)] as const;
+          if (list?.source === sourceOf(etags) && (await this.#compared(names))) {
+            await db.batch([db.prepare("UPDATE sanctions_list SET checked_at = ? WHERE id = 1").bind(iso(now)), done(null, 0)]);
+            return "unchanged";
+          }
+          p = { started_at: iso(now), file: 0, offset: 0, etags, list_date: null, entries: 0, other_names: 0, digest: "", left_out: [], names: names.map((name) => ({ name, same: [], near: [] })) };
+        }
+        if (!(await this.#next(p, Math.max(LEAST_PART_BYTES, (this.deps.part_bytes ?? PART_BYTES) >> Math.min(failures, 10))))) {
+          await done(p, failures).run();
+          return "read";
+        }
+        const least = this.deps.least ?? LEAST;
+        if (p.entries < Math.max(least.entries, (list?.entries ?? 0) * (1 - MOST_LOST)) || p.other_names < Math.max(least.other_names, (list?.other_names ?? 0) * (1 - MOST_LOST))) throw new Unusable(`only ${p.entries} entries and ${p.other_names} other names`);
+        // The first file must still be the one that was read, or the two may not belong together.
+        if ((await this.#etag(0)) !== p.etags[0]) throw new Unusable("the files changed while they were read");
+        const results = p.names.map(({ name, same, near }) => ({ name, ...new NameCheck(name, { same, near }).result }));
+        await db.batch([...useList(db, { digest: p.digest, source: sourceOf(p.etags), list_date: p.list_date!, checked_at: p.started_at, entries: p.entries, other_names: p.other_names }, results), done(null, 0)]);
+        return "finished";
+      } catch (error) {
+        // What can't be used starts over. Anything else, such as no answer, is asked for again.
+        if (error instanceof Unusable && state.progress_json !== null) await db.prepare("UPDATE sanctions_read SET progress_json = NULL WHERE id = 1 AND next_at = ?").bind(claimed).run();
+        throw error;
+      }
     } catch (error) {
-      console.error("authority: the sanctions list was not refreshed:", (error as Error).message);
+      console.error("authority: the sanctions list was not read:", (error as Error).message);
+      return "failed";
     }
   }
 
-  async #get(url: string): Promise<{ text: string; date: string | null }> {
-    const response = await this.deps.fetch!(url, { headers: { accept: "text/csv" }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-    const changed = Date.parse(response.headers.get("last-modified") ?? "");
-    return { text: await response.text(), date: Number.isNaN(changed) ? null : iso(changed).slice(0, 10) };
+  /** The names to compare: every registered supplier's. */
+  async #names(): Promise<string[]> {
+    const { results } = await this.deps.db.prepare("SELECT DISTINCT name FROM vendors ORDER BY name").all<{ name: string }>();
+    return results.map(({ name }) => name);
   }
 
-  /** What the list says about one name, now. */
+  /** Was every one of them compared with the list in use? */
+  async #compared(names: readonly string[]): Promise<boolean> {
+    const { results } = await this.deps.db.prepare("SELECT name FROM sanctions_results").all<{ name: string }>();
+    const compared = new Set(results.map((r) => r.name));
+    return names.every((name) => compared.has(name));
+  }
+
+  /** Bytes `first` to `last` of a file. */
+  async #ask(file: 0 | 1, first: number, last: number): Promise<Response> {
+    const response = await this.deps.fetch(FILES[file], { headers: { range: `bytes=${first}-${last}` }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    if (response.status === 206) return response;
+    // A whole file, or a web page: too much to read at once. Don't.
+    await response.body?.cancel();
+    // Past the end of what is now a shorter file.
+    if (response.status === 416) throw new Unusable("the files changed while they were read");
+    throw new Error(`the Treasury answered ${response.status}`);
+  }
+
+  /** What tells this version of a file from any other. */
+  async #etag(file: 0 | 1): Promise<string> {
+    const response = await this.#ask(file, 0, 0);
+    await response.body?.cancel();
+    const etag = response.headers.get("etag");
+    if (!etag) throw new Error("the Treasury's answer has no ETag");
+    return etag;
+  }
+
+  /** Read the next part into `p`. True when it was the last one of the last file. */
+  async #next(p: Progress, size_wanted: number): Promise<boolean> {
+    const response = await this.#ask(p.file, p.offset, p.offset + size_wanted - 1);
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
+    const etag = response.headers.get("etag");
+    const modified = Date.parse(response.headers.get("last-modified") ?? "");
+    if (!range || !etag || Number.isNaN(modified) || Number(range[1]) !== p.offset) throw new Unusable("the answer doesn't say which part of which file it is");
+    if (p.etags[p.file] !== etag) throw new Unusable("the files changed while they were read");
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const size = Number(range[3]);
+    if (bytes.length !== Number(range[2]) - p.offset + 1) throw new Error("the part arrived incomplete");
+    const ends = p.offset + bytes.length === size;
+    // The Treasury's files end with the old end-of-file mark. Without it, this is not all of the file.
+    if (ends && bytes.at(-1) !== 0x1a) throw new Unusable("the file has no end mark");
+    const length = ends ? bytes.length - 1 : bytes.lastIndexOf(0x0a) + 1;
+    if (length === 0 && !ends) throw new Unusable("a line is longer than a part");
+    const part = bytes.subarray(0, length);
+    readLines(p, new TextDecoder("utf-8", { fatal: true }).decode(part));
+
+    const before = new TextEncoder().encode(p.digest);
+    const joined = new Uint8Array(before.length + part.length);
+    joined.set(before);
+    joined.set(part, before.length);
+    p.digest = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", joined)));
+    // The newer of the two files' dates: either can change alone.
+    const date = iso(modified).slice(0, 10);
+    if (p.list_date === null || date > p.list_date) p.list_date = date;
+    p.offset += length;
+    if (!ends) return false;
+    if (p.file === 1) return true;
+    p.file = 1;
+    p.offset = 0;
+    return false;
+  }
+
+  /** What the list in use says about one name, now. */
   async screen(name: string): Promise<Screening> {
-    const current = await this.#current();
-    if (!current?.digest || !current.checked_at) return { result: "unavailable", list: { source: "OFAC_SDN", status: "missing" } };
-    const age = this.deps.now() - Date.parse(current.checked_at);
-    const list: SanctionsList = { source: "OFAC_SDN", status: age <= TOO_OLD_MS ? "current" : "too_old", checked_at: current.checked_at, digest: current.digest, ...(current.list_date ? { list_date: current.list_date } : {}) };
-    const found = await this.#compare(current.digest, name);
-    // Replaced or damaged while it was read: as good as no list.
-    if (!found) return { result: "unavailable", list: { source: "OFAC_SDN", status: "missing" } };
+    const row = await this.deps.db.prepare("SELECT l.digest, l.list_date, l.checked_at, r.result, r.entries_json FROM sanctions_list l LEFT JOIN sanctions_results r ON r.name = ? WHERE l.id = 1").bind(name).first<Pick<ListRow, "digest" | "list_date" | "checked_at"> & { result: NameResult["result"] | null; entries_json: string | null }>();
+    if (!row) return { result: "unavailable", list: { source: "OFAC_SDN", status: "missing" } };
+    const age = this.deps.now() - Date.parse(row.checked_at);
+    const current = age >= 0 && age <= TOO_OLD_MS;
+    const entries = JSON.parse(row.entries_json ?? "[]") as number[];
+    const list: SanctionsList = { source: "OFAC_SDN", status: current ? "current" : "too_old", checked_at: row.checked_at, list_date: row.list_date, digest: row.digest, ...(entries.length > 0 ? { entries } : {}) };
     // An old list can still tell that a name is on it. It can't tell that a name isn't.
-    const result = found.result === "clear" && list.status !== "current" ? "unavailable" : found.result;
-    return { result, list: { ...list, ...(found.entries.length > 0 ? { entries: found.entries } : {}) } };
-  }
-
-  async #compare(digest: string, name: string): Promise<NameResult | null> {
-    const stored = await this.deps.db.prepare("SELECT result, entries_json FROM sanctions_results WHERE digest = ? AND matcher = ? AND name = ?").bind(digest, MATCHER_VERSION, name).first<{ result: NameResult["result"]; entries_json: string }>();
-    if (stored) return { result: stored.result, entries: JSON.parse(stored.entries_json) as number[] };
-    if (warm?.digest !== digest) {
-      const { results } = await this.deps.db.prepare("SELECT body FROM sanctions_parts WHERE digest = ? ORDER BY part").bind(digest).all<{ body: string }>();
-      const body = results.map((r) => r.body).join("");
-      if ((await sha256b64uOf(body)) !== digest) return null;
-      warm = { digest, names: body.split("\n").map((line) => { const at = line.indexOf(" "); return { entry: Number(line.slice(0, at)), normalized: line.slice(at + 1) }; }) };
-    }
-    const found = compareName(name, warm.names);
-    await this.deps.db.prepare("INSERT INTO sanctions_results (digest, matcher, name, result, entries_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING").bind(digest, MATCHER_VERSION, name, found.result, JSON.stringify(found.entries)).run();
-    return found;
+    if (row.result === null || (row.result === "clear" && !current)) return { result: "unavailable", list };
+    return { result: row.result, list };
   }
 }

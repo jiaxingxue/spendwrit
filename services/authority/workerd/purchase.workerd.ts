@@ -319,22 +319,29 @@ describe("a whole purchase on a preview", () => {
     expect(await one("SELECT state FROM payment_cards WHERE card_ref = ?", seen.token!)).toEqual({ state: "revoked" });
   });
 
-  it("reads the Treasury's list again when a visitor opens the page and it is a day old", async () => {
-    const before = await one("SELECT digest FROM sanctions_state");
-    await (await db()).prepare("UPDATE sanctions_state SET checked_at = '2026-12-01T00:00:00Z'").run();
+  it("reads the Treasury's list again on its timer, part by part, once it is a day old", async () => {
+    const day = new Date(Date.now() - 25 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    await (await db()).prepare(`UPDATE sanctions_list SET checked_at = '${day}'`).run();
     // Invented entries, as many as the real list needs to be believed.
-    const rows = (n: number, line: (i: number) => string) => `${Array.from({ length: n }, (_, i) => line(i + 1)).join("\r\n")}\r\n\u001a`;
-    const sdn = rows(12_000, (i) => `${i},"SYNTHETIC ENTRY ${i}",-0- ,"SYNTH",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- `);
-    const alt = rows(6_000, (i) => `${i},${i},"aka","OTHER SYNTHETIC NAME ${i}",-0- `);
-    intercept = async (request, deliver) => (request.url.endsWith("/SDN.CSV") ? new Response(sdn) : request.url.endsWith("/ALT.CSV") ? new Response(alt) : deliver());
+    const rows = (n: number, line: (i: number) => string) => `${Array.from({ length: n }, (_, i) => `${line(i + 1)}\r\n`).join("")}\u001a`;
+    const files: Record<string, string> = {
+      SDN: rows(12_000, (i) => `${i},"SYNTHETIC ENTRY ${i}",-0- ,"SYNTH",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- `),
+      ALT: rows(6_000, (i) => `${i},${i},"aka","OTHER SYNTHETIC NAME ${i}",-0- `)
+    };
+    intercept = async (request, deliver) => {
+      const file = files[/^https:\/\/sanctionslistservice\.ofac\.treas\.gov\/api\/PublicationPreview\/exports\/(SDN|ALT)\.CSV$/.exec(request.url)?.[1] ?? ""];
+      if (file === undefined) return deliver();
+      const [first, last] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range!)!.slice(1).map(Number) as [number, number];
+      const part = file.slice(first, last + 1);
+      return new Response(part, { status: 206, headers: { etag: `"${file.length}"`, "content-range": `bytes ${first}-${first + part.length - 1}/${file.length}`, "last-modified": "Fri, 18 Dec 2026 16:32:31 GMT" } });
+    };
+    // Opening the page or buying reads nothing from the Treasury.
     await visitor().call(null, "POST", "/api/session", { body: { role: "requester" }, headers: { origin: BUYER } });
-    let now = before;
-    for (let i = 0; i < 100 && now?.digest === before?.digest; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-      now = await one("SELECT s.digest, l.names FROM sanctions_state s JOIN sanctions_lists l ON l.digest = s.digest");
-    }
-    expect(now).toMatchObject({ names: 18_000 });
-    expect(outbound.map((r) => r.url).filter((u) => u.includes("treas.gov")).sort()).toEqual(["ALT", "SDN"].map((f) => `https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/${f}.CSV`));
+    expect(outbound.filter((r) => r.url.includes("treas.gov"))).toEqual([]);
+    const authority = await mf.getWorker("authority");
+    const list = () => one("SELECT entries, other_names, list_date, checked_at FROM sanctions_list");
+    for (let i = 0; i < 60 && (await list())?.entries !== 12_000; i++) await authority.scheduled({ cron: "* * * * *" });
+    expect(await list()).toMatchObject({ entries: 12_000, other_names: 6_000, list_date: "2026-12-18" });
     // And a purchase goes through on it.
     expect((await purchase(visitor())).status.state).toBe("paid");
   });

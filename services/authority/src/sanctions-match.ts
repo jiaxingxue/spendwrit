@@ -8,32 +8,26 @@
  */
 import type { OfacResult } from "@spendwrit/contracts";
 
-/** Raise this when the rules below change: stored results of an older version are then not used. */
-export const MATCHER_VERSION = 1;
-
-/** A name on the list: the Treasury's own number for the entry, and one of its names. */
-export interface ListedName {
-  entry: number;
-  name: string;
-}
-
 export interface NameResult {
   result: Exclude<OfacResult, "unavailable">;
-  /** The Treasury's entry numbers behind a match or near match, lowest first, at most MAX_ENTRIES. */
+  /** The Treasury's entry numbers behind a match or near match, at most MAX_ENTRIES. */
   entries: number[];
 }
 
 const MAX_ENTRIES = 5;
 /** At most this share of the letters may differ in a near match. */
 const MAX_DIFFERENCE = 0.15;
+
+/** Raise this when the rules below change: every name is then compared again. */
+export const MATCHER_VERSION = 1;
+
 const LEGAL_FORMS = new Set("AG AS BV CO COMPANY CORP CORPORATION GMBH INC INCORPORATED JSC LIMITED LLC LLP LTD NV OAO OOO PJSC PLC PTE PTY SA SAL SARL SPA SRL".split(" "));
 
 /** Upper case, no accents, no punctuation, single spaces. The demo's "(synthetic)" label is no part of a name. */
 export function normalizeName(name: string): string {
-  return name
+  const plain = /^[\x20-\x7e]*$/.test(name) ? name : name.normalize("NFKD").replace(/\p{M}/gu, "");
+  return plain
     .replace(/\(synthetic\)/gi, " ")
-    .normalize("NFKD")
-    .replace(/\p{M}/gu, "")
     .toUpperCase()
     .replace(/&/g, " AND ")
     .replace(/['’.]/g, "")
@@ -43,18 +37,22 @@ export function normalizeName(name: string): string {
 
 interface Forms {
   sorted: string;
-  /** Without legal forms, in the order written and sorted. */
+  /** Without legal forms and "the". */
   core: string[];
-  written: string;
-  coreSorted: string;
+  /** The core in the order written, and in alphabetical order, both with no spaces. */
+  joined: string;
+  joinedSorted: string;
 }
 
 function forms(normalized: string): Forms {
   const words = normalized.split(" ");
-  const kept = words.filter((w) => !LEGAL_FORMS.has(w));
+  const kept = words.filter((w) => !LEGAL_FORMS.has(w) && w !== "THE");
   const core = kept.length > 0 ? kept : words;
-  return { sorted: [...words].sort().join(" "), core, written: core.join(" "), coreSorted: [...core].sort().join(" ") };
+  return { sorted: [...words].sort().join(" "), core, joined: core.join(""), joinedSorted: [...core].sort().join("") };
 }
+
+/** How many letters may differ between two names that are still alike. */
+const allowed = (length: number) => (length < 5 ? 0 : Math.max(1, Math.floor(length * MAX_DIFFERENCE)));
 
 /** Edit distance (a swap of two neighbours counts once), or `limit + 1` as soon as it must be more than `limit`. */
 function distance(a: string, b: string, limit: number): number {
@@ -78,32 +76,30 @@ function distance(a: string, b: string, limit: number): number {
 }
 
 function alike(a: string, b: string): boolean {
-  const limit = Math.floor(Math.max(a.length, b.length) * MAX_DIFFERENCE);
+  const limit = allowed(Math.max(a.length, b.length));
   return distance(a, b, limit) <= limit;
 }
 
-/** All words of the shorter name are in the longer one. One word alone counts only as the first word of the other, and if it is long enough to mean something. */
+/** All words of the shorter name are in the longer one. One word alone counts only if it is long enough to mean something. */
 function contains(a: readonly string[], b: readonly string[]): boolean {
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  if (short.length === 1) return short[0]!.length >= 5 && long[0] === short[0];
-  return short.join("").length >= 8 && short.every((w) => long.includes(w));
+  return short.join("").length >= (short.length === 1 ? 5 : 8) && short.every((w) => long.includes(w));
 }
 
 /**
  * A quick look that rules most of a long list out before the real comparison, and never rules out a name
  * that would have matched: every match shares a word with the name, or lacks few of its letters.
  */
-function worthComparing(core: readonly string[]): (normalized: string) => boolean {
-  const letters = core.join("");
+function worthComparing({ core, joined }: Forms): (normalized: string) => boolean {
   const wanted = new Map<number, number>();
-  for (let i = 0; i < letters.length; i++) wanted.set(letters.charCodeAt(i), (wanted.get(letters.charCodeAt(i)) ?? 0) + 1);
-  // The longer of two names that are alike is at most this much longer, spaces included.
-  const most = Math.ceil((core.join(" ").length / (1 - MAX_DIFFERENCE)) * MAX_DIFFERENCE) + 1;
+  for (let i = 0; i < joined.length; i++) wanted.set(joined.charCodeAt(i), (wanted.get(joined.charCodeAt(i)) ?? 0) + 1);
+  const most = allowed(Math.ceil(joined.length / (1 - MAX_DIFFERENCE)) + 1);
   const left = new Map<number, number>();
   return (normalized) => {
     if (core.some((word) => normalized.includes(word))) return true;
+    if (normalized.length < joined.length - most) return false;
     for (const [letter, n] of wanted) left.set(letter, n);
-    let missing = letters.length;
+    let missing = joined.length;
     for (let i = 0; i < normalized.length; i++) {
       const n = left.get(normalized.charCodeAt(i));
       if (n) {
@@ -115,20 +111,34 @@ function worthComparing(core: readonly string[]): (normalized: string) => boolea
   };
 }
 
-/** Compare one name with every name on the list. A name with no letter or digit can't be cleared. */
-export function compareName(name: string, list: Iterable<{ entry: number; normalized: string }>): NameResult {
-  const wanted = normalizeName(name);
-  if (wanted === "") return { result: "grey_band", entries: [] };
-  const x = forms(wanted);
-  const candidate = worthComparing(x.core);
-  const same = new Set<number>();
-  const near = new Set<number>();
-  for (const { entry, normalized } of list) {
-    if (!candidate(normalized)) continue;
-    const y = forms(normalized);
-    if (x.sorted === y.sorted) same.add(entry);
-    else if (x.coreSorted === y.coreSorted || contains(x.core, y.core) || alike(x.written, y.written) || alike(x.coreSorted, y.coreSorted)) near.add(entry);
+/** Compares one supplier's name with the list, a name at a time, and keeps what it found. */
+export class NameCheck {
+  readonly #name: Forms | null;
+  readonly #candidate: (normalized: string) => boolean;
+
+  constructor(name: string, private readonly found: { same: number[]; near: number[] } = { same: [], near: [] }) {
+    const normalized = normalizeName(name);
+    this.#name = normalized === "" ? null : forms(normalized);
+    this.#candidate = this.#name ? worthComparing(this.#name) : () => false;
   }
-  const found = same.size > 0 ? same : near;
-  return { result: same.size > 0 ? "match" : near.size > 0 ? "grey_band" : "clear", entries: [...found].sort((a, b) => a - b).slice(0, MAX_ENTRIES) };
+
+  /** `normalized`: a name on the list, through normalizeName. */
+  compare(entry: number, normalized: string): void {
+    const x = this.#name;
+    if (!x || !this.#candidate(normalized)) return;
+    const y = forms(normalized);
+    const to = x.sorted === y.sorted ? this.found.same : x.joinedSorted === y.joinedSorted || contains(x.core, y.core) || alike(x.joined, y.joined) || alike(x.joinedSorted, y.joinedSorted) ? this.found.near : null;
+    if (to && to.length < MAX_ENTRIES && !to.includes(entry)) to.push(entry);
+  }
+
+  /** What was found so far, to go on from later. */
+  get progress(): { same: number[]; near: number[] } {
+    return this.found;
+  }
+
+  /** The answer, once every name was compared. A name with no letter or digit can't be cleared. */
+  get result(): NameResult {
+    const { same, near } = this.found;
+    return { result: same.length > 0 ? "match" : near.length > 0 || !this.#name ? "grey_band" : "clear", entries: same.length > 0 ? same : near };
+  }
 }

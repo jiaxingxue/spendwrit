@@ -84,7 +84,7 @@ export async function purchaseSummary(store: Store, receipts: ReceiptLog, person
   // As signed: the newest receipt that chose a supplier, else a quote's, one with entries first.
   const screened = (
     await store.db
-      .prepare(`SELECT json_extract(receipt_json, '$.sanctions_list') AS list FROM receipts WHERE request_id = ? AND org_id = ? AND demo_run = ? AND event IN ('award_made', 'quote_received') AND list IS NOT NULL ORDER BY event = 'award_made' DESC, json_extract(list, '$.entries') IS NOT NULL DESC, seq DESC LIMIT 1`)
+      .prepare(`SELECT json_extract(receipt_json, '$.sanctions_list') AS list FROM receipts WHERE request_id = ? AND org_id = ? AND demo_run = ? AND event IN ('checkout_signed', 'award_made', 'quote_received') AND list IS NOT NULL ORDER BY event = 'checkout_signed' DESC, event = 'award_made' DESC, json_extract(list, '$.entries') IS NOT NULL DESC, seq DESC LIMIT 1`)
       .bind(rows[0]?.request_id ?? "", org_id, demo_run)
       .first<{ list: string }>()
   )?.list;

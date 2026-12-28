@@ -42,7 +42,7 @@ function money(amount: Receipt["amount"]): string {
 function sanctions(list: Receipt["sanctions_list"]): string | null {
   if (!list) return null;
   if (!list.checked_at) return "No sanctions list was available.";
-  return `US Treasury sanctions list${list.list_date ? ` of ${list.list_date}` : ""}, read ${when(list.checked_at)}${list.status === "current" ? "" : ", too old to clear a name"}${list.entries?.length ? `. Close or equal to entry ${list.entries.join(", ")}` : ""}.`;
+  return `US Treasury sanctions list${list.list_date ? ` of ${list.list_date}` : ""}, last checked with the Treasury ${when(list.checked_at)}${list.status === "current" ? "" : ", too old to clear a name"}${list.entries?.length ? `. Close or equal to entry ${list.entries.join(", ")}` : ""}.`;
 }
 
 /** A receipt's time in the visitor's own time zone: "30 January 2027, 5:00:12 PM". Anything else as it is. */

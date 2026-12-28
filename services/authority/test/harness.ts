@@ -13,7 +13,7 @@ import { Checkout } from "../src/checkout.js";
 import { GoodsReceipts } from "../src/goods.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { base64url, type IdPrefix, type IdSource } from "../src/ids.js";
-import { REFRESH_AFTER_MS, Sanctions, type SanctionsDeps } from "../src/sanctions.js";
+import { REFRESH_AFTER_MS, Sanctions } from "../src/sanctions.js";
 import { loadList } from "./sanctions-support.js";
 import { AuthorityService } from "../src/service.js";
 import { QuickBooks, type QuickBooksDeps } from "../src/quickbooks.js";
@@ -69,8 +69,6 @@ export interface HarnessOptions {
   notes?: Record<string, string>;
   /** Names on the sanctions list, read just now. Null: there is no list. Default: one that no supplier is on. */
   sanctioned?: readonly string[] | null;
-  /** How the list is read again. Default: it isn't. */
-  sanctions?: Partial<SanctionsDeps>;
   supplierTimeoutMs?: number;
   jevDeadlineMs?: number;
   /** Wraps the real policy engine (for example, to record its inputs). */
@@ -91,16 +89,15 @@ export const SIM_SECRET = "synthetic-simnet-secret-for-unit-tests-only";
 export function harness(options: HarnessOptions = {}) {
   const d1 = migratedDb();
   const clock = { now: T0 };
-  const list = new Sanctions({ db: d1, now: () => clock.now, fetch: null, ...options.sanctions });
-  // Stands in for the daily read, however far a test moves the clock. Tests of the read itself set `sanctions`.
+  const list = new Sanctions({ db: d1, now: () => clock.now, fetch: () => Promise.reject(new Error("no Treasury in these tests")) });
+  // Stands in for the daily read, however far a test moves the clock.
   let read = -Infinity;
   const readDaily = async () => {
-    if (options.sanctioned === null || options.sanctions || clock.now - read < REFRESH_AFTER_MS) return;
+    if (options.sanctioned === null || clock.now - read < REFRESH_AFTER_MS) return;
     read = clock.now;
     await loadList(d1, clock.now, options.sanctioned);
   };
   const sanctions = {
-    refreshIfDue: async () => (await readDaily(), list.refreshIfDue()),
     screen: async (name: string) => (await readDaily(), list.screen(name))
   };
   const receipts = new TestReceiptLog(d1);
@@ -124,7 +121,7 @@ export function harness(options: HarnessOptions = {}) {
   });
   const ledger = new InMemoryNonceStore(() => Math.floor(clock.now / 1000));
   const quickbooks = options.quickbooks ? new QuickBooks({ ...options.quickbooks, store, receipts, ids, now: () => clock.now, origin: "https://spendwrit-buyer.pages.dev", sleep: () => new Promise((resolve) => setTimeout(resolve, 1)) }) : null;
-  const checkout = new Checkout({ ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}), store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger, evaluateAllowance: (id) => service.evaluateAllowance(id) });
+  const checkout = new Checkout({ ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}), store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger, evaluateAllowance: (id) => service.evaluateAllowance(id), screenSupplier: (supplier) => service.screenSupplier(supplier) });
   const service: AuthorityService = new AuthorityService({
     store,
     engine: (options.engine ?? ((e) => e))(createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-0.1.0+test" })),

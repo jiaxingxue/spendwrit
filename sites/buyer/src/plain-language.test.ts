@@ -81,7 +81,7 @@ describe("the sanctions check in words", () => {
 
   it("says which list, how old it is, and where to look an entry up", () => {
     expect(note(undefined)).toBeNull();
-    expect(note(list)).toEqual({ text: "Sanctions check: compared with the US Treasury's list of 11 January 2027, last read on 12 January 2027.", links: [] });
+    expect(note(list)).toEqual({ text: "Sanctions check: compared with the US Treasury's list of 11 January 2027, last checked with the Treasury on 12 January 2027.", links: [] });
     expect(note({ ...list, status: "too_old" }).text).toMatch(/too old to clear a name/);
     expect(note({ source: "OFAC_SDN", status: "missing" }).text).toBe("Sanctions check: there was no list to check against.");
     expect(note({ ...list, entries: [900001, "javascript:x"] })).toEqual({ text: expect.stringContaining("Look at entry 900001 on the Treasury's site."), links: ["https://sanctionssearch.ofac.treas.gov/Details.aspx?id=900001"] });

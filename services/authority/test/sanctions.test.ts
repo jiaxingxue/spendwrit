@@ -1,13 +1,12 @@
 /** The sanctions check: the matcher, reading the Treasury's files, and what each result does to a purchase. Every listed name is invented. */
 import { describe, expect, it } from "vitest";
-import { compareName, normalizeName } from "../src/sanctions-match.js";
-import { ALT_URL, csvRows, readFiles, Sanctions, SDN_URL } from "../src/sanctions.js";
-import { harness, MANAGER, requestId, STAPLER, T0, type HarnessOptions } from "./harness.js";
-import { listed, loadList, SYNTHETIC_LIST } from "./sanctions-support.js";
+import { FILES, Sanctions } from "../src/sanctions.js";
+import { CHAIRS, harness, MANAGER, requestId, STAPLER, T0, type HarnessOptions } from "./harness.js";
+import { compare, loadList, SYNTHETIC_LIST } from "./sanctions-support.js";
 import { migratedDb } from "./sqlite-d1.js";
 
 const HOUR = 3_600_000;
-const compare = (name: string, list: string[]) => compareName(name, listed(list).map(({ entry, name }) => ({ entry, normalized: normalizeName(name) })));
+const MINUTE = 60_000;
 
 describe("comparing names", () => {
   it.each([
@@ -25,7 +24,12 @@ describe("comparing names", () => {
     ["a misspelling", "Zzyzx Imagniary Holdngs Ltd", "ZZYZX IMAGINARY HOLDINGS LTD"],
     ["words run together", "Zzyzx ImaginaryHoldings Ltd", "ZZYZX IMAGINARY HOLDINGS LTD"],
     ["extra words", "Zzyzx Imaginary Holdings Office Supplies", "ZZYZX IMAGINARY HOLDINGS LTD"],
-    ["one telling word", "Zzyzxco Trading", "ZZYZXCO"]
+    ["one telling word", "Zzyzxco Trading", "ZZYZXCO"],
+    ["one telling word, not the first", "Trading Zzyzxco", "ZZYZXCO"],
+    ["a leading The", "The Zzyzxco Company", "ZZYZXCO"],
+    ["a word split in two", "Qo-Vexim", "QOVEXIM"],
+    ["one letter in a short name", "Zylqa", "ZILQA"],
+    ["other word order and a misspelling", "Holdngs Imaginary Zzyzx", "ZZYZX IMAGINARY HOLDINGS LTD"]
   ])("%s is a near match", (_, name, entry) => {
     expect(compare(name, [entry])).toEqual({ result: "grey_band", entries: [900_001] });
   });
@@ -39,92 +43,177 @@ describe("comparing names", () => {
 });
 
 /** Files shaped like the Treasury's: no header, "-0- " for nothing, an old end-of-file mark. */
-const sdnFile = (rows: [number, string, string][]) => `${rows.map(([n, name, type]) => `${n},"${name}",${type === "" ? "-0- " : `"${type}"`},"SYNTH",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,"Says ""nothing"", really."`).join("\r\n")}\r\n\u001a`;
-const altFile = (rows: [number, string][]) => `${rows.map(([n, name], i) => `${n},${i + 1},"aka","${name}",-0- `).join("\r\n")}\r\n\u001a`;
-const SDN = sdnFile([[11, "SYNTHETIC SDN ENTRY 0001", ""], [12, "EXAMPLE, Placeholder Q.", "individual"], [13, "IMAGINARY BOAT", "vessel"]]);
-const ALT = altFile([[11, "ZZYZX IMAGINARY HOLDINGS"], [13, "OTHER BOAT"]]);
-const LEAST = { entries: 3, other: 2 };
+const sdnFile = (rows: [number, string, string][]) => `${rows.map(([n, name, type]) => `${n},"${name}",${type === "" ? "-0- " : `"${type}"`},"SYNTH",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,"Says ""nothing"", really."\r\n`).join("")}\u001a`;
+const altFile = (rows: [number, string][]) => `${rows.map(([n, name], i) => `${n},${i + 1},"aka","${name}",-0- \r\n`).join("")}\u001a`;
+const SDN = sdnFile([[11, "SYNTHETIC SDN ENTRY 0001", ""], [12, "EXAMPLE, Placeholder Q.", "individual"], [13, "SUPPLIER B IT EQUIPMENT", "vessel"]]);
+const ALT = altFile([[11, "SUPPLIER A OFFICE FURNITURE"], [13, "SUPPLIER B IT EQUIPMENT"]]);
+const A = "Supplier A Office Furniture (synthetic)";
+const B = "Supplier B IT Equipment (synthetic)";
 
-describe("the Treasury's files", () => {
-  it("gives every name of every company and person, and leaves out vessels", () => {
-    expect(readFiles(SDN, ALT, LEAST)).toEqual([{ entry: 11, name: "SYNTHETIC SDN ENTRY 0001" }, { entry: 12, name: "EXAMPLE, Placeholder Q." }, { entry: 11, name: "ZZYZX IMAGINARY HOLDINGS" }]);
-    expect(csvRows('1,"a ""b"", c",-0- \n')).toEqual([["1", 'a "b", c', "-0-"]]);
-  });
-
-  it.each([
-    ["cut off inside a name", SDN.slice(0, 60), ALT],
-    ["cut off inside a line", SDN.slice(0, -3), ALT],
-    ["a web page", "<!doctype html>\n<title>Down for maintenance</title>\n", ALT],
-    ["nothing", "", ALT],
-    ["too few entries", sdnFile([[11, "SYNTHETIC SDN ENTRY 0001", ""]]), altFile([[11, "A"], [11, "B"]])],
-    ["another name of no entry", SDN, altFile([[11, "A"], [99, "B"]])]
-  ])("refuses %s", (_, sdn, alt) => {
-    expect(() => readFiles(sdn, alt, LEAST)).toThrow();
-  });
-
-  it("refuses a file that is far smaller than the real one", () => {
-    expect(() => readFiles(SDN, ALT)).toThrow(/only 3 entries/);
-  });
-});
-
-function treasury(answer: (url: string) => Response = (url) => new Response(url === SDN_URL ? SDN : ALT, { headers: { "last-modified": "Tue, 12 Jan 2027 15:00:00 GMT" } })) {
+/** The timer, the Treasury and a database with the registered suppliers. */
+function treasury() {
   const clock = { now: T0 };
   const db = migratedDb();
   const asked: string[] = [];
-  const state = { answer };
-  const sanctions = new Sanctions({ db, now: () => clock.now, fetch: async (url) => (asked.push(url), state.answer(url)), least: LEAST });
-  return { clock, db, asked, state, sanctions };
+  const site: { files: [string, string]; version: number; answer?: () => Response } = { files: [SDN, ALT], version: 1 };
+  const t = Object.assign(site, {
+    clock,
+    db,
+    asked,
+    sanctions: new Sanctions({
+      db,
+      now: () => clock.now,
+      part_bytes: 40_000,
+      least: { entries: 3, other_names: 2 },
+      fetch: async (url, init) => {
+        const range = (init.headers as Record<string, string>).range!;
+        asked.push(range);
+        if (site.answer) return site.answer();
+        const file = site.files[FILES.indexOf(url as (typeof FILES)[number])]!;
+        const [first, last] = /(\d+)-(\d+)/.exec(range)!.slice(1).map(Number) as [number, number];
+        if (first >= file.length) return new Response(null, { status: 416 });
+        const part = file.slice(first, last + 1);
+        return new Response(part, { status: 206, headers: { etag: `"${file.length}-${site.version}"`, "content-range": `bytes ${first}-${first + part.length - 1}/${file.length}`, "last-modified": "Tue, 12 Jan 2027 15:00:00 GMT" } });
+      }
+    }),
+    /** One tick a minute until something other than a part was read. */
+    async run(): Promise<string> {
+      for (let i = 0; i < 2000; i++) {
+        const result = await this.sanctions.readPart();
+        if (result !== "read") return result;
+        clock.now += MINUTE;
+      }
+      throw new Error("the read never ended");
+    }
+  });
+  return t;
 }
+type Treasury = ReturnType<typeof treasury>;
+const row = (t: Treasury) => t.db.prepare("SELECT * FROM sanctions_read").first<{ progress_json: string | null; next_at: string; failures: number }>();
 
-describe("reading the list every day", () => {
-  it("reads both files once, whoever asks, and again only when a day has passed", async () => {
+describe("reading the list", () => {
+  it("reads both files, leaves out vessels, and stores no name that is on the list", async () => {
     const t = treasury();
-    await Promise.all([t.sanctions.refreshIfDue(), t.sanctions.refreshIfDue()]);
-    expect(t.asked.sort()).toEqual([ALT_URL, SDN_URL]);
-    expect(await t.sanctions.screen("Zzyzx Imaginary Holdings")).toEqual({ result: "match", list: { source: "OFAC_SDN", status: "current", list_date: "2027-01-12", checked_at: "2027-01-13T17:00:00Z", digest: expect.stringMatching(/^[\w-]{43}$/), entries: [11] } });
-    expect(await t.sanctions.screen("Imaginary Boat")).toMatchObject({ result: "clear" });
-    t.clock.now += 23 * HOUR;
-    await t.sanctions.refreshIfDue();
-    expect(t.asked).toHaveLength(2);
-    t.clock.now += HOUR;
-    t.state.answer = (url) => new Response(url === SDN_URL ? sdnFile([[21, "NEW SYNTHETIC ENTRY", ""], [22, "X IMAGINARY", ""], [23, "Y IMAGINARY", ""]]) : altFile([[21, "A SYNTHETIC"], [22, "B SYNTHETIC"]]));
-    await t.sanctions.refreshIfDue();
-    expect(t.asked).toHaveLength(4);
-    expect((await t.sanctions.screen("Zzyzx Imaginary Holdings")).result).toBe("clear");
-    const now = await t.sanctions.screen("New Synthetic Entry");
-    expect(now).toMatchObject({ result: "match", list: { checked_at: "2027-01-14T17:00:00Z", entries: [21] } });
-    expect(now.list).not.toHaveProperty("list_date");
-    expect(await t.db.prepare("SELECT COUNT(DISTINCT digest) AS n FROM sanctions_parts").first()).toEqual({ n: 1 });
+    expect(await t.sanctions.screen(A)).toEqual({ result: "unavailable", list: { source: "OFAC_SDN", status: "missing" } });
+    expect(await t.sanctions.readPart()).toBe("read");
+    // Half a list is no list.
+    expect((await t.sanctions.screen(B)).result).toBe("unavailable");
+    expect(await t.run()).toBe("finished");
+    expect(await t.sanctions.screen(A)).toMatchObject({ result: "match", list: { status: "current", list_date: "2027-01-12", checked_at: "2027-01-13T17:00:00Z", entries: [11] } });
+    expect(await t.sanctions.screen(B)).toMatchObject({ result: "clear", list: { status: "current" } });
+    // A name it was never compared with is not clear.
+    expect((await t.sanctions.screen("Unregistered Synthetic Shop")).result).toBe("unavailable");
+    expect(JSON.stringify(await Promise.all(["sanctions_list", "sanctions_results", "sanctions_read"].map((x) => t.db.prepare(`SELECT * FROM ${x}`).all())))).not.toMatch(/PLACEHOLDER|SDN ENTRY/i);
   });
 
-  it.each([
-    ["an error", () => new Response("no", { status: 503 })],
-    ["a cut-off file", () => new Response(SDN.slice(0, 60))],
-    ["no answer", () => { throw new Error("network"); }]
-  ])("keeps the old list on %s, tries again later, and stops clearing names once it is two days old", async (_, bad) => {
+  it("gives the same answer whatever the parts, and misses no line where two of them meet", async () => {
+    const rows = Array.from({ length: 3000 }, (_, i): [number, string, string] => [i + 1, `SYNTHETIC ENTRY ${i + 1}`, ""]);
+    rows[1499] = [1500, "SUPPLIER C GENERAL SUPPLIES", ""];
     const t = treasury();
-    await t.sanctions.refreshIfDue();
-    t.state.answer = bad;
-    t.clock.now += 47 * HOUR;
-    await t.sanctions.refreshIfDue();
-    await t.sanctions.refreshIfDue();
-    expect(t.asked).toHaveLength(4);
-    expect((await t.sanctions.screen("Supplier A")).result).toBe("clear");
-    t.clock.now += 2 * HOUR;
-    expect(await t.sanctions.screen("Supplier A")).toMatchObject({ result: "unavailable", list: { status: "too_old", checked_at: "2027-01-13T17:00:00Z" } });
-    // An old list still says who was on it.
-    expect(await t.sanctions.screen("Zzyzx Imaginary Holdings")).toMatchObject({ result: "match", list: { status: "too_old" } });
-    t.state.answer = (url) => new Response(url === SDN_URL ? SDN : ALT);
-    await t.sanctions.refreshIfDue();
-    expect((await t.sanctions.screen("Supplier A")).result).toBe("clear");
+    t.files = [sdnFile(rows), ALT];
+    expect(await t.run()).toBe("finished");
+    expect(t.asked.length).toBeGreaterThan(8);
+    expect(await t.db.prepare("SELECT entries, other_names FROM sanctions_list").first()).toEqual({ entries: 3000, other_names: 2 });
+    expect(await t.sanctions.screen("Supplier C General Supplies (synthetic)")).toMatchObject({ result: "match", list: { entries: [1500] } });
   });
 
-  it("clears nobody with no list, or with a stored list that is damaged", async () => {
+  it("asks once a day, and when nothing changed writes only the time of the check", async () => {
     const t = treasury();
-    expect(await t.sanctions.screen("Supplier A")).toEqual({ result: "unavailable", list: { source: "OFAC_SDN", status: "missing" } });
-    await loadList(t.db, t.clock.now, ["DAMAGED SYNTHETIC LIST", "SECOND ENTRY"]);
-    await t.db.prepare("UPDATE sanctions_parts SET body = 'x'").run();
-    expect((await t.sanctions.screen("Supplier A")).result).toBe("unavailable");
+    await t.run();
+    const digest = (await t.sanctions.screen(B)).list.digest;
+    t.asked.length = 0;
+    t.clock.now = T0 + 23 * HOUR;
+    expect(await t.sanctions.readPart()).toBe("idle");
+    expect(t.asked).toEqual([]);
+    t.clock.now = T0 + 24 * HOUR;
+    expect(await t.sanctions.readPart()).toBe("unchanged");
+    expect(t.asked).toEqual(["bytes=0-0", "bytes=0-0"]);
+    expect((await t.sanctions.screen(B)).list).toMatchObject({ checked_at: "2027-01-14T17:00:00Z", digest });
+    expect(await t.sanctions.readPart()).toBe("idle");
+  });
+
+  it("reads it again when a file changed or a supplier was added, and uses the old list until then", async () => {
+    const t = treasury();
+    await t.run();
+    t.files[1] = altFile([[11, "SOMETHING SYNTHETIC"], [12, "SUPPLIER B IT EQUIPMENT"]]);
+    t.version = 2;
+    t.clock.now = T0 + 24 * HOUR;
+    expect(await t.sanctions.readPart()).toBe("read");
+    expect((await t.sanctions.screen(A)).result).toBe("match");
+    expect((await t.sanctions.screen(B)).result).toBe("clear");
+    expect(await t.run()).toBe("finished");
+    expect((await t.sanctions.screen(A)).result).toBe("clear");
+    expect(await t.sanctions.screen(B)).toMatchObject({ result: "match", list: { entries: [12] } });
+    await t.db.prepare("DELETE FROM sanctions_results WHERE name = ?").bind(A).run();
+    t.clock.now += 24 * HOUR;
+    expect(await t.sanctions.readPart()).toBe("read");
+  });
+
+  it("lets only one of two calls at the same moment go on", async () => {
+    const t = treasury();
+    expect((await Promise.all([t.sanctions.readPart(), t.sanctions.readPart()])).sort()).toEqual(["idle", "read"]);
+  });
+
+  it.each<[string, (t: Treasury) => void, boolean]>([
+    ["an error", (t) => (t.answer = () => new Response("no", { status: 503 })), true],
+    ["a whole file instead of a part", (t) => (t.answer = () => new Response(SDN)), true],
+    ["no answer", (t) => (t.answer = () => { throw new Error("network"); }), true],
+    ["a web page", (t) => (t.files[1] = "<!doctype html>\n<title>Down for maintenance</title>\n"), false],
+    ["a file cut off inside a line", (t) => (t.files[1] = ALT.slice(0, -5)), false],
+    ["a file cut off between two lines", (t) => (t.files[1] = `${ALT.slice(0, ALT.indexOf("\n") + 1)}`), false],
+    ["far fewer names", (t) => (t.files[1] = altFile([[11, "A"]])), false],
+    ["a file that changes halfway", (t) => (t.version = 3), false]
+  ])("keeps the old list on %s, and waits longer after each failure", async (_, breakIt, keeps) => {
+    const t = treasury();
+    await t.run();
+    t.version = 2;
+    t.clock.now = T0 + 24 * HOUR;
+    expect(await t.sanctions.readPart()).toBe("read");
+    breakIt(t);
+    expect(await t.run()).toBe("failed");
+    expect((await row(t))!.progress_json !== null).toBe(keeps);
+    expect((await t.sanctions.screen(A)).result).toBe("match");
+    expect((await t.sanctions.screen(B)).result).toBe("clear");
+    expect(await t.sanctions.readPart()).toBe("idle");
+    t.clock.now += 5 * MINUTE;
+    expect(await t.sanctions.readPart()).not.toBe("idle");
+  });
+
+  it("asks a Treasury that never answers at most 20 times a day", async () => {
+    const t = treasury();
+    t.answer = () => new Response("no", { status: 503 });
+    for (let i = 0; i < 1440; i++) {
+      await t.sanctions.readPart();
+      t.clock.now += MINUTE;
+    }
+    expect(t.asked.length).toBeGreaterThan(5);
+    expect(t.asked.length).toBeLessThan(20);
+  });
+
+  it("goes on with smaller parts after a call that was cut short", async () => {
+    const t = treasury();
+    t.files[0] = sdnFile(Array.from({ length: 3000 }, (_, i) => [i + 1, `SYNTHETIC ENTRY ${i + 1}`, ""]));
+    expect(await t.sanctions.readPart()).toBe("read");
+    const { progress_json } = (await row(t))!;
+    // What such a call leaves behind: its claim, and nothing else.
+    await t.db.prepare("UPDATE sanctions_read SET failures = 1, next_at = '2027-01-13T17:05:00Z'").run();
+    expect(await t.sanctions.readPart()).toBe("idle");
+    t.clock.now += 5 * MINUTE;
+    expect(await t.sanctions.readPart()).toBe("read");
+    const { offset } = JSON.parse(progress_json!) as { offset: number };
+    expect(t.asked.at(-1)).toBe(`bytes=${offset}-${offset + 20_000 - 1}`);
+    expect(await t.run()).toBe("finished");
+    expect((await row(t))!.failures).toBe(0);
+  });
+
+  it("clears nobody once the list is too old, and still says who was on it", async () => {
+    const t = treasury();
+    await t.run();
+    t.clock.now = T0 + 47 * HOUR;
+    expect((await t.sanctions.screen(B)).result).toBe("clear");
+    t.clock.now += MINUTE;
+    expect(await t.sanctions.screen(B)).toMatchObject({ result: "unavailable", list: { status: "too_old", checked_at: "2027-01-13T17:00:00Z" } });
+    expect(await t.sanctions.screen(A)).toMatchObject({ result: "match", list: { status: "too_old" } });
   });
 });
 
@@ -188,5 +277,22 @@ describe("a purchase and the sanctions list", () => {
     const refused = await h.call("POST", `/api/approvals/${card!.card_id}/decision`, { persona: OWNER, key: requestId(), body: { decision: "approve", decision_digest: card!.gate.decision_digest } });
     expect(refused.status).toBe(409);
     expect(refused.json!.reason_code).toBe("OFAC_MATCH");
+  });
+
+  it("says so when the list has become too old to approve a supplier it cleared", async () => {
+    const h = harness({ sanctioned: null });
+    await loadList(h.d1, h.clock.now);
+    const made = await h.call("POST", "/api/requisitions", { key: requestId(), body: CHAIRS });
+    await h.call("POST", `/api/requisitions/${made.json!.requisition_id as string}/quote-requests`, { key: requestId(), body: { supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] } });
+    await h.settle();
+    await h.d1.prepare("UPDATE sanctions_list SET checked_at = '2027-01-01T00:00:00Z'").run();
+    const [card] = (await h.call("GET", "/api/approvals", { persona: MANAGER })).json!.items as { card_id: string; gate: { decision_digest: string } }[];
+    const decide = () => h.call("POST", `/api/approvals/${card!.card_id}/decision`, { persona: MANAGER, key: requestId(), body: { decision: "approve", decision_digest: card!.gate.decision_digest } });
+    const refused = await decide();
+    expect(refused.json).toMatchObject({ reason_code: "OFAC_LIST_UNAVAILABLE", detail: expect.stringContaining("too old") });
+    await loadList(h.d1, h.clock.now);
+    expect((await decide()).status).toBe(201);
+    const receipt = await h.d1.prepare("SELECT receipt_json FROM receipts WHERE event = 'approval_decided'").first<{ receipt_json: string }>();
+    expect(JSON.parse(receipt!.receipt_json)).toMatchObject({ sanctions_list: { status: "current" }, checks: expect.arrayContaining([{ check: "vendor.sanctions_list", result: "pass", reason_code: "OFAC_CLEAR" }]) });
   });
 });

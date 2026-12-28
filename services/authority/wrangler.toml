@@ -65,6 +65,11 @@ SLACK_APPROVER_USER_ID = "U0D07NBUZJS"
 # sandbox company's ID, an identifier. Without all four it is off. Then open /admin/qbo/connect once.
 QBO_REALM_ID = "9341458983505741"
 
+# Every minute: one small part of the US Treasury's sanctions list, when one is due (src/sanctions.ts).
+# On most days that is one short check, and every other minute reads two database rows. Previews inherit it.
+[triggers]
+crons = ["* * * * *"]
+
 [[d1_databases]]
 binding = "AUTHORITY_DB"
 database_name = "spendwrit-authority"

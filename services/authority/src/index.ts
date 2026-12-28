@@ -109,12 +109,14 @@ async function supplierClient(env: Env, keys: SigningKeys, agent: HttpsOrigin, p
   return new HttpSupplierClient({ routes, key: { keyid: key.kid, privateKey: key.privateKey }, agent, now: () => Date.now(), keyCache: supplierKeys });
 }
 
-/** A local run never calls the Treasury: its list is loaded into the database by hand. */
-function sanctionsFor(env: Env): Sanctions {
-  return new Sanctions({ db: env.AUTHORITY_DB, now: () => Date.now(), fetch: env.DEPLOYMENT === "local" ? null : (url, init) => fetch(url, init) });
-}
+const sanctionsFor = (env: Env) => new Sanctions({ db: env.AUTHORITY_DB, now: () => Date.now(), fetch: (url, init) => fetch(url, init) });
 
 export default {
+  /** The one-minute timer (wrangler.toml, [triggers]): a small part of the sanctions list, when one is due. */
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    await sanctionsFor(env).readPart();
+  },
+
   async fetch(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {
     if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(env.BUYER_ORIGIN ?? "") || !env.RUNTIME_VERSION) {
       return problem("misconfigured", { detail: "BUYER_ORIGIN or RUNTIME_VERSION is missing" });
@@ -148,8 +150,6 @@ export default {
     const timeout = Number(env.SUPPLIER_TIMEOUT_MS ?? "8000");
     const supplierTimeoutMs = Number.isSafeInteger(timeout) && timeout >= 100 && timeout <= 20000 ? timeout : 8000;
     const sanctions = sanctionsFor(env);
-    // A page being opened is the first sign that a purchase may follow.
-    if (new URL(request.url).pathname === "/api/session") ctx.waitUntil(sanctions.refreshIfDue());
     const suppliers = await supplierClient(env, keys, issuer, pr);
     const quickBooksConfig = quickBooksConfigFrom(env);
     const quickbooks = quickBooksConfig && new QuickBooks({ config: quickBooksConfig, store, receipts, ids: randomIds, now: () => Date.now(), origin: buyerOrigin, limiter: env.SESSION_LIMITER });
@@ -165,6 +165,7 @@ export default {
       supplierTimeoutMs,
       ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}),
       evaluateAllowance: (id) => service.evaluateAllowance(id),
+      screenSupplier: (supplier) => service.screenSupplier(supplier),
       ledger: env.NONCE_LEDGER ? new NonceLedgerClient(env.NONCE_LEDGER.get(env.NONCE_LEDGER.idFromName(NONCE_LEDGER_NAME) as never)) : null
     });
     const service: AuthorityService = new AuthorityService({
