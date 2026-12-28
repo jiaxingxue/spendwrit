@@ -17,9 +17,9 @@ const req = (path: string, init: RequestInit = {}) => new Request(`https://origi
 const binding = () => vi.fn(async (r: Request) => new Response(JSON.stringify({ path: new URL(r.url).pathname, auth: r.headers.get("authorization") })));
 
 describe("Pages Functions routes", () => {
-  it.each(["supplier-a", "supplier-b", "supplier-c"])("%s: only /api/*, /ucp/*, /.well-known/ucp and the public key file, each to the Supplier Kit", async (site) => {
+  it.each(["supplier-a", "supplier-b", "supplier-c"])("%s: only /api/*, /ucp/*, /.well-known/ucp, the signed AgentFacts and the public key file, each to the Supplier Kit", async (site) => {
     // The key file has rules of its own: keys.test.ts.
-    expect(routes(site)).toEqual(["/.well-known/jwks.json.ts", "/.well-known/ucp.ts", "/api/[[path]].ts", "/ucp/[[path]].ts"]);
+    expect(routes(site)).toEqual(["/.well-known/agentfacts.json.ts", "/.well-known/jwks.json.ts", "/.well-known/ucp.ts", "/api/[[path]].ts", "/ucp/[[path]].ts"]);
     for (const r of routes(site).filter((r) => r !== "/.well-known/jwks.json.ts")) {
       const mod = await import(join(SITES, site, "functions", r));
       const fetch = binding();

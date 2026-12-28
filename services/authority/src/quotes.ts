@@ -10,7 +10,8 @@
  */
 import { CONTRACT_VERSION, CURRENCY_EXPONENTS, type CurrencyCode, type Money, type PublicJwk, type QuoteLine, type ReasonCode, type ReceiptCheck, type Requisition, type SignedQuotePayload, type Totals, type VolumeRule } from "@spendwrit/contracts";
 import { jcs } from "@spendwrit/policy-guard";
-import { base64url, ID_PATTERN, MERCHANT_ID_PATTERN, REQUEST_ID_PATTERN, SKU_PATTERN } from "./ids.js";
+import { ID_PATTERN, MERCHANT_ID_PATTERN, REQUEST_ID_PATTERN, SKU_PATTERN } from "./ids.js";
+import { decodeSegment, parseJsonObject, sha256b64uOf, verifyCompact } from "./supplier-files.js";
 import { isIsoDate } from "./validate.js";
 
 export interface QuoteExpectation {
@@ -30,46 +31,6 @@ export type QuoteVerdict =
   | { ok: true; payload: SignedQuotePayload; quote_hash: string; kid: string; checks: ReceiptCheck[] }
   | { ok: false; reason_code: ReasonCode; detail: string; quote_hash: string | null; checks: ReceiptCheck[] };
 
-function decodeSegment(segment: string): Uint8Array<ArrayBuffer> | null {
-  if (!/^[A-Za-z0-9_-]+$/.test(segment)) {
-    return null;
-  }
-  const padded = segment.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (segment.length % 4)) % 4);
-  try {
-    const binary = atob(padded);
-    const out = new Uint8Array(binary.length);
-    for (let i = 0; i < binary.length; i++) {
-      out[i] = binary.charCodeAt(i);
-    }
-    return out;
-  } catch {
-    return null;
-  }
-}
-
-function parseJsonObject(bytes: Uint8Array): Record<string, unknown> | null {
-  try {
-    const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
-  } catch {
-    return null;
-  }
-}
-
-export async function sha256b64uOf(text: string): Promise<string> {
-  return base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
-}
-
-const keyCache = new WeakMap<PublicJwk, Promise<CryptoKey>>();
-function importEs256(jwk: PublicJwk): Promise<CryptoKey> {
-  let key = keyCache.get(jwk);
-  if (!key) {
-    key = crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: jwk.x, y: jwk.y, ext: true }, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
-    keyCache.set(jwk, key);
-  }
-  return key;
-}
-
 function isMoney(value: unknown, currency: CurrencyCode): value is Money {
   if (typeof value !== "object" || value === null) {
     return false;
@@ -85,8 +46,6 @@ function isMoney(value: unknown, currency: CurrencyCode): value is Money {
  */
 const MISLEADING = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\p{Bidi_Control}\u2800\ufff9-\ufffb]/u;
 const LONE_SURROGATE = /\p{Cs}/u;
-/** A key ID is shown on the approval card too: printable ASCII only. */
-const KID = /^[\x21-\x7e]{1,128}$/;
 const isString = (v: unknown, max: number): v is string => typeof v === "string" && v.length >= 1 && v.length <= max && !MISLEADING.test(v);
 
 /** Structural and arithmetic checks on the payload. Returns a detail string on the first problem. */
@@ -156,33 +115,13 @@ export async function verifySignedQuote(jws: unknown, keys: readonly PublicJwk[]
     checks.push({ check, result: "fail", reason_code });
     return { ok: false, reason_code, detail, quote_hash, checks };
   };
-  if (typeof jws !== "string" || jws.length > 65536 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(jws)) {
-    return fail("QUOTE_SIGNATURE_INVALID", "quote.format", "not a compact JWS", null);
+  const signed = await verifyCompact(jws, "spendwrit-quote+jws", keys);
+  if (!signed.ok) {
+    return fail("QUOTE_SIGNATURE_INVALID", `quote.${signed.at}`, signed.detail, signed.at === "format" ? null : await sha256b64uOf(jws as string));
   }
-  const quote_hash = await sha256b64uOf(jws);
-  const [h, p, s] = jws.split(".") as [string, string, string];
-  const headerBytes = decodeSegment(h);
-  const header = headerBytes ? parseJsonObject(headerBytes) : null;
-  if (!header || Object.keys(header).sort().join(",") !== "alg,kid,typ" || header.alg !== "ES256" || header.typ !== "spendwrit-quote+jws" || typeof header.kid !== "string" || !KID.test(header.kid)) {
-    return fail("QUOTE_SIGNATURE_INVALID", "quote.header", "header must be exactly alg ES256, kid, typ spendwrit-quote+jws", quote_hash);
-  }
-  const jwk = keys.find((k) => k.kid === header.kid && k.kty === "EC" && k.crv === "P-256" && (k.alg === undefined || k.alg === "ES256") && typeof k.x === "string" && typeof k.y === "string");
-  const signature = decodeSegment(s);
-  if (!jwk || !signature || signature.length !== 64) {
-    return fail("QUOTE_SIGNATURE_INVALID", "quote.signature", "unknown kid for this supplier, or a malformed signature", quote_hash);
-  }
-  let valid: boolean;
-  try {
-    valid = await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, await importEs256(jwk), signature, new TextEncoder().encode(`${h}.${p}`));
-  } catch {
-    valid = false;
-  }
-  if (!valid) {
-    return fail("QUOTE_SIGNATURE_INVALID", "quote.signature", "signature does not verify", quote_hash);
-  }
+  const quote_hash = await sha256b64uOf(jws as string);
   checks.push({ check: "quote.signature", result: "pass" });
-  const payloadBytes = decodeSegment(p);
-  const payload = payloadBytes ? parseJsonObject(payloadBytes) : null;
+  const payload = parseJsonObject(signed.payload);
   if (!payload) {
     return fail("QUOTE_SIGNATURE_INVALID", "quote.payload", "payload is not a JSON object", quote_hash);
   }
@@ -196,7 +135,7 @@ export async function verifySignedQuote(jws: unknown, keys: readonly PublicJwk[]
     return fail("QUOTE_EXPIRED", "quote.valid_until", "quote expired", quote_hash);
   }
   checks.push({ check: "quote.valid_until", result: "pass" });
-  return { ok: true, payload: payload as unknown as SignedQuotePayload, quote_hash, kid: header.kid, checks };
+  return { ok: true, payload: payload as unknown as SignedQuotePayload, quote_hash, kid: signed.kid, checks };
 }
 
 /** The delivery date in a stored quote, for display. Only for a quote that verifySignedQuote accepted. */
@@ -244,4 +183,5 @@ export function revisionHonoursCounter(original: SignedQuotePayload, revised: Si
   return expected.every((e, i) => revised.lines[i]!.unit_amount.amount_minor <= e.unit_amount.amount_minor);
 }
 
+export { sha256b64uOf };
 export type { Totals };

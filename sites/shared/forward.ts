@@ -58,7 +58,7 @@ export const SUPPLIER: Forwarding = {
   binding: "SUPPLIER_KIT",
   service: "Supplier Kit",
   routes: [
-    { path: /^\/\.well-known\/ucp$/, methods: ["GET"] },
+    { path: /^\/\.well-known\/(ucp|agentfacts\.json)$/, methods: ["GET"] },
     { path: /^\/api\/(catalogue|supplier)$/, methods: ["GET"] },
     { path: /^\/api\/quotes(\/counter)?$/, methods: ["POST"] },
     { path: /^\/ucp\/v1\/checkout-sessions$/, methods: ["POST"] },
