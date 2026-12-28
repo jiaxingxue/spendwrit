@@ -20,6 +20,8 @@ export const DROPPED_HEADERS = ["authorization", "proxy-authorization", "x-api-k
 /** Request headers forwarded on every /api/* and /mcp call (Stripe's and Slack's routes drop `cookie`). Anything else is dropped. */
 export const FORWARDED_HEADERS = [
   "accept", "accept-language", "content-type", "cookie", "idempotency-key", "user-agent",
+  // A visitor asks for a supplier test on their own purchase (services/authority/src/demo-tests.ts).
+  "spendwrit-demo-test",
   // MCP 2026-07-28 Streamable HTTP (docs/specification/2026-07-28/basic/transports/
   // streamable-http.mdx): the server MUST validate Origin; every POST carries
   // MCP-Protocol-Version and Mcp-Method, and tools/call, resources/read and prompts/get

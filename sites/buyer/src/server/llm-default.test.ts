@@ -523,6 +523,19 @@ describe("/llm/default: spent budget and limits answer an ordinary 200 assistant
     expect(router.sent).toHaveLength(0);
   });
 
+  it.each([[3, "Copy paper", 5000], [4, "Bread flour", 6000]] as const)("guided demo supplier test %i: with the budget spent the script requests one %s and goes on to quotes", async (n, description, amount_minor) => {
+    const router = mockRouter();
+    const env = { ...ENV, LLM_BUDGET: namespace().ns };
+    const tool = (name: string) => ({ type: "function", function: { name, parameters: { type: "object" } } });
+    const ask = async (messages: object[], ...tools: string[]) => (await (await handleDefault({ request: chatRequest({ messages, tools: tools.map(tool) }, { [SIMULATE_HEADER]: SIMULATE_BUDGET_SPENT }), env }, { fetch: router.fetch })).json()).choices[0].message;
+    const turn = (name: string, result: object) => [{ role: "user", content: GUIDED_PROMPTS[n] }, { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name, arguments: "{}" } }] }, { role: "tool", tool_call_id: "c1", content: JSON.stringify(result) }];
+    const made = await ask([{ role: "user", content: GUIDED_PROMPTS[n] }], "website_create_requisition");
+    expect(JSON.parse(made.tool_calls[0].function.arguments)).toEqual({ items: [{ description, quantity: 1, requirements: [] }], budget_cap: { amount_minor, currency: "USD" }, need_by: "2027-01-30" });
+    const ready = await ask(turn("website_create_requisition", { status: "succeeded", result: { state: "prechecked", requisition_id: "req_Yx3uCIeF5Y3w5PIf" } }), "website_create_requisition");
+    const front = await ask(turn("requisition_agent", { cruse: 1, text: ready.content }), "requisition_agent", "quote_collector");
+    expect(front.tool_calls[0].function.name).toBe("quote_collector");
+  });
+
   it("guided demo step 1: with the budget spent the script goes on to quotes once the requisition passed the precheck", async () => {
     const router = mockRouter();
     const headers = { [SIMULATE_HEADER]: SIMULATE_BUDGET_SPENT };

@@ -21,7 +21,8 @@
 import type { HttpsOrigin, PublicJwk, Supplier } from "@spendwrit/contracts";
 import { CONTRACT_VERSION } from "@spendwrit/contracts";
 import { readCapped, signedJsonPost, type WebBotAuthKey } from "@spendwrit/supplier-kit/web-bot-auth";
-import type { CheckoutClient, CheckoutHeaders, CheckoutReply, CounterOffer, QuoteRequestBody, SupplierClient, SupplierReply } from "./suppliers.js";
+import { DEMO_TEST_HEADER, type DemoTest } from "./demo-tests.js";
+import type { CheckoutClient, CheckoutHeaders, CheckoutReply, CounterOffer, QuoteRequestBody, SupplierClient, SupplierReply, WriteHeaders } from "./suppliers.js";
 
 /** A signed quote holds its payload twice (JSON and JWS), at most 50 lines. */
 export const MAX_REPLY_BYTES = 256 * 1024;
@@ -83,8 +84,8 @@ export class HttpSupplierClient implements SupplierClient, CheckoutClient {
     return this.deps.routes.find((r) => r.supplier.merchant_id === merchant_id && (origin === undefined || r.supplier.origin === origin));
   }
 
-  requestQuote(supplier: Supplier, body: QuoteRequestBody, signal: AbortSignal): Promise<SupplierReply> {
-    return this.#post(supplier, "/api/quotes", body, signal);
+  requestQuote(supplier: Supplier, body: QuoteRequestBody, signal: AbortSignal, demo_test?: DemoTest): Promise<SupplierReply> {
+    return this.#post(supplier, "/api/quotes", body, signal, demo_test);
   }
 
   counterOffer(supplier: Supplier, offer: CounterOffer, signal: AbortSignal): Promise<SupplierReply> {
@@ -101,11 +102,11 @@ export class HttpSupplierClient implements SupplierClient, CheckoutClient {
     return this.#post(supplier, "/api/quotes/counter", body, signal);
   }
 
-  async #post(supplier: Supplier, path: string, body: unknown, signal: AbortSignal): Promise<SupplierReply> {
+  async #post(supplier: Supplier, path: string, body: unknown, signal: AbortSignal, demo_test?: DemoTest): Promise<SupplierReply> {
     const route = this.#route(supplier.merchant_id, supplier.origin);
     if (!route) return denied("not a supplier this deployment may call; nothing was sent");
     const url = `${route.origin}${path}`;
-    const { method, headers, body: bytes } = await signedJsonPost(url, body, { key: this.deps.key, signatureAgent: this.deps.agent, created: Math.floor(this.deps.now() / 1000) });
+    const { method, headers, body: bytes } = await signedJsonPost(url, body, { key: this.deps.key, signatureAgent: this.deps.agent, created: Math.floor(this.deps.now() / 1000), ...(demo_test ? { extraComponents: [DEMO_TEST_HEADER] } : {}) }, demo_test ? { [DEMO_TEST_HEADER]: demo_test } : {});
     let response: Response;
     let read: Uint8Array | undefined;
     try {
@@ -127,7 +128,7 @@ export class HttpSupplierClient implements SupplierClient, CheckoutClient {
     return unknown(`the supplier failed with HTTP ${response.status}`);
   }
 
-  openCheckout(supplier: Supplier, lines: readonly { sku: string; quantity: number }[], headers: Required<CheckoutHeaders>, signal: AbortSignal): Promise<CheckoutReply> {
+  openCheckout(supplier: Supplier, lines: readonly { sku: string; quantity: number }[], headers: WriteHeaders, signal: AbortSignal): Promise<CheckoutReply> {
     return this.#ucp(supplier, SESSIONS, { line_items: lines.map((l) => ({ item: { id: l.sku }, quantity: l.quantity })) }, headers, signal);
   }
 
@@ -136,7 +137,7 @@ export class HttpSupplierClient implements SupplierClient, CheckoutClient {
     return this.#ucp(supplier, `${SESSIONS}/${session_id}`, null, headers, signal);
   }
 
-  async completeCheckout(supplier: Supplier, session_id: string, body: Record<string, unknown>, headers: Required<CheckoutHeaders>, signal: AbortSignal): Promise<CheckoutReply> {
+  async completeCheckout(supplier: Supplier, session_id: string, body: Record<string, unknown>, headers: WriteHeaders, signal: AbortSignal): Promise<CheckoutReply> {
     if (!SESSION_ID.test(session_id)) return denied("not a session ID; nothing was sent");
     return this.#ucp(supplier, `${SESSIONS}/${session_id}/complete`, body, headers, signal);
   }
@@ -148,10 +149,11 @@ export class HttpSupplierClient implements SupplierClient, CheckoutClient {
     const url = `${route.origin}${path}`;
     const headers: Record<string, string> = { "ucp-agent": `profile="${this.deps.agent}/.well-known/ucp"`, "request-id": ids.request_id };
     if (ids.idempotency_key !== undefined) headers["idempotency-key"] = ids.idempotency_key;
+    if (ids.demo_test !== undefined) headers[DEMO_TEST_HEADER] = ids.demo_test;
     const init: RequestInit = body === null
       ? { method: "GET", headers: { accept: "application/json", ...headers } }
       // The signature covers the idempotency key, so it cannot be moved to another operation.
-      : await signedJsonPost(url, body, { key: this.deps.key, signatureAgent: this.deps.agent, created: Math.floor(this.deps.now() / 1000), extraComponents: ["idempotency-key"] }, headers);
+      : await signedJsonPost(url, body, { key: this.deps.key, signatureAgent: this.deps.agent, created: Math.floor(this.deps.now() / 1000), extraComponents: ["idempotency-key", ...(ids.demo_test !== undefined ? [DEMO_TEST_HEADER] : [])] }, headers);
     let status: number;
     let answer: Record<string, unknown> | null;
     try {

@@ -34,6 +34,9 @@ SUPPLIER_TIMEOUT_MS = "8000"
 # their SUPPLIER_KIT bindings, the Supplier Kit Workers with their keys, and the buyer site's
 # /.well-known/ key files. Unset, quote requests answer 503 and nothing is written.
 SUPPLIER_MODE = "http"
+# Supplier tests in the guided demo (src/demo-tests.ts): "on", or anything else for off. Supplier C has
+# its own switch of the same name (services/supplier-kit/wrangler.c.toml); a test needs both.
+DEMO_TESTS = "on"
 # Payments (WS5). STRIPE_SECRET_KEY (sandbox sk_test_/rk_test_) and STRIPE_WEBHOOK_SECRET are Worker
 # secrets from targets.json runtimeSecrets, never here. STRIPE_ISSUING_CARDHOLDER (the sandbox
 # cardholder ich_... cards are issued to; an identifier, not a secret) is added here once Chris
@@ -123,6 +126,9 @@ BUYER_ORIGIN = "https://spendwrit-pv-buyer.pages.dev"
 # forward /.well-known/http-message-signatures-directory and /.well-known/jwks.json here. This Worker is shared by every PR and
 # the last deploy wins, so another PR's preview can change it.
 SUPPLIER_MODE = "http"
+# Supplier tests in the guided demo (src/demo-tests.ts): "on", or anything else for off. Supplier C has
+# its own switch of the same name (services/supplier-kit/wrangler.c.toml); a test needs both.
+DEMO_TESTS = "on"
 SUPPLIER_TIMEOUT_MS = "8000"
 WEBHOOK_DEADLINE_MS = "1500"
 # Previews run the "Simulated card network": no Stripe call and no Stripe secret. Cards are

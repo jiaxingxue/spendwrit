@@ -20,6 +20,8 @@ AUTHORITY_MANDATE_JWKS = '{"keys":[{"kty":"EC","crv":"P-256","x":"5zXwvxMLk69w-r
 # overcharge, raise_price, send_injection_note, quote_substitute, change_payee,
 # redeem_mandate_again, timeout (comma-separated). Suppliers A and B refuse any mode.
 MISBEHAVIOUR = ""
+# "on": the buyer may ask, in a request it signs, for one overcharge or one test note (src/demo-tests.ts).
+DEMO_TESTS = "on"
 
 [[durable_objects.bindings]]
 name = "SUPPLIER_STATE"
@@ -54,6 +56,8 @@ DEPLOYMENT = "preview"
 SUPPLIER_CONFIG = "c"
 AUTHORITY_ISSUER = "https://spendwrit-pv-buyer.pages.dev"
 MISBEHAVIOUR = ""
+# "on": the buyer may ask, in a request it signs, for one overcharge or one test note (src/demo-tests.ts).
+DEMO_TESTS = "on"
 
 [[env.preview.durable_objects.bindings]]
 name = "SUPPLIER_STATE"

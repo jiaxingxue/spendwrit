@@ -50,6 +50,8 @@ export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv, SlackEnv,
   /** Fixture faults for tests, e.g. "spendwrit-supplier-c:timeout". */
   FIXTURE_SUPPLIER_FAULTS?: string;
   SUPPLIER_TIMEOUT_MS?: string;
+  /** "on" lets a visitor make one purchase of their own a supplier test (demo-tests.ts). Anything else: off. */
+  DEMO_TESTS?: string;
   /** Optional service bindings to the Supplier Kit Workers. Unbound, they are reached at their public origins. */
   SUPPLIER_A?: Fetcher;
   SUPPLIER_B?: Fetcher;
@@ -163,6 +165,7 @@ export default {
       suppliers: suppliers instanceof HttpSupplierClient ? suppliers : null,
       issuer,
       supplierTimeoutMs,
+      demoTests: env.DEMO_TESTS === "on",
       ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}),
       evaluateAllowance: (id) => service.evaluateAllowance(id),
       screenSupplier: (supplier) => service.screenSupplier(supplier),
@@ -182,6 +185,7 @@ export default {
       buyerOrigin: issuer,
       supplierTimeoutMs,
       jevDeadlineMs: 1500,
+      demoTests: env.DEMO_TESTS === "on",
       recoverCheckout: (row) => checkout.recover(row),
       onCard: async (card, scope) => slack?.post(card, scope),
       onAllowed: (requisition_id) => checkout.start(requisition_id)

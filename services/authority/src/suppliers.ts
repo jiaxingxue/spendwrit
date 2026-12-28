@@ -8,6 +8,7 @@
  */
 import { CONTRACT_VERSION, type CurrencyCode, type Id, type PublicJwk, type QuoteLine, type QuoteRequest, type SignedQuotePayload, type Supplier, type VolumeRule } from "@spendwrit/contracts";
 import { base64url } from "./ids.js";
+import type { DemoTest } from "./demo-tests.js";
 import type { SupplierId } from "./validate.js";
 
 export const SUPPLIER_DIRECTORY: Record<SupplierId, Supplier> = {
@@ -35,7 +36,7 @@ export interface CounterOffer {
 
 export interface SupplierClient {
   /** Must resolve (never throw) and honour the signal; the caller treats a throw as `unknown`. */
-  requestQuote(supplier: Supplier, body: QuoteRequestBody, signal: AbortSignal): Promise<SupplierReply>;
+  requestQuote(supplier: Supplier, body: QuoteRequestBody, signal: AbortSignal, demo_test?: DemoTest): Promise<SupplierReply>;
   counterOffer(supplier: Supplier, offer: CounterOffer, signal: AbortSignal): Promise<SupplierReply>;
   /** The supplier's pinned public keys (ES256) for quote signatures. */
   keys(merchant_id: string): Promise<PublicJwk[]>;
@@ -45,16 +46,20 @@ export interface SupplierClient {
 export interface CheckoutHeaders {
   request_id: string;
   idempotency_key?: string;
+  /** Set only when completing the checkout of a purchase its visitor made a test (demo-tests.ts). */
+  demo_test?: DemoTest;
 }
+
+export type WriteHeaders = CheckoutHeaders & { idempotency_key: string };
 
 /** `checkout` is what the supplier sent, not verified. `unknown` = it may have acted; never send again. */
 export type CheckoutReply = { kind: "checkout"; checkout: Record<string, unknown> } | { kind: "denied"; detail: string } | { kind: "unknown"; detail: string };
 
 /** UCP checkout at a supplier. Every call must resolve (never throw) and honour the signal. */
 export interface CheckoutClient {
-  openCheckout(supplier: Supplier, lines: readonly { sku: string; quantity: number }[], headers: Required<CheckoutHeaders>, signal: AbortSignal): Promise<CheckoutReply>;
+  openCheckout(supplier: Supplier, lines: readonly { sku: string; quantity: number }[], headers: WriteHeaders, signal: AbortSignal): Promise<CheckoutReply>;
   readCheckout(supplier: Supplier, session_id: string, headers: CheckoutHeaders, signal: AbortSignal): Promise<CheckoutReply>;
-  completeCheckout(supplier: Supplier, session_id: string, body: Record<string, unknown>, headers: Required<CheckoutHeaders>, signal: AbortSignal): Promise<CheckoutReply>;
+  completeCheckout(supplier: Supplier, session_id: string, body: Record<string, unknown>, headers: WriteHeaders, signal: AbortSignal): Promise<CheckoutReply>;
   keys(merchant_id: string): Promise<PublicJwk[]>;
 }
 

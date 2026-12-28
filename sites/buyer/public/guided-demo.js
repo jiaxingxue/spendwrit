@@ -6,6 +6,7 @@
 // 6) from a labelled script ("Guided demo, scripted reply"; PR #27's functions/llm script).
 // Synthetic data only; sandbox only.
 /* global document, sessionStorage, window */
+import { DEMO_TESTS, pageTests } from "./demo-test.js";
 
 /** The fixed prompts. 1, 6 and 7 must match the scripted fallback's GUIDED_PROMPTS (functions/llm), in this order. */
 export const GUIDED_PROMPTS = {
@@ -16,6 +17,8 @@ export const GUIDED_PROMPTS = {
 };
 /** Run button 8 is in step 5: it switches to the receiver, who confirms the goods. */
 const RECEIVE = 8;
+/** Run buttons 9 and 10 are in step 6: one supplier test each. */
+const SUPPLIER_TESTS = { 9: "overcharge", 10: "supplier_note" };
 /** What step 2's button sends when the assistant stopped before quotes. The scripted fallback answers it too (QUOTES_PROMPT). */
 export const QUOTES_PROMPT = "Request quotes from the suppliers for this request";
 export const STEPS = 6;
@@ -80,7 +83,7 @@ const MISSING = "The assistant has not loaded yet; type the request into the cha
  * steps 2 and 5 ask `purchases` whether the newest purchase still needs quotes, or its goods confirmed.
  * `reload` restarts the page after a reset (the runtime keeps chat history in memory only).
  */
-export function mountGuidedDemo({ doc = document, storage = sessionStorage, persona = null, inbox = null, purchases = null, reload = () => window.location.reload() } = {}) {
+export function mountGuidedDemo({ doc = document, storage = sessionStorage, persona = null, inbox = null, purchases = null, tests = pageTests, reload = () => window.location.reload() } = {}) {
   const panel = doc.querySelector('[data-testid="guided-demo"]');
   const open = doc.querySelector('[data-testid="guided-demo-open"]');
   if (!panel || !open) return null;
@@ -145,6 +148,14 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     const r = sendPrompt(doc, GUIDED_PROMPTS[prompt]);
     say(6, r === "sent" ? done : r === "busy" ? BUSY : MISSING);
   };
+  // A test goes only with the request its own button sent: anything else put in the chat drops it.
+  let sending = false;
+  const drop = () => { if (!sending) tests.disarm(); };
+  doc.addEventListener?.("click", (e) => { if (e.target?.closest?.('[data-testid="chat-send"]')) drop(); }, true);
+  doc.addEventListener?.("keydown", (e) => { if (e.key === "Enter" && e.target?.closest?.('[data-testid="chat-input"]')) drop(); }, true);
+  tests.onAnswer((test, answer) => say(6, answer?.ok === false ? `The test did not run. ${answer.reason}`
+    : answer?.state === "blocked" ? "The test did not run: the policy check stopped the request. Purchase status shows why."
+      : "The test request is made. Confirm the quotes dialog to run it, then see Purchase status."));
   let asking = false; // step 2 is checking or sending
   const runs = {
     1: async () => {
@@ -176,6 +187,16 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
       await purchases?.refresh();
       purchases?.focus();
     },
+    ...Object.fromEntries(Object.entries(SUPPLIER_TESTS).map(([n, test]) => [n, async () => {
+      if (chatBusy(doc)) { say(6, BUSY); return; }
+      if (!(await switchTo(6, "requester"))) return;
+      tests.arm(test);
+      sending = true;
+      const r = sendPrompt(doc, DEMO_TESTS[test].prompt);
+      sending = false;
+      if (r !== "sent") tests.disarm();
+      say(6, r === "sent" ? 'Sent. The write dialog must start with "Test:". If it does not, cancel it and press the button again.' : r === "busy" ? BUSY : MISSING);
+    }])),
     [RECEIVE]: async () => {
       await purchases?.refresh();
       const why = goodsNotNow(purchases?.latest() ?? null);

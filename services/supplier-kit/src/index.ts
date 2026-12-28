@@ -13,6 +13,7 @@
  *   NONCE_LEDGER             the NonceLedger Durable Object of services/nonce-ledger (script_name)
  *   SIM_ACQUIRER             service binding to spendwrit-sim-acquirer
  *   MISBEHAVIOUR             Supplier C only: comma-separated modes (misbehaviour.ts)
+ *   DEMO_TESTS               Supplier C only: "on" lets the buyer ask for one test per request (demo-tests.ts)
  *   ADMISSION                tests only: "mock-allow-unsigned" (turns RFC 9421 admission off)
  *
  * RFC 9421 admission (Web Bot Auth) trusts one Signature-Agent: AUTHORITY_ISSUER (the buyer
@@ -48,6 +49,7 @@ export interface Env {
   SIM_ACQUIRER?: FetcherLike;
   MISBEHAVIOUR?: string;
   MISBEHAVIOUR_TIMEOUT_MS?: string;
+  DEMO_TESTS?: string;
   ADMISSION?: string;
 }
 
@@ -115,6 +117,7 @@ export async function depsFromEnv(env: Env, requestUrl: string): Promise<KitDeps
   return {
     config,
     misbehaviour: parseMisbehaviour(env.MISBEHAVIOUR, config),
+    demoTests: env.DEMO_TESTS === "on",
     signer: await signerFor(await quoteKey(env, config.letter, store)),
     store,
     ...(env.SIM_ACQUIRER ? { acquirer: new ServiceBindingSimAcquirer(env.SIM_ACQUIRER) } : {}),

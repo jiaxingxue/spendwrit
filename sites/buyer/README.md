@@ -30,6 +30,7 @@ inbox, zero-key replay.
 | `public/activity.js` | The lab's activity panel: router per model call, origins contacted, consent, limits, errors; never a key |
 | `src/consent/consent-card.js` | Consent card the runtime asks before each peer contact (`engine.onConsent`). Protected |
 | `public/goods.js` | Goods received: on a paid purchase, the receiver confirms once that the goods arrived. The authority decides who may |
+| `public/demo-test.js` | The guided demo's two supplier tests (step 6). A test goes only with the request its button sent, and only if the write dialog said "Test:". The authority checks it again |
 | `public/inbox.js`, `public/purchase.js` | Approver inbox and purchase status. A decision or status is never guessed: with no clear answer the page reads the request's status and sends nothing again |
 | `functions/` | `/api/*`, `/mcp`, `/llm/default/*` (`functions/llm/`, protected) and the two public key files (`../shared/keys.ts`). Never a BYOK proxy |
 | `public/site.js`, `public/assistant.js` | Page script: the buyer-only persona switch and guided demo (`site.js`) on the page core shared with the other origins (`assistant.js`: runtime boot, settings, chat test IDs; `sites/shared/origin-build.mjs` copies it) |

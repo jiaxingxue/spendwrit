@@ -32,6 +32,8 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 | `persona-current` | Shows the active persona |
 | `guided-demo-open`, `guided-demo-step-1` … `guided-demo-step-6`, `guided-demo-reset` | Guided judge demo panel. `guided-demo-run-2` asks for quotes on the newest request, only while it is waiting for them. `guided-demo-reworded` (with `guided-demo-run-7`) is step 6's second case, hidden while the outside decision check is off; `outside-check-notice` under "Ask the Buyer Desk" says what that check is sent |
 | `guided-demo-start` | "Start the guided demo" on the first screen: opens the same panel |
+| `guided-demo-supplier-tests`, `guided-demo-run-9`, `guided-demo-run-10`, `purchase-test` | Step 6's two supplier tests (overcharge, supplier note), and the label on a purchase that was one. The write dialog of a test starts with "Test:" |
+| `verify-test` | Verifier: the signed receipts say the purchase was a supplier test |
 | `chat-examples` | Example requests under the empty chat. Each fills `chat-input` and sends nothing |
 | `agents-row`, `agents-own`, `agents-suppliers`, `agents-supplier`, `agent`, `agents-now` | The agents under the chat: this desk's own, then one group per supplier whose call has started. Each `agent` has `data-state` `ready`, `working`, `waiting` (it handed over), `finished` or `stopped`, also in words. `agents-now` tells a screen reader who works |
 | `persona-session`, `session-details`, `persona-run` | Who is signed in, in plain words; and Technical details (closed) with the sandbox run ID |
