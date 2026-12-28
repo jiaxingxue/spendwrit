@@ -175,31 +175,33 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     /**
      * The passkey step of an approval, inside the confirmation. `ready(question)` is called when a registered
      * device can answer. Questions are read before a button is offered, so that the browser's own window
-     * opens straight from the press.
+     * opens straight from the press. `line` stays in the page throughout, so that screen readers announce what it says.
      */
-    const passkeyStep = async (box, ready) => {
-      const note = (text) => box.replaceChildren(el("p", { role: "status" }, text));
+    const passkeyStep = async ({ box, line, back }, ready, problem = "") => {
+      const note = (text, tone = "plain") => { line.dataset.tone = tone; line.textContent = text; };
       if (!passkeys.works()) { note("This browser can't use passkeys. Open this page in Chrome, Edge, Firefox or Safari itself, not inside another app."); return; }
       note("Preparing the passkey step…");
       const question = await passkeys.askAbout(api, card.card_id, timeoutMs);
       if (!box.isConnected) return;
-      if (!question.ok) { note(question.reason); return; }
+      if (!question.ok) { box.replaceChildren(); note(question.reason, "bad"); return; }
       const known = (question.body.credential_ids ?? []).length > 0;
       const options = await passkeys.askToRegister(api, timeoutMs);
       if (!box.isConnected) return;
+      note(problem, "bad");
       const setUp = el("button", { type: "button", "data-testid": "passkey-register", ...(known ? {} : { class: "primary" }) }, known ? "Set up another device" : "Set up a passkey on this device");
       setUp.addEventListener("click", async () => {
         setUp.disabled = true;
         let made;
         try { made = await passkeys.register(api, options.body, { timeoutMs }); } catch (error) { made = { ok: false, reason: passkeyProblem(error) }; }
         if (!box.isConnected) return;
-        await passkeyStep(box, ready);
-        if (!made.ok) box.append(el("p", { role: "status", "data-tone": "bad", "data-testid": "passkey-result" }, made.reason));
+        await passkeyStep({ box, line, back }, ready, made.ok ? "" : made.reason);
+        if (!made.ok) (box.querySelector("button") ?? back).focus();
       }, { once: true });
       box.replaceChildren(
         el("p", { "data-testid": "passkey-why" }, known ? "This approval needs the owner's passkey. Your device asks for your fingerprint, face or PIN, and signs this supplier, these items, this amount and this quote. The signature counts once." : "This approval needs the owner's passkey. This demo run has none yet, so first set one up on this device."),
         el("p", { class: "note", "data-testid": "passkey-demo-note" }, "This shows the step. It doesn't prove who you are: any visitor can register their own device for their own demo run. Your fingerprint, face or PIN stays on your device, and we keep only a public key. Your device lists the passkey as SpendWrit demo, and you can delete it there afterwards."),
-        ...(options.ok ? [el("div", { class: "card-buttons" }, setUp)] : known ? [] : [el("p", { role: "status" }, options.reason)]));
+        ...(options.ok ? [el("div", { class: "card-buttons" }, setUp)] : []));
+      if (!options.ok && !known) note(options.reason, "bad");
       if (known) ready(question.body);
     };
 
@@ -210,6 +212,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       const request_id = newId();
       const go = el("button", { type: "button", class: "primary", "data-testid": "approval-confirm" }, decision === "approve" ? `Approve ${money(card.signed_fields.amount)}${needsPasskey ? " with your passkey" : ""}` : "Deny this purchase");
       const passkeyBox = needsPasskey ? el("div", { "data-testid": "passkey-step" }) : null;
+      const passkeyLine = needsPasskey ? el("p", { role: "status", "data-testid": "passkey-result" }) : null;
       const back = el("button", { type: "button", "data-testid": "approval-cancel" }, "Go back");
       result.replaceChildren();
       actions.replaceChildren(el("div", { class: "card-confirm", role: "group", "aria-label": decision === "approve" ? "Confirm approval" : "Confirm denial" },
@@ -219,10 +222,11 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
           field("Request ID", el("code", { "data-testid": "approval-request-id" }, request_id)),
           field("Decision digest", el("code", { "data-testid": "approval-digest" }, card.gate.decision_digest))),
         passkeyBox,
+        passkeyLine,
         el("div", { class: "card-buttons" }, go, back)));
       if (needsPasskey) {
         go.hidden = true;
-        void passkeyStep(passkeyBox, (q) => { question = q; go.hidden = false; go.focus(); });
+        void passkeyStep({ box: passkeyBox, line: passkeyLine, back }, (q) => { question = q; go.hidden = false; go.focus(); });
         back.focus();
       } else go.focus();
       back.addEventListener("click", () => { busy.delete(card.card_id); choices(); actions.querySelector(`[data-decision="${decision}"]`)?.focus(); });
