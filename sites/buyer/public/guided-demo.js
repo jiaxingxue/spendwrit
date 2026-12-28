@@ -153,7 +153,9 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
   const drop = () => { if (!sending) tests.disarm(); };
   doc.addEventListener?.("click", (e) => { if (e.target?.closest?.('[data-testid="chat-send"]')) drop(); }, true);
   doc.addEventListener?.("keydown", (e) => { if (e.key === "Enter" && e.target?.closest?.('[data-testid="chat-input"]')) drop(); }, true);
-  tests.onAnswer((test, answer) => say(6, answer?.ok === false ? `The test did not run. ${answer.reason}` : "The test is running. Purchase status shows how it ends."));
+  tests.onAnswer((test, answer) => say(6, answer?.ok === false ? `The test did not run. ${answer.reason}`
+    : answer?.state === "blocked" ? "The test did not run: the policy check stopped the request. Purchase status shows why."
+      : "The test request is made. Confirm the quotes dialog to run it, then see Purchase status."));
   let asking = false; // step 2 is checking or sending
   const runs = {
     1: async () => {

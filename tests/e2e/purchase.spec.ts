@@ -246,7 +246,7 @@ test("@phone guided demo step 6, supplier tests: the dialog says it is a test, o
   await expect(tid(page, "write-confirm-summary")).toContainText("Ask Supplier A, Supplier B and Supplier C");
   await tid(page, "write-confirm-approve").click();
   await idle();
-  await expect(tid(page, "purchase-test")).toHaveText("Test: Supplier C was told to charge $1.00 more than the approved amount.");
+  await expect(tid(page, "purchase-test")).toHaveText("This purchase was set up as a test in which Supplier C charges $1.00 more than the approved amount.");
   await tid(page, "guided-demo-close").click(); // on a phone the panel covers the page
   a.purchase = "declined";
   await tid(page, "purchase-refresh").click();

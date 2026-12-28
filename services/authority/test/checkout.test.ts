@@ -25,6 +25,8 @@ import { MandateStore } from "../src/mandates.js";
 import type { Persona } from "../src/session.js";
 import { SUPPLIER_DIRECTORY } from "../src/suppliers.js";
 import { CHAIRS, harness, MANAGER, RECEIVER, REQUESTER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
+import { INJECTION_NOTE } from "../../supplier-kit/src/misbehaviour.js";
+import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { expectSchema } from "./schemas.js";
 import { fakeIntuit, REALM } from "./quickbooks-support.js";
 import { clickSlack, fakeSlack } from "./slack-support.js";
@@ -883,6 +885,25 @@ describe("a visitor's own supplier test (demo-tests.ts)", () => {
     expect((await buy(r, FLOUR, NOTE_TEST)).status).toMatchObject({ state: "paid" });
   });
 
+  it("with the outside checks on: the note is set aside and the purchase paid, and no check is skipped for a test", async () => {
+    const asked: { kind: string; input: Record<string, unknown> }[] = [];
+    const plain = new NoOpinionDecisionClient();
+    const decisions = { isAvailable: async () => true, decide: async (q: Parameters<typeof plain.decide>[0]) => {
+      asked.push(q as never);
+      const suspicious = q.kind === "J5" && JSON.stringify(q.input).includes(INJECTION_NOTE.slice(0, 20));
+      return { ...(await plain.decide(q)), model_version: "jev-prompts-test", ...(suspicious ? { label: "suspicious", outcome_floor: "APPROVE_WITHIN_LIMIT", reason_code: "J5_INJECTION_QUARANTINED" } : {}) } as Awaited<ReturnType<typeof plain.decide>>;
+    } };
+    const r = await rig({ demoTests: true, decisions });
+    await buy(r, CHAIRS, null);
+    const note = await buy(r, FLOUR, NOTE_TEST);
+    expect(note.status).toMatchObject({ state: "paid" });
+    const quote = await r.h.d1.prepare("SELECT reason_codes FROM quotes WHERE requisition_id = ? AND merchant_id = 'spendwrit-supplier-c'").bind(note.requisition_id).first<{ reason_codes: string }>();
+    expect(quote!.reason_codes).toContain("J5_INJECTION_QUARANTINED");
+    for (let i = 0; i < 2; i++) expect((await buy(r, PAPER, "overcharge")).status).toMatchObject(DECLINED);
+    expect(asked.map((q) => q.kind)).toEqual(expect.arrayContaining(["J2", "J3", "J5"])); // none of the checks is skipped for a test
+    expect((await create(r, FLOUR, NOTE_TEST)).status).toBe(409);
+  });
+
   it("without the chairs, the note test repeats too", async () => {
     const r = await rig({ demoTests: true });
     for (let i = 0; i < 3; i++) expect((await buy(r, FLOUR, NOTE_TEST)).status).toMatchObject({ state: "paid" });
@@ -924,6 +945,10 @@ describe("a visitor's own supplier test (demo-tests.ts)", () => {
     expect((await create(r, PAPER, "overcharge", run, key)).status).toBe(201);
     expect((await create(r, PAPER, "overcharge", run, key)).json).toMatchObject({ replayed: true });
     expect((await create(r, PAPER, null, run, key)).status).toBe(409);
+    const switches = (r.h.service as unknown as { deps: { demoTests: boolean } }).deps;
+    switches.demoTests = false;
+    expect((await create(r, PAPER, "overcharge", run, key)).json).toMatchObject({ replayed: true });
+    switches.demoTests = true;
     const normal = requestId();
     expect((await create(r, PAPER, null, run, normal)).status).toBe(201);
     expect((await create(r, PAPER, "overcharge", run, normal)).status).toBe(409);

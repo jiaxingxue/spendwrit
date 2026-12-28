@@ -199,6 +199,8 @@ export function registerContractActions(actions, contract, fetchImpl = fetch, ex
         const test = testable?.tests.take(args) ?? null;
         const data = await send(definition, args, context, fetchImpl, test ? { [testable.header]: test } : {});
         if (test) testable.tests.answered(test, data);
+        // The authority's own sentence says what to do; its code is a general one and would explain something else.
+        if (test && data?.ok === false) return { ...data, why_in_plain_words: data.reason };
         // Never let the extra read run into the action's own time limit: that would call a finished write unknown.
         const time = (definition.register.timeoutMs ?? 0) - (Date.now() - started) > 2 * REASON_MS;
         return explain ? inWords(data, explain, async (request_id) => time && send(status, { request_id }, { signal: context?.signal }, fetchImpl)) : data;

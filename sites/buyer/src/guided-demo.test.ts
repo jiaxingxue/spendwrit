@@ -410,6 +410,10 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
     }
     tests.answered(test, { ok: false, reason: "Press Reset demo first." });
     expect(f.notes[6]?.textContent).toBe("The test did not run. Press Reset demo first.");
+    tests.answered(test, { state: "blocked" });
+    expect(f.notes[6]?.textContent).toMatch(/did not run: the policy check stopped/);
+    tests.answered(test, { state: "prechecked" });
+    expect(f.notes[6]?.textContent).toMatch(/Confirm the quotes dialog to run it/);
     const busy = busyPanel(true);
     const idle = demoTests();
     await mountGuidedDemo({ doc: busy.doc, storage: busy.storage, persona, tests: idle, reload: () => {} }).runs[n]();

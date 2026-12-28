@@ -58,7 +58,7 @@ describe("one purchase", () => {
     expect(verdict).toMatchObject({ ok: true, bound: true, purchase: { outcome: "paid", networks: ["Simulated card network"] } });
   });
 
-  it.each([["overcharge", "declined", "not_paid", /told to charge \$1\.00 more/], ["supplier_note", "within limit", "paid", /told to send a note/]] as const)("says from the signed receipt that a purchase was the %s test, and changes nothing else", async (test, ending, outcome, words) => {
+  it.each([["overcharge", "declined", "not_paid", /set up as a test in which Supplier C charges \$1\.00 more/], ["supplier_note", "within limit", "paid", /set up as a test in which Supplier C sends a note/]] as const)("says from the signed receipt that a purchase was the %s test, and changes nothing else", async (test, ending, outcome, words) => {
     const read = async (mark?: string) => {
       const { chain, jwks } = await purchaseChain(BUYER, ending, undefined, undefined, mark);
       return (await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher)).verdict;

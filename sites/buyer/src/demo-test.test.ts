@@ -67,11 +67,11 @@ describe("which request becomes a test", () => {
 });
 
 describe("the write that carries it", () => {
-  async function site(fetchImpl: Any) {
+  async function site(fetchImpl: Any, explain: Any = null) {
     const { registerContractActions } = (await import(new URL("./actions/dispatch.js", import.meta.url).href)) as Any;
     const tests = demoTests();
     const actions: Record<string, Any> = {};
-    registerContractActions({ register: (d: Any) => { actions[d.name] = d; } }, contract, fetchImpl, null, { tests, header: DEMO_TEST_HEADER });
+    registerContractActions({ register: (d: Any) => { actions[d.name] = d; } }, contract, fetchImpl, explain, { tests, header: DEMO_TEST_HEADER });
     return { tests, create: actions.create_requisition, quotes: actions.request_quotes };
   }
   const answer = (status: number, body: object) => vi.fn(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }));
@@ -103,13 +103,14 @@ describe("the write that carries it", () => {
     for (const i of [0, 1]) expect(headers(f, i)).not.toHaveProperty(DEMO_TEST_HEADER);
   });
 
-  it("a refusal, such as Reset demo first, reaches the panel in the authority's words", async () => {
-    const { tests, create } = await site(answer(409, { title: "x", detail: "Press Reset demo first.", reason_code: "RECEIPT_REQUEST_MISMATCH" }));
+  it("a refusal, such as Reset demo first, reaches the panel and the assistant in the authority's words", async () => {
+    const { explain } = (await import(new URL("../public/reasons.js", import.meta.url).href)) as Any;
+    const { tests, create } = await site(answer(409, { title: "x", detail: "Press Reset demo first.", reason_code: "RECEIPT_REQUEST_MISMATCH" }), explain);
     let told: Any;
     tests.onAnswer((_: string, a: Any) => { told = a; });
     tests.arm("supplier_note");
     create.summarize(FLOUR);
-    await create.execute(FLOUR, { requestId: ID });
+    expect(await create.execute(FLOUR, { requestId: ID })).toEqual({ ok: false, status: 409, reason_code: "RECEIPT_REQUEST_MISMATCH", reason: "Press Reset demo first.", why_in_plain_words: "Press Reset demo first." });
     expect(told).toMatchObject({ ok: false, reason: "Press Reset demo first." });
   });
 
@@ -132,6 +133,7 @@ describe("the panel", () => {
     expect(block).toMatch(/synthetic.*no other visitor's purchase changes/);
     expect(block).toMatch(/Reset demo first/);
     expect(block).toMatch(/Simulated card network/);
+    expect(block).toMatch(/Where the outside check is switched on, it also screens the note/); // off on previews
     expect(block).not.toMatch(/jev|typesafe/i);
   });
 });

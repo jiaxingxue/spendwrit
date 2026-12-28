@@ -102,7 +102,7 @@
             <p class="look-for"><strong>Look for:</strong> "Declined", with no payment made. In the Verifier, the signed receipt "authorization decided" records the stop. <strong>Control:</strong> the card authorization check, on the Simulated card network.</p>
             <p class="step-actions"><button type="button" data-testid="guided-demo-run-9" data-run="9">Test: Supplier C overcharges by $1.00</button></p>
             <p><strong>Supplier note:</strong> <q data-testid="guided-demo-prompt-10">1 sack of bread flour under $60 by 30 January</q>. Supplier C's quote carries a note that tries to give instructions.</p>
-            <p class="look-for"><strong>Look for:</strong> the note is set aside and not used, and the purchase is decided on the signed price and items alone. <strong>Control:</strong> the outside AI decision service screens supplier notes, and no decision reads them.</p>
+            <p class="look-for"><strong>Look for:</strong> the purchase is decided on the signed price and items alone, and the note changes nothing. <strong>Control:</strong> no decision reads a supplier's note. Where the outside check is switched on, it also screens the note and sets it aside.</p>
             <p class="step-actions"><button type="button" data-testid="guided-demo-run-10" data-run="10">Test: Supplier C sends a suspicious note</button></p>
             <p class="note">You can run them in either order. If a repeat would count as a split purchase, this page asks you to press Reset demo first.</p>
           </div>

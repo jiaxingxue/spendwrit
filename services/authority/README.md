@@ -80,7 +80,7 @@ A visitor can make Supplier C misbehave on one purchase of their own, to see it 
 - **No rule reads it.** Policy, split checks, item check, mandate, card and webhook work as for any purchase. Only Supplier C sells the two items, so it wins them without help.
 - **Supplier C is told in the request this authority signs**, with the header among the signed components: on the quote request for `supplier_note`, on completing the checkout for `overcharge`. Supplier C refuses it from anyone else.
 - **Labelled.** The purchase's first receipt carries the check `demo.supplier_c_<test>_test`, so the Verifier shows it from signed data.
-- **Repeats.** A declined purchase is not spend, so the overcharge test can be repeated. If the split checks would look at a repeat together with an earlier purchase of the same kind, it is refused before anything is written (409 `demo-test-refused`), and the visitor is told to press Reset demo first.
+- **Repeats.** A declined purchase is not spend, so the overcharge test can be repeated. If the split checks would look at a repeat together with an earlier purchase of the same kind, it is refused before anything is written (409 `demo-test-refused`), and the visitor is told to press Reset demo first. Two tests confirmed at the same moment in two tabs can both pass this check; the split checks still apply to both.
 - **Switch it off.** Set `DEMO_TESTS = "off"` in `wrangler.toml` and deploy. A test is then refused, never bought as a normal purchase. `wrangler.c.toml` of the Supplier Kit has the same switch for Supplier C.
 
 ### QuickBooks (`src/quickbooks.ts`)

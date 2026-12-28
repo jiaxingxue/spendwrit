@@ -66,8 +66,8 @@ export interface PurchaseSummary { outcome: Outcome; text: string; networks: str
 
 /** The guided demo's supplier tests, by the signed check on the purchase's first receipt. */
 const TESTS: Record<string, string> = {
-  "demo.supplier_c_overcharge_test": "This purchase was a test: Supplier C was told to charge $1.00 more than the approved amount.",
-  "demo.supplier_c_supplier_note_test": "This purchase was a test: Supplier C was told to send a note that tries to give instructions.",
+  "demo.supplier_c_overcharge_test": "This purchase was set up as a test in which Supplier C charges $1.00 more than the approved amount.",
+  "demo.supplier_c_supplier_note_test": "This purchase was set up as a test in which Supplier C sends a note that tries to give instructions.",
 };
 
 /** The mandate's own words for a purchase nobody had to approve (contracts POLICY_ALLOWANCE_STATEMENT). */

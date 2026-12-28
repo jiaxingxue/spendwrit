@@ -341,15 +341,17 @@ export class AuthorityService {
     if (persona.org_id !== this.deps.config.org_id || !REQUESTER_ROLES.has(persona.role)) {
       throw new ProblemError("roleNotAllowed", { request_id, detail: `${persona.role} cannot create requisitions` });
     }
-    if (demo_test !== null) {
-      if (!this.deps.demoTests) throw new ProblemError("demoTestRefused", { request_id, detail: "The supplier tests are switched off on this site. Nothing was created." });
-      if (!isDemoTest(demo_test) || !fitsTest(demo_test, body.items)) throw new ProblemError("invalidRequest", { request_id, detail: "This purchase is not one of the supplier tests. Nothing was created." });
+    if (demo_test !== null && (!isDemoTest(demo_test) || !fitsTest(demo_test, body.items))) {
+      throw new ProblemError("invalidRequest", { request_id, detail: "This purchase is not one of the supplier tests. Nothing was created." });
     }
     const test = isDemoTest(demo_test) ? demo_test : null;
     const hash = await this.bodyHash("create_requisition", test ? { ...body, demo_test: test } : body);
     const existing = await this.store.getRequest(request_id);
     if (existing) {
       return this.replayOrConflict(persona, existing, "create_requisition", hash);
+    }
+    if (test && !this.deps.demoTests) {
+      throw new ProblemError("demoTestRefused", { request_id, detail: "The supplier tests are switched off on this site. Nothing was created." });
     }
     if (body.budget_cap.currency !== this.deps.config.currency) {
       throw new ProblemError("policyInputRejected", { request_id, detail: `Only ${this.deps.config.currency} is supported on this site.` });
@@ -365,7 +367,7 @@ export class AuthorityService {
       const plain = purchaseCategories(items.map((i) => i.description), []);
       const { spend } = await this.policyContext(org_id, demoRun(persona), plain[0], created_at, null);
       if (needsReset(plain, body.budget_cap.amount_minor, spend, this.deps.config.doa.staff_max_minor)) {
-        throw new ProblemError("demoTestRefused", { request_id, detail: "This test already has a purchase in this demo, and the split checks would look at the two together. Press Reset demo first, then run the test again. If the earlier one is still running, let it finish first. Nothing was created." });
+        throw new ProblemError("demoTestRefused", { request_id, detail: "This demo already has a purchase of the same kind, and the split checks would look at the two together. Press Reset demo first, then run the test again. If the earlier one is still running, let it finish first. Nothing was created." });
       }
     }
 
