@@ -2,7 +2,7 @@
 // it trusts, what it refuses, and that a purchase that was not paid never reads as paid.
 import { describe, expect, it } from "vitest";
 import { POLICY_ALLOWANCE_STATEMENT } from "@spendwrit/contracts";
-import { CREATE_ID, QUOTE_ID, purchaseChain, type Ending, type Held } from "../../../../tests/support/purchase-chain";
+import { CREATE_ID, QUOTE_ID, purchaseChain, type Ending, type Held, type Unheld } from "../../../../tests/support/purchase-chain";
 import { approvalResult, check, evidence, loadKeys, pinsFor, summarize, tampered, verifyPurchase, type Pins } from "./check";
 
 const PREVIEW = "https://pr-16.spendwrit-pv-verifier.pages.dev";
@@ -158,6 +158,16 @@ describe("one purchase", () => {
     expect(await read("skipped")).toMatchObject({ ok: false, passkey: false, payout: false, report: { valid: true } });
     expect(await read("by a manager")).toMatchObject({ ok: false, passkey: false, payout: false });
     for (const held of ["not confirmed", "other details", "paid by others"] as const) expect(await read(held), held).toMatchObject({ ok: false, passkey: true, payout: false, report: { valid: true } });
+  });
+
+  it("a purchase paid by other payout details than at its award passes only if an owner confirmed those before, on another purchase", async () => {
+    const read = async (unheld: Unheld) => {
+      const { chain, jwks } = await purchaseChain(BUYER, "paid", "preview-buyer", "inbox", undefined, false, undefined, unheld);
+      return (await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher)).verdict;
+    };
+    expect(await read("nothing changed")).toMatchObject({ ok: true, payout: null });
+    expect(await read("confirmed on another purchase")).toMatchObject({ ok: true, payout: true });
+    for (const unheld of ["never confirmed", "confirmed there by a manager", "reason only"] as const) expect(await read(unheld), unheld).toMatchObject({ ok: false, payout: false, report: { valid: true } });
   });
 
   it("the downloaded evidence verifies again on its own, and holds the result it was saved with", async () => {

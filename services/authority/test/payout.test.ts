@@ -5,7 +5,7 @@ import { signCompactJcs, signerFromJwk } from "../../supplier-kit/src/keys.js";
 import { newPreviewQuoteKey } from "../../supplier-kit/src/preview.js";
 import { payoutDigest, readPayout } from "../src/payout.js";
 import type { Persona } from "../src/session.js";
-import { SUPPLIER_DIRECTORY } from "../src/suppliers.js";
+import { FixtureSupplierClient, SUPPLIER_DIRECTORY } from "../src/suppliers.js";
 import { CHAIRS, harness, MANAGER, REQUESTER, requestId, STAPLER, T0, type HarnessOptions } from "./harness.js";
 import { PasskeyDevice } from "./passkey-device.js";
 import { expectSchema } from "./schemas.js";
@@ -117,6 +117,18 @@ describe("details that changed before the award", () => {
     expect(await payouts.accepted(scope("one"), "req_other", A.merchant_id)).toBe(NEW);
     expect(await payouts.accepted(scope("two"), "req_other", A.merchant_id)).toBe(KNOWN);
     expect(await known("two")).toBe("changed");
+  });
+
+  it("a purchase that saw no change can still be approved after the owner confirmed one on another purchase", async () => {
+    const faults: ReturnType<typeof FixtureSupplierClient.parseFaults> = {};
+    const t = await bought({ suppliers: new FixtureSupplierClient(() => T0, faults) });
+    const { card } = await t.buy();
+    Object.assign(faults, { "spendwrit-supplier-a": "changed_payout", "spendwrit-supplier-b": "deny", "spendwrit-supplier-c": "deny" });
+    const other = await t.buy(STAPLER);
+    expect(other.card.payout_change).toMatchObject({ before: KNOWN, now: NEW });
+    expect((await t.decide(other.card, { step_up: await t.answer(other.card), payout_change_confirmed: true })).status).toBe(201);
+    // Before payment the supplier is asked again, and that answer is compared with the newer details.
+    expect((await t.decide(card, {}, MANAGER)).status).toBe(201);
   });
 
   it("a denial works without confirming anything, and records nothing as known", async () => {

@@ -113,8 +113,8 @@ export interface WriteResult {
 const REQUESTER_ROLES = new Set(["requester", "manager", "owner", "solo_owner"]);
 const SPLIT_WINDOW_MS = 14 * 86_400_000;
 const DEFAULT_QUOTE_ROUND_STALE_MS = 120_000;
-/** Workers end background work 30 s after the response; a checkout may need most of that. */
-const CHECKOUT_AFTER_ROUND_MS = 8_000;
+/** Workers end background work 30 s after the response; a checkout, which first reads the payout details, may need most of that. */
+const CHECKOUT_AFTER_ROUND_MS = 3_000;
 /** Placeholder IDs for a policy dry run (never stored; the nil-like UUID v4 is never a browser request ID). */
 const DRY_RUN_REQUEST_ID = "00000000-0000-4000-8000-000000000000";
 const DRY_RUN_REQUISITION_ID = "req_dry_run";
@@ -979,8 +979,8 @@ export class AuthorityService {
     const quote = await this.store.db.prepare("SELECT COALESCE(revised_jws, jws) AS jws FROM quotes WHERE requisition_id = ? AND merchant_id = ? AND compliant = 1").bind(requisition_id, award.supplier.merchant_id).first<{ jws: string }>();
     // The engine names a decision after its request, stage and second, which may all be those of the first.
     const rules = { ...(await this.evaluateAwarded(requisition_id, "award", { payout_changed: true })), decision_id: this.deps.ids.next("dec") };
-    // What the outside check said about this purchase still counts.
-    const decision = await applyJev(rules, [], { strictOwner, extraCodes: before.reason_codes.filter((c) => EXPLAINS.has(c)), precheck: before });
+    // What the outside check and the price check said about this purchase still counts.
+    const decision = await applyJev(rules, [], { strictOwner, extraCodes: before.reason_codes.filter((c) => EXPLAINS.has(c) || c === "PRICE_UNREASONABLE"), precheck: before });
     if (decision.outcome === "BLOCK") return decision;
     const at = this.nowIso();
     const cards = new ApprovalStore(this.store);

@@ -143,12 +143,23 @@ function cashLike(own: readonly Receipt[], paid: boolean): string | null {
 
 /**
  * If this purchase was held because its supplier's payout details changed, did an owner confirm exactly
- * those details before it went on? Null when it was not held, or waits or was denied. This checks the
- * server's signed record that the owner said so, not the call they made to the supplier.
+ * those details before it went on? And if it was paid by other details than at the award, without being
+ * held itself, did an owner confirm those earlier in this list, on another purchase? Null when nothing
+ * changed, or it waits or was denied. This checks the server's signed record that the owner said so,
+ * not the call they made to the supplier.
  */
-function payoutConfirmed(own: readonly Receipt[]): boolean | null {
+function payoutConfirmed(own: readonly Receipt[], all: readonly Receipt[]): boolean | null {
   const holds = own.filter((r) => r.event === "approval_requested" && r.checks.some((c) => c.check === "payout.unchanged" && c.result === "fail"));
-  if (holds.length === 0) return null;
+  if (holds.length === 0) {
+    if (!wentOn(own)) return null;
+    if (own.some((r) => r.reason_codes?.includes("PAYEE_CHANGE_HOLD"))) return false;
+    const awarded = own.find((r) => r.event === "award_made")?.payout_details_digest;
+    const checkout = all.findIndex((r) => r.event === "checkout_signed" && own.includes(r));
+    const now = all[checkout]?.payout_details_digest;
+    // Purchases awarded before this check existed name no details.
+    if (awarded === undefined || awarded === now) return null;
+    return now !== undefined && all.slice(0, checkout).some((r) => isApproval(r) && ["owner", "solo_owner"].includes(r.actor.role) && r.payout_details_digest === now && r.checks.some((c) => c.check === "payout.change_confirmed" && c.result === "pass"));
+  }
   const confirmed = holds.map((hold) => own.find((r) => isApproval(r) && r.subject.card_id === hold.subject.card_id));
   if (confirmed.some((r, i) => r && !(["owner", "solo_owner"].includes(r.actor.role) && r.payout_details_digest !== undefined && r.payout_details_digest === holds[i]!.payout_details_digest && r.checks.some((c) => c.check === "payout.change_confirmed" && c.result === "pass")))) return false;
   if (!wentOn(own)) return confirmed.every(Boolean) ? true : null;
@@ -208,7 +219,7 @@ export async function check(chain: unknown, request_id: string, pins: Pins, keys
   if (test) purchase.test = test;
   const own = purchase ? ownReceipts(receipts!, request_id) : [];
   const passkey = ownersPasskey(own);
-  const payout = payoutConfirmed(own);
+  const payout = payoutConfirmed(own, receipts!);
   return { ok: report.valid && purchase !== null && passkey !== false && payout !== false, passkey, payout, bound: purchase !== null, report, purchase };
 }
 

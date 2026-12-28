@@ -91,10 +91,14 @@ export class Payouts {
     return readPayout(answer, keys, supplier, quote_kid, await this.accepted(scope, requisition_id, supplier.merchant_id), now_ms);
   }
 
-  /** Does the newest answer for a purchase still differ from what is accepted? */
+  /**
+   * Did the newest answer for a purchase show a change that nobody has confirmed? An answer that was
+   * no change when it was read stays none, also when the owner has since confirmed newer details on
+   * another purchase: the supplier is asked again before payment.
+   */
   async changed(scope: ReceiptScope, requisition_id: string, merchant_id: string): Promise<boolean> {
-    const last = await this.db.prepare("SELECT account_ref FROM payout_reads WHERE requisition_id = ? AND merchant_id = ? ORDER BY rowid DESC LIMIT 1").bind(requisition_id, merchant_id).first<{ account_ref: string }>();
-    return last !== null && last.account_ref !== (await this.accepted(scope, requisition_id, merchant_id));
+    const last = await this.db.prepare("SELECT account_ref, known_ref FROM payout_reads WHERE requisition_id = ? AND merchant_id = ? ORDER BY rowid DESC LIMIT 1").bind(requisition_id, merchant_id).first<{ account_ref: string; known_ref: string }>();
+    return last !== null && last.account_ref !== last.known_ref && last.account_ref !== (await this.accepted(scope, requisition_id, merchant_id));
   }
 
   insertRead(requisition_id: string, merchant_id: string, stage: "award" | "payment", { read_id, account_ref, known_ref, jws }: NonNullable<PayoutReading["details"]>, at: string): D1PreparedStatementLike {
