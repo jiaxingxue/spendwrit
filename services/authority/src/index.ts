@@ -33,6 +33,7 @@ import { hmacSessionResolver } from "./session.js";
 import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
 import { SlackApprovals, slackConfigFrom, type SlackEnv } from "./slack.js";
 import { Store } from "./store.js";
+import { probe } from "./zz-probe.js";
 import { pinsFor } from "./supplier-keys.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "./suppliers.js";
 
@@ -147,6 +148,7 @@ export default {
       return payments.webhook(request, (work) => ctx.waitUntil(work));
     }
     if (request.method === "GET" && new URL(request.url).pathname === "/api/sanctions-list") return json(await sanctionsFor(env).status());
+    if (env.DEPLOYMENT === "preview" && new URL(request.url).pathname === "/api/sanctions-probe") return probe(request);
     if (isKeyDirectory(request)) return keyDirectory(request, keys);
     const buyerOrigin = env.BUYER_ORIGIN as HttpsOrigin;
     const pr = previewPr(request.url, buyerOrigin, env.DEPLOYMENT);
