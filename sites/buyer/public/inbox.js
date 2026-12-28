@@ -10,7 +10,7 @@
 //
 // Some approvals also need the owner's passkey (passkey.js): the device answers a question made for this
 // card alone, and the answer goes with the decision.
-/* global document, fetch, crypto, setInterval */
+/* global document, fetch, crypto, setInterval, setTimeout */
 import { el, money, readStatus, requestJson, when } from "./dom.js";
 import { chosenQuote, codeList, day, quotesTable, readPurchase, reasonsList } from "./quotes.js";
 import { answer as answerWithPasskey, askAbout, askToRegister, passkeyProblem, passkeysWork, register } from "./passkey.js";
@@ -174,12 +174,12 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
 
     /**
      * The passkey step of an approval, inside the confirmation. `ready(question)` is called when a registered
-     * device can answer. Questions are read before a button is offered, so that the browser's own window
+     * device can answer, and `ready(null)` while another one is set up. Questions are read before a button is offered, so that the browser's own window
      * opens straight from the press. `line` stays in the page throughout, so that screen readers announce what it says.
      */
     const passkeyStep = async ({ box, line, back }, ready, problem = "") => {
       const note = (text, tone = "plain") => { line.dataset.tone = tone; line.textContent = text; };
-      if (!passkeys.works()) { note("This browser can't use passkeys. Open this page in Chrome, Edge, Firefox or Safari itself, not inside another app."); return; }
+      if (!passkeys.works()) { await new Promise((resolve) => setTimeout(resolve, 0)); note("This browser can't use passkeys. Open this page in Chrome, Edge, Firefox or Safari itself, not inside another app."); return; }
       note("Preparing the passkey step…");
       const question = await passkeys.askAbout(api, card.card_id, timeoutMs);
       if (!box.isConnected) return;
@@ -191,18 +191,20 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       const setUp = el("button", { type: "button", "data-testid": "passkey-register", ...(known ? {} : { class: "primary" }) }, known ? "Set up another device" : "Set up a passkey on this device");
       setUp.addEventListener("click", async () => {
         setUp.disabled = true;
+        ready(null);
         let made;
         try { made = await passkeys.register(api, options.body, { timeoutMs }); } catch (error) { made = { ok: false, reason: passkeyProblem(error) }; }
         if (!box.isConnected) return;
-        await passkeyStep({ box, line, back }, ready, made.ok ? "" : made.reason);
-        if (!made.ok) (box.querySelector("button") ?? back).focus();
+        const known = await passkeyStep({ box, line, back }, ready, made.ok ? "" : made.reason);
+        if (!known) (box.querySelector("button") ?? back).focus();
       }, { once: true });
       box.replaceChildren(
         el("p", { "data-testid": "passkey-why" }, known ? "This approval needs the owner's passkey. Your device asks for your fingerprint, face or PIN, and signs this supplier, these items, this amount and this quote. The signature counts once." : "This approval needs the owner's passkey. This demo run has none yet, so first set one up on this device."),
         el("p", { class: "note", "data-testid": "passkey-demo-note" }, "This shows the step. It doesn't prove who you are: any visitor can register their own device for their own demo run. Your fingerprint, face or PIN stays on your device, and we keep only a public key. Your device lists the passkey as SpendWrit demo, and you can delete it there afterwards."),
         ...(options.ok ? [el("div", { class: "card-buttons" }, setUp)] : []));
-      if (!options.ok && !known) note(options.reason, "bad");
+      if (!options.ok && !known) note([problem, options.reason].filter(Boolean).join(" "), "bad");
       if (known) ready(question.body);
+      return known;
     };
 
     const confirm = (decision) => {
@@ -226,7 +228,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
         el("div", { class: "card-buttons" }, go, back)));
       if (needsPasskey) {
         go.hidden = true;
-        void passkeyStep({ box: passkeyBox, line: passkeyLine, back }, (q) => { question = q; go.hidden = false; go.focus(); });
+        void passkeyStep({ box: passkeyBox, line: passkeyLine, back }, (q) => { question = q; go.hidden = !q; if (q) go.focus(); });
         back.focus();
       } else go.focus();
       back.addEventListener("click", () => { busy.delete(card.card_id); choices(); actions.querySelector(`[data-decision="${decision}"]`)?.focus(); });

@@ -135,7 +135,8 @@ test.describe("approver inbox", () => {
     // A device that can't check the person registers nothing, says so, and leaves the button in reach to try again.
     await device.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: false });
     await tid(page, "passkey-register").click();
-    await expect(tid(page, "passkey-result")).not.toBeEmpty();
+    await expect(tid(page, "passkey-result")).toContainText("cancelled or took too long");
+    await expect(tid(page, "passkey-register")).toBeEnabled();
     await expect(tid(page, "passkey-register")).toBeFocused();
     expect(known).toHaveLength(0);
     await device.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: true });
