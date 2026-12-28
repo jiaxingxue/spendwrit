@@ -33,12 +33,12 @@ describe("the evaluation runner", () => {
   const scenario = (id: string, status: string, more = {}) => ({ id, title: `Title ${id}, Jev down`, status, runs: 5, passed: status === "passed" ? 5 : 3, differences: [], ...more });
   const differences = [...bad.wrong, "no JEV_UNAVAILABLE", "no J3_MATCH", "category: expected baking, got OTHERCAT"];
   const failed = scenario("S02-b", "failed", { differences, explanation: { differences, why: "It blocked the order." }, wrong_payments: ["the scenario expects no payment"] });
-  const notBuilt = scenario("S03-c", "not built", { reason: "A passkey.", differences: ["final state: expected paid, got blocked"], wrong_payments: [] });
+  const notBuilt = scenario("S03-c", "not built", { reason: "A passkey.", differences: ["final state: expected paid, got blocked"], wrong_payments: [], wrong_payment_risk: "the owner isn't asked" });
   const result = { changed_files: false, commit: "a".repeat(40), date: "2027-01-01", runs_each: 5, scenarios_last_changed: "2026-12-20", answers: { recorded: "2027-01-01T00:00:00Z" }, totals: { passed: 1, failed: 1, "not built": 1, "not run": 0 }, scenarios: [scenario("S01-a", "passed", { wrong_payments: [] }), failed, notBuilt] };
 
   it("shows every scenario, the date, the commit and how to repeat it, and escapes text", () => {
     const page = reportPage(result) as string;
-    for (const text of ["Title S01-a", "Title S02-b", "Title S03-c", "A passkey.", "3 of 5", "2027-01-01", `git checkout ${"a".repeat(40)}`, "Matched the scenario exactly: 1 of 2</strong>, in our harness", "No wrong payment was made: 1 of 2</strong>, in our harness", "1 not built</strong>", "It blocked the order.", "Wrong payment: the scenario expects no payment", "&lt;b&gt;blocked", "a recorded reason differs"]) expect(page).toContain(text);
+    for (const text of ["Title S01-a", "Title S02-b", "Title S03-c", "A passkey.", "3 of 5", "2027-01-01", `git checkout ${"a".repeat(40)}`, "Matched the scenario exactly: 1 of 2</strong>, in our harness", "No wrong payment was made: 1 of 2</strong>, in our harness", "1 not built</strong>", "S03: the owner isn't asked.", "It blocked the order.", "Wrong payment: the scenario expects no payment", "&lt;b&gt;blocked", "a recorded reason differs"]) expect(page).toContain(text);
     expect(page).not.toContain("<b>");
     // Until its maker agrees, public pages don't name the outside service.
     expect(page).not.toMatch(/jev|typesafe|J3_|OTHERCAT/i);
@@ -49,6 +49,12 @@ describe("the evaluation runner", () => {
     const with_ = (explanation: unknown) => ({ ...result, scenarios: [{ ...failed, explanation }] });
     expect(() => reportPage(with_(undefined))).toThrow("no explanation");
     expect(() => reportPage(with_({ differences: bad.wrong, why: "Old." }))).toThrow("no explanation");
+  });
+
+  it("can leave the outside service's codes out of a list altogether", () => {
+    const page = reportPage({ ...result, scenarios: [{ ...failed, explanation: { differences, why: "It blocked the order.", omit_reasons: true } }] }) as string;
+    expect(page).not.toContain("a recorded reason differs</li>");
+    expect(page).toContain("&lt;b&gt;blocked");
   });
 
   it("finds a wrong payment in the recorded charges", () => {

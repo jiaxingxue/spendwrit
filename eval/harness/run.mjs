@@ -58,6 +58,7 @@ export async function runSuite({ runs = 5, only = null, answers, atOnce = 3, log
     const { status, reason } = judge(plan, results);
     return {
       id: scenario.id, title: scenario.title, category: scenario.category, status, ...(reason ? { reason } : {}),
+      ...(status === "not built" && plan.wrong_payment_risk ? { wrong_payment_risk: plan.wrong_payment_risk } : {}),
       runs: results.length, passed: status === "passed" || status === "failed" ? results.filter((r) => r.wrong.length === 0).length : 0,
       // From the recorded charges. Null: it did not run to the end, so there is nothing to say.
       wrong_payments: results.length && results.every((r) => r.observed) ? [...new Set(results.flatMap((r) => r.observed.wrong_payments))] : null,

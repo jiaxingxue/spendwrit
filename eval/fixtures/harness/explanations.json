@@ -1,5 +1,5 @@
 {
-  "description": "One plain sentence per failed scenario, for the report page. Each belongs to one exact list of differences: if a run differs in another way, the page is refused until the sentence is written again.",
+  "description": "One plain sentence per failed scenario, for the report page. Each belongs to one exact list of differences: if a run differs in another way, the page is refused until the sentence is written again. omit_reasons: the list on the page leaves out the codes that repeat the outside service's answer.",
   "S01-judge-path": {
     "differences": ["strictest outcome: expected NEEDS_MANAGER, got NEEDS_OWNER"],
     "why": "SpendWrit's first check asked for the owner and the award then asked for the manager, who approved it, while the scenario expected the manager throughout: the first check is provisional and uses the $6,000 limit, because no price is known yet."
@@ -34,6 +34,7 @@
   },
   "S30-jev-low-confidence": {
     "differences": ["step 4 (confirm_write): expected pending_approval, got blocked", "step 4: no JEV_LOW_CONFIDENCE", "final state: expected pending_approval, got blocked", "strictest outcome: expected ESCALATE_REVIEW, got BLOCK", "no JEV_LOW_CONFIDENCE", "Slack message: expected true, got false"],
-    "why": "SpendWrit left out the chair whose lumbar pad is sold separately and blocked the order, because no quote was left, while the scenario expected a person to review it: SpendWrit leaves out a quote for a different item, and asks a person only when the outside check is unsure."
+    "omit_reasons": true,
+    "why": "SpendWrit blocked the order because no acceptable quote was left, while the scenario expected a person to review it."
   }
 }

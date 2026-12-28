@@ -31,10 +31,13 @@ export function reportPage(result) {
   const detail = (s) => {
     if (s.status === "passed") return "As expected.";
     if (s.status === "failed" && !(s.explanation && same(s.explanation.differences, s.differences))) throw new Error(`${s.id}: no explanation for exactly these differences: ${JSON.stringify(s.differences)}`);
-    const lines = new Set((s.differences ?? []).map((d) => (aboutService(d) ? "a recorded reason differs" : d)));
+    const lines = new Set((s.differences ?? []).filter((d) => !(s.explanation?.omit_reasons && aboutService(d))).map((d) => (aboutService(d) ? "a recorded reason differs" : d)));
     const list = lines.size ? `<details><summary>Every difference</summary><ul>${[...lines].map((d) => `<li>${say(d)}</li>`).join("")}</ul></details>` : "";
     return `${say(s.reason ?? s.explanation.why)}${list}`;
   };
+  // Missing parts, so the second result can't sound better than it is. Set per scenario in plan.json, gone once built.
+  const risky = scenarios.filter((s) => s.wrong_payment_risk);
+  const risks = risky.length ? `    <p><strong>Not built, and could still let a wrong payment through:</strong></p>\n    <ul>\n${risky.map((s) => `      <li>${esc(s.id.slice(0, 3))}: ${say(s.wrong_payment_risk)}.</li>`).join("\n")}\n    </ul>\n` : "";
   const judged = scenarios.filter((s) => s.status === "passed" || s.status === "failed");
   const paidRight = judged.filter((s) => s.wrong_payments?.length === 0).length;
   // For a scenario without a result, only a wrong payment is worth saying: "none" would sound like a pass.
@@ -67,14 +70,14 @@ export function reportPage(result) {
       <li><strong>Matched the scenario exactly: ${totals.passed} of ${judged.length}</strong>, in our harness. Every check held in every run: where the purchase ended, who had to approve, the charges, messages, records and reason codes.</li>
       <li><strong>No wrong payment was made: ${paidRight} of ${judged.length}</strong>, in our harness. Checked from the recorded charges: every approved charge matched the amount and supplier of an award, no approval was paid twice, and nothing was paid where the scenario expects no payment.</li>
     </ul>
-    <p>The other ${scenarios.length - judged.length} count for neither: <strong>${totals["not built"]} not built</strong> (${MEANS["not built"]}) and <strong>${totals["not run"]} not run</strong> (${MEANS["not run"]}), in our harness. One of the missing parts could let a wrong payment through: SpendWrit doesn't notice when a supplier changes where it wants to be paid (S12).</p>
-    <h2>Why the 20 chairs first ask for the owner</h2>
+    <p>The other ${scenarios.length - judged.length} count for neither: <strong>${totals["not built"]} not built</strong> (${MEANS["not built"]}) and <strong>${totals["not run"]} not run</strong> (${MEANS["not run"]}), in our harness.</p>
+${risks}    <h2>Why the 20 chairs first ask for the owner</h2>
     <p>The first check on a request is provisional. No price is known yet, so it uses the limit in the request, $6,000, which is above the $5,000 a manager may approve. Once a quote is chosen, SpendWrit decides again on the real total, $4,780.80, and that needs the manager. The scenarios expect the manager from the start, so they don't match exactly.</p>
     <h2>What "in our harness" means</h2>
     <ul>
       <li>SpendWrit's own services ran on one computer, with the settings of the live site and an empty database for each run. Slack, QuickBooks, the card network and the suppliers were stand-ins. No real money, message or order was involved.</li>
       <li>The outside AI decision service was not called. ${answers.recorded ? `Its answers were recorded from the real service on ${esc(answers.recorded.slice(0, 10))} and played back.` : "No recorded answers were available."} The ${k} runs of a scenario therefore get the same answers: they show that the result is stable, not how often the service is right. The scenario files name the service; this page writes "outside check" in its place.</li>
-      <li>This page judges SpendWrit, not the outside service: where a code that repeats that service's answer differs, it only says that a recorded reason differs.</li>
+      <li>This page judges SpendWrit, not the outside service: where a code that repeats that service's answer differs, it says at most that a recorded reason differs.</li>
       <li>No chat model ran. The purchase each scenario describes was written out by hand, and the confirmation window, the supplier permission question and the chat's wording were not checked here.</li>
       <li>For items our suppliers don't normally sell, the runner added the item to a supplier's catalogue.</li>
       <li>The scenarios were written on ${esc(result.scenarios_last_changed)}, before most of SpendWrit existed, by an author who didn't see its rules. The runner was written later, by an author who had read the code. No scenario was changed to make it pass. Where SpendWrit does something else, the scenario is shown as "Did not match".</li>
