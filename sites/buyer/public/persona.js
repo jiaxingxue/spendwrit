@@ -16,7 +16,7 @@ export async function sessionRequest(api, path, body) {
   return api(path, init);
 }
 
-const signedLine = (view) => `Session: signed by the authority for ${view.display_name ?? view.persona}. Sandbox run ${view.demo_run}.`;
+const signedLine = (view) => `Signed in as ${view.display_name ?? view.persona}. This is your own private demo; other visitors can't see it.`;
 const unsignedLine = (status) => (status === 503
   ? "Session: unsigned. The authority is not connected on this deployment, so nothing can be submitted as this persona here."
   : `Session: unsigned. The authority answered ${status}; nothing can be submitted as this persona until it signs one.`);
@@ -38,6 +38,7 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
   const select = doc.querySelector('[data-testid="persona-switch"]');
   const current = doc.querySelector('[data-testid="persona-current"]');
   const line = doc.querySelector('[data-testid="persona-session"]');
+  const run = doc.querySelector('[data-testid="persona-run"]');
   if (!select || !current) return null;
   let seq = 0;
   let confirmed = null; // the last view the authority signed, or null
@@ -49,12 +50,15 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
     current.dataset.session = state;
   };
   const say = (text) => { if (line) line.textContent = text; };
+  /** The run ID under Technical details; none while no session is signed. */
+  const showRun = (view) => { if (run) run.textContent = view?.demo_run ?? "none yet"; };
   const signed = (view) => {
     confirmed = view;
     failure = null;
     show(view.persona, "signed");
     remember(view.persona);
     say(signedLine(view));
+    showRun(view);
     onSigned(view);
     return view;
   };
@@ -85,6 +89,7 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
       // The authority is not connected: nothing is signed or submitted as anyone here.
       confirmed = null;
       onSigned(null);
+      showRun(null);
       show(persona, "unsigned");
       remember(persona);
       say(unsignedLine(503));
@@ -100,11 +105,12 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
       signed(back);
       failure = res ? res.status : "network";
       current.dataset.error = "switch-failed";
-      say(`Error: could not switch to ${persona} (${why}). Still acting as ${back.display_name ?? back.persona}, signed by the authority. Sandbox run ${back.demo_run}.`);
+      say(`Error: could not switch to ${persona} (${why}). Still acting as ${back.display_name ?? back.persona}.`);
       return null;
     }
     confirmed = null;
     onSigned(null);
+    showRun(null);
     if (backRes && backRes.status === 401) {
       show(persona, "unsigned");
       say(`Error: could not switch to ${persona} (${why}). No persona is signed, so nothing can be submitted until the authority signs one.`);

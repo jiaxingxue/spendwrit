@@ -36,7 +36,13 @@
     <div class="session-strip">
       <p class="persona-line">Current persona: <strong data-testid="persona-current">requester</strong></p>
       <p class="session-line" data-testid="persona-session" role="status">Session: not checked yet.</p>
-      <details class="about" data-testid="about-demo">
+      <details class="about" name="under-header" data-testid="session-details">
+        <summary>Technical details</summary>
+        <div class="about-body">
+          <p>The authority signs your session and keeps your demo in its own sandbox run. Run ID: <code data-testid="persona-run">none yet</code></p>
+        </div>
+      </details>
+      <details class="about" name="under-header" data-testid="about-demo">
         <summary>About this demo</summary>
         <div class="about-body">
           <p>All people, suppliers, prices and orders here are synthetic. No real money moves here.</p>
@@ -162,6 +168,12 @@
               <button type="button" data-example>20 ergonomic chairs under $6,000 by 30 January</button>
               <button type="button" data-example>Which suppliers' ergonomic chairs have lumbar support?</button>
             </div>
+            <section class="agents" data-testid="agents-row" aria-labelledby="agents-heading" hidden>
+              <h3 id="agents-heading">Agents working for you</h3>
+              <p class="agents-now" data-testid="agents-now" role="status"></p>
+              <ul data-testid="agents-own" role="list" aria-label="This desk's agents"></ul>
+              <div data-testid="agents-suppliers"></div>
+            </section>
             <div data-ns-slot="agents"></div>
           </div>
           <!-- The runtime's own settings panel stays unused: the panel above keeps the key in this tab only. -->
