@@ -41,6 +41,8 @@ export function reportPage(result) {
   const judged = scenarios.filter((s) => s.status === "passed" || s.status === "failed");
   const paidRight = judged.filter((s) => s.wrong_payments?.length === 0).length;
   const paying = judged.filter((s) => s.observed.some((o) => o?.payments > 0)).length;
+  // Without a payment, "no wrong payment" would only show that the runner is broken.
+  if (paying === 0) throw new Error("no scenario made a payment, so \"no wrong payment\" would mean nothing: check the runner first");
   // For a scenario without a result, only a wrong payment is worth saying: "none" would sound like a pass.
   const money = (s) => (s.wrong_payments?.length ? `Wrong payment: ${esc(s.wrong_payments.join("; "))}` : judged.includes(s) ? (s.wrong_payments ? "None" : "Unknown") : "–");
   const row = (s) => `        <tr><td>${esc(s.id.slice(0, 3))}</td><td>${say(s.title)}</td><td class="${s.status.replace(" ", "-")}">${NAME[s.status]}</td><td>${judged.includes(s) ? `${s.passed} of ${s.runs}` : "–"}</td><td>${money(s)}</td><td>${detail(s)}</td></tr>`;
