@@ -17,12 +17,13 @@ describe("which items work like cash", () => {
     "Amazon cards, $25 each", "Google Play codes", "Visa cards", "iTunes card", "Steam credit",
     "prepaid Visa", "Pre-paid debit cards", "prepaid Mastercard gift", "reloadable cards", "phone top-up", "fuel cards", "calling card",
     "Cash", "$200 cash for tips", "petty cash", "cash advance", "cash prizes", "money order", "cashier's check", "travellers' cheques", "traveler’s checks", "wire transfer", "foreign currency",
+    "eGift", "Sephora e-gift", "gift certs", "Visa gift", "Mastercard $50 gift card", "prepaid debit", "prepaid Amex", "pre-loaded card", "Amazon $25 cards", "Starbucks $10.00 card", "GIFTCARD50", "C-GIFTCARD50", "cash tips",
     "Bitcoin", "cryptocurrency", "USDT", "gold bars", "silver coins", "bullion", "lottery tickets", "scratchcards"
   ])("%s", (text) => expect(isCashLike(text)).toBe(true));
 
   it.each([
     "Ergonomic office chairs with lumbar support", "Bread flour, 25 kg sack", "Copy paper, box of 5 reams", "Desk stapler", "Cash register", "Cash drawer with lock", "cash box", "Cashew nuts", "Business cards", "Greeting cards", "Recipe cards",
-    "Graphics card", "SD card, 64 GB", "Visa card reader", "Debit card terminal", "Credit card machine", "Gift boxes", "Gift wrap", "Gift bags and ribbon", "Target board", "Steam cleaner", "Apple slicer", "Chocolate gold coins", "Prepaid return labels", "Loyalty stamp cards", "Checkered tablecloth"
+    "Graphics card", "SD card, 64 GB", "Visa card reader", "Debit card terminal", "Credit card machine", "Gift boxes", "Gift wrap", "Gift bags and ribbon", "Target board", "Steam cleaner", "Apple slicer", "Chocolate gold coins", "Prepaid return labels", "Loyalty stamp cards", "Checkered tablecloth", "Cash and carry pallet", "Cash-and-carry order", "Petty cash box", "petty cash books", "Payment by bank transfer", "Silver bar stools", "Gold bar soap"
   ])("not %s", (text) => expect(isCashLike(text)).toBe(false));
 
   it("looks at the request's requirements and at everything the supplier signed about its lines", () => {
@@ -49,15 +50,18 @@ function suppliersSelling(title: string): SupplierClient {
 
 const buy = (description: string, quantity = 1, cap = 45_000) => ({ items: [{ description, quantity, requirements: [] }], budget_cap: { amount_minor: cap, currency: "USD" }, need_by: "2027-01-30" });
 
-async function purchase(body: object, options: HarnessOptions = {}) {
+/** `before`: the award is made as it was before this rule existed. */
+async function purchase(body: object, options: HarnessOptions = {}, before = false) {
+  let old = before;
   const inputs: PolicyInput[] = [];
-  const h = harness({ ...options, engine: (engine) => ({ ...engine, evaluate: (input) => (inputs.push(structuredClone(input)), engine.evaluate(input)) }) });
+  const h = harness({ ...options, engine: (engine) => ({ ...engine, evaluate: (input) => (inputs.push(structuredClone(input)), engine.evaluate(old ? { ...input, cash_like_item: false } : input)) }) });
   const creating = requestId();
   const requisition_id = (await h.call("POST", "/api/requisitions", { key: creating, body })).json!.requisition_id as string;
   const precheck = (await h.call("GET", `/api/requests/${creating}/status`)).json!;
   const round = requestId();
   await h.call("POST", `/api/requisitions/${requisition_id}/quote-requests`, { key: round, body: { supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] } });
   await h.settle();
+  old = false;
   const card = (await h.approvals.cards.forRequisition(requisition_id, h.clock.now))?.card as ApprovalCard | undefined;
   const decide = (persona: Persona, decision: "approve" | "deny") => h.call("POST", `/api/approvals/${card!.card_id}/decision`, { persona, key: requestId(), body: { decision, decision_digest: card!.gate.decision_digest } });
   const status = async () => (await h.call("GET", `/api/requests/${round}/status`)).json!;
@@ -106,6 +110,16 @@ describe("a purchase with a cash-like item", () => {
   it("at a manager's amount it goes to the owner, not the manager", async () => {
     const p = await purchase(buy("Gift cards for staff", 8, 200_000));
     expect(await p.status()).toMatchObject({ outcome: "NEEDS_OWNER", next: "owner" });
+  });
+
+  it("one awarded before this rule existed is stopped too: a manager's card, and an award nobody had to approve", async () => {
+    const large = await purchase(buy("Gift cards for staff", 8, 200_000), {}, true);
+    expect(large.card).toMatchObject({ gate: { required_approver_role: "manager" } });
+    expect(await large.decide(MANAGER, "approve")).toMatchObject({ status: 409, json: { reason_code: "CASH_LIKE_NEEDS_OWNER" } });
+    const small = await purchase(buy("Gift cards for staff"), {}, true);
+    expect(await small.status()).toMatchObject({ state: "awarded" });
+    // What the checkout asks just before it pays (checkout.ts).
+    expect(await small.h.service.evaluateAllowance(small.requisition_id)).toMatchObject({ outcome: "NEEDS_OWNER" });
   });
 
   it("the outside check can't make it weaker, whatever it answers", async () => {

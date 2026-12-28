@@ -18,37 +18,43 @@ const BRAND = "amazon|american express|amex|app store|apple|doordash|ebay|google
 /** Equipment that takes or holds cards, not a card with money on it. */
 const NOT_EQUIPMENT = "(?! (?:machine|reader|terminal)s?\\b)";
 
+/** An amount between the brand and the word: "Amazon $25 card". */
+const AMOUNT = "(?:(?:\\d+|dollars?|usd) )*";
+
 /** Matched on lower-case words with single spaces between them (see `words`). */
 const PATTERNS: readonly RegExp[] = [
   // Gift cards, under their usual names. "giftcard" also covers a supplier's SKU.
-  new RegExp(`\\be?gift ?(?:(?:${BRAND}|debit|digital|e|electronic|prepaid|reloadable|shop|store) )?(?:card|certificate|cheque|check|code|coupon|credit|token|voucher)s?\\b`),
+  new RegExp(`\\be?gift ?(?:(?:${BRAND}|debit|digital|e|electronic|prepaid|reloadable|shop|store) )?${AMOUNT}(?:card|cert|certificate|cheque|check|code|coupon|credit|token|voucher)s?\\b`),
+  /\be ?gifts?\b|\b(?:american express|amex|master ?card|visa) gifts?\b/,
   /\be?vouchers?\b/,
-  new RegExp(`\\b(?:${BRAND}) (?:e ?)?(?:balance|card|code|credit|top ?up)s?\\b(?! card)${NOT_EQUIPMENT}`),
+  new RegExp(`\\b(?:${BRAND}) ${AMOUNT}(?:e ?)?(?:balance|card|code|credit|top ?up)s?\\b(?! card)${NOT_EQUIPMENT}`),
   /\b(?:merchant|shop|store) credits?\b/,
   // Cards that hold money.
-  /\bpre ?pa(?:id|y) (?:[a-z0-9]+ ){0,3}(?:card|mastercard|visa)s?\b/,
+  /\bpre ?(?:loaded|paid|pay) (?:[a-z0-9]+ ){0,3}(?:amex|card|debit|mastercard|visa)s?\b/,
   new RegExp(`\\b(?:calling|cash|debit|fuel|gas|petrol|phone|reloadable|stored value|top ?up|travel money) cards?\\b${NOT_EQUIPMENT}`),
   /\b(?:airtime|(?:mobile|phone) (?:credit|top ?up)s?)\b/,
   // Cash itself, and paper that stands for it. "Cash register" and "cash box" are neither.
-  /\bpetty cash\b/,
-  /\bcash (?:advance|award|bonus|equivalent|gift|payment|prize|reward|withdrawal)(?:s|es)?\b/,
-  /\bcash(?=$| (?:and|as|dollars?|for|from|or|to|usd|\d))/,
+  /\bpetty cash\b(?! (?:book|box|log|pad|slip|tin)(?:s|es)?\b)/,
+  /\bcash (?:advance|award|bonus|equivalent|gift|payment|prize|reward|tip|withdrawal)(?:s|es)?\b/,
+  /\bcash(?=$| (?:and(?! carry\b)|as|dollars?|for|from|or|to|usd|\d))/,
   /\b(?:bank ?notes?|foreign currency|money orders?|bank drafts?)\b/,
   /\b(?:cashiers?|certified|travell?ers?) (?:check|cheque)s?\b/,
-  /\b(?:(?:bank|money|wire) transfers?|western union|moneygram)\b/,
+  // Bought as an item. "Payment by bank transfer" only says how to pay.
+  /(?<!\b(?:by|via) )\b(?:bank|money|wire) transfers?\b|\b(?:western union|moneygram)\b/,
   // Digital money, bullion and tickets that pay out.
   /\b(?:bitcoins?|btc|crypto|crypto ?currenc(?:y|ies)|ethereum|litecoins?|stable ?coins?|usdc|usdt)\b/,
-  /\bbullion\b|(?<!\bchocolate )\b(?:gold|platinum|silver) (?:bar|coin|ingot)s?\b/,
+  /\bbullion\b|(?<!\bchocolate )\b(?:gold|platinum|silver) (?:bar|coin|ingot)s?\b(?! (?:soap|stool|towel)s?\b)/,
   /\b(?:lottery tickets?|scratch ?cards?)\b/
 ];
 
-/** Capitals, accents, look-alike letter forms, hyphens, punctuation and invisible characters don't matter. */
+/** Capitals, accents, wide letters, hyphens, punctuation and invisible characters don't matter; "GIFTCARD50" is two words. */
 function words(text: string): string {
   return text
     .normalize("NFKD")
     .replace(/[\p{M}\p{Cf}'’]/gu, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
+    .replace(/([a-z])(?=\d)|(\d)(?=[a-z])/g, "$1$2 ")
     .trim();
 }
 
