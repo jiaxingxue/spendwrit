@@ -96,12 +96,14 @@ beforeAll(async () => {
         {
           ...text({ DEPLOYMENT: "preview", RUNTIME_VERSION: "authority-0.1.0+workerd", BUYER_ORIGIN: PV_BUYER, SESSION_HMAC_KEY: SECRET, SUPPLIER_MODE: "http", SUPPLIER_TIMEOUT_MS: "4000", WEBHOOK_DEADLINE_MS: "1500", CARD_NETWORK_MODE: "simulated", SIM_NETWORK_WEBHOOK_SECRET: SIM_SECRET }),
           AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` },
-          NONCE_LEDGER: ledger
+          NONCE_LEDGER: ledger,
+          TREASURY: { type: "worker", worker: "treasury" }
         },
         {},
         { "cedar_wasm_bg.wasm": { type: "wasm", contents: WASM } }
       ),
       worker("sim-acquirer", sim, { ...text({ DEPLOYMENT: "preview", CARD_NETWORK_MODE: "simulated", SIM_NETWORK_WEBHOOK_SECRET: SIM_SECRET }), AUTHORITY: { type: "worker", worker: "authority" } }),
+      worker("treasury", `export default { fetch: (q) => q.headers.get("user-agent") ? new Response(null, { status: 302, headers: { location: q.url.replace("sanctionslistservice.ofac.treas.gov", "synthetic-storage.s3.amazonaws.com") } }) : new Response("no", { status: 403 }) };`, {}),
       worker("nonce-ledger", nonces, {}, { exports: { NonceLedger: { type: "durable-object", storage: "sqlite" } } }),
       supplier("a"),
       supplier("b"),
@@ -352,16 +354,15 @@ describe("a whole purchase on a preview", () => {
       ALT: rows(6_000, (i) => `${i},${i},"aka","OTHER SYNTHETIC NAME ${i}",-0- `)
     };
     intercept = async (request, deliver) => {
-      const file = files[/^https:\/\/sanctionslistservice\.ofac\.treas\.gov\/api\/PublicationPreview\/exports\/(SDN|ALT)\.CSV$/.exec(request.url)?.[1] ?? ""];
+      const file = files[/^https:\/\/synthetic-storage\.s3\.amazonaws\.com\/api\/PublicationPreview\/exports\/(SDN|ALT)\.CSV$/.exec(request.url)?.[1] ?? ""];
       if (file === undefined) return deliver();
-      if (!request.headers["user-agent"]) return new Response("no", { status: 403 });
       const [first, last] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range!)!.slice(1).map(Number) as [number, number];
       const part = file.slice(first, last + 1);
       return new Response(part, { status: 206, headers: { etag: `"${file.length}"`, "content-range": `bytes ${first}-${first + part.length - 1}/${file.length}`, "last-modified": "Fri, 18 Dec 2026 16:32:31 GMT" } });
     };
     // Opening the page or buying reads nothing from the Treasury.
     await visitor().call(null, "POST", "/api/session", { body: { role: "requester" }, headers: { origin: BUYER } });
-    expect(outbound.filter((r) => new URL(r.url).hostname === "sanctionslistservice.ofac.treas.gov")).toEqual([]);
+    expect(outbound.filter((r) => new URL(r.url).hostname === "synthetic-storage.s3.amazonaws.com")).toEqual([]);
     const authority = await mf.getWorker("authority");
     const list = () => one("SELECT entries, other_names, list_date, checked_at FROM sanctions_list");
     for (let i = 0; i < 60 && (await list())?.entries !== 12_000; i++) await authority.scheduled({ cron: "* * * * *" });

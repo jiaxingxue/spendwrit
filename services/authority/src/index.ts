@@ -26,14 +26,14 @@ import type { RateLimitEnv } from "./rate-limit.js";
 import { D1ReceiptLog } from "./receipts.js";
 import { signedReceiptChains } from "./receipt-chains.js";
 import { ReceiptRoutes } from "./receipt-routes.js";
-import { Sanctions } from "./sanctions.js";
+import { FILES, Sanctions } from "./sanctions.js";
 import { AuthorityService } from "./service.js";
 import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
 import { hmacSessionResolver } from "./session.js";
 import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
 import { SlackApprovals, slackConfigFrom, type SlackEnv } from "./slack.js";
 import { Store } from "./store.js";
-import { probe } from "./zz-probe.js";
+import { headOverTls } from "./treasury.js";
 import { pinsFor } from "./supplier-keys.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "./suppliers.js";
 
@@ -58,6 +58,8 @@ export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv, SlackEnv,
   SUPPLIER_A?: Fetcher;
   SUPPLIER_B?: Fetcher;
   SUPPLIER_C?: Fetcher;
+  /** Stands in for the Treasury's server in the workerd tests. Never bound in a deployment. */
+  TREASURY?: Fetcher;
   /** The NonceLedger Durable Object of services/nonce-ledger. Optional: D1 is what refuses a used nonce. */
   NONCE_LEDGER?: { idFromName(name: string): unknown; get(id: never): DurableObjectStubLike };
   /** Worker secret (never in wrangler config): base64url HMAC key for persona session cookies. */
@@ -113,7 +115,14 @@ async function supplierClient(env: Env, keys: SigningKeys, agent: HttpsOrigin, p
   return new HttpSupplierClient({ routes, key: { keyid: key.kid, privateKey: key.privateKey }, agent, now: () => Date.now(), keyCache: supplierKeys, pins: pinsFor(env.DEPLOYMENT) });
 }
 
-const sanctionsFor = (env: Env) => new Sanctions({ db: env.AUTHORITY_DB, now: () => Date.now(), fetch: (url, init) => fetch(url, init) });
+const sanctionsFor = (env: Env) => new Sanctions({
+  db: env.AUTHORITY_DB,
+  now: () => Date.now(),
+  fetch: (url, init) => {
+    if (!FILES.includes(url as (typeof FILES)[number])) return fetch(url, init);
+    return env.TREASURY ? env.TREASURY.fetch(url, init) : headOverTls(url, init.headers as Record<string, string>, init.signal!);
+  }
+});
 
 export default {
   /** The one-minute timer (wrangler.toml, [triggers]): a small part of the sanctions list, when one is due. */
@@ -148,7 +157,6 @@ export default {
       return payments.webhook(request, (work) => ctx.waitUntil(work));
     }
     if (request.method === "GET" && new URL(request.url).pathname === "/api/sanctions-list") return json(await sanctionsFor(env).status());
-    if (env.DEPLOYMENT === "preview" && new URL(request.url).pathname === "/api/sanctions-probe") return probe(request);
     if (isKeyDirectory(request)) return keyDirectory(request, keys);
     const buyerOrigin = env.BUYER_ORIGIN as HttpsOrigin;
     const pr = previewPr(request.url, buyerOrigin, env.DEPLOYMENT);
