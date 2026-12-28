@@ -54,6 +54,7 @@ import {
 import { aggregateHistory, jcs, PolicyInputError, quotesForTotal, type PolicyConfig, type SpendRecord } from "@spendwrit/policy-guard";
 import { isUniqueViolation, type D1PreparedStatementLike } from "./d1.js";
 import { isChair, purchaseCategories } from "./categories.js";
+import { cashLikeCheck, hasCashLikeItem } from "./cash-like.js";
 import { applyJev, askJev, mergeRules, NoOpinionDecisionClient, type JevAnswer } from "./decisions.js";
 import { ProblemError } from "./http.js";
 import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
@@ -301,7 +302,7 @@ export class AuthorityService {
    * The pre-check policy input. createRequisition and the MCP dry run (dryRunPolicy) both build it
    * here, so the dry run cannot drift from the rules a real requisition is decided by.
    */
-  private precheckInput(args: { request_id: string; requisition_id: string; org_id: string; requester: PolicyInput["requester"]; category: Category; amount: Money; ctx: Awaited<ReturnType<AuthorityService["policyContext"]>>; evaluated_at: string; payee?: PolicyInput["payee"] }): PolicyInput {
+  private precheckInput(args: { request_id: string; requisition_id: string; org_id: string; requester: PolicyInput["requester"]; category: Category; cash_like_item: boolean; amount: Money; ctx: Awaited<ReturnType<AuthorityService["policyContext"]>>; evaluated_at: string; payee?: PolicyInput["payee"] }): PolicyInput {
     const { ctx } = args;
     const input: PolicyInput = {
       request_id: args.request_id,
@@ -310,6 +311,7 @@ export class AuthorityService {
       stage: "precheck",
       requester: args.requester,
       category: args.category,
+      cash_like_item: args.cash_like_item,
       amount: args.amount,
       quotes: { required_count: 0, compliant_count: 0 },
       history: ctx.history,
@@ -377,6 +379,7 @@ export class AuthorityService {
     const j1 = await mapLimit(items, ASK_AT_ONCE, (item) => askJev(this.deps.decisions, this.jevRequest("J1", request_id, { description: item.description, quantity: item.quantity }), strictOwner));
     const categories = purchaseCategories(items.map((i) => i.description), j1.map((answer) => answer.category));
     const [category] = categories;
+    const cash_like_item = hasCashLikeItem(items);
     const run = demoRun(persona);
     const ctx = await this.policyContext(org_id, run, category, created_at, null);
     const recent: J2Request[] = ctx.spend.flatMap((s: SpendRow) =>
@@ -403,7 +406,7 @@ export class AuthorityService {
     let rules: PolicyOutcome;
     try {
       rules = await this.evaluateEach(categories, async (c) =>
-        this.precheckInput({ request_id, requisition_id, org_id, requester: { actor_id: persona.actor_id, role: persona.role }, category: c, amount: body.budget_cap, ctx: c === category ? ctx : await this.policyContext(org_id, run, c, created_at, null), evaluated_at: created_at })
+        this.precheckInput({ request_id, requisition_id, org_id, requester: { actor_id: persona.actor_id, role: persona.role }, category: c, cash_like_item, amount: body.budget_cap, ctx: c === category ? ctx : await this.policyContext(org_id, run, c, created_at, null), evaluated_at: created_at })
       );
     } catch (error) {
       if (error instanceof PolicyInputError) {
@@ -437,7 +440,7 @@ export class AuthorityService {
           amount: body.budget_cap,
           outcome: decision.outcome,
           reason_codes: decision.reason_codes,
-          checks: [{ check: "policy.precheck", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, worst(j1), worst(j2)],
+          checks: [{ check: "policy.precheck", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, cashLikeCheck(cash_like_item), worst(j1), worst(j2)],
           versions: decision.versions,
           recorded_at: created_at
         })
@@ -743,6 +746,7 @@ export class AuthorityService {
     let decision: PolicyOutcome | null = null;
     let award: Record<string, unknown> | null = null;
     let card: StoredCard | null = null;
+    let cash_like_item = false;
 
     if (!best || (unknown.length > 0 && compliant.length < quotesNeeded)) {
       if (unknown.length > 0) {
@@ -759,6 +763,7 @@ export class AuthorityService {
       const payload = best.payload!;
       const vendor = best.vendor!;
       const demo_run = await this.store.demoRunOf(requisition.requisition_id);
+      cash_like_item = hasCashLikeItem(requisition.items, best.final_lines);
       const rules = await this.evaluateEach(await this.store.categoriesOf(requisition), async (category) => {
         const ctx = await this.policyContext(requisition.org_id, demo_run, category, at, requisition.requisition_id, best.supplier.merchant_id);
         const price = await this.store.priceReference(category);
@@ -769,6 +774,7 @@ export class AuthorityService {
           stage: "award",
           requester: requisition.requester,
           category,
+          cash_like_item,
           amount: money(best.final_total, requisition.budget_cap.currency),
           payee: { merchant_id: best.supplier.merchant_id, verified_vendor: vendor.verified, agentfacts_valid: vendor.agentfacts_valid, ofac: vendor.ofac, payout_details_changed: vendor.payout_details_changed },
           quotes: { required_count: 0, compliant_count: Math.min(compliant.length, 10), awarded_quote_hash: best.final_hash! },
@@ -884,7 +890,7 @@ export class AuthorityService {
         amount: award.total as Money,
         outcome: decision.outcome,
         reason_codes: decision.reason_codes,
-        checks: [{ check: "award.best_compliant", result: "pass", reason_code: "AWARD_BEST_COMPLIANT" }, { check: "policy.award", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, ...(allowed ? [WITHIN_LIMIT] : [])],
+        checks: [{ check: "award.best_compliant", result: "pass", reason_code: "AWARD_BEST_COMPLIANT" }, { check: "policy.award", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, cashLikeCheck(cash_like_item), ...(allowed ? [WITHIN_LIMIT] : [])],
         ...(allowed ? { approved_action_digest: await awardDigest(award as unknown as AwardFacts) } : {}),
         versions: decision.versions,
         recorded_at: at
@@ -1001,7 +1007,8 @@ export class AuthorityService {
    * amount and category for the caller's org and demo run, exactly as createRequisition would run
    * them, but read-only: it creates no requisition, request, decision, spend record or receipt, and
    * asks no Jev question (no model call). Jev can only raise, so a real decision is the same or
-   * stricter, except that an approval which ran out but isn't recorded as expired yet still counts
+   * stricter (it sees no items, so a gift card, which always needs the owner, is only found by a real
+   * request), except that an approval which ran out but isn't recorded as expired yet still counts
    * as spend here. `merchant_id`, when given, must be in the vendor registry; its checks then apply.
    */
   async dryRunPolicy(persona: Persona, proposal: { amount: Money; category: Category; merchant_id?: string; requester_role?: "requester" | "manager" | "owner" | "solo_owner" }): Promise<PolicyOutcome> {
@@ -1023,7 +1030,7 @@ export class AuthorityService {
     }
     const ctx = await this.policyContext(org_id, demoRun(persona), proposal.category, evaluated_at, null, proposal.merchant_id, true);
     const role = proposal.requester_role ?? (REQUESTER_ROLES.has(persona.role) ? persona.role : "requester");
-    const input = this.precheckInput({ request_id: DRY_RUN_REQUEST_ID, requisition_id: DRY_RUN_REQUISITION_ID, org_id, requester: { actor_id: persona.actor_id, role }, category: proposal.category, amount: proposal.amount, ctx, evaluated_at, payee });
+    const input = this.precheckInput({ request_id: DRY_RUN_REQUEST_ID, requisition_id: DRY_RUN_REQUISITION_ID, org_id, requester: { actor_id: persona.actor_id, role }, category: proposal.category, cash_like_item: false, amount: proposal.amount, ctx, evaluated_at, payee });
     try {
       return await this.deps.engine.evaluate(input);
     } catch (error) {
@@ -1069,7 +1076,7 @@ export class AuthorityService {
 
   private async evaluateAwarded(requisition_id: string, stage: "award" | "approval", parties: { approver?: Party; receiver?: Party }): Promise<PolicyOutcome> {
     const found = await this.store.getRequisition(requisition_id);
-    const award = (await this.store.getAward(requisition_id)) as { request_id: string; total: Money; quote_hash: string; supplier: Supplier } | null;
+    const award = (await this.store.getAward(requisition_id)) as { request_id: string; total: Money; quote_hash: string; supplier: Supplier; lines: QuoteLine[] } | null;
     if (!found || !award) {
       throw new ProblemError("notFound", { detail: "No awarded requisition with that ID." });
     }
@@ -1088,6 +1095,7 @@ export class AuthorityService {
         requester: requisition.requester,
         ...parties,
         category,
+        cash_like_item: hasCashLikeItem(requisition.items, award.lines),
         amount: award.total,
         payee: { merchant_id: award.supplier.merchant_id, verified_vendor: vendor?.verified ?? false, agentfacts_valid: vendor?.agentfacts_valid ?? false, ofac: vendor?.ofac ?? "match", payout_details_changed: vendor?.payout_details_changed ?? false },
         quotes: { required_count: 0, compliant_count: Math.min(10, compliantCount), awarded_quote_hash: award.quote_hash },

@@ -19,6 +19,7 @@
     "approver": { "$ref": "#/$defs/party" },
     "receiver": { "$ref": "#/$defs/party" },
     "category": { "$ref": "common.json#/$defs/category" },
+    "cash_like_item": { "description": "True when the request or the awarded signed quote names a gift card or another item that works like cash. The authority sets it from fixed words, never from a model or an outside check, and always sends it. Raises CASH_LIKE_NEEDS_OWNER at every stage and amount.", "type": "boolean" },
     "amount": { "description": "Total under evaluation: budget cap at precheck, awarded total after award.", "$ref": "money.json" },
     "previously_approved_amount": { "description": "Set at reconfirm: the total the approver approved.", "$ref": "money.json" },
     "payee": {

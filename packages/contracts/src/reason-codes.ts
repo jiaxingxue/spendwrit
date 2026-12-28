@@ -38,6 +38,8 @@ export const REASON_CODE_CATALOGUE = [
   { code: "DOA_WITHIN_STAFF_LIMIT", kind: "policy", outcome: "APPROVE_WITHIN_LIMIT", owner: "WS1", source: "design §4 DoA", summary: "Total is within the requester's own limit (staff ≤ $500)." },
   { code: "DOA_NEEDS_MANAGER", kind: "policy", outcome: "NEEDS_MANAGER", owner: "WS1", source: "design §4 DoA", summary: "Total is above the staff limit and within the manager limit (≤ $5,000)." },
   { code: "DOA_NEEDS_OWNER", kind: "policy", outcome: "NEEDS_OWNER", owner: "WS1", source: "design §4 DoA", summary: "Total is above the manager limit; the owner must approve." },
+  // Gift cards and other cash-like items: always the owner, whatever the amount
+  { code: "CASH_LIKE_NEEDS_OWNER", kind: "policy", outcome: "NEEDS_OWNER", owner: "WS1", source: "Chris, 28 Dec 2026 (next round, item 5)", summary: "The purchase holds a gift card or another item that works like cash; the owner must approve it, whatever the amount." },
   // Three quotes above $2,500
   { code: "QUOTES_THREE_REQUIRED", kind: "policy", outcome: null, owner: "WS1", source: "design §4 three quotes", summary: "Total is above $2,500, so three compliant quotes are required before award." },
   { code: "QUOTES_INSUFFICIENT", kind: "policy", outcome: "BLOCK", owner: "WS1", source: "design §4 three quotes", summary: "Fewer than three compliant quotes were received for a purchase that needs three." },
