@@ -12,6 +12,8 @@ import { KeyDirectoryCache } from "../../supplier-kit/src/web-bot-auth/directory
 import { HttpSupplierClient, MAX_REPLY_BYTES, SupplierKeyCache } from "../src/http-suppliers.js";
 import { isKeyDirectory, keyDirectory } from "../src/key-directory.js";
 import { supplierTransport } from "../src/preview-origin.js";
+import { AGENTFACTS_PATH } from "../src/agentfacts.js";
+import { SUPPLIER_KEY_PINS, type SupplierKeyPins } from "../src/supplier-keys.js";
 import { SigningKeys } from "../src/signing-keys.js";
 import { SUPPLIER_DIRECTORY, type SupplierReply } from "../src/suppliers.js";
 import { CHAIRS, harness, requestId, T0 } from "./harness.js";
@@ -23,7 +25,7 @@ const ALL = { supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "sp
 type Send = (url: string, init: RequestInit) => Promise<Response>;
 
 /** Three real suppliers that trust `BUYER`'s published key, and a client. `wire` may interfere with a request. */
-async function rig(options: { wire?: (send: Send, url: string, init: RequestInit) => Promise<Response>; agent?: HttpsOrigin; wrongKey?: boolean } = {}) {
+async function rig(options: { wire?: (send: Send, url: string, init: RequestInit) => Promise<Response>; agent?: HttpsOrigin; wrongKey?: boolean; pins?: SupplierKeyPins | null } = {}) {
   const published = await makeWbaKey();
   const key = options.wrongKey ? await makeWbaKey() : published;
   const calls: string[] = [];
@@ -45,7 +47,7 @@ async function rig(options: { wire?: (send: Send, url: string, init: RequestInit
       };
     })
   );
-  const client = new HttpSupplierClient({ routes, key, agent: options.agent ?? BUYER, now: () => T0, keyCache: new SupplierKeyCache() });
+  const client = new HttpSupplierClient({ routes, key, agent: options.agent ?? BUYER, now: () => T0, keyCache: new SupplierKeyCache(), pins: options.pins ?? null, readAttemptMs: 100 });
   const posts = () => calls.filter((c) => c.startsWith("POST"));
   return { client, calls, posts };
 }
@@ -112,6 +114,100 @@ describe("a quote round over signed HTTP", () => {
     expect((award?.supplier as { merchant_id: string } | undefined)?.merchant_id).not.toBe(A.merchant_id);
     const row = await h.d1.prepare("SELECT compliant, reason_codes FROM quotes WHERE merchant_id = ?").bind(A.merchant_id).first<{ compliant: number; reason_codes: string }>();
     expect(row).toEqual({ compliant: 0, reason_codes: JSON.stringify(["QUOTE_SIGNATURE_INVALID"]) });
+  });
+});
+
+describe("each supplier's signed AgentFacts", () => {
+  const row = async (h: Awaited<ReturnType<typeof round>>["h"], merchant_id: string = A.merchant_id) =>
+    (await h.d1.prepare("SELECT compliant, reason_codes, identity_check, agentfacts_jws FROM quotes WHERE merchant_id = ?").bind(merchant_id).first<{ compliant: number; reason_codes: string; identity_check: string | null; agentfacts_jws: string | null }>())!;
+  /** Changes what Supplier A's site answers for its AgentFacts. */
+  const forA = (change: (send: () => Promise<Response>, tries: number, signal: AbortSignal) => Promise<Response>) => {
+    let tries = 0;
+    return (send: Send, url: string, init: RequestInit) => (url === `${A.origin}${AGENTFACTS_PATH}` ? change(() => send(url, init), ++tries, init.signal!) : send(url, init));
+  };
+  const facts = (calls: string[]) => calls.filter((c) => c === `GET ${A.origin}${AGENTFACTS_PATH}`).length;
+  /** Supplier A is out, and the others go on: two quotes are too few for this amount. */
+  async function rejected(client: HttpSupplierClient, reason: string) {
+    const { h, award, key } = await round(client);
+    expect(await row(h)).toMatchObject({ compliant: 0, identity_check: reason });
+    expect(JSON.parse((await row(h)).reason_codes)).toContain("VENDOR_AGENTFACTS_INVALID");
+    expect(JSON.parse((await row(h)).reason_codes)).not.toContain("VENDOR_VERIFIED");
+    expect(await row(h, "spendwrit-supplier-b")).toMatchObject({ compliant: 1, identity_check: "valid" });
+    expect((award?.supplier as { merchant_id: string } | undefined)?.merchant_id).not.toBe(A.merchant_id);
+    const summary = (await h.call("GET", `/api/requests/${key}/purchase`)).json as { quotes: { supplier: { merchant_id: string }; status: string; identity_check?: string }[] };
+    expect(summary.quotes.find((q) => q.supplier.merchant_id === A.merchant_id)).toMatchObject({ status: "excluded", identity_check: reason });
+    const receipt = h.receipts.forRequest(key).find((r) => r.event === "quote_received" && r.checks.some((c) => c.check.startsWith("agentfacts.") && c.result === "fail"));
+    expect(receipt?.checks).toContainEqual({ check: reason === "unreadable" ? "agentfacts.read" : "agentfacts.signature", result: "fail", reason_code: "VENDOR_AGENTFACTS_INVALID" });
+  }
+
+  it("is read once, checked and recorded for each quote", async () => {
+    const { client, calls } = await rig();
+    const { h, key } = await round(client);
+    for (const id of ALL.supplier_ids) expect(await row(h, id)).toMatchObject({ compliant: 1, identity_check: "valid", agentfacts_jws: expect.stringMatching(/^[\w-]+\.[\w-]+\.[\w-]+$/) });
+    expect(facts(calls)).toBe(1);
+    const received = h.receipts.forRequest(key).filter((r) => r.event === "quote_received");
+    expect(received).toHaveLength(3);
+    for (const r of received) expect(r.checks.filter((c) => c.check.startsWith("agentfacts.")).map((c) => [c.check, c.result])).toEqual([["agentfacts.read", "pass"], ["agentfacts.signature", "pass"], ["agentfacts.details", "pass"], ["agentfacts.valid_until", "pass"]]);
+  });
+  it("is read a second time when the first try fails or is slow, and the purchase goes on", async () => {
+    for (const first of [async () => new Response("busy", { status: 503 }), async () => Response.json({ hello: 1 }), () => new Promise<Response>(() => {})]) {
+      const { client, calls } = await rig({ wire: forA((send, tries) => (tries === 1 ? first() : send())) });
+      const { status } = await round(client);
+      expect(status).toMatchObject({ state: "pending_approval" });
+      expect(facts(calls)).toBe(2);
+    }
+  });
+  it("rejects the quote when it is missing or never answers, after exactly two tries", async () => {
+    for (const answer of [async () => new Response("not found", { status: 404 }), () => new Promise<Response>(() => {})]) {
+      const { client, calls } = await rig({ wire: forA(answer) });
+      await rejected(client, "unreadable");
+      expect(facts(calls)).toBe(2);
+    }
+  });
+  it("rejects the quote when the signature is bad, and doesn't ask again", async () => {
+    const { client, calls } = await rig({
+      wire: forA(async (send) => {
+        const { jws } = (await (await send()).json()) as { jws: string };
+        const [h, p, s] = jws.split(".") as [string, string, string];
+        return Response.json({ jws: `${h}.${p}.${s.startsWith("A") ? "B" : "A"}${s.slice(1)}` });
+      })
+    });
+    await rejected(client, "bad_signature");
+    expect(facts(calls)).toBe(1);
+  });
+  it("rejects a quote token offered as AgentFacts, though its signature is good", async () => {
+    let quote = "";
+    const { client } = await rig({
+      wire: async (send, url, init) => {
+        if (url === `${A.origin}${AGENTFACTS_PATH}`) {
+          for (let i = 0; i < 50 && !quote; i++) await new Promise((r) => setTimeout(r, 1));
+          return Response.json({ jws: quote });
+        }
+        const response = await send(url, init);
+        if (url === `${A.origin}/api/quotes`) quote = ((await response.clone().json()) as { jws: string }).jws;
+        return response;
+      }
+    });
+    await rejected(client, "bad_signature");
+  });
+  it("rejects another supplier's AgentFacts", async () => {
+    const other = await (await rig()).client.agentFacts(SUPPLIER_DIRECTORY["spendwrit-supplier-b"]);
+    const { client } = await rig({ wire: forA(async () => Response.json({ jws: other })) });
+    await rejected(client, "bad_signature");
+  });
+  it("stops the purchase when no supplier's file can be read, and says what was wrong", async () => {
+    const { client } = await rig({ wire: async (send, url, init) => (url.endsWith(AGENTFACTS_PATH) ? new Response(null, { status: 500 }) : send(url, init)) });
+    const { status, award } = await round(client);
+    expect(status).toMatchObject({ state: "blocked", outcome: "BLOCK", reason_codes: ["QUOTES_INSUFFICIENT"] });
+    expect(award).toBeNull();
+  });
+  it("in production trusts only the fixed keys: a key swapped on the supplier's site gets nowhere", async () => {
+    const { client, calls } = await rig({ pins: SUPPLIER_KEY_PINS });
+    const { h, award } = await round(client);
+    expect(calls.some((c) => c.endsWith("/jwks.json"))).toBe(false);
+    expect(award).toBeNull();
+    expect(JSON.parse((await row(h)).reason_codes)).toEqual(["QUOTE_SIGNATURE_INVALID"]);
+    expect(await row(h)).toMatchObject({ identity_check: null });
   });
 });
 

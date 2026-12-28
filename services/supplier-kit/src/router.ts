@@ -4,6 +4,7 @@
  *
  *   GET  /.well-known/ucp                         UCP 2026-08-25 business profile
  *   GET  /.well-known/jwks.json                   supplier ES256 public key (quotes, checkouts)
+ *   GET  /.well-known/agentfacts.json             who the supplier is, signed for 24 hours
  *   GET  /api/catalogue                           public synthetic catalogue (storefront Q&A)
  *   GET  /api/supplier                            public supplier facts (merchant, payout ref)
  *   POST /api/quotes                              signed quote (RFC 9421 admission first)
@@ -18,6 +19,7 @@
  */
 import type { ApiError, QuoteRequest } from "@spendwrit/contracts";
 import { admissionStatus } from "./admission.js";
+import { signedAgentFacts } from "./agentfacts.js";
 import { publicCatalogue } from "./catalogue.js";
 import { forDemoTest } from "./demo-tests.js";
 import type { KitDeps } from "./deps.js";
@@ -92,6 +94,7 @@ export async function route(deps: KitDeps, request: Request): Promise<Response> 
 
   if (path === "/.well-known/ucp") return method === "GET" ? new Response(JSON.stringify(businessProfile(deps.config, publicJwks(deps.signer).keys, deps.expectedIssuer)), { headers: PUBLIC_FILE_HEADERS }) : methodNotAllowed("GET");
   if (path === "/.well-known/jwks.json") return method === "GET" ? new Response(JSON.stringify(publicJwks(deps.signer)), { headers: PUBLIC_FILE_HEADERS }) : methodNotAllowed("GET");
+  if (path === "/.well-known/agentfacts.json") return method === "GET" ? new Response(JSON.stringify(await signedAgentFacts(deps.config, deps.signer, deps.now())), { headers: PUBLIC_FILE_HEADERS }) : methodNotAllowed("GET");
   if (path === "/api/catalogue") return method === "GET" ? new Response(JSON.stringify(publicCatalogue(deps.config)), { headers: NO_STORE }) : methodNotAllowed("GET");
   if (path === "/api/supplier") return method === "GET" ? new Response(JSON.stringify(supplierFacts(deps)), { headers: NO_STORE }) : methodNotAllowed("GET");
   if (path === "/api/quotes") return method === "POST" ? quotes(deps, request, "quote") : methodNotAllowed("POST");
