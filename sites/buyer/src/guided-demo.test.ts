@@ -6,6 +6,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain browser module without types
+import { DEMO_TESTS, demoTests } from "../public/demo-test.js";
+// @ts-expect-error plain browser module without types
 import { goodsNotNow, GUIDED_PROMPTS, mountGuidedDemo, QUOTES_PROMPT, quotesNotNow, STEPS } from "../public/guided-demo.js";
 // @ts-expect-error plain browser module without types
 import { mountPersonaSwitch, PERSONAS } from "../public/persona.js";
@@ -385,9 +387,39 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
     expect(f.sent).toEqual([]); // the confirmation itself is always the visitor's own press
   });
 
-  it("steps 1 and 6 (both cases) are exactly the prompts /llm/default's scripted fallback answers (functions/llm GUIDED_PROMPTS)", async () => {
+  it.each([[9, "overcharge"], [10, "supplier_note"]] as const)("step 6's supplier test %i arms only its own request, and any other message drops it", async (n, test) => {
+    const f = busyPanel(false);
+    const listeners: Record<string, (e: unknown) => void> = {};
+    const doc = { ...f.doc, addEventListener: (t: string, fn: (e: unknown) => void) => void (listeners[t] = fn) };
+    const on = (id: string) => ({ closest: (q: string) => (q === `[data-testid="${id}"]` ? {} : null) });
+    const click = f.doc.querySelector('[data-testid="chat-send"]') as { click: () => void };
+    const press = click.click;
+    click.click = () => { press(); listeners.click!({ target: on("chat-send") }); }; // the panel's own press of Send is seen too
+    const persona = { set: async (who: string) => view(who), reset: async () => null, lastFailure: () => null };
+    const tests = demoTests();
+    const demo = mountGuidedDemo({ doc, storage: f.storage, persona, tests, reload: () => {} });
+    const own = { items: [{ description: test === "overcharge" ? "Copy paper" : "Bread flour", quantity: 1 }] };
+    await demo.runs[n]();
+    expect(f.sent).toEqual([DEMO_TESTS[test].prompt]);
+    expect(f.notes[6]?.textContent).toMatch(/must start with "Test:"/);
+    expect(tests.say(own)).toBe(DEMO_TESTS[test].dialog);
+    for (const [type, event] of [["click", { target: on("chat-send") }], ["keydown", { key: "Enter", target: on("chat-input") }]] as const) {
+      tests.arm(test);
+      listeners[type]!(event);
+      expect(tests.say(own), type).toBeNull();
+    }
+    tests.answered(test, { ok: false, reason: "Press Reset demo first." });
+    expect(f.notes[6]?.textContent).toBe("The test did not run. Press Reset demo first.");
+    const busy = busyPanel(true);
+    const idle = demoTests();
+    await mountGuidedDemo({ doc: busy.doc, storage: busy.storage, persona, tests: idle, reload: () => {} }).runs[n]();
+    expect(busy.sent).toEqual([]);
+    expect(idle.say(own)).toBeNull();
+  });
+
+  it("steps 1 and 6 (all cases) are exactly the prompts /llm/default's scripted fallback answers (functions/llm GUIDED_PROMPTS)", async () => {
     const script = await import("../functions/llm/lib/script");
-    expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6], GUIDED_PROMPTS[7]]).toEqual([...script.GUIDED_PROMPTS]);
+    expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6], GUIDED_PROMPTS[7], DEMO_TESTS.overcharge.prompt, DEMO_TESTS.supplier_note.prompt]).toEqual([...script.GUIDED_PROMPTS]);
     expect(QUOTES_PROMPT).toBe(script.QUOTES_PROMPT);
     expect(decode(panel.match(/data-testid="guided-demo-prompt-2">([^<]+)</)?.[1] ?? "")).toBe(QUOTES_PROMPT);
     expect(panel).toMatch(/data-testid="guided-demo-run-2" data-run="2"/);

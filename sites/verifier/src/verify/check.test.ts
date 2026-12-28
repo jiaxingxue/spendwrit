@@ -58,6 +58,17 @@ describe("one purchase", () => {
     expect(verdict).toMatchObject({ ok: true, bound: true, purchase: { outcome: "paid", networks: ["Simulated card network"] } });
   });
 
+  it.each([["overcharge", "declined", "not_paid", /told to charge \$1\.00 more/], ["supplier_note", "within limit", "paid", /told to send a note/]] as const)("says from the signed receipt that a purchase was the %s test, and changes nothing else", async (test, ending, outcome, words) => {
+    const read = async (mark?: string) => {
+      const { chain, jwks } = await purchaseChain(BUYER, ending, undefined, undefined, mark);
+      return (await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher)).verdict;
+    };
+    const [marked, plain, other] = [await read(`demo.supplier_c_${test}_test`), await read(), await read("demo.something_else")];
+    expect(marked).toMatchObject({ ok: true, purchase: { outcome, test: expect.stringMatching(words) } });
+    expect(marked.purchase!.text).toBe(plain.purchase!.text);
+    for (const v of [plain, other]) expect(v.purchase).not.toHaveProperty("test");
+  });
+
   it("says when nobody had to approve a paid purchase, in the mandate's words, and only then", async () => {
     const text = async (ending: Ending) => {
       const { chain, jwks } = await purchaseChain(BUYER, ending);

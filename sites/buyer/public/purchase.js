@@ -6,6 +6,7 @@
 // purchase opens its receipts in the Verifier; the quote request carries its progress afterwards.
 /* global document, window, fetch, sessionStorage, setTimeout, clearTimeout, URL */
 import { clock, el, money, readStatus } from "./dom.js";
+import { DEMO_TEST_HEADER, DEMO_TESTS } from "./demo-test.js";
 import { goodsControl } from "./goods.js";
 import { chosenQuote, codeList, day, itemsText, quotesTable, readPurchase, reasonsList } from "./quotes.js";
 import { explain } from "./reasons.js";
@@ -118,7 +119,8 @@ export function purchaseWrite(input, init, origin) {
   if (!quotes && url.pathname !== "/api/requisitions") return null;
   const request_id = init.headers?.["idempotency-key"];
   if (!UUID_V4.test(request_id ?? "")) return null;
-  return { kind: quotes ? "quotes" : "create", request_id, requisition_id: quotes ? decodeURIComponent(quotes[1]) : null };
+  const test = quotes ? undefined : init.headers[DEMO_TEST_HEADER];
+  return { kind: quotes ? "quotes" : "create", request_id, requisition_id: quotes ? decodeURIComponent(quotes[1]) : null, ...(Object.hasOwn(DEMO_TESTS, test ?? "") ? { test } : {}) };
 }
 
 /**
@@ -147,7 +149,7 @@ export function record(purchases, write, status, body) {
   const requisition_id = write.requisition_id ?? body?.requisition_id ?? null;
   const at = purchases.findIndex((p) => (requisition_id !== null && p.requisition_id === requisition_id) || (write.kind === "create" && p.create_id === write.request_id));
   const old = at >= 0 ? purchases[at] : { create_id: null, quote_id: null };
-  const next = { ...old, requisition_id, [write.kind === "create" ? "create_id" : "quote_id"]: write.request_id };
+  const next = { ...old, requisition_id, [write.kind === "create" ? "create_id" : "quote_id"]: write.request_id, ...(write.test ? { test: write.test } : {}) };
   return [next, ...purchases.filter((_, i) => i !== at)].slice(0, KEEP);
 }
 
@@ -231,6 +233,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
       s.item.dataset.state = now?.state ?? "unread";
       s.item.replaceChildren(...[
         el("p", { class: "purchase-title" }, el("strong", { "data-testid": "purchase-state" }, view.title), now?.network ? el("span", { class: "tag", "data-testid": "purchase-network" }, now.network) : null),
+        Object.hasOwn(DEMO_TESTS, p.test ?? "") ? el("p", { class: "note", "data-testid": "purchase-test" }, el("strong", {}, DEMO_TESTS[p.test].label)) : null,
         ...(headline(summary) ?? []),
         el("p", { "data-testid": "purchase-text" }, view.text),
         withinLimit(now) ? el("p", { "data-testid": "purchase-no-approval" }, `${NO_APPROVAL}.`) : null,

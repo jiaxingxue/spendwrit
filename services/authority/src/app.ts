@@ -23,6 +23,7 @@
 import { IDEMPOTENCY_HEADER } from "@spendwrit/contracts";
 import type { Approvals } from "./approvals.js";
 import type { Checkout } from "./checkout.js";
+import { DEMO_TEST_HEADER } from "./demo-tests.js";
 import type { McpServer } from "../mcp/src/server.js";
 import type { GoodsReceipts } from "./goods.js";
 import type { Payments } from "../payments/src/index.js";
@@ -124,7 +125,7 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
         let m: RegExpMatchArray | null;
         if (path === "/api/requisitions" && request.method === "POST") {
           const key = await writeKey(request);
-          const result = await service.createRequisition(persona, key, await readJson(request, key));
+          const result = await service.createRequisition(persona, key, await readJson(request, key), request.headers.get(DEMO_TEST_HEADER));
           return json(result.ack, result.status);
         }
         if ((m = path.match(/^\/api\/requisitions\/([^/]+)\/quote-requests$/)) && request.method === "POST") {

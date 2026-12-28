@@ -91,10 +91,11 @@ export function fillPath(path, args) {
  * :param definition: One entry of the contract's definitions list.
  * :param args: The validated arguments.
  * :param requestId: The request ID the runtime showed in its dialog (writes only).
+ * :param extraHeaders: The supplier test the dialog named, if any (public/demo-test.js).
  */
-export function requestFor(definition, args, requestId) {
+export function requestFor(definition, args, requestId, extraHeaders = {}) {
   const { method, path } = definition.destination;
-  const headers = { accept: "application/json" };
+  const headers = { accept: "application/json", ...extraHeaders };
   let body;
   if (method !== "GET") {
     const params = new Set(definition.destination.path_parameters || []);
@@ -126,8 +127,8 @@ async function readJson(response) {
  * :raises Error: when the outcome is unknown (network error, timeout, 5xx after a write
  *   started, or a receipt bound to another request ID).
  */
-export async function send(definition, args, context, fetchImpl = fetch) {
-  const request = requestFor(definition, args, context?.requestId);
+export async function send(definition, args, context, fetchImpl = fetch, extraHeaders = {}) {
+  const request = requestFor(definition, args, context?.requestId, extraHeaders);
   const isWrite = Boolean(definition.request_id);
   const response = await fetchImpl(request.path, {
     method: request.method,
@@ -179,19 +180,25 @@ export async function inWords(data, explain, readStatus) {
  * :param actions: The runtime's registrar ({register(definition)}).
  * :param contract: packages/contracts/site-actions/buyer-actions.json.
  * :param explain: public/reasons.js explain, which puts reason codes in words.
+ * :param tests: public/demo-test.js { tests, header }: says in the dialog that a request is a supplier
+ *   test, and sends exactly what the dialog said.
  */
-export function registerContractActions(actions, contract, fetchImpl = fetch, explain = null) {
+export function registerContractActions(actions, contract, fetchImpl = fetch, explain = null, tests = null) {
   const listed = contract.actions.agentTools;
   const status = contract.definitions.find((d) => d.register.name === "get_request_status");
   for (const definition of contract.definitions) {
     if (!listed.includes(definition.register.name)) continue;
+    const summary = SUMMARIES[definition.register.name];
+    const testable = definition.register.name === "create_requisition" ? tests : null;
     actions.register({
       ...definition.register,
       destination: destinationOf(definition),
-      ...(SUMMARIES[definition.register.name] ? { summarize: SUMMARIES[definition.register.name] } : {}),
+      ...(summary ? { summarize: (args) => [testable?.tests.say(args), summary(args)].filter(Boolean).join(" ") } : {}),
       execute: async (args, context) => {
         const started = Date.now();
-        const data = await send(definition, args, context, fetchImpl);
+        const test = testable?.tests.take(args) ?? null;
+        const data = await send(definition, args, context, fetchImpl, test ? { [testable.header]: test } : {});
+        if (test) testable.tests.answered(test, data);
         // Never let the extra read run into the action's own time limit: that would call a finished write unknown.
         const time = (definition.register.timeoutMs ?? 0) - (Date.now() - started) > 2 * REASON_MS;
         return explain ? inWords(data, explain, async (request_id) => time && send(status, { request_id }, { signal: context?.signal }, fetchImpl)) : data;

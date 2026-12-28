@@ -18,6 +18,7 @@ import { applyBasisPoints, checkoutUnitPrice, findSku } from "../catalogue.js";
 import { admissionStatus } from "../admission.js";
 import type { KitDeps } from "../deps.js";
 import { publicJwks } from "../keys.js";
+import { forDemoTest } from "../demo-tests.js";
 import { OVERCHARGE_MINOR, RAISE_PRICE_BP } from "../misbehaviour.js";
 import type { SessionRecord, StoredResponse } from "../store.js";
 import { ap2ErrorCode, errorMessage, errorResponse, type UcpMessage } from "./errors.js";
@@ -318,15 +319,17 @@ async function complete(deps: KitDeps, record: SessionRecord, parsed: Parsed): P
 }
 
 /** Route one UCP checkout request. `id` is the session id for every op except create. */
-export async function handleCheckout(deps: KitDeps, op: CheckoutOp, request: Request, id?: string): Promise<Response> {
+export async function handleCheckout(base: KitDeps, op: CheckoutOp, request: Request, id?: string): Promise<Response> {
   const write = op !== "get";
   const headers = headerProblem(request, write);
   if (headers) return headers;
   if (write) {
-    const admission = await deps.admission(request);
+    const admission = await base.admission(request);
     // RFC 9421 admission refusal: the UCP message code is `unauthorized`; the content leads with the admission code.
     if (!admission.allowed) return fail(admissionStatus(admission.code), "unauthorized", `${admission.code}: ${admission.detail}`);
   }
+  const deps = write ? forDemoTest(base, request, op === "complete" ? "complete" : null) : base;
+  if (!deps) return fail(422, "invalid_request", "this supplier runs no such test here; nothing was charged");
   if (id !== undefined && !SESSION_ID.test(id)) return fail(404, "not_found", "checkout session not found");
 
   if (op === "get") {

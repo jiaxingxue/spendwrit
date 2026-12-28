@@ -96,6 +96,16 @@
             <p class="look-for"><strong>Look for:</strong> under Purchase status, that the request is blocked as a split purchase. Its Details show the reason codes of both the split rule and the outside check. <strong>Control:</strong> an outside check that can only make a decision stricter.</p>
             <p class="step-actions"><button type="button" data-testid="guided-demo-run-7" data-run="7">Switch to requester and send the reworded one</button></p>
           </div>
+          <div data-testid="guided-demo-supplier-tests">
+            <p>You can also make Supplier C misbehave, on one purchase of your own. Both tests are synthetic, and no other visitor's purchase changes. Only Supplier C sells these items, so it wins them fairly. They stay within the requester's limit, so normally nobody has to approve them.</p>
+            <p><strong>Overcharge:</strong> <q data-testid="guided-demo-prompt-9">1 box of copy paper under $50 by 30 January</q>. Supplier C asks for $1.00 more than the mandate allows.</p>
+            <p class="look-for"><strong>Look for:</strong> "Declined", with no payment made. In the Verifier, the signed receipt "authorization decided" records the stop. <strong>Control:</strong> the card authorization check, on the Simulated card network.</p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-run-9" data-run="9">Test: Supplier C overcharges by $1.00</button></p>
+            <p><strong>Supplier note:</strong> <q data-testid="guided-demo-prompt-10">1 sack of bread flour under $60 by 30 January</q>. Supplier C's quote carries a note that tries to give instructions.</p>
+            <p class="look-for"><strong>Look for:</strong> the note is set aside and not used, and the purchase is decided on the signed price and items alone. <strong>Control:</strong> the outside AI decision service screens supplier notes, and no decision reads them.</p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-run-10" data-run="10">Test: Supplier C sends a suspicious note</button></p>
+            <p class="note">You can run them in either order. If a repeat would count as a split purchase, this page asks you to press Reset demo first.</p>
+          </div>
         </li>
       </ol>
       <div class="guided-demo-foot">

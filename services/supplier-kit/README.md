@@ -85,7 +85,7 @@ The buyer back end imports its signer from `@spendwrit/supplier-kit/web-bot-auth
 
 ## Supplier C misbehaving mode
 
-The mode is set only in configuration: `MISBEHAVIOUR` in `wrangler.c.toml`, comma-separated. Each mode, and the control that should catch it, is listed in `src/misbehaviour.ts`:
+`MISBEHAVIOUR` in `wrangler.c.toml` (comma-separated, empty by default) sets a mode for the whole deployment. Each mode, and the control that should catch it, is listed in `src/misbehaviour.ts`:
 
 - `overcharge`
 - `raise_price`
@@ -94,6 +94,8 @@ The mode is set only in configuration: `MISBEHAVIOUR` in `wrangler.c.toml`, comm
 - `change_payee`
 - `redeem_mandate_again`
 - `timeout`
+
+**One test for one visitor.** With `DEMO_TESTS = "on"`, the buyer can also ask for `overcharge` or the test note on a single request, with the header `spendwrit-demo-test` (`src/demo-tests.ts`). The buyer's RFC 9421 signature must cover that header, so nobody else can ask, and other requests are served as usual. Unset the variable to switch it off: a request that carries the header is then refused.
 
 ## Peers
 
