@@ -14,7 +14,7 @@
  *   POST /ucp/v1/checkout-sessions/{id}/complete  complete (AP2 mandate check, then authorize)
  *   POST /ucp/v1/checkout-sessions/{id}/cancel    cancel
  *
- * TODO(build plan Day 10, WS6): ACP 2026-04-17 checkout binding on Supplier B only.
+ * Not built: the ACP 2026-04-17 checkout binding on Supplier B.
  */
 import type { ApiError, QuoteRequest } from "@spendwrit/contracts";
 import { admissionStatus } from "./admission.js";

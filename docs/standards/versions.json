@@ -30,7 +30,7 @@
     },
     {
       "id": "acp",
-      "name": "ACP (Agentic Commerce Protocol, beta, Supplier B only)",
+      "name": "ACP (Agentic Commerce Protocol, beta, not built)",
       "version": "2026-04-17",
       "mentionRegexes": ["(?<![\\w./@#$-])ACP(?![\\w/@]|[-_.]\\w)"],
       "flags": "i",

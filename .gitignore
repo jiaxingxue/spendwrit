@@ -9,6 +9,7 @@ coverage/
 *.key
 private-jwk*.json
 test-results/
+eval/results/
 playwright-report/
 blob-report/
 .DS_Store
