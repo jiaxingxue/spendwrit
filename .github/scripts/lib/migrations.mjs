@@ -11,7 +11,8 @@ const TOKENS = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]|--[^\n]*
 /** Statements with comments removed and quoted text blanked, so nothing inside quotes is read as SQL. */
 function statements(sql) {
   const bare = sql.replace(TOKENS, (t) => (t.startsWith("--") || t.startsWith("/*") ? " " : t.startsWith("'") ? "''" : '"?"'));
-  if (/['"`[\]]|\/\*/.test(bare.replaceAll("''", "").replaceAll('"?"', ""))) throw new Error("unclosed quote or comment");
+  // A parameter ($a, @a, :a, #a, ?) can swallow a quote, so none is accepted.
+  if (/['"`[\]$@:#?]|\/\*/.test(bare.replaceAll("''", "").replaceAll('"?"', ""))) throw new Error("unclosed quote or comment, or a parameter");
   return bare
     .split(";")
     .map((s) => s.replace(/\s+/g, " ").trim())
@@ -42,7 +43,7 @@ export function migrationProblems(path, sql) {
     }
     if (/^CREATE INDEX (IF NOT EXISTS )?\w+ ON \w+ ?\(/i.test(s)) continue;
     if (/^ALTER TABLE \w+ ADD COLUMN \w+/i.test(s)) continue;
-    const own = /^CREATE UNIQUE INDEX (?:IF NOT EXISTS )?\w+ ON (\w+) ?\(/i.exec(s) ?? /^INSERT INTO (\w+)\b/i.exec(s);
+    const own = /^CREATE UNIQUE INDEX (?:IF NOT EXISTS )?\w+ ON (\w+) ?\(/i.exec(s) ?? /^INSERT INTO (\w+) ?(?=\(|VALUES\b|SELECT\b)/i.exec(s);
     if (own && created.has(own[1].toLowerCase())) continue;
     problems.push(`"${s.slice(0, 60)}"`);
   }

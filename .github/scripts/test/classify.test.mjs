@@ -75,6 +75,8 @@ test("Tier B: a migration that changes, deletes or can't be read", async () => {
     "CREATE UNIQUE INDEX a_b ON a (b);",
     "CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b; END;",
     "PRAGMA writable_schema = 1;",
+    "CREATE TABLE main (x TEXT); INSERT INTO main.a VALUES ('o', 0) ON CONFLICT (b) DO UPDATE SET c = 0;",
+    "CREATE TABLE n (x TEXT);\nINSERT INTO n VALUES ($a(')); DROP TABLE b; --'",
     "CREATE TABLE t (id TEXT DEFAULT 'x); DROP TABLE a;",
     "CREATE TABLE t (id TEXT); /* DROP TABLE a;",
     "-- nothing here",

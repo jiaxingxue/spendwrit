@@ -56,8 +56,11 @@ sites/*/src/actions.*
 # The buyer's site actions, copied into its agent manifest and its write confirmation.
 packages/contracts/site-actions/
 
-# Mandates that must be refused: the data behind the required check mandate-must-reject.
-packages/contracts/fixtures/must-reject/
+# Mandates that must be refused: the data and the runner of the required check mandate-must-reject.
+packages/contracts/fixtures/must-reject*
+packages/mandates/vitest.must-reject.config.ts
+packages/mandates/test/must-reject.test.ts
+packages/mandates/test/reissue.ts
 
 # Signing keys and signed sessions.
 services/authority/src/signing-keys.ts

@@ -113,6 +113,10 @@ test("the real protected-paths.txt covers each protected area and nothing obviou
   for (const p of [
     "packages/contracts/fixtures/must-reject/cases.json",
     "packages/contracts/site-actions/buyer-actions.json",
+    "packages/contracts/fixtures/must-reject.ts",
+    "packages/mandates/vitest.must-reject.config.ts",
+    "packages/mandates/test/must-reject.test.ts",
+    "packages/mandates/test/reissue.ts",
     "sites/buyer/scripts/build.mjs",
     "sites/shared/origin-build.mjs",
     "services/authority/payments/src/stripe.ts",
