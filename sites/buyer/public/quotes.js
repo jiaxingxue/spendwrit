@@ -40,7 +40,7 @@ const IDENTITY = {
   unreadable: "The supplier's identity file could not be read, even on a second try.",
   bad_signature: "The supplier's identity file was not signed with the key held for this supplier.",
   expired: "The supplier's identity file had expired.",
-  wrong_details: "The supplier's identity file doesn't match the details on the supplier list.",
+  wrong_details: "The supplier's identity file has details or dates that aren't right.",
 };
 const IDENTITY_CODE = "VENDOR_AGENTFACTS_INVALID";
 

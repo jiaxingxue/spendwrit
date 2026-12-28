@@ -103,7 +103,7 @@ describe("quotes", () => {
     expect(excluded("unreadable")).toBe("Not usable. The supplier's identity file could not be read, even on a second try.");
     expect(excluded("bad_signature")).toBe("Not usable. The supplier's identity file was not signed with the key held for this supplier.");
     expect(excluded("expired")).toBe("Not usable. The supplier's identity file had expired.");
-    expect(excluded("wrong_details")).toBe("Not usable. The supplier's identity file doesn't match the details on the supplier list.");
+    expect(excluded("wrong_details")).toBe("Not usable. The supplier's identity file has details or dates that aren't right.");
     expect(excluded()).toBe("Not usable. The supplier's identity record could not be verified.");
     expect(excluded("expired", ["VENDOR_AGENTFACTS_INVALID", "J3_SUBSTITUTE"])).toBe("Not usable. The supplier's identity file had expired. The supplier offered a different item from the one requested.");
     expect(excluded("valid", ["VENDOR_VERIFIED", "J3_SUBSTITUTE"])).toBe("Not usable. The supplier offered a different item from the one requested.");

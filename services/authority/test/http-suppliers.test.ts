@@ -6,6 +6,8 @@ import type { HttpsOrigin } from "@spendwrit/contracts";
 import { describe, expect, it } from "vitest";
 import { admissionFor } from "../../supplier-kit/src/admission.js";
 import type { ConfigLetter } from "../../supplier-kit/src/configs.js";
+import { signerFromJwk, type SupplierSigner } from "../../supplier-kit/src/keys.js";
+import { newPreviewQuoteKey } from "../../supplier-kit/src/preview.js";
 import { route } from "../../supplier-kit/src/router.js";
 import { harness as supplierHarness, makeWbaKey, MockDirectoryHost } from "../../supplier-kit/src/test-support.js";
 import { KeyDirectoryCache } from "../../supplier-kit/src/web-bot-auth/directory.js";
@@ -25,7 +27,7 @@ const ALL = { supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "sp
 type Send = (url: string, init: RequestInit) => Promise<Response>;
 
 /** Three real suppliers that trust `BUYER`'s published key, and a client. `wire` may interfere with a request. */
-async function rig(options: { wire?: (send: Send, url: string, init: RequestInit) => Promise<Response>; agent?: HttpsOrigin; wrongKey?: boolean; pins?: SupplierKeyPins | null } = {}) {
+async function rig(options: { wire?: (send: Send, url: string, init: RequestInit) => Promise<Response>; agent?: HttpsOrigin; wrongKey?: boolean; pins?: SupplierKeyPins | null; factsAge?: number; counterKey?: SupplierSigner } = {}) {
   const published = await makeWbaKey();
   const key = options.wrongKey ? await makeWbaKey() : published;
   const calls: string[] = [];
@@ -35,7 +37,13 @@ async function rig(options: { wire?: (send: Send, url: string, init: RequestInit
       const kit = await supplierHarness(letter, { now: now() });
       const host = new MockDirectoryHost([published.publicJwk]);
       const deps = { ...kit.deps, admission: admissionFor(undefined, { trustedAgents: [BUYER], directory: new KeyDirectoryCache(host.fetch, now), nonces: kit.deps.store, now }) };
-      const send: Send = (url, init) => route(deps, new Request(url, init));
+      // Supplier A may date its AgentFacts `factsAge` seconds back, or sign its counter-offer with another key.
+      const send: Send = (url, init) => {
+        if (letter === "a" && options.factsAge !== undefined && url.endsWith(AGENTFACTS_PATH)) return route({ ...deps, now: () => now() - options.factsAge! }, new Request(url, init));
+        if (letter === "a" && options.counterKey && url.endsWith("/counter")) return route({ ...deps, signer: options.counterKey }, new Request(url, init));
+        if (letter === "a" && options.counterKey && url.endsWith("/jwks.json")) return Promise.resolve(Response.json({ keys: [deps.signer.publicJwk, options.counterKey.publicJwk] }));
+        return route(deps, new Request(url, init));
+      };
       const supplier = SUPPLIER_DIRECTORY[`spendwrit-supplier-${letter}`];
       return {
         supplier,
@@ -137,7 +145,7 @@ describe("each supplier's signed AgentFacts", () => {
     const summary = (await h.call("GET", `/api/requests/${key}/purchase`)).json as { quotes: { supplier: { merchant_id: string }; status: string; identity_check?: string }[] };
     expect(summary.quotes.find((q) => q.supplier.merchant_id === A.merchant_id)).toMatchObject({ status: "excluded", identity_check: reason });
     const receipt = h.receipts.forRequest(key).find((r) => r.event === "quote_received" && r.checks.some((c) => c.check.startsWith("agentfacts.") && c.result === "fail"));
-    expect(receipt?.checks).toContainEqual({ check: reason === "unreadable" ? "agentfacts.read" : "agentfacts.signature", result: "fail", reason_code: "VENDOR_AGENTFACTS_INVALID" });
+    expect(receipt?.checks).toContainEqual({ check: { unreadable: "agentfacts.read", bad_signature: "agentfacts.signature", expired: "agentfacts.valid_until", wrong_details: "agentfacts.details" }[reason], result: "fail", reason_code: "VENDOR_AGENTFACTS_INVALID" });
   }
 
   it("is read once, checked and recorded for each quote", async () => {
@@ -174,6 +182,15 @@ describe("each supplier's signed AgentFacts", () => {
     });
     await rejected(client, "bad_signature");
     expect(facts(calls)).toBe(1);
+  });
+  it("rejects the quote when the file has expired, or is dated in the future", async () => {
+    await rejected((await rig({ factsAge: 86_400 })).client, "expired");
+    await rejected((await rig({ factsAge: -3600 })).client, "wrong_details");
+  });
+  it("doesn't take a counter-offer signed with another key than the quote, even one the supplier publishes", async () => {
+    const { h, award } = await round((await rig({ counterKey: await signerFromJwk(await newPreviewQuoteKey("a")) })).client);
+    expect(award).toMatchObject({ supplier: { merchant_id: A.merchant_id }, total: { amount_minor: 498000 }, negotiation: { counter_applied: false } });
+    expect(await row(h)).toMatchObject({ compliant: 1, identity_check: "valid" });
   });
   it("rejects a quote token offered as AgentFacts, though its signature is good", async () => {
     let quote = "";
