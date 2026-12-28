@@ -12,4 +12,11 @@ SpendWrit pays suppliers with single-use cards, each bound to one approved manda
 - **How it is chosen:** each deployment sets the network explicitly (`CARD_NETWORK_MODE`). SpendWrit never switches to the simulated network by itself when Stripe fails.
 - **Where the label appears today:** receipts record `card_network: "simulated"` and `card_network_label: "Simulated card network"` in the signed record, and so do the sim-acquirer's answers; the authority's webhook decision records carry `card_network: "simulated"`. Authority responses carry the `SpendWrit-Card-Network-Label` header. The Buyer Desk UI and the Verifier show it once #16 lands; neither does yet.
 
+## Not built
+
+- **Checkout by ACP 2026-04-17.** Suppliers take payment by UCP 2026-08-25 only. For the other, only type definitions exist.
+- **Automatic reorders.** Every purchase is started by a person. The mandate library can write and check a standing permission (an open mandate), but no site or service issues or uses one.
+
+Don't claim either in the README, the video, the Devpost text, a page or a manifest.
+
 All data is synthetic: Juniper Bakery Co., its suppliers, cards and amounts are fictional.
