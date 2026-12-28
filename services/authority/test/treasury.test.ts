@@ -2,16 +2,16 @@
 import { describe, expect, it } from "vitest";
 import { headOverTls, type Connect } from "../src/treasury.js";
 
-function server(chunks: string[] | null) {
+function server(chunks: string[] | null, opens = true) {
   const seen = { sent: "", to: "", tls: "", closed: 0 };
   const connect: Connect = ({ hostname, port }, { secureTransport }) => {
     seen.to = `${hostname}:${port}`;
     seen.tls = secureTransport;
     return {
-      opened: Promise.resolve(),
+      opened: opens ? Promise.resolve() : new Promise(() => undefined),
       readable: new ReadableStream({ start(c) { if (chunks) { for (const x of chunks) c.enqueue(new TextEncoder().encode(x)); c.close(); } } }),
       writable: new WritableStream({ write(b) { seen.sent += new TextDecoder().decode(b); } }),
-      close: async () => void seen.closed++
+      close: () => (seen.closed++, opens ? Promise.resolve() : new Promise(() => undefined))
     };
   };
   return { seen, connect };
@@ -36,8 +36,8 @@ describe("asking over a TLS socket", () => {
     expect(seen.closed).toBe(1);
   });
 
-  it("stops waiting when told to", async () => {
-    const { seen, connect } = server(null);
+  it.each([["answers", true], ["even opens the connection", false]])("stops waiting for a server that never %s", async (_, opens) => {
+    const { seen, connect } = server(null, opens);
     await expect(ask(connect, AbortSignal.timeout(20))).rejects.toThrow(/timeout/);
     expect(seen.closed).toBe(1);
   });

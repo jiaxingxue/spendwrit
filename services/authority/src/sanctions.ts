@@ -182,7 +182,7 @@ export class Sanctions {
       const claimed = iso(now + waitMs(since));
       const claim = await db.prepare("UPDATE sanctions_read SET next_at = ?, failures = failures + 1 WHERE id = 1 AND next_at = ? AND failures = ? AND progress_json IS ?").bind(claimed, state.next_at, failures, state.progress_json).run();
       if ((claim.meta.changes ?? 0) === 0) return "idle";
-      const done = (progress: Progress | null, left: number) => db.prepare("UPDATE sanctions_read SET progress_json = ?, next_at = '', failures = ?, last_error = CASE WHEN ? = 0 THEN NULL ELSE last_error END WHERE id = 1 AND next_at = ?").bind(progress && JSON.stringify(progress), left, left, claimed);
+      const done = (progress: Progress | null, left: number) => db.prepare("UPDATE sanctions_read SET progress_json = ?, next_at = '', failures = ?, last_error = NULL WHERE id = 1 AND next_at = ?").bind(progress && JSON.stringify(progress), left, claimed);
       try {
         if (!p) {
           const names = await this.#names();

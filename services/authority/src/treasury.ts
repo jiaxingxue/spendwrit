@@ -65,6 +65,7 @@ export async function headOverTls(url: string, headers: Record<string, string>, 
     return await Promise.race([answer, stopped]);
   } finally {
     if (stop) signal.removeEventListener("abort", stop);
-    await socket.close().catch(() => undefined);
+    // Not awaited: closing waits for the connection to open, which it may never do.
+    socket.close().catch(() => undefined);
   }
 }
