@@ -75,6 +75,8 @@ export interface HarnessOptions {
   checkout?: CheckoutClient;
   /** Slack on, with these settings and this stand-in for Slack's API. */
   slack?: Required<Pick<SlackDeps, "config" | "fetch">>;
+  /** DEMO_TESTS = "on": a visitor's own supplier tests (demo-tests.ts). */
+  demoTests?: boolean;
   /** QuickBooks on, with these settings and this stand-in for Intuit. */
   quickbooks?: Required<Pick<QuickBooksDeps, "config" | "fetch">>;
 }
@@ -106,7 +108,7 @@ export function harness(options: HarnessOptions = {}) {
   });
   const ledger = new InMemoryNonceStore(() => Math.floor(clock.now / 1000));
   const quickbooks = options.quickbooks ? new QuickBooks({ ...options.quickbooks, store, receipts, ids, now: () => clock.now, origin: "https://spendwrit-buyer.pages.dev", sleep: () => new Promise((resolve) => setTimeout(resolve, 1)) }) : null;
-  const checkout = new Checkout({ ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}), store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger, evaluateAllowance: (id) => service.evaluateAllowance(id) });
+  const checkout = new Checkout({ ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}), store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger, demoTests: options.demoTests ?? false, evaluateAllowance: (id) => service.evaluateAllowance(id) });
   const service: AuthorityService = new AuthorityService({
     store,
     engine: (options.engine ?? ((e) => e))(createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-0.1.0+test" })),
@@ -120,6 +122,7 @@ export function harness(options: HarnessOptions = {}) {
     buyerOrigin: "https://spendwrit-buyer.pages.dev",
     supplierTimeoutMs: options.supplierTimeoutMs ?? 200,
     jevDeadlineMs: options.jevDeadlineMs ?? 200,
+    demoTests: options.demoTests ?? false,
     recoverCheckout: (row) => checkout.recover(row),
     onCard: async (card, scope) => slack?.post(card, scope),
     onAllowed: (requisition_id) => checkout.start(requisition_id)
@@ -139,8 +142,8 @@ export function harness(options: HarnessOptions = {}) {
     return `__Host-spendwrit_session=${await signSession(claims, secret)}`;
   }
 
-  async function call(method: "GET" | "POST", path: string, options: { persona?: Persona | null; key?: string | null; body?: unknown; cookie?: string } = {}) {
-    const headers: Record<string, string> = {};
+  async function call(method: "GET" | "POST", path: string, options: { persona?: Persona | null; key?: string | null; body?: unknown; cookie?: string; headers?: Record<string, string> } = {}) {
+    const headers: Record<string, string> = { ...options.headers };
     const persona = options.persona === undefined ? REQUESTER : options.persona;
     if (options.cookie !== undefined) headers.cookie = options.cookie;
     else if (persona) headers.cookie = await cookie(persona);

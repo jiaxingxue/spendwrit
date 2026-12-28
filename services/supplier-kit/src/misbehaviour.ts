@@ -17,8 +17,9 @@
  * The wrong-item behaviour of the design is `quote_substitute`; the peer-network injection and
  * the private-context echo belong to the storefront network (TODO(build plan Day 4, WS6/WS7)).
  *
- * The mode is set only by configuration (`MISBEHAVIOUR` in wrangler.c.toml), never by a request.
- * TODO(build plan Day 9, WS10/WS11): a per-scenario switch for live runs that a visitor cannot use.
+ * MISBEHAVIOUR in wrangler.c.toml sets a mode for the whole deployment. For a visitor's own test
+ * purchase, the buyer can ask for `overcharge` or `send_injection_note` on one request it signs
+ * (demo-tests.ts); nobody else can.
  */
 import type { SupplierConfig } from "./configs.js";
 

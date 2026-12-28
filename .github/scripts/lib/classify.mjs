@@ -2,6 +2,7 @@
 // code) and size-check (git). Fails closed: anything it cannot decide is Tier B.
 
 import { parsePatterns, matchPaths } from "./globs.mjs";
+import { isMigration, migrationProblems } from "./migrations.mjs";
 import { isLockfile, isPackageJson, lockfileChanges, newDependencies } from "./deps.mjs";
 
 export const TIER_B_LABEL = "tier-b";
@@ -14,6 +15,7 @@ export const TIER_B_LABEL = "tier-b";
  *   matched: { path: string, patterns: string[] }[],
  *   newDependencies: { file: string, added: string[], nonRegistry: string[], fields: string[] }[],
  *   lockfiles: { file: string, added: string[], changed: string[] }[],
+ *   migrations: { file: string, problems: string[] }[],
  *   label: boolean,
  *   errors: string[]
  * }} Classification
@@ -49,6 +51,7 @@ export async function classify({ files, labels, protectedPathsText, readBase, re
   let matched = [];
   const deps = [];
   const locks = [];
+  const migrations = [];
 
   const label = labels.includes(TIER_B_LABEL);
   if (label) reasons.push(`label "${TIER_B_LABEL}" is set`);
@@ -96,6 +99,21 @@ export async function classify({ files, labels, protectedPathsText, readBase, re
       reasons.push(`${f.filename} could not be compared, so this PR is Tier B`);
     }
   }
+
+  // Migrations are read as text too, never run. Only a new file that just adds is Tier A.
+  for (const f of files) {
+    if (!isMigration(f.filename) && !(f.previous_filename && isMigration(f.previous_filename))) continue;
+    try {
+      const problems = f.status === "added" ? migrationProblems(f.filename, await readHead(f.filename)) : [`an existing migration file is ${f.status ?? "changed"}`];
+      if (problems.length > 0) {
+        migrations.push({ file: f.filename, problems });
+        reasons.push(`${f.filename} does more than add: ${problems.join("; ")}`);
+      }
+    } catch (err) {
+      errors.push(`${f.filename}: ${err.message}`);
+      reasons.push(`${f.filename} could not be read, so this PR is Tier B`);
+    }
+  }
   const names = deps.flatMap((d) => [...d.added, ...d.nonRegistry]);
   if (names.length > 0) reasons.push(`new dependencies: ${names.join(", ")}`);
   for (const d of deps) {
@@ -108,8 +126,8 @@ export async function classify({ files, labels, protectedPathsText, readBase, re
     reasons.push(`${l.file}: ${parts.join(", ")}`);
   }
 
-  const tier = label || incomplete || errors.length > 0 || matched.length > 0 || deps.length > 0 || locks.length > 0 ? "B" : "A";
-  return { tier, reasons, matched, newDependencies: deps, lockfiles: locks, label, errors };
+  const tier = label || incomplete || errors.length > 0 || matched.length > 0 || deps.length > 0 || locks.length > 0 || migrations.length > 0 ? "B" : "A";
+  return { tier, reasons, matched, newDependencies: deps, lockfiles: locks, migrations, label, errors };
 }
 
 /** Escape text for a Markdown table cell or inline code. */
@@ -133,7 +151,7 @@ export function summaryMarkdown(result, limit = 100) {
   lines.push(`### Tier ${result.tier}`);
   lines.push("");
   if (result.reasons.length === 0) {
-    lines.push("No protected path, no new dependency, no package.json script/workspace/override change, no lockfile package or source change and no `tier-b` label: Tier A, no approval needed.");
+    lines.push("No protected path, no new dependency, no package.json script/workspace/override change, no lockfile package or source change, no migration that does more than add and no `tier-b` label: Tier A, no approval needed.");
   } else {
     for (const r of result.reasons) lines.push(`- ${md(r)}`);
   }

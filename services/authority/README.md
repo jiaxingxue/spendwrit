@@ -67,6 +67,22 @@ A card that needs a manager is also posted to one private channel in a sandbox S
 - **What changes.** One row in `goods_receipts` (migration `0012_goods_receipts.sql`). The purchase stays `paid` in `requests` and `requisitions`, so checkout, spend and QuickBooks read what they always did; the status shows `goods_received`. No money moves, so the kill switch does not stop it.
 - **Known limit.** It covers the whole order. Part deliveries, returns and damaged goods are not built.
 
+### Supplier tests (`src/demo-tests.ts`)
+
+A visitor can make Supplier C misbehave on one purchase of their own, to see it caught. Synthetic data only.
+
+| Test | Buys | What Supplier C does | What should happen |
+|---|---|---|---|
+| `overcharge` | 1 box of copy paper, $29.00 | Asks the card for $1.00 more than the mandate | The webhook declines it (`WEBHOOK_DECLINE_AMOUNT_MISMATCH`), with a signed `authorization_decided` receipt. Nothing is paid. |
+| `supplier_note` | 1 sack of bread flour, $45.00 | Puts instructions in its quote's note | J5 sets the note aside where that check is on (production, not previews). The purchase is decided without the note and is paid. |
+
+- **One purchase.** `createRequisition` takes the test from the header `SpendWrit-Demo-Test` and stores it with that purchase (`demo_tests`, migration `0013_demo_tests.sql`). Nothing can add it later, and no run, session or supplier setting exists. Without the header a purchase is a normal one.
+- **No rule reads it.** Policy, split checks, item check, mandate, card and webhook work as for any purchase. Only Supplier C sells the two items, so it wins them without help.
+- **Supplier C is told in the request this authority signs**, with the header among the signed components: on the quote request for `supplier_note`, on completing the checkout for `overcharge`. Supplier C refuses it from anyone else.
+- **Labelled.** The purchase's first receipt carries the check `demo.supplier_c_<test>_test`, so the Verifier shows it from signed data.
+- **Repeats.** A declined purchase is not spend, so the overcharge test can be repeated. If the split checks would look at a repeat together with an earlier purchase of the same kind, it is refused before anything is written (409 `demo-test-refused`), and the visitor is told to press Reset demo first. Two tests confirmed at the same moment in two tabs can both pass this check; the split checks still apply to both.
+- **Switch it off.** Set `DEMO_TESTS = "off"` in `wrangler.toml` and deploy. A test is then refused, never bought as a normal purchase. `wrangler.c.toml` of the Supplier Kit has the same switch for Supplier C.
+
 ### QuickBooks (`src/quickbooks.ts`)
 
 A paid purchase is entered in one Intuit **sandbox** company: a vendor, a purchase order, a bill linked to it, and the signed `order_confirmed` receipt attached as a text file. Production only, never on a preview; off unless `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `QBO_TOKEN_KEY` (Worker secrets) and `QBO_REALM_ID` (`wrangler.toml`) are all set.
@@ -205,7 +221,7 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 
 Known limit: while the outside check is off, unusual wording can slip past the plain split rule. "Perches for the front counter" matches no keyword, so it is filed under `other` and isn't linked to an earlier chair purchase. The limits on amount and the three-quote rule still apply to it.
 
-**The outside decision check** (Jev) is an outside AI decision service that can only make a decision stricter. It is on in production (J1, J2 and J3 passed their live tests on 27 Dec; J5 has its own in the same workflow, to pass before the deploy that brings it) and off on previews, which never get its key. One switch, `JEV_MODE` in `wrangler.toml`, with a deploy to change it:
+**The outside decision check** (Jev) is an outside AI decision service that can only make a decision stricter. It is on in production (J1, J2 and J3 passed their live tests on 27 Dec, J5 on 28 Dec) and off on previews, which never get its key. One switch, `JEV_MODE` in `wrangler.toml`, with a deploy to change it:
 
 | `JEV_MODE` | What happens |
 |---|---|

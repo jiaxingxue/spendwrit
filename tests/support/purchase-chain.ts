@@ -10,7 +10,7 @@ export const GOODS_ID = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f";
 const DIGEST = "6omp9Qpo2cP9ryrQqlFLFm2VIOg9VY7ZzdryvHWB-5k";
 export type Ending = "paid" | "stopped" | "declined" | "denied" | "unknown" | "charged twice" | "no quotes" | "within limit" | "received" | "received by the approver" | "received twice";
 
-export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer", method: "inbox" | "slack" | "inbox_passkey" = "inbox") {
+export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer", method: "inbox" | "slack" | "inbox_passkey" = "inbox", test?: string) {
   const [receipt, approval, mandate] = await Promise.all([generateEs256KeyPair(), generateEs256KeyPair(), generateEs256KeyPair()]);
   const kid = { receipt: `${prefix}-receipt-test`, approval: `${prefix}-approval-test`, mandate: `${prefix}-mandate-test` };
   const jwks = buildJwks([await exportPublicJwk(mandate.publicKey, { kid: kid.mandate }), await exportPublicJwk(receipt.publicKey, { kid: kid.receipt }), await exportPublicJwk(approval.publicKey, { kid: kid.approval })]);
@@ -29,7 +29,7 @@ export async function purchaseChain(issuer: `https://${string}`, ending: Ending 
   const mandated = { subject: { mandate_id: "mdc_chairs_0001" }, approved_action_digest: DIGEST } as Partial<ReceiptDraft>;
   const network = { card_network: "simulated", card_network_label: "Simulated card network" } as Partial<ReceiptDraft>;
 
-  await add("requisition_created", { request_id: CREATE_ID, amount: { amount_minor: 600000, currency: "USD" } });
+  await add("requisition_created", { request_id: CREATE_ID, amount: { amount_minor: 600000, currency: "USD" }, ...(test ? { checks: [{ check: test, result: "pass" }] } : {}) });
   await add("precheck_decided", { request_id: CREATE_ID });
   await add("quotes_requested");
   if (ending === "no quotes") {

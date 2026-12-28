@@ -39,12 +39,13 @@ export type Forwarding = {
  *   (the verifier finds the component missing).
  * - UCP 2026-08-25 REST binding (src/ucp/checkout.ts): `ucp-agent`, `request-id` and, on
  *   writes, `idempotency-key`.
+ * - `spendwrit-demo-test` (src/demo-tests.ts): counts only when the buyer's signature covers it.
  * - Bodies: `content-type`; content negotiation: `accept`, `accept-language`; `user-agent`.
  */
 export const SUPPLIER_FORWARDED_HEADERS = [
   "accept", "accept-language", "content-type", "user-agent",
   "signature", "signature-input", "signature-agent", "content-digest",
-  "ucp-agent", "request-id", "idempotency-key",
+  "ucp-agent", "request-id", "idempotency-key", "spendwrit-demo-test",
 ] as const;
 
 /**

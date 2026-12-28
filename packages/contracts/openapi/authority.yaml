@@ -50,6 +50,13 @@ paths:
       description: Runs the pre-check (Cedar + policy-guard, Jev J1/J2, strictest combiner) before answering. Timeout → check status, never resend.
       parameters:
         - $ref: "#/components/parameters/IdempotencyKey"
+        - name: SpendWrit-Demo-Test
+          in: header
+          required: false
+          description: Makes this one purchase a supplier test of the guided demo, in which Supplier C misbehaves (sandbox only). Kept with the purchase and named on its first receipt. 409 when tests are off, or when the split checks would look at a repeat together with an earlier one (reset the demo run first).
+          schema:
+            type: string
+            enum: [overcharge, supplier_note]
       requestBody:
         required: true
         content:

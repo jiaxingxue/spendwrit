@@ -64,6 +64,7 @@ import { awardDigest, WITHIN_LIMIT, withinLimit, type AwardFacts } from "./allow
 import { ApprovalStore, buildCard, cardDigest, type StoredCard } from "./approvals.js";
 import type { Persona } from "./session.js";
 import { DEFAULT_DEMO_RUN, quarterOf, type Next, type RequestRow, type SpendRow, type Store, type VendorRow } from "./store.js";
+import { demoTestCheck, fitsTest, isDemoTest, needsReset } from "./demo-tests.js";
 import { SUPPLIER_DIRECTORY, type QuoteRequestBody, type SupplierClient, type SupplierReply } from "./suppliers.js";
 import { validateCreateRequisition, validateRequestQuotes } from "./validate.js";
 
@@ -92,6 +93,8 @@ export interface AuthorityDeps {
   recoverCheckout?: (row: RequestRow) => Promise<boolean>;
   /** Called with each new approval card once it is stored (Slack). Must not throw. */
   onCard?: (card: StoredCard, scope: ReceiptScope) => Promise<void>;
+  /** DEMO_TESTS = "on" (demo-tests.ts). Off, a purchase that asks to be a test is refused. */
+  demoTests?: boolean;
   /** An award within the requester's limit was made and its receipt is written: it may be bought now. */
   onAllowed?: (requisition_id: string) => Promise<void>;
 }
@@ -329,7 +332,7 @@ export class AuthorityService {
 
   // ================================================================ create_requisition
 
-  async createRequisition(persona: Persona, request_id: string, raw: unknown): Promise<WriteResult> {
+  async createRequisition(persona: Persona, request_id: string, raw: unknown, demo_test: string | null = null): Promise<WriteResult> {
     const parsed = validateCreateRequisition(raw);
     if (!parsed.ok) {
       throw new ProblemError("invalidRequest", { detail: parsed.detail, request_id });
@@ -338,10 +341,17 @@ export class AuthorityService {
     if (persona.org_id !== this.deps.config.org_id || !REQUESTER_ROLES.has(persona.role)) {
       throw new ProblemError("roleNotAllowed", { request_id, detail: `${persona.role} cannot create requisitions` });
     }
-    const hash = await this.bodyHash("create_requisition", body);
+    if (demo_test !== null && (!isDemoTest(demo_test) || !fitsTest(demo_test, body.items))) {
+      throw new ProblemError("invalidRequest", { request_id, detail: "This purchase is not one of the supplier tests. Nothing was created." });
+    }
+    const test = isDemoTest(demo_test) ? demo_test : null;
+    const hash = await this.bodyHash("create_requisition", test ? { ...body, demo_test: test } : body);
     const existing = await this.store.getRequest(request_id);
     if (existing) {
       return this.replayOrConflict(persona, existing, "create_requisition", hash);
+    }
+    if (test && !this.deps.demoTests) {
+      throw new ProblemError("demoTestRefused", { request_id, detail: "The supplier tests are switched off on this site. Nothing was created." });
     }
     if (body.budget_cap.currency !== this.deps.config.currency) {
       throw new ProblemError("policyInputRejected", { request_id, detail: `Only ${this.deps.config.currency} is supported on this site.` });
@@ -352,6 +362,14 @@ export class AuthorityService {
     const receipt_id = this.deps.ids.next("rcpt") as ReceiptId;
     const org_id = this.deps.config.org_id;
     const items: Requisition["items"] = body.items.map((item, index) => ({ line_id: `L${index + 1}`, description: item.description, quantity: item.quantity, requirements: item.requirements }));
+
+    if (test) {
+      const plain = purchaseCategories(items.map((i) => i.description), []);
+      const { spend } = await this.policyContext(org_id, demoRun(persona), plain[0], created_at, null);
+      if (needsReset(plain, body.budget_cap.amount_minor, spend, this.deps.config.doa.staff_max_minor)) {
+        throw new ProblemError("demoTestRefused", { request_id, detail: "This demo already has a purchase of the same kind, and the split checks would look at the two together. Press Reset demo first, then run the test again. If the earlier one is still running, let it finish first. Nothing was created." });
+      }
+    }
 
     // Jev J1 (category, ledger account) and J2 (split intent across sessions and agents).
     const flagsForJev = await this.store.orgFlags(org_id);
@@ -406,9 +424,10 @@ export class AuthorityService {
       await this.store.db.batch([
         this.store.insertRequest({ request_id, action: "create_requisition", org_id, body_hash: hash, actor_id: persona.actor_id, requisition_id, receipt_id, state, outcome: decision.outcome, reason_codes: decision.reason_codes, next, ack, created_at }),
         this.store.insertRequisition(requisition, state),
+        ...(test ? [this.store.insertDemoTest(requisition_id, test)] : []),
         this.store.insertDecision(decision, 0),
         this.store.insertSpend({ requisition_id, request_id, org_id, category, categories, merchant_id: null, amount_minor: body.budget_cap.amount_minor, currency: body.budget_cap.currency, requester_id: persona.actor_id, description: wanted, created_at, demo_run: run }, state !== "blocked"),
-        this.receipt(scope, { receipt_id, request_id, event: "requisition_created", actor, subject: { requisition_id }, amount: body.budget_cap, checks: [], versions: decision.versions, recorded_at: created_at }),
+        this.receipt(scope, { receipt_id, request_id, event: "requisition_created", actor, subject: { requisition_id }, amount: body.budget_cap, checks: test ? [demoTestCheck(test)] : [], versions: decision.versions, recorded_at: created_at }),
         this.receipt(scope, {
           receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
           request_id,
@@ -670,6 +689,7 @@ export class AuthorityService {
     const flags = await this.store.orgFlags(requisition.org_id);
     const strictOwner = flags?.strict_owner ?? false;
     const replyBy = timestamp(this.deps.now() + this.deps.supplierTimeoutMs);
+    const noteTest = this.deps.demoTests === true && (await this.store.demoTest(requisition.requisition_id)) === "supplier_note";
     const replies = await Promise.all(
       sent.map((qr) => {
         const body: QuoteRequestBody = {
@@ -684,7 +704,7 @@ export class AuthorityService {
           reply_by: replyBy,
           contract_version: CONTRACT_VERSION
         };
-        return this.call((signal) => suppliers.requestQuote(qr.supplier, body, signal));
+        return this.call((signal) => suppliers.requestQuote(qr.supplier, body, signal, noteTest && qr.supplier.merchant_id === "spendwrit-supplier-c" ? "supplier_note" : undefined));
       })
     );
     const assessed = await Promise.all(sent.map((qr, index) => this.assess(request_id, requisition, qr, replies[index]!, strictOwner)));
