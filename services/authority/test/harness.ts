@@ -62,6 +62,8 @@ export interface HarnessOptions {
   decisions?: DecisionClient;
   suppliers?: SupplierClient | null;
   faults?: string;
+  /** Notes on the fixture suppliers' quotes, by merchant ID. */
+  notes?: Record<string, string>;
   supplierTimeoutMs?: number;
   jevDeadlineMs?: number;
   /** Wraps the real policy engine (for example, to record its inputs). */
@@ -84,6 +86,7 @@ export function harness(options: HarnessOptions = {}) {
   const clock = { now: T0 };
   const receipts = new TestReceiptLog(d1);
   const fixtures = new FixtureSupplierClient(() => clock.now, FixtureSupplierClient.parseFaults(options.faults));
+  Object.assign(fixtures.notes, options.notes);
   const store = new Store(d1);
   const background: Promise<unknown>[] = [];
   const ids = counterIds();

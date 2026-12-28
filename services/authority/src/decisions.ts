@@ -108,7 +108,7 @@ export async function askJev(client: DecisionClient, request: DecisionRequest, s
     return { kind, response: null, codes: [], check: { check, result: "skipped" } };
   }
   const verdict = jevVerdict(response, { strictOwner });
-  const answer: JevAnswer = { kind, response, codes: verdict.reason_codes, check: { check, result: verdict.floor === "APPROVE_WITHIN_LIMIT" ? "pass" : "fail", reason_code: verdict.reason_codes[0]! } };
+  const answer: JevAnswer = { kind, response, codes: verdict.reason_codes, check: { check, result: verdict.floor === "APPROVE_WITHIN_LIMIT" && !verdict.reason_codes.includes("J5_INJECTION_QUARANTINED") ? "pass" : "fail", reason_code: verdict.reason_codes[0]! } };
   if (!verdict.unavailable && response.status === "ok") {
     answer.label = response.label;
     if (response.category !== undefined) answer.category = response.category;

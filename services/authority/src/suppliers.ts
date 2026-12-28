@@ -88,6 +88,8 @@ function encodeJson(value: unknown): string {
 export class FixtureSupplierClient implements SupplierClient {
   readonly #keys = new Map<string, Promise<{ privateKey: CryptoKey; jwk: PublicJwk }>>();
   readonly calls: { merchant_id: string; kind: "quote" | "counter" }[] = [];
+  /** For tests: a supplier's note in place of its own, by merchant ID. */
+  readonly notes: Partial<Record<string, string>> = {};
 
   constructor(
     private readonly now: () => number,
@@ -199,7 +201,8 @@ export class FixtureSupplierClient implements SupplierClient {
       synthetic: true
     };
     if (config.volume_rules) payload.volume_rules = config.volume_rules;
-    if (config.note) payload.supplier_note = config.note;
+    const note = this.notes[supplier.merchant_id] ?? config.note;
+    if (note) payload.supplier_note = note;
     return payload;
   }
 }

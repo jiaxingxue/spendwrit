@@ -1,7 +1,7 @@
 # Live test of the outside decision check (services/authority/live). Started by hand, from main only,
 # and Chris approves each run in the `jev-test` environment. That environment holds one secret,
 # JEV_TEST_KEY: a test key of its own, never the production key. The job reaches no SpendWrit
-# deployment, has no Cloudflare token and writes nothing to the repository. One run makes about 110
+# deployment, has no Cloudflare token and writes nothing to the repository. One run makes about 150
 # calls (at most 200, under $0.05). The report is on the run's summary page.
 name: Jev live test
 

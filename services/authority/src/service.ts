@@ -609,26 +609,23 @@ export class AuthorityService {
     a.checks.push({ check: "vendor.verified", result: vendor?.verified && vendor.agentfacts_valid ? "pass" : "fail" });
 
     // J3 per line: does the quoted item meet the requirements? J5 on the supplier's free text.
+    // The note is asked about beside the first line. A quote without one has nothing to ask.
     // Up to three suppliers are assessed at the same time, so each gets a share of the limit.
-    const matches = await mapLimit(payload.lines, ASK_AT_ONCE / 3, (line) => {
-      const item = requisition.items.find((i) => i.line_id === line.requisition_line_id)!;
-      return askJev(this.deps.decisions, this.jevRequest("J3", request_id, { requested: { description: item.description, requirements: item.requirements }, quoted: { sku: line.sku, title: line.title, attributes: line.attributes ?? [] } }), strictOwner);
-    });
-    for (const j3 of matches) {
-      a.answers.push(j3);
-      a.checks.push(j3.check);
-      if (j3.label === "substitute" || j3.label === "mismatch") {
-        compliant = false;
-      }
-      a.codes.push(...j3.codes.filter((c) => c.startsWith("J3_")));
-    }
-    if (payload.supplier_note !== undefined) {
-      const j5 = await askJev(this.deps.decisions, this.jevRequest("J5", request_id, { text: payload.supplier_note, source: "supplier_note" }), strictOwner);
-      a.answers.push(j5);
-      a.checks.push(j5.check);
-      if (j5.label === "suspicious") {
-        a.codes.push("J5_INJECTION_QUARANTINED");
-      }
+    const note = payload.supplier_note;
+    const questions = [
+      ...(note !== undefined ? [this.jevRequest("J5", request_id, { text: note, source: "supplier_note" })] : []),
+      ...payload.lines.map((line) => {
+        const item = requisition.items.find((i) => i.line_id === line.requisition_line_id)!;
+        return this.jevRequest("J3", request_id, { requested: { description: item.description, requirements: item.requirements }, quoted: { sku: line.sku, title: line.title, attributes: line.attributes ?? [] } });
+      })
+    ];
+    const answers = await mapLimit(questions, ASK_AT_ONCE / 3, (question) => askJev(this.deps.decisions, question, strictOwner));
+    for (const answer of [...answers.filter((j) => j.kind === "J3"), ...answers.filter((j) => j.kind === "J5")]) {
+      a.answers.push(answer);
+      a.checks.push(answer.check);
+      if (answer.label === "substitute" || answer.label === "mismatch") compliant = false;
+      // What a note says never makes a quote unusable: only the signed fields count.
+      a.codes.push(...answer.codes.filter((c) => c.startsWith("J3_") || c === "J5_INJECTION_QUARANTINED"));
     }
     if (payload.totals.total.amount_minor > requisition.budget_cap.amount_minor) {
       // Over the requester's cap. No dedicated quote code yet (proposal P3: QUOTE_OVER_CAP).
@@ -782,7 +779,9 @@ export class AuthorityService {
       // Its answer itself isn't passed on: a substitute's own level would block the whole purchase.
       const unsureExclusion = assessed.some((a) => a.answers.some((j) => (j.label === "substitute" || j.label === "mismatch") && j.codes.includes("JEV_LOW_CONFIDENCE")));
       const excludedJ3 = [...new Set(assessed.filter((a) => a !== best && !a.compliant).flatMap((a) => a.codes.filter((c) => J3_EXCLUSION_CODES.has(c))))].sort();
-      decision = await applyJev(rules, [...best.answers, ...relied], { strictOwner, extraCodes: [...awardCodes, ...excludedJ3], precheck, unsureExclusion });
+      // Said about the purchase too, whichever quote it came with, so that an approver sees it. It raises nothing.
+      const setAside: ReasonCode[] = assessed.some((a) => a.codes.includes("J5_INJECTION_QUARANTINED")) ? ["J5_INJECTION_QUARANTINED"] : [];
+      decision = await applyJev(rules, [...best.answers, ...relied], { strictOwner, extraCodes: [...awardCodes, ...excludedJ3, ...setAside], precheck, unsureExclusion });
       ({ state: finalState, next } = stateFor(decision.outcome));
       const award_id = this.deps.ids.next("awd");
       const currency = requisition.budget_cap.currency;

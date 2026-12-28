@@ -13,7 +13,7 @@ import { createJevClient, createProviderTransport, createReplayClient, NANOS_PER
 import type { D1DatabaseLike } from "./d1.js";
 import { NoOpinionDecisionClient } from "./decisions.js";
 
-export const CONNECTED: readonly DecisionKind[] = ["J1", "J2", "J3"];
+export const CONNECTED: readonly DecisionKind[] = ["J1", "J2", "J3", "J5"];
 
 /** $19 of the $20 total. The other $1 is for the hand-started live tests, which count separately. */
 export const SPEND_CAP_NANOS = 19 * NANOS_PER_USD;

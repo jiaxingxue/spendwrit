@@ -101,7 +101,7 @@ export const PASSED = {
   J1_CATEGORY_ASSIGNED: "A spending category was assigned.",
   J2_NO_SPLIT_INTENT: "It doesn't look like part of a split purchase.",
   J3_MATCH: "The quoted item matches the request.",
-  J5_CLEAN: "The supplier's note holds nothing suspicious.",
+  J5_CLEAN: "The chosen supplier's note holds nothing suspicious.",
   NEGOTIATION_COUNTER_APPLIED: "The supplier's volume discount was applied.",
   AWARD_BEST_COMPLIANT: "This was the lowest usable quote.",
   APPROVAL_GRANTED: "The approver said yes.",
@@ -110,12 +110,13 @@ export const PASSED = {
 };
 
 /**
- * Codes that mean something else in one place. The authority adds these two to a purchase to say that a
- * losing quote was left out, never about the chosen one; on a quote, the limit is the requester's own.
+ * Codes that mean something else in one place. The authority adds the two J3 codes to a purchase to say
+ * that a losing quote was left out, never about the chosen one, and the J5 code for any quote's note; on a quote, the limit is the requester's own.
  */
 const WHERE = {
   purchase: {
     J3_SUBSTITUTE: "At least one supplier offered a different item from the one requested. Such a quote is not used.",
+    J5_INJECTION_QUARANTINED: "At least one supplier's note looked like instructions to the software, so it was set aside. It was not used.",
     J3_MISMATCH: "At least one quote didn't match the request. Such a quote is not used.",
   },
   quote: { BUDGET_EXCEEDED: "The total is over the limit set for this purchase." },
@@ -139,7 +140,7 @@ const STOPPED_AT_CHECKOUT = /^(?:WEBHOOK_DECLINE|MANDATE|MERCHANT)_/;
 const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "BUDGET_STEP_UP", "PRICE_UNREASONABLE", "SPLIT_DISGUISED_J2", "JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE"]);
 
 /** Findings of checks that can also be unsure or give no answer. The codes don't say which one did, so then none counts as passed. */
-const UNSURE = new Set(["J2_NO_SPLIT_INTENT", "J3_MATCH"]);
+const UNSURE = new Set(["J2_NO_SPLIT_INTENT", "J3_MATCH", "J5_CLEAN"]);
 
 const known = (table, code) => (Object.hasOwn(table, code) ? table[code] : null);
 

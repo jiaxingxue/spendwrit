@@ -27,15 +27,22 @@ export const itemsText = (items) => items.map((i) => `${i.quantity} × ${i.descr
 
 export const chosenQuote = (summary) => summary?.quotes.find((q) => q.status === "chosen") ?? null;
 
-/** Why a quote won or lost, in words. */
+const SET_ASIDE = "J5_INJECTION_QUARANTINED";
+
+/** Why a quote won or lost, in words. A note that was set aside is said apart: it is never the reason. */
 export function quoteResult(quote, summary) {
+  const note = quote.reason_codes?.includes(SET_ASIDE) ? " Its note looked like instructions to the software, so it was set aside." : "";
+  return result(quote, summary) + note;
+}
+
+function result(quote, summary) {
   const best = chosenQuote(summary);
   switch (quote.status) {
     case "chosen": return "Chosen: the lowest usable quote.";
     case "waiting": return "No answer yet.";
     case "refused": return "The supplier refused to quote.";
     case "no_answer": return "No clear answer came back.";
-    case "excluded": return `Not usable. ${explain(quote.reason_codes, "quote").why.join(" ") || "The reason was not recorded."}`;
+    case "excluded": return `Not usable. ${explain(quote.reason_codes?.filter((c) => c !== SET_ASIDE), "quote").why.join(" ") || "The reason was not recorded."}`;
     case "not_chosen": {
       if (!isMoney(quote.total) || !isMoney(best?.total) || quote.total.currency !== best.total.currency) return "Not chosen.";
       const more = quote.total.amount_minor - best.total.amount_minor;
