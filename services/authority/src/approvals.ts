@@ -11,6 +11,8 @@
  *     or a passkey, or found something new to review, the approval is refused.
  *   - Exactly one decision per card, and none after it expires. Waiting costs nothing: a card is
  *     pending until a decision or its expiry time, whichever comes first, so no timer has to fire.
+ *   - A card about changed payout details (payout.ts) is approved only by an owner who also says that
+ *     they checked the change with the supplier another way. The passkey covers the new details.
  *   - An approval is signed with the approval key over the digest of exactly what was approved.
  *
  *   - A card that needs a passkey is approved only on the site, by the owner, with a registered device's
@@ -19,7 +21,7 @@
  *
  * Solo mode's waiting time is not built, so a card that depends on it can be denied but not approved.
  */
-import type { ApprovalCard, ApproverSignature, Money, OutcomeLevel, PasskeyStepUp, PolicyOutcome, ReasonCode, ReceiptId, RequestState, Role, Supplier, Timestamp, WriteAck } from "@spendwrit/contracts";
+import type { ApprovalAction, ApprovalCard, ApproverSignature, Money, OutcomeLevel, PolicyOutcome, ReasonCode, ReceiptId, RequestState, Role, Supplier, Timestamp, WriteAck } from "@spendwrit/contracts";
 import { CONTRACT_VERSION, REASON_CODE_CATALOGUE } from "@spendwrit/contracts";
 import { approvedActionDigest, approvedActionFromCard, signApproval, type ReceiptDraft } from "@spendwrit/receipts";
 import { jcs } from "@spendwrit/policy-guard";
@@ -28,6 +30,7 @@ import { ProblemError } from "./http.js";
 import { ID_PATTERN, type IdSource } from "./ids.js";
 import { sha256b64uOf } from "./quotes.js";
 import type { Passkeys, PasskeyUse, StepUpChallenge } from "./passkeys.js";
+import { payoutDigest, type Payouts } from "./payout.js";
 import type { ReceiptLog, ReceiptScope } from "./receipts.js";
 import type { Persona } from "./session.js";
 import type { SigningKeys } from "./signing-keys.js";
@@ -64,6 +67,8 @@ export interface CardInput {
   requester_id: string;
   /** What the requester's agent asked for. Shown collapsed as "agent's note, not verified". */
   note: string;
+  /** The supplier's payout details differ from those accepted before. */
+  payout_change?: NonNullable<ApprovalCard["payout_change"]>;
   created_ms: number;
 }
 
@@ -90,6 +95,7 @@ export function buildCard(input: CardInput): StoredCard | null {
       requester_id: input.requester_id as ApprovalCard["gate"]["requester_id"],
       decision_digest: input.decision.decision_digest
     },
+    ...(input.payout_change ? { payout_change: input.payout_change } : {}),
     agent_note: { label: "agent's note, not verified", collapsed: true, text: input.note.slice(0, 2000) },
     created_at: iso(input.created_ms),
     expires_at: iso(Math.min(input.created_ms + APPROVAL_TTL_MS, Date.parse(input.signed.valid_until))),
@@ -101,6 +107,15 @@ export function buildCard(input: CardInput): StoredCard | null {
 export function cardDigest(card: StoredCard): Promise<string> {
   return approvedActionDigest(approvedActionFromCard(card as ApprovalCard));
 }
+
+/** What the owner's passkey answers for: the card, and the new payout details if it has any. */
+async function stepUpDigest(card: StoredCard): Promise<string> {
+  const digest = await cardDigest(card);
+  return card.payout_change ? sha256b64uOf(JSON.stringify([digest, await changeDigest(card)])) : digest;
+}
+
+/** The new payout details a card asks about. */
+const changeDigest = (card: StoredCard) => payoutDigest(card.signed_fields.payee.merchant_id, card.payout_change!.now);
 
 /**
  * The digest a denial carries: the same quote and decision with nothing approved (no lines, zero
@@ -125,10 +140,14 @@ export interface CardRow {
 export class ApprovalStore {
   constructor(private readonly core: Store) {}
 
-  insert(card: StoredCard, x: { requisition_id: string; scope: ReceiptScope; approved_action_digest: string }): D1PreparedStatementLike {
+  /**
+   * `nth` is 1 for the award's own card. A purchase held again just before payment gets another
+   * card for the same award; the award_id column holds one card each, so it is numbered there.
+   */
+  insert(card: StoredCard, x: { requisition_id: string; scope: ReceiptScope; approved_action_digest: string; nth?: number }): D1PreparedStatementLike {
     return this.core.db
       .prepare("INSERT INTO approval_cards (card_id, requisition_id, award_id, request_id, org_id, demo_run, requester_id, required_role, decision_digest, approved_action_digest, card_json, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(card.card_id, x.requisition_id, card.award_id, card.request_id, x.scope.org_id, x.scope.demo_run, card.gate.requester_id, card.gate.required_approver_role, card.gate.decision_digest, x.approved_action_digest, JSON.stringify(card), card.created_at, card.expires_at);
+      .bind(card.card_id, x.requisition_id, x.nth && x.nth > 1 ? `${card.award_id}:${x.nth}` : card.award_id, card.request_id, x.scope.org_id, x.scope.demo_run, card.gate.requester_id, card.gate.required_approver_role, card.gate.decision_digest, x.approved_action_digest, JSON.stringify(card), card.created_at, card.expires_at);
   }
 
   static readonly #SELECT = "SELECT c.*, d.decision, d.approver_signature_json, d.receipt_id AS decision_receipt_id, d.decided_at FROM approval_cards c LEFT JOIN approval_decisions d ON d.card_id = c.card_id";
@@ -158,8 +177,13 @@ export class ApprovalStore {
     return r ? this.#row(r, now_ms) : null;
   }
 
+  async countFor(requisition_id: string): Promise<number> {
+    return (await this.core.db.prepare("SELECT COUNT(*) AS n FROM approval_cards WHERE requisition_id = ?").bind(requisition_id).first<{ n: number }>())?.n ?? 0;
+  }
+
+  /** The purchase's newest card. */
   async forRequisition(requisition_id: string, now_ms: number): Promise<CardRow | null> {
-    const r = await this.core.db.prepare(`${ApprovalStore.#SELECT} WHERE c.requisition_id = ? ORDER BY c.created_at DESC, c.card_id LIMIT 1`).bind(requisition_id).first();
+    const r = await this.core.db.prepare(`${ApprovalStore.#SELECT} WHERE c.requisition_id = ? ORDER BY c.rowid DESC LIMIT 1`).bind(requisition_id).first();
     return r ? this.#row(r, now_ms) : null;
   }
 
@@ -214,8 +238,9 @@ export interface ApprovalsDeps {
   ids: IdSource;
   now: () => number;
   passkeys: Passkeys;
+  payouts: Payouts;
   /** The rules at the approval stage (AuthorityService.evaluateApproval). */
-  evaluate: (requisition_id: string, approver: { actor_id: Persona["actor_id"]; role: Role }) => Promise<PolicyOutcome>;
+  evaluate: (requisition_id: string, approver: { actor_id: Persona["actor_id"]; role: Role }, payout_confirmed: boolean) => Promise<PolicyOutcome>;
 }
 
 function refuse(reason_code: ReasonCode, detail: string, request_id: string): ProblemError {
@@ -277,7 +302,7 @@ export class Approvals {
     if (seen) return seen;
     if (row.status !== "pending") throw new ProblemError("approvalRefused", { request_id, reason_code: CLOSED_REASON[row.status], detail: `This card is already ${row.status}.` });
     if (body.decision_digest !== row.card.gate.decision_digest) throw new ProblemError("approvalRefused", { request_id, reason_code: "PRICE_RISE_RECONFIRM", detail: "The decision changed since this card was shown. Read the card again before deciding." });
-    const passkey = body.decision === "approve" ? await this.mayApprove(persona, row, method, body.step_up, request_id) : null;
+    const passkey = body.decision === "approve" ? await this.mayApprove(persona, row, method, body, request_id) : null;
 
     const signer = await this.deps.keys.signer("approval");
     if (!signer) throw new ProblemError("misconfigured", { request_id, detail: "This deployment has no approval signing key. Nothing was decided." });
@@ -292,6 +317,7 @@ export class Approvals {
     const signedAs: ApproverSignature["method"] = passkey ? "inbox_passkey" : method;
     const signature = await signApproval(digest, signer, signedAs, at);
 
+    const change = row.card.payout_change;
     const decision = approved ? "approved" : "denied";
     const receipt_id = this.deps.ids.next("rcpt") as ReceiptId;
     const reasons: ReasonCode[] = [CLOSED_REASON[decision]];
@@ -310,9 +336,11 @@ export class Approvals {
       checks: [
         { check: "approval.separation_of_duties", result: "pass" },
         { check: "approval.decision_digest", result: "pass" },
+        ...(approved && change ? [{ check: "payout.change_confirmed", result: "pass" as const }] : []),
         ...(passkey ? [{ check: "approval.step_up", result: "pass" as const, reason_code: "STEP_UP_PASSKEY_REQUIRED" as const }] : []),
         { check: "approval.granted", result: approved ? "pass" : "fail", reason_code: reasons[0]! }
       ],
+      ...(change ? { payout_details_digest: await changeDigest(row.card) } : {}),
       approved_action_digest: digest,
       approver_signature: signature,
       versions: policy!.versions,
@@ -324,6 +352,7 @@ export class Approvals {
         this.deps.store.insertRequest({ request_id, action: "approval_decision", org_id: row.org_id, body_hash: hash, actor_id: persona.actor_id, requisition_id: row.requisition_id, receipt_id, state: decision, outcome: draft.outcome!, reason_codes: reasons, next: approved ? "system" : "requester", ack, created_at: at }),
         ...this.cards.end(row, { decision, request_id, actor_id: persona.actor_id, actor_role: persona.role, method: signedAs, comment: body.comment ?? null, signature: approved ? signature : null, receipt_id, at }),
         ...(passkey ? passkey.statements(request_id, at) : []),
+        ...(approved && change ? [this.deps.payouts.confirm({ card_id, requisition_id: row.requisition_id, scope, merchant_id: row.card.signed_fields.payee.merchant_id, account_ref: change.now, is_test: change.test, actor_id: persona.actor_id, receipt_id, at })] : []),
         this.deps.receipts.stage(scope, draft)
       ]);
     } catch (error) {
@@ -345,8 +374,11 @@ export class Approvals {
    * must not hide a change in the rules. Nor must a review for one reason, such as the price, hide a
    * new one, such as a name close to the sanctions list. Last, the passkey, if the card asked for one.
    */
-  private async mayApprove(persona: Persona, row: CardRow, method: "inbox" | "slack", step_up: PasskeyStepUp | undefined, request_id: string): Promise<PasskeyUse | null> {
-    const now = await this.deps.evaluate(row.requisition_id, { actor_id: persona.actor_id, role: persona.role });
+  private async mayApprove(persona: Persona, row: CardRow, method: "inbox" | "slack", { step_up, payout_change_confirmed }: Pick<ApprovalAction, "step_up" | "payout_change_confirmed">, request_id: string): Promise<PasskeyUse | null> {
+    const change = row.card.payout_change;
+    if (change && !payout_change_confirmed) throw new ProblemError("approvalRefused", { request_id, reason_code: "PAYEE_CHANGE_HOLD", detail: "The supplier's payout details changed. Check the change with the supplier another way, such as a phone number you already had, and confirm that you did. Nothing was approved. It can still be denied." });
+    if (!change && payout_change_confirmed) throw new ProblemError("invalidRequest", { request_id, detail: "This card has no payout change to confirm." });
+    const now = await this.deps.evaluate(row.requisition_id, { actor_id: persona.actor_id, role: persona.role }, change !== undefined);
     const sod = now.reason_codes.find((c) => c === "SOD_SELF_APPROVAL" || c === "SOD_RECEIVER_CONFLICT");
     if (sod) throw refuse(sod, "Separation of duties: this persona can't approve this purchase.", request_id);
     const award = await this.deps.store.latestDecision(row.requisition_id);
@@ -361,9 +393,9 @@ export class Approvals {
     }
     if (method !== "inbox") throw new ProblemError("stepUpRequired", { request_id, detail: "This approval needs the owner's passkey, so it can only be given on the site." });
     if (persona.role !== "owner" || now.reason_codes.includes("SOLO_COOLING_OFF")) throw new ProblemError("stepUpRequired", { request_id, detail: "Approving your own purchase needs a waiting time that this sandbox does not offer. It can still be denied." });
-    // A passkey says who approves, not that anyone asked the supplier about its new payout details.
+    // A change this card does not show can't be confirmed with it, passkey or not.
     if (now.reason_codes.includes("PAYEE_CHANGE_HOLD")) throw new ProblemError("approvalRefused", { request_id, reason_code: "PAYEE_CHANGE_HOLD", detail: "The supplier's payout details changed, and nobody has confirmed the change. Nothing was approved. It can still be denied." });
-    return this.deps.passkeys.verify(persona, row.card.card_id, await cardDigest(row.card), step_up, request_id);
+    return this.deps.passkeys.verify(persona, row.card.card_id, await stepUpDigest(row.card), step_up, request_id);
   }
 
   /** A question for the owner's device about this card, while the card is open. It approves nothing. */
@@ -372,7 +404,7 @@ export class Approvals {
     if (persona.role !== "owner" || persona.actor_id === row.card.gate.requester_id) throw new ProblemError("roleNotAllowed", { detail: "Only the owner can approve this purchase, and never their own." });
     if (row.status !== "pending") throw new ProblemError("approvalRefused", { reason_code: CLOSED_REASON[row.status], detail: `This card is already ${row.status}.` });
     if (!row.card.gate.step_up_required) throw new ProblemError("invalidRequest", { detail: "This card needs no passkey." });
-    return this.deps.passkeys.challenge(persona, card_id, await cardDigest(row.card));
+    return this.deps.passkeys.challenge(persona, card_id, await stepUpDigest(row.card));
   }
 
   private async replay(persona: Persona, request_id: string, hash: string): Promise<{ status: 200; ack: WriteAck } | null> {

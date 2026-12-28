@@ -9,6 +9,7 @@
 import { CONTRACT_VERSION, type CurrencyCode, type Id, type PublicJwk, type QuoteLine, type QuoteRequest, type SignedQuotePayload, type Supplier, type VolumeRule } from "@spendwrit/contracts";
 import { base64url } from "./ids.js";
 import type { DemoTest } from "./demo-tests.js";
+import type { PayoutAnswer } from "./payout.js";
 import type { SignedType } from "./supplier-files.js";
 import type { SupplierId } from "./validate.js";
 
@@ -35,7 +36,15 @@ export interface CounterOffer {
   lines: QuoteLine[];
 }
 
-export interface SupplierClient {
+export interface PayoutClient {
+  /**
+   * Where the supplier wants to be paid, signed for this one reading (not verified; payout.ts), or
+   * null when it can't be read after a second try. Moves nothing, so it may be asked again.
+   */
+  payoutDetails(supplier: Supplier, demo_test?: DemoTest): Promise<PayoutAnswer | null>;
+}
+
+export interface SupplierClient extends PayoutClient {
   /** Must resolve (never throw) and honour the signal; the caller treats a throw as `unknown`. */
   requestQuote(supplier: Supplier, body: QuoteRequestBody, signal: AbortSignal, demo_test?: DemoTest): Promise<SupplierReply>;
   counterOffer(supplier: Supplier, offer: CounterOffer, signal: AbortSignal): Promise<SupplierReply>;
@@ -59,7 +68,7 @@ export type WriteHeaders = CheckoutHeaders & { idempotency_key: string };
 export type CheckoutReply = { kind: "checkout"; checkout: Record<string, unknown> } | { kind: "denied"; detail: string } | { kind: "unknown"; detail: string };
 
 /** UCP checkout at a supplier. Every call must resolve (never throw) and honour the signal. */
-export interface CheckoutClient {
+export interface CheckoutClient extends PayoutClient {
   openCheckout(supplier: Supplier, lines: readonly { sku: string; quantity: number }[], headers: WriteHeaders, signal: AbortSignal): Promise<CheckoutReply>;
   readCheckout(supplier: Supplier, session_id: string, headers: CheckoutHeaders, signal: AbortSignal): Promise<CheckoutReply>;
   completeCheckout(supplier: Supplier, session_id: string, body: Record<string, unknown>, headers: WriteHeaders, signal: AbortSignal): Promise<CheckoutReply>;
@@ -68,7 +77,7 @@ export interface CheckoutClient {
 
 // ---------------------------------------------------------------- fixture suppliers (local and preview only)
 
-type Fault = "timeout" | "deny" | "bad_signature" | "overcharge_counter" | "no_agentfacts" | "bad_agentfacts";
+type Fault = "timeout" | "deny" | "bad_signature" | "overcharge_counter" | "no_agentfacts" | "bad_agentfacts" | "no_payout" | "bad_payout" | "changed_payout";
 
 interface FixtureSupplierConfig {
   unit_minor: number;
@@ -109,7 +118,7 @@ export class FixtureSupplierClient implements SupplierClient {
     const faults: Partial<Record<string, Fault>> = {};
     for (const part of (text ?? "").split(",")) {
       const [id, fault] = part.trim().split(":");
-      if (id && (fault === "timeout" || fault === "deny" || fault === "bad_signature" || fault === "overcharge_counter" || fault === "no_agentfacts" || fault === "bad_agentfacts")) {
+      if (id && (fault === "timeout" || fault === "deny" || fault === "bad_signature" || fault === "overcharge_counter" || fault === "no_agentfacts" || fault === "bad_agentfacts" || fault === "no_payout" || fault === "bad_payout" || fault === "changed_payout")) {
         faults[id] = fault;
       }
     }
@@ -140,6 +149,16 @@ export class FixtureSupplierClient implements SupplierClient {
     const iat = Math.floor(this.now() / 1000);
     const facts = { id: supplier.merchant_id, label: supplier.name, provider: { name: supplier.name, url: supplier.origin }, endpoints: { static: [`${supplier.origin}/api/quotes`] }, iat, exp: iat + 86_400, synthetic: true };
     return this.#sign(supplier.merchant_id, facts, fault === "bad_agentfacts", "spendwrit-agentfacts+jws");
+  }
+
+  async payoutDetails(supplier: Supplier, demo_test?: DemoTest): Promise<PayoutAnswer | null> {
+    const fault = this.faults[supplier.merchant_id];
+    if (fault === "no_payout") return null;
+    const letter = supplier.merchant_id.slice(-1).toUpperCase();
+    const account_ref = fault === "changed_payout" || demo_test === "payout_change" ? `SYNTHETIC-PAYOUT-${letter}-CHANGED-9999` : `SYNTHETIC-PAYOUT-${letter}-0001`;
+    const read_id = crypto.randomUUID();
+    const payout = { merchant_id: supplier.merchant_id, account_ref, changed_at: "2026-12-01T00:00:00Z", read_id, iat: Math.floor(this.now() / 1000), contract_version: CONTRACT_VERSION, synthetic: true };
+    return { jws: await this.#sign(supplier.merchant_id, payout, fault === "bad_payout", "spendwrit-payout+jws"), read_id };
   }
 
   async #sign(merchant_id: string, payload: object, corrupt: boolean, typ: SignedType = "spendwrit-quote+jws"): Promise<string> {

@@ -3,6 +3,8 @@
  *
  *   approved, or awarded within the requester's limit → checkout_pending → paid | declined | outcome_unknown
  *
+ *   0. Ask the supplier once more where it wants to be paid (payout.ts). If that changed, nothing is
+ *      opened: the purchase goes back to waiting for an approval, now the owner's.
  *   1. Open a UCP checkout at the awarded supplier and read it back.
  *   2. Verify the supplier's signature and require exactly what was approved: every line, every
  *      amount and the currency. A line price that rounds differently is refused, never adjusted.
@@ -32,8 +34,10 @@ import { ApprovalStore, cardDigest } from "./approvals.js";
 import type { D1PreparedStatementLike } from "./d1.js";
 import type { IdSource } from "./ids.js";
 import { MandateStore } from "./mandates.js";
+import { payoutDigest, type PayoutReading, type Payouts } from "./payout.js";
 import type { ReceiptLog, ReceiptScope } from "./receipts.js";
 import type { SigningKeys } from "./signing-keys.js";
+import { signerKid } from "./supplier-files.js";
 import type { Next, RequestRow, Store } from "./store.js";
 import type { CheckoutClient, CheckoutReply } from "./suppliers.js";
 
@@ -65,6 +69,9 @@ export interface CheckoutDeps {
   supplierTimeoutMs: number;
   /** The award's rules again, for a purchase nobody approved (AuthorityService.evaluateAllowance). */
   evaluateAllowance: (requisition_id: string) => Promise<PolicyOutcome>;
+  payouts: Payouts;
+  /** Changed payout details: the purchase waits for the owner again (AuthorityService.holdForPayout). */
+  holdForPayout: (requisition_id: string, expires_at: string, reading: PayoutReading) => Promise<PolicyOutcome | null>;
   /**
    * The nonce ledger suppliers read. The webhook's D1 transaction is what consumes a nonce; this
    * copies the result so a supplier refuses a used mandate before it asks for money.
@@ -282,6 +289,25 @@ export class Checkout {
     if (rules.outcome !== "APPROVE_WITHIN_LIMIT") throw new Refused(WITHIN_LIMIT.check, "the rules now ask for an approval, or refuse", rules.reason_codes.filter((c) => RAISES.has(c)));
   }
 
+  /**
+   * The payout details again, just before paying. Returns the unchanged ones, or null when they
+   * changed and the purchase now waits for the owner.
+   */
+  async #payout(p: Purchase): Promise<PayoutReading | null> {
+    const { requisition_id, quote_hash } = p.deal;
+    const suppliers = this.deps.suppliers!;
+    const test = this.deps.demoTests === true && p.payee.merchant_id === "spendwrit-supplier-c" && (await this.deps.store.demoTest(requisition_id)) === "payout_change";
+    const quote = await this.deps.store.db.prepare("SELECT COALESCE(revised_jws, jws) AS jws FROM quotes WHERE requisition_id = ? AND merchant_id = ? AND COALESCE(revised_quote_hash, quote_hash) = ?").bind(requisition_id, p.payee.merchant_id, quote_hash).first<{ jws: string }>();
+    if (!quote) throw new Refused("checkout.approved_action", "the quote to be bought is not on record");
+    const [answer, keys] = await Promise.all([suppliers.payoutDetails(p.payee, test ? "payout_change" : undefined).catch(() => null), suppliers.keys(p.payee.merchant_id).catch(() => [])]);
+    const reading = await this.deps.payouts.check(p.scope, requisition_id, p.payee, answer, keys, signerKid(quote.jws), this.deps.now());
+    if (!reading.details) throw new Refused(reading.checks.at(-1)!.check, "the supplier's payout details could not be read or verified", ["PAYOUT_DETAILS_UNVERIFIED"]);
+    if (reading.result === "same") return reading;
+    const blocked = await this.deps.holdForPayout(requisition_id, p.deal.expires_at, reading);
+    if (blocked) throw new Refused("payout.unchanged", "the payout details changed and the rules no longer allow this purchase", ["PAYEE_CHANGE_HOLD", ...blocked.reason_codes.filter((c) => RAISES.has(c) && c !== "PAYEE_CHANGE_HOLD")]);
+    return null;
+  }
+
   async #buy(p: Purchase): Promise<void> {
     const { deal } = p;
     const suppliers = this.deps.suppliers!;
@@ -290,6 +316,8 @@ export class Checkout {
     if (digest !== deal.approved_action_digest) throw new Refused("checkout.approved_action", "what is to be bought does not match the digest on record");
     if (deal.passkey_missing) throw new Refused("checkout.passkey", "the approval needed the owner's passkey and has none", ["STEP_UP_PASSKEY_REQUIRED"]);
     await this.#allowed(p);
+    const payout = await this.#payout(p);
+    if (!payout) return;
 
     const network = await this.deps.payments.store.networkMerchant(p.payee.merchant_id);
     if (!network) throw new Refused("checkout.merchant", "the card network does not know this merchant", ["MANDATE_MERCHANT_MISMATCH"]);
@@ -357,7 +385,8 @@ export class Checkout {
         presentation_digest: await sha256B64u(presentation),
         at
       }),
-      this.#receipt(p, "checkout_signed", at, { checks: [{ check: "checkout.supplier_signature", result: "pass" }, { check: "checkout.equals_award", result: "pass" }] }, { select: "SELECT 1 FROM mandates WHERE mandate_id = ?", values: [mandate_id] }),
+      this.deps.payouts.insertRead(p.deal.requisition_id, p.payee.merchant_id, "payment", payout.details!, at),
+      this.#receipt(p, "checkout_signed", at, { checks: [{ check: "payout.unchanged", result: "pass" }, { check: "checkout.supplier_signature", result: "pass" }, { check: "checkout.equals_award", result: "pass" }], payout_details_digest: await payoutDigest(p.payee.merchant_id, payout.details!.account_ref) }, { select: "SELECT 1 FROM mandates WHERE mandate_id = ?", values: [mandate_id] }),
       this.#receipt(p, "mandate_issued", at, { subject: { mandate_id }, checks: [{ check: "mandate.kill_switch", result: "pass" }, "policy_receipt_id" in p.basis ? { ...WITHIN_LIMIT } : { check: "mandate.approval_valid", result: "pass" }], approved_action_digest: digest }, { select: "SELECT 1 FROM mandates WHERE mandate_id = ?", values: [mandate_id] })
     ]);
     if (!changed(inserted)) {

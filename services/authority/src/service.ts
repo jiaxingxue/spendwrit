@@ -61,18 +61,21 @@ import { ProblemError } from "./http.js";
 import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
 import { verifyAgentFacts } from "./agentfacts.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
+import { payoutDigest, type PayoutAnswer, type PayoutReading, type Payouts } from "./payout.js";
 import { purchaseSummary } from "./purchase-summary.js";
 import type { ReceiptDraft, ReceiptLog, ReceiptScope, StageCondition } from "./receipts.js";
 import { awardDigest, WITHIN_LIMIT, withinLimit, type AwardFacts } from "./allowance.js";
 import { ApprovalStore, buildCard, cardDigest, type StoredCard } from "./approvals.js";
 import type { Persona } from "./session.js";
 import { DEFAULT_DEMO_RUN, quarterOf, type Next, type RequestRow, type SpendRow, type Store, type VendorRow } from "./store.js";
-import { demoTestCheck, fitsTest, isDemoTest, needsReset } from "./demo-tests.js";
+import { demoTestCheck, fitsTest, isDemoTest, needsReset, type DemoTest } from "./demo-tests.js";
+import { signerKid } from "./supplier-files.js";
 import { SUPPLIER_DIRECTORY, type QuoteRequestBody, type SupplierClient, type SupplierReply } from "./suppliers.js";
 import { validateCreateRequisition, validateRequestQuotes } from "./validate.js";
 
 export interface AuthorityDeps {
   store: Store;
+  payouts: Payouts;
   engine: PolicyEngine;
   decisions: DecisionClient;
   receipts: ReceiptLog;
@@ -117,6 +120,9 @@ const DRY_RUN_REQUEST_ID = "00000000-0000-4000-8000-000000000000";
 const DRY_RUN_REQUISITION_ID = "req_dry_run";
 /** J3 codes that exclude a quote; listed on the award decision to explain the exclusion (S15). */
 const J3_EXCLUSION_CODES: ReadonlySet<ReasonCode> = new Set<ReasonCode>(["J3_SUBSTITUTE", "J3_MISMATCH"]);
+
+/** Codes of the first award decision that say how the supplier was chosen. They raise nothing, and stay true when the purchase is held later. */
+const EXPLAINS: ReadonlySet<ReasonCode> = new Set<ReasonCode>([...J3_EXCLUSION_CODES, "AWARD_BEST_COMPLIANT", "NEGOTIATION_COUNTER_APPLIED", "J5_INJECTION_QUARANTINED"]);
 
 /** decision-request.json caps J2's recent requests at 50 and a description at 200 characters. */
 const MAX_RECENT = 50;
@@ -218,6 +224,8 @@ interface QuoteAssessment {
   /** What the supplier's AgentFacts showed, and the file. Null until the quote itself is verified. */
   identity: IdentityCheck | null;
   agentfacts_jws: string | null;
+  /** What the supplier's payout details showed (payout.ts). Null until the quote itself is verified. */
+  payout: PayoutReading | null;
   /** After the counter round. */
   final_lines: QuoteLine[];
   final_total: number;
@@ -229,10 +237,12 @@ interface QuoteAssessment {
   valid_until: string | null;
 }
 
-/** The kid that signed a quote whose signature was already verified. */
-function signerKid(jws: string): string {
-  const header = JSON.parse(atob(jws.slice(0, jws.indexOf(".")).replace(/-/g, "+").replace(/_/g, "/"))) as { kid: string };
-  return header.kid;
+/** What the requester asked for, for the card. */
+const noteFor = (requisition: Requisition) => `Asked for: ${requisition.items.map((i) => `${i.quantity} x ${i.description}`).join("; ")}`;
+
+/** The change an owner has to confirm, as the card shows it. */
+function changeOn({ details }: PayoutReading, test: boolean): NonNullable<StoredCard["payout_change"]> {
+  return { before: details!.known_ref, now: details!.account_ref, changed_at: details!.changed_at, test };
 }
 
 export class AuthorityService {
@@ -587,8 +597,8 @@ export class AuthorityService {
     }
   }
 
-  private async assess(request_id: string, requisition: Requisition, qr: { quote_request_id: string; supplier: Supplier }, reply: SupplierReply, agentFacts: Promise<string | null>, strictOwner: boolean): Promise<QuoteAssessment> {
-    const a: QuoteAssessment = { quote_request_id: qr.quote_request_id, supplier: qr.supplier, reply: reply.kind, jws: null, quote_hash: null, payload: null, compliant: false, codes: [], checks: [], answers: [], vendor: null, identity: null, agentfacts_jws: null, final_lines: [], final_total: 0, final_hash: null, revised_jws: null, rule: null, counter_applied: false, valid_until: null };
+  private async assess(request_id: string, requisition: Requisition, qr: { quote_request_id: string; supplier: Supplier }, reply: SupplierReply, agentFacts: Promise<string | null>, payout: Promise<PayoutAnswer | null>, scope: ReceiptScope, strictOwner: boolean): Promise<QuoteAssessment> {
+    const a: QuoteAssessment = { quote_request_id: qr.quote_request_id, supplier: qr.supplier, reply: reply.kind, jws: null, quote_hash: null, payload: null, compliant: false, codes: [], checks: [], answers: [], vendor: null, identity: null, agentfacts_jws: null, payout: null, final_lines: [], final_total: 0, final_hash: null, revised_jws: null, rule: null, counter_applied: false, valid_until: null };
     if (reply.kind === "unknown") {
       a.codes.push("OUTCOME_UNKNOWN");
       a.checks.push({ check: "quote.reply", result: "fail", reason_code: "OUTCOME_UNKNOWN" });
@@ -640,6 +650,15 @@ export class AuthorityService {
       compliant = false;
     }
     a.checks.push({ check: "vendor.verified", result: vendor?.verified && vendor.agentfacts_valid ? "pass" : "fail" });
+
+    // Where it wants to be paid, compared with what this buyer last accepted. Changed details don't
+    // make a quote unusable: they make the award wait for the owner.
+    a.payout = await this.deps.payouts.check(scope, requisition.requisition_id, qr.supplier, await payout, keys, verdict.kid, this.deps.now());
+    a.checks.push(...a.payout.checks);
+    if (!a.payout.details) {
+      a.codes.push("PAYOUT_DETAILS_UNVERIFIED");
+      compliant = false;
+    }
 
     // J3 per line: does the quoted item meet the requirements? J5 on the supplier's free text.
     // The note is asked about beside the first line. A quote without one has nothing to ask.
@@ -705,9 +724,12 @@ export class AuthorityService {
     const flags = await this.store.orgFlags(requisition.org_id);
     const strictOwner = flags?.strict_owner ?? false;
     const replyBy = timestamp(this.deps.now() + this.deps.supplierTimeoutMs);
-    const noteTest = this.deps.demoTests === true && (await this.store.demoTest(requisition.requisition_id)) === "supplier_note";
+    const test = this.deps.demoTests === true ? await this.store.demoTest(requisition.requisition_id) : null;
+    const testOf = (supplier: Supplier, name: DemoTest) => (test === name && supplier.merchant_id === "spendwrit-supplier-c" ? name : undefined);
+    const scope = await this.scopeOf(requisition);
     // Read beside the quotes, so that a slow file costs no extra time. A failed read is null, never a throw.
     const agentFacts = sent.map((qr) => suppliers.agentFacts(qr.supplier).catch(() => null));
+    const payouts = sent.map((qr) => suppliers.payoutDetails(qr.supplier, testOf(qr.supplier, "payout_change")).catch(() => null));
     const replies = await Promise.all(
       sent.map((qr) => {
         const body: QuoteRequestBody = {
@@ -722,10 +744,10 @@ export class AuthorityService {
           reply_by: replyBy,
           contract_version: CONTRACT_VERSION
         };
-        return this.call((signal) => suppliers.requestQuote(qr.supplier, body, signal, noteTest && qr.supplier.merchant_id === "spendwrit-supplier-c" ? "supplier_note" : undefined));
+        return this.call((signal) => suppliers.requestQuote(qr.supplier, body, signal, testOf(qr.supplier, "supplier_note")));
       })
     );
-    const assessed = await Promise.all(sent.map((qr, index) => this.assess(request_id, requisition, qr, replies[index]!, agentFacts[index]!, strictOwner)));
+    const assessed = await Promise.all(sent.map((qr, index) => this.assess(request_id, requisition, qr, replies[index]!, agentFacts[index]!, payouts[index]!, scope, strictOwner)));
     // At the same time: one after another, slow suppliers could outlast the Worker's background time.
     await Promise.all(assessed.filter((x) => x.compliant).map((a) => this.counter(request_id, requisition, a)));
 
@@ -748,7 +770,8 @@ export class AuthorityService {
       statements.push(this.store.updateQuoteRequest(a.quote_request_id, a.reply === "quote" ? "received" : a.reply === "denied" ? "denied" : "outcome_unknown", at));
       if (a.jws !== null && a.quote_hash !== null) {
         statements.push(
-          this.store.insertQuote({ quote_request_id: a.quote_request_id, requisition_id: requisition.requisition_id, merchant_id: a.supplier.merchant_id, quote_id: a.payload?.quote_id ?? null, quote_hash: a.quote_hash, jws: a.jws, revised_jws: a.revised_jws, revised_quote_hash: a.counter_applied ? a.final_hash : null, final_total_minor: a.payload ? a.final_total : null, currency: a.payload ? requisition.budget_cap.currency : null, compliant: a.compliant, reason_codes: [...new Set(a.codes)], received_at: at, identity_check: a.identity, agentfacts_jws: a.agentfacts_jws })
+          this.store.insertQuote({ quote_request_id: a.quote_request_id, requisition_id: requisition.requisition_id, merchant_id: a.supplier.merchant_id, quote_id: a.payload?.quote_id ?? null, quote_hash: a.quote_hash, jws: a.jws, revised_jws: a.revised_jws, revised_quote_hash: a.counter_applied ? a.final_hash : null, final_total_minor: a.payload ? a.final_total : null, currency: a.payload ? requisition.budget_cap.currency : null, compliant: a.compliant, reason_codes: [...new Set(a.codes)], received_at: at, identity_check: a.identity, agentfacts_jws: a.agentfacts_jws, payout_check: a.payout?.result ?? null }),
+          ...(a.payout?.details ? [this.deps.payouts.insertRead(requisition.requisition_id, a.supplier.merchant_id, "award", a.payout.details, at)] : [])
         );
       }
     }
@@ -791,7 +814,7 @@ export class AuthorityService {
           category,
           cash_like_item,
           amount: money(best.final_total, requisition.budget_cap.currency),
-          payee: { merchant_id: best.supplier.merchant_id, verified_vendor: vendor.verified, agentfacts_valid: vendor.agentfacts_valid, ofac: vendor.ofac, payout_details_changed: vendor.payout_details_changed },
+          payee: { merchant_id: best.supplier.merchant_id, verified_vendor: vendor.verified, agentfacts_valid: vendor.agentfacts_valid, ofac: vendor.ofac, payout_details_changed: vendor.payout_details_changed || best.payout!.result === "changed" },
           quotes: { required_count: 0, compliant_count: Math.min(compliant.length, 10), awarded_quote_hash: best.final_hash! },
           history: ctx.history,
           budget: ctx.budget,
@@ -871,12 +894,13 @@ export class AuthorityService {
         signed: { supplier: payload.supplier, total: money(best.final_total, currency), lines: best.final_lines, quote_hash: best.final_hash!, signer_kid: signerKid(signed_jws), valid_until: best.valid_until! },
         decision,
         requester_id: requisition.requester.actor_id,
-        note: `Asked for: ${requisition.items.map((i) => `${i.quantity} x ${i.description}`).join("; ")}`,
+        note: noteFor(requisition),
+        ...(best.payout!.result === "changed" ? { payout_change: changeOn(best.payout!, test === "payout_change") } : {}),
         created_ms: Date.parse(at)
       });
-      if (card) statements.push(new ApprovalStore(this.store).insert(card, { requisition_id: requisition.requisition_id, scope: await this.scopeOf(requisition), approved_action_digest: await cardDigest(card) }));
+      if (card) statements.push(new ApprovalStore(this.store).insert(card, { requisition_id: requisition.requisition_id, scope, approved_action_digest: await cardDigest(card) }));
     }
-    const scope = await this.scopeOf(requisition);
+    const payout_details_digest = best && award ? await payoutDigest(best.supplier.merchant_id, best.payout!.details!.account_ref) : undefined;
     const system = { actor_id: "svc_authority", role: "system" } as const;
     for (const a of assessed) {
       const subject: ReceiptDraft["subject"] = { requisition_id: requisition.requisition_id };
@@ -907,30 +931,84 @@ export class AuthorityService {
         reason_codes: decision.reason_codes,
         checks: [{ check: "award.best_compliant", result: "pass", reason_code: "AWARD_BEST_COMPLIANT" }, { check: "policy.award", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, cashLikeCheck(cash_like_item), ...(allowed ? [WITHIN_LIMIT] : [])],
         ...(allowed ? { approved_action_digest: await awardDigest(award as unknown as AwardFacts) } : {}),
+        ...(payout_details_digest ? { payout_details_digest } : {}),
         versions: decision.versions,
         recorded_at: at
       }));
     }
     if (card && decision) {
-      statements.push(this.receipt(scope, {
-        receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
-        request_id,
-        event: "approval_requested",
-        actor: system,
-        subject: { requisition_id: requisition.requisition_id, award_id: card.award_id, card_id: card.card_id, decision_id: decision.decision_id },
-        amount: card.signed_fields.amount,
-        outcome: decision.outcome,
-        reason_codes: decision.reason_codes,
-        checks: [{ check: "approval.card_from_signed_fields", result: "pass" }],
-        versions: decision.versions,
-        recorded_at: at
-      }));
+      statements.push(await this.approvalRequested(scope, card, requisition.requisition_id, decision, at));
     }
     await this.store.db.batch(statements);
     await this.deps.receipts.flush(scope);
     if (card) await this.deps.onCard?.(card, scope);
     // A slow round leaves too little background time for a checkout: the next status read starts it instead.
     if (allowed && this.deps.now() - started < CHECKOUT_AFTER_ROUND_MS) await this.deps.onAllowed?.(requisition.requisition_id);
+  }
+
+  private async approvalRequested(scope: ReceiptScope, card: StoredCard, requisition_id: string, decision: PolicyOutcome, at: string): Promise<D1PreparedStatementLike> {
+    const change = card.payout_change;
+    return this.receipt(scope, {
+      receipt_id: this.deps.ids.next("rcpt") as ReceiptId,
+      request_id: card.request_id,
+      event: "approval_requested",
+      actor: { actor_id: "svc_authority", role: "system" },
+      subject: { requisition_id, award_id: card.award_id, card_id: card.card_id, decision_id: decision.decision_id },
+      amount: card.signed_fields.amount,
+      outcome: decision.outcome,
+      reason_codes: decision.reason_codes,
+      checks: [{ check: "approval.card_from_signed_fields", result: "pass" }, ...(change ? [{ check: "payout.unchanged", result: "fail" as const, reason_code: "PAYEE_CHANGE_HOLD" as const }] : [])],
+      ...(change ? { payout_details_digest: await payoutDigest(card.signed_fields.payee.merchant_id, change.now) } : {}),
+      versions: decision.versions,
+      recorded_at: at
+    });
+  }
+
+  /**
+   * The payout details changed after the award, found just before payment (checkout.ts). Nothing was
+   * bought yet: the purchase goes back to waiting, now for the owner, with a new decision and a new
+   * card for the same award. An approval given before doesn't count for it. Returns null when the
+   * purchase now waits, or the decision when the rules no longer allow it at all.
+   */
+  async holdForPayout(requisition_id: string, expires_at: string, reading: PayoutReading): Promise<PolicyOutcome | null> {
+    const requisition = (await this.store.getRequisition(requisition_id))!.requisition;
+    const award = (await this.store.getAward(requisition_id)) as AwardFacts & { request_id: string };
+    const before = (await this.store.latestDecision(requisition_id))!;
+    const strictOwner = (await this.store.orgFlags(requisition.org_id))?.strict_owner ?? false;
+    const scope = await this.scopeOf(requisition);
+    const quote = await this.store.db.prepare("SELECT COALESCE(revised_jws, jws) AS jws FROM quotes WHERE requisition_id = ? AND merchant_id = ? AND compliant = 1").bind(requisition_id, award.supplier.merchant_id).first<{ jws: string }>();
+    // The engine names a decision after its request, stage and second, which may all be those of the first.
+    const rules = { ...(await this.evaluateAwarded(requisition_id, "award", { payout_changed: true })), decision_id: this.deps.ids.next("dec") };
+    // What the outside check said about this purchase still counts.
+    const decision = await applyJev(rules, [], { strictOwner, extraCodes: before.reason_codes.filter((c) => EXPLAINS.has(c)), precheck: before });
+    if (decision.outcome === "BLOCK") return decision;
+    const at = this.nowIso();
+    const cards = new ApprovalStore(this.store);
+    const card = buildCard({
+      card_id: this.deps.ids.next("apc"),
+      request_id: award.request_id,
+      award_id: award.award_id,
+      signed: { supplier: award.supplier, total: award.total, lines: award.lines, quote_hash: award.quote_hash, signer_kid: signerKid(quote!.jws), valid_until: expires_at },
+      decision,
+      requester_id: requisition.requester.actor_id,
+      note: noteFor(requisition),
+      payout_change: changeOn(reading, this.deps.demoTests === true && (await this.store.demoTest(requisition_id)) === "payout_change"),
+      created_ms: Date.parse(at)
+    })!;
+    const seq = await this.store.decisionCount(requisition_id);
+    const nth = (await cards.countFor(requisition_id)) + 1;
+    const next = stateFor(decision.outcome).next;
+    if ((await this.store.getRequest(award.request_id))?.state !== "checkout_pending") return null;
+    await this.store.db.batch([
+      this.deps.payouts.insertRead(requisition_id, award.supplier.merchant_id, "payment", reading.details!, at),
+      this.store.insertDecision(decision, seq),
+      cards.insert(card, { requisition_id, scope, approved_action_digest: await cardDigest(card), nth }),
+      this.store.updateRequisitionState(requisition_id, "pending_approval"),
+      this.store.updateRequestState(award.request_id, "pending_approval", decision.outcome, decision.reason_codes, next, at),
+      await this.approvalRequested(scope, card, requisition_id, decision, at)
+    ]);
+    await this.deps.receipts.flush(scope);
+    return null;
   }
 
   // ================================================================ reads
@@ -1076,8 +1154,8 @@ export class AuthorityService {
    * Cedar rules on the awarded total. Read-only: it records nothing. Approvals.decide calls it
    * with the approver from the session.
    */
-  async evaluateApproval(requisition_id: string, approver: Party, receiver?: Party): Promise<PolicyOutcome> {
-    return this.evaluateAwarded(requisition_id, "approval", { approver, ...(receiver ? { receiver } : {}) });
+  async evaluateApproval(requisition_id: string, approver: Party, receiver?: Party, payout_confirmed = false): Promise<PolicyOutcome> {
+    return this.evaluateAwarded(requisition_id, "approval", { approver, payout_confirmed, ...(receiver ? { receiver } : {}) });
   }
 
   /**
@@ -1089,7 +1167,7 @@ export class AuthorityService {
     return this.evaluateAwarded(requisition_id, "award", {});
   }
 
-  private async evaluateAwarded(requisition_id: string, stage: "award" | "approval", parties: { approver?: Party; receiver?: Party }): Promise<PolicyOutcome> {
+  private async evaluateAwarded(requisition_id: string, stage: "award" | "approval", { payout_changed, payout_confirmed, ...parties }: { approver?: Party; receiver?: Party; payout_changed?: boolean; payout_confirmed?: boolean }): Promise<PolicyOutcome> {
     const found = await this.store.getRequisition(requisition_id);
     const award = (await this.store.getAward(requisition_id)) as { request_id: string; total: Money; quote_hash: string; supplier: Supplier; lines: QuoteLine[] } | null;
     if (!found || !award) {
@@ -1099,6 +1177,7 @@ export class AuthorityService {
     const at = this.nowIso();
     const vendor = await this.store.vendor(award.supplier.merchant_id);
     const demo_run = await this.store.demoRunOf(requisition_id);
+    const changed = payout_changed ?? (await this.deps.payouts.changed({ org_id: requisition.org_id, demo_run }, requisition_id, award.supplier.merchant_id));
     const compliantCount = await this.store.compliantQuoteCount(requisition_id);
     return this.evaluateEach(await this.store.categoriesOf(requisition), async (category) => {
       const ctx = await this.policyContext(requisition.org_id, demo_run, category, at, requisition_id, award.supplier.merchant_id);
@@ -1112,7 +1191,7 @@ export class AuthorityService {
         category,
         cash_like_item: hasCashLikeItem(requisition.items, award.lines),
         amount: award.total,
-        payee: { merchant_id: award.supplier.merchant_id, verified_vendor: vendor?.verified ?? false, agentfacts_valid: vendor?.agentfacts_valid ?? false, ofac: vendor?.ofac ?? "match", payout_details_changed: vendor?.payout_details_changed ?? false },
+        payee: { merchant_id: award.supplier.merchant_id, verified_vendor: vendor?.verified ?? false, agentfacts_valid: vendor?.agentfacts_valid ?? false, ofac: vendor?.ofac ?? "match", payout_details_changed: (vendor?.payout_details_changed ?? false) || changed, ...(payout_confirmed ? { payout_change_confirmed_out_of_band: true } : {}) },
         quotes: { required_count: 0, compliant_count: Math.min(10, compliantCount), awarded_quote_hash: award.quote_hash },
         history: ctx.history,
         budget: ctx.budget,
