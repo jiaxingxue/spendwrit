@@ -96,6 +96,9 @@ describe("approver inbox", () => {
     expect(whyNot(passkey, mara, "deny")).toBeNull();
     const june = { actor_id: "usr_owner_june", role: "owner" };
     expect(whyNot(passkey, june, "approve")).toBeNull();
+    const changed = { ...passkey, gate: { ...passkey.gate, reason_codes: ["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED"] } };
+    expect(whyNot(changed, june, "approve")).toMatch(/payout details changed/);
+    expect(whyNot(changed, june, "deny")).toBeNull();
     expect(whyNot(passkey, { ...june, actor_id: card.gate.requester_id }, "approve")).toMatch(/someone else/);
     expect(whyNot(passkey, { ...june, role: "solo_owner" }, "approve")).toMatch(/waiting time/);
   });
