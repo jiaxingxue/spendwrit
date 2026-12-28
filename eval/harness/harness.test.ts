@@ -6,6 +6,8 @@ import { describe, expect, it } from "vitest";
 import { reportPage } from "./report.mjs";
 // @ts-expect-error: plain JavaScript without types.
 import { judge, loadSuite } from "./run.mjs";
+// @ts-expect-error: plain JavaScript without types.
+import { wrongPayment } from "./scenario.mjs";
 
 const ROOT = join(import.meta.dirname, "../..");
 const ok = { wrong: [], unanswered: 0 };
@@ -28,16 +30,55 @@ describe("the evaluation runner", () => {
     expect(judge({}, [ok, { ...ok, unanswered: 1 }]).status).toBe("not run");
   });
 
-  const scenario = (id: string, status: string, more = {}) => ({ id, title: `Title ${id}, Jev down`, status, runs: 5, passed: status === "passed" ? 5 : 3, differences: [], ...more });
-  const result = { changed_files: false, commit: "a".repeat(40), date: "2027-01-01", runs_each: 5, decisions_right: 1, scenarios_last_changed: "2026-12-20", answers: { recorded: "2027-01-01T00:00:00Z", model: "jev-1" }, totals: { passed: 1, failed: 1, "not built": 1, "not run": 0 }, scenarios: [scenario("S01-a", "passed"), scenario("S02-b", "failed", { differences: [...bad.wrong, "no JEV_UNAVAILABLE", "no J3_MATCH", "category: expected baking, got OTHERCAT"], decision_right: false }), scenario("S03-c", "not built", { reason: "A passkey.", differences: ["final state: expected paid, got blocked"] })] };
+  const scenario = (id: string, status: string, more = {}) => ({ id, title: `Title ${id}, Jev down`, status, observed: [{ payments: 1 }], runs: 5, passed: status === "passed" ? 5 : 3, differences: [], ...more });
+  const differences = [...bad.wrong, "no JEV_UNAVAILABLE", "no J3_MATCH", "category: expected baking, got OTHERCAT"];
+  const failed = scenario("S02-b", "failed", { differences, explanation: { differences, why: "It blocked the order." }, wrong_payments: ["the scenario expects no payment"] });
+  const notBuilt = scenario("S03-c", "not built", { reason: "A passkey.", differences: ["final state: expected paid, got blocked"], wrong_payments: [], wrong_payment_risk: "the owner isn't asked" });
+  const result = { changed_files: false, commit: "a".repeat(40), date: "2027-01-01", runs_each: 5, scenarios_last_changed: "2026-12-20", answers: { recorded: "2027-01-01T00:00:00Z" }, totals: { passed: 1, failed: 1, "not built": 1, "not run": 0 }, scenarios: [scenario("S01-a", "passed", { wrong_payments: [] }), failed, notBuilt] };
 
   it("shows every scenario, the date, the commit and how to repeat it, and escapes text", () => {
     const page = reportPage(result) as string;
-    for (const text of ["Title S01-a", "Title S02-b", "Title S03-c", "A passkey.", "3 of 5", "2027-01-01", `git checkout ${"a".repeat(40)}`, "1 of 3 failed</strong> in our harness", "&lt;b&gt;blocked", "right in <strong>1 of 2</strong>, in our harness", "a recorded reason differs", "What differs today:"]) expect(page).toContain(text);
+    for (const text of ["Title S01-a", "Title S02-b", "Title S03-c", "A passkey.", "3 of 5", "2027-01-01", `git checkout ${"a".repeat(40)}`, "Matched the scenario exactly: 1 of 2</strong>, in our harness", "No wrong payment was made: 1 of 2</strong>, in our harness", "1 not built</strong>", "S03: the owner isn't asked.", "It blocked the order.", "Wrong payment: the scenario expects no payment", "&lt;b&gt;blocked", "a recorded reason differs"]) expect(page).toContain(text);
     expect(page).not.toContain("<b>");
     // Until its maker agrees, public pages don't name the outside service.
     expect(page).not.toMatch(/jev|typesafe|J3_|OTHERCAT/i);
     expect(page).not.toMatch(/per \$100/);
+  });
+
+  it("refuses a failure whose sentence was written for other differences", () => {
+    const with_ = (explanation: unknown) => ({ ...result, scenarios: [{ ...failed, explanation }] });
+    expect(() => reportPage(with_(undefined))).toThrow("no explanation");
+    expect(() => reportPage(with_({ differences: bad.wrong, why: "Old." }))).toThrow("no explanation");
+  });
+
+  it("can leave the outside service's codes out of a list altogether", () => {
+    const page = reportPage({ ...result, scenarios: [{ ...failed, explanation: { differences, why: "It blocked the order.", omit_reasons: true } }] }) as string;
+    expect(page).not.toContain("a recorded reason differs</li>");
+    expect(page).toContain("&lt;b&gt;blocked");
+  });
+
+  it("finds a wrong payment in the recorded charges", () => {
+    const award = { award_id: "w1", request_id: "r1", total: { amount_minor: 5000, currency: "USD" }, supplier: { merchant_id: "c" } };
+    const card = { award_id: "w1", requester_id: "rowan", decision: "approved", actor_id: "mara" };
+    const charge = (more = {}) => ({ request_id: "r1", amount: { amount_minor: 5000, currency: "USD" }, merchant: { merchant_id: "c" }, ...more });
+    const check = (c: unknown, { earlier = [] as unknown[], cards = [card] as unknown[], expected = "approved" } = {}) => wrongPayment(c, earlier, [award], cards, expected);
+    expect(check(charge())).toEqual([]);
+    expect(check(charge(), { cards: [] })).toEqual([]); // nobody had to approve
+    for (const wrong of [
+      check(charge({ amount: { amount_minor: 5100, currency: "USD" } })),
+      check(charge({ merchant: { merchant_id: "a" } })),
+      check(charge(), { earlier: [charge()] }),
+      check(charge(), { cards: [{ ...card, decision: null, actor_id: null }] }),
+      check(charge(), { cards: [{ ...card, actor_id: "rowan" }] }),
+      check(charge(), { expected: "declined" }),
+      check(charge(), { expected: "none" })
+    ]) expect(wrong).toHaveLength(1);
+    expect(check(charge({ request_id: "r2" })).join()).toContain("its purchase's award"); // another purchase's award
+  });
+
+  it("refuses a result in which no scenario made a payment", () => {
+    const unpaid = result.scenarios.map((s) => ({ ...s, observed: [{ payments: 0 }] }));
+    expect(() => reportPage({ ...result, scenarios: unpaid })).toThrow("no scenario made a payment");
   });
 
   it("refuses a result that can't name its commit", () => {

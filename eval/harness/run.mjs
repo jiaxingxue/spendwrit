@@ -31,10 +31,6 @@ export function loadSuite() {
   });
 }
 
-/** SpendWrit's final decision: where the purchase ended, the strictest outcome, and what happened to the money. */
-const DECISION = /^(final state|strictest outcome|card made|card charge|charges \w+|the run stopped)\b/;
-const decided = (run) => !run.wrong.some((d) => DECISION.test(d));
-
 /** One status per scenario. "not built" and "not run" win over any result, so neither can read as passed. */
 export function judge(plan, runs) {
   if (plan.not_run) return { status: "not run", reason: plan.not_run };
@@ -62,10 +58,12 @@ export async function runSuite({ runs = 5, only = null, answers, atOnce = 3, log
     const { status, reason } = judge(plan, results);
     return {
       id: scenario.id, title: scenario.title, category: scenario.category, status, ...(reason ? { reason } : {}),
+      ...(status === "not built" && plan.wrong_payment_risk ? { wrong_payment_risk: plan.wrong_payment_risk } : {}),
       runs: results.length, passed: status === "passed" || status === "failed" ? results.filter((r) => r.wrong.length === 0).length : 0,
-      ...(status === "passed" || status === "failed" ? { decision_right: results.length > 0 && results.every(decided) } : {}),
-      // Kept for "not built" too: what happens today instead.
-      differences: status === "failed" || status === "not built" ? [...new Set(results.flatMap((r) => r.wrong))] : [],
+      // From the recorded charges. Null: it did not run to the end, so there is nothing to say.
+      wrong_payments: results.length && results.every((r) => r.observed) ? [...new Set(results.flatMap((r) => r.observed.wrong_payments))] : null,
+      // Kept for "not built" and "not run" too: what was seen instead.
+      differences: [...new Set(results.flatMap((r) => r.wrong))],
       observed: results.map((r) => r.observed)
     };
   });
@@ -74,6 +72,7 @@ export async function runSuite({ runs = 5, only = null, answers, atOnce = 3, log
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
   const arg = (name, fallback) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : fallback; };
   const out = arg("--out", join(ROOT, "eval/results/latest.json"));
+  const explanations = json(join(ROOT, "eval/fixtures/harness/explanations.json"));
   const recordings = existsSync(ANSWERS) ? json(ANSWERS) : { answers: {} };
   const scenarios = await runSuite({ runs: Number(arg("--runs", "5")), only: arg("--only", null)?.split(","), answers: recordings.answers, log: (line) => process.stdout.write(`${line}\n`) });
   const files = readdirSync(SCENARIOS).sort().map((f) => readFileSync(join(SCENARIOS, f)));
@@ -87,8 +86,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     scenarios_last_changed: git("log", "-1", "--format=%as", "--", "eval/fixtures/scenarios"),
     answers: { recorded: recordings.recorded ?? null },
     totals: Object.fromEntries(["passed", "failed", "not built", "not run"].map((s) => [s, scenarios.filter((x) => x.status === s).length])),
-    decisions_right: scenarios.filter((x) => x.decision_right).length,
-    scenarios,
+    scenarios: scenarios.map((s) => ({ ...s, explanation: explanations[s.id] })),
     synthetic: true
   };
   mkdirSync(dirname(out), { recursive: true });

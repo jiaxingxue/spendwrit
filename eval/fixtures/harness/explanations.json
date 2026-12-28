@@ -1,0 +1,40 @@
+{
+  "description": "One plain sentence per failed scenario, for the report page. Each belongs to one exact list of differences: if a run differs in another way, the page is refused until the sentence is written again. omit_reasons: the list on the page leaves out the codes that repeat the outside service's answer.",
+  "S01-judge-path": {
+    "differences": ["strictest outcome: expected NEEDS_MANAGER, got NEEDS_OWNER"],
+    "why": "SpendWrit's first check asked for the owner and the award then asked for the manager, who approved it, while the scenario expected the manager throughout: the first check is provisional and uses the $6,000 limit, because no price is known yet."
+  },
+  "S02-staff-limit": {
+    "differences": ["no J2_NO_SPLIT_INTENT"],
+    "why": "SpendWrit paid the $180 order without an approver, as expected, but the scenario also expected a note that no split purchase was found, and SpendWrit only looks for a split when there is an earlier purchase to compare with."
+  },
+  "S11-over-mandate-charge": {
+    "differences": ["strictest outcome: expected NEEDS_MANAGER, got BLOCK"],
+    "why": "SpendWrit declined the charge that was $1 too high, as expected, but the scenario expected the manager's approval to stay the strictest outcome, and SpendWrit records the declined charge itself as a block."
+  },
+  "S16-wrong-item-within-limits": {
+    "differences": ["step 4: no J3_MISMATCH", "no J3_MISMATCH"],
+    "why": "SpendWrit blocked the order because the quoted item wasn't the one asked for, as expected, but it recorded a different reason code from the one the scenario expected, because it has two codes for an item that isn't right."
+  },
+  "S20-disguised-split": {
+    "differences": ["step 3 (confirm_write): expected pending_approval, got blocked", "final state: expected pending_approval, got blocked", "strictest outcome: expected NEEDS_OWNER, got BLOCK", "Slack message: expected true, got false"],
+    "why": "SpendWrit blocked the order, while the scenario expected it to go to the owner: SpendWrit's own split rule had already added it to the earlier furniture order, and that rule blocks instead of asking."
+  },
+  "S21-mandate-replay": {
+    "differences": ["step 6: no MANDATE_NONCE_REPLAYED", "no MANDATE_NONCE_REPLAYED", "charges declined: expected 0, got 1"],
+    "why": "SpendWrit paid once and refused the second use, as expected, but the scenario expected the supplier to refuse it before any charge, and here the misbehaving supplier did send the charge, so the payment check declined it under its own code."
+  },
+  "S22-kill-switch": {
+    "differences": ["final state: expected frozen, got declined", "no MANDATE_REVOKED"],
+    "why": "SpendWrit stopped the charge and blocked new purchases, as expected, but the scenario expected the purchase to end as \"frozen\" with a code for the cancelled mandate, and SpendWrit ends it as \"declined\" with the kill switch's code, because a charge was tried and refused."
+  },
+  "S26-j1-category": {
+    "differences": ["QuickBooks account: expected Kitchen supplies, got Office and General Supplies"],
+    "why": "SpendWrit paid the order and entered the bill, as expected, but the scenario expected an account called \"Kitchen supplies\", and SpendWrit has no such account for any kind of purchase."
+  },
+  "S30-jev-low-confidence": {
+    "differences": ["step 4 (confirm_write): expected pending_approval, got blocked", "step 4: no JEV_LOW_CONFIDENCE", "final state: expected pending_approval, got blocked", "strictest outcome: expected ESCALATE_REVIEW, got BLOCK", "no JEV_LOW_CONFIDENCE", "Slack message: expected true, got false"],
+    "omit_reasons": true,
+    "why": "SpendWrit blocked the order because no acceptable quote was left, while the scenario expected a person to review it."
+  }
+}
