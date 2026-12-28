@@ -121,7 +121,7 @@ beforeEach(() => {
   intercept = undefined;
 });
 
-const PEOPLE = { requester: "usr_requester_rowan", manager: "usr_manager_avery", owner: "usr_owner_jun" } as const;
+const PEOPLE = { requester: "usr_requester_rowan", manager: "usr_manager_avery", owner: "usr_owner_jun", receiver: "usr_receiver_kim" } as const;
 
 /** One visitor (demo run) with the personas they switch between. */
 function visitor() {
@@ -209,6 +209,19 @@ describe("a whole purchase on a preview", () => {
     const checked = (await rpc("verify_receipt", { receipt_id: last.receipt_id })).structuredContent;
     expect(checked.valid).toBe(true);
     expect(checked.checks.find((c) => c.check === "mandate_binding")?.result).toBe("pass");
+
+    // The goods arrive: the approver is refused, the receiver confirms once, and the longer chain still verifies.
+    const goods = (who: "manager" | "receiver") => v.call(who, "POST", `/api/requisitions/${p.requisition_id}/goods-received`, { key: crypto.randomUUID(), body: { received: true } });
+    expect((await goods("manager")).status).toBe(403);
+    expect((await Promise.all([goods("receiver"), goods("receiver"), goods("receiver")])).map((r) => r.status).sort()).toEqual([201, 409, 409]);
+    expect((await v.call("requester", "GET", `/api/requests/${p.round}/status`)).json).toMatchObject({ state: "goods_received", next: "none" });
+    const longer = await verified(p.creating);
+    expect(longer.report.valid).toBe(true);
+    expect(longer.chain.receipts.at(-1)).toMatchObject({ event: "goods_received", actor: { actor_id: "usr_receiver_kim", role: "receiver" } });
+    expect(longer.chain.receipts).toHaveLength(chain.receipts.length + 1);
+    // The confirmation's own request ID can't be used again, here for the kill switch: nothing is frozen.
+    const spent = longer.chain.receipts.at(-1)!.request_id;
+    expect(await v.call("owner", "POST", "/api/kill-switch", { key: spent, body: { action: "engage", step_up: STEP_UP, drill: true } })).toMatchObject({ status: 409, json: { reason_code: "IDEMPOTENCY_KEY_REUSED" } });
 
     // The mandate replayed at the supplier, on a new checkout: refused, and nothing more is charged.
     const kit = await mf.getWorker("supplier-a");

@@ -119,8 +119,8 @@
 /* Quiet buttons everywhere; only the decision that spends is solid */
 .desk :is(.settings-open, .inbox button, .purchases button, .guided-demo button) { min-height: 44px; padding: 0 14px; font: inherit; font-size: 0.9375rem; font-weight: 600; color: var(--sw-green); background: #fff; border: 1px solid #7d8b84; border-radius: 8px; cursor: pointer; }
 .desk :is(.settings-open, .inbox button, .purchases button, .guided-demo button):hover { background: var(--field); }
-.desk .inbox button.primary { color: #fff; background: var(--sw-green); border-color: var(--sw-green); }
-.desk .inbox button.primary:hover:not(:disabled) { background: var(--deep); }
+.desk :is(.inbox, .purchases) button.primary { color: #fff; background: var(--sw-green); border-color: var(--sw-green); }
+.desk :is(.inbox, .purchases) button.primary:hover:not(:disabled) { background: var(--deep); }
 .desk .inbox button:disabled { color: var(--sw-muted); background: #eef1ef; border-color: var(--line); }
 .desk [data-testid="write-confirm-dialog"] > button { min-height: 44px; border-radius: 8px; font-weight: 600; }
 

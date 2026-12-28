@@ -6,6 +6,7 @@
 // purchase opens its receipts in the Verifier; the quote request carries its progress afterwards.
 /* global document, window, fetch, sessionStorage, setTimeout, clearTimeout, URL */
 import { clock, el, money, readStatus } from "./dom.js";
+import { goodsControl } from "./goods.js";
 import { chosenQuote, codeList, day, itemsText, quotesTable, readPurchase, reasonsList } from "./quotes.js";
 import { explain } from "./reasons.js";
 
@@ -32,7 +33,7 @@ const STATES = {
   approved: ["Approved", `The checkout has not started. ${NOT_PAID}`, "waiting", 3],
   checkout_pending: ["Checkout pending", "The authority is checking out with the supplier. The payment is not confirmed yet.", "waiting", 4],
   paid: ["Paid", "The card authorization was approved and the supplier confirmed the order.", "good", 5, true],
-  goods_received: ["Paid, goods received", "The order was paid and the goods were checked in.", "good", 5, true],
+  goods_received: ["Paid, goods received", "The order was paid, and the receiver confirmed that the goods arrived.", "good", 5, true],
   declined: ["Declined", "The purchase was stopped at checkout. No payment was made.", "bad", null, true],
   denied: ["Denied", "The approver turned this down. No payment was made.", "bad", null, true],
   blocked: ["Blocked by policy", "No payment was made.", "bad", null, true],
@@ -51,7 +52,7 @@ const WAITS_FOR = { manager: "Waiting for manager approval", owner: "Waiting for
 /** Nothing more to wait for: the end of the purchase, and for a paid one also its entry in the books, for a short while. */
 export function settled(s) {
   const status = s?.status ?? null;
-  const booking = status?.state === "paid" && s.summary?.newest_receipt?.event !== "ledger_synced" && Date.now() - Date.parse(status.updated_at) < BOOKING_MS;
+  const booking = ["paid", "goods_received"].includes(status?.state) && !s.summary?.ledger_receipt_id && Date.now() - Date.parse(status.updated_at) < BOOKING_MS;
   return describe(status).final && !booking;
 }
 
@@ -99,6 +100,9 @@ export function news(told, status, { id, total } = {}) {
       : { key: decisionKey(id), at, who: "Approver", what: "Decided on the purchase", result: decision === "approved" ? `Approved${amount}` : "Denied", tone: decision === "approved" ? "good" : "warn" });
   }
   if (paid && !told.paid) rows.push({ key: `paid-${id}`, at, who: "Authority", what: "Finished the checkout", result: `Paid${amount}`, tone: "good" });
+  const received = status.state === "goods_received";
+  if (received && !told.received) rows.push({ key: `goods-${id}`, at, who: "Receiver", what: "Confirmed that the goods arrived", result: "Goods received", tone: "good" });
+  told.received ||= received;
   told.decision ??= decision;
   told.paid ||= paid;
   return first ? [] : rows;
@@ -176,7 +180,7 @@ function details(p, status, summary, open) {
 }
 
 /**
- * Wire the panel. `onNews` gets an activity row for each approval, denial and payment this page sees happen.
+ * Wire the panel. `onNews` gets an activity row for each approval, denial, payment and goods confirmation this page sees happen.
  * Returns { setPersona(view), refresh(), latest(), focus() }, or null when the page has none.
  */
 export function mountPurchases({ doc = document, win = window, api = (...a) => fetch(...a), storage = sessionStorage, onNews = () => {} } = {}) {
@@ -189,6 +193,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
   const verifiers = [...doc.querySelectorAll('[data-testid="guided-demo-verifier"], [data-testid="activity-verifier"]')];
   const verifierHome = verifiers[0]?.href;
   let run = null;
+  let role = null;
   let purchases = [];
   let timer = null;
   let polls = 0;
@@ -209,8 +214,13 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
     for (const p of purchases) {
       const s = seen.get(key(p)) ?? { status: undefined, item: el("li", { class: "purchase", "data-testid": "purchase" }), drawn: "" };
       seen.set(key(p), s);
+      // Paid, and its goods are not confirmed yet. The same control stays through every redraw.
+      const waits = s.status?.state === "paid" && !!p.requisition_id;
+      if (waits) s.goods ??= goodsControl({ requisition_id: p.requisition_id, api, onConfirmed: () => void refresh() });
+      s.goods?.setRole(role);
       const drawn = JSON.stringify([p, s.status, s.summary]);
       if (s.drawn === drawn) continue; // unchanged: say nothing again to a screen reader
+      const focused = doc.activeElement;
       s.drawn = drawn;
       const view = s.status === undefined ? { title: "Reading the status…", text: "", tone: "waiting", step: null } : describe(s.status);
       const now = s.status ?? null;
@@ -224,7 +234,8 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
         ...(headline(summary) ?? []),
         el("p", { "data-testid": "purchase-text" }, view.text),
         withinLimit(now) ? el("p", { "data-testid": "purchase-no-approval" }, `${NO_APPROVAL}.`) : null,
-        summary?.newest_receipt?.event === "ledger_synced" ? el("p", { "data-testid": "purchase-ledger" }, "Entered in the QuickBooks sandbox company as a purchase order and a bill.") : null,
+        summary?.ledger_receipt_id ? el("p", { "data-testid": "purchase-ledger" }, "Entered in the QuickBooks sandbox company as a purchase order and a bill.") : null,
+        waits ? s.goods.node : null,
         view.step === null ? null : el("ol", { class: "purchase-steps", "aria-label": "Progress" }, ...STEPS.map((name, i) => el("li", { "data-step": i < view.step || view.tone === "good" ? "done" : i === view.step ? "current" : "later", ...(i === view.step ? { "aria-current": "step" } : {}) }, name === "Approval" && withinLimit(now) ? "No approval needed" : name))),
         quotesTable(summary),
         reasonsList(now?.reason_codes, "purchase-reasons"),
@@ -232,6 +243,10 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
         p.create_id && verifierHome && now?.known ? el("p", {}, el("a", { "data-testid": "purchase-verifier", href: verifierLink(verifierHome, p.create_id), target: "_blank", rel: "noopener noreferrer" }, "Check its receipts in the Verifier")) : null,
         details(p, now, summary, open),
       ].filter(Boolean));
+      if (focused && focused !== doc.activeElement && s.goods?.node.contains(focused)) {
+        if (waits) focused.focus();
+        else root.querySelector("h2")?.focus({ preventScroll: true }); // confirmed: the control is gone
+      }
     }
     for (const [k, s] of seen) if (!purchases.some((p) => key(p) === k)) { s.item.remove(); seen.delete(k); }
     const items = purchases.map((p) => seen.get(key(p)).item);
@@ -308,10 +323,11 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
       return p ? { quoted: !!p.quote_id, state: (s?.stale ? null : s?.status?.state) ?? null, inChat: created.has(p.create_id) } : null;
     },
     setPersona(view) {
-      if (!view) return undefined;
+      if (!view) { role = null; draw(); return undefined; }
       // Another sandbox run can't be read with this session, and its purchases are gone after a reset.
       if (run !== null && run !== view.demo_run) purchases = [];
       run = view.demo_run;
+      role = view.role;
       save();
       return refresh();
     },

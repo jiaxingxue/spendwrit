@@ -24,6 +24,7 @@ import { IDEMPOTENCY_HEADER } from "@spendwrit/contracts";
 import type { Approvals } from "./approvals.js";
 import type { Checkout } from "./checkout.js";
 import type { McpServer } from "../mcp/src/server.js";
+import type { GoodsReceipts } from "./goods.js";
 import type { Payments } from "../payments/src/index.js";
 import { json, problem, ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
@@ -64,8 +65,8 @@ function idempotencyKey(request: Request): string {
   return key;
 }
 
-export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null, checkout: Checkout | null = null, slack: SlackApprovals | null = null, quickbooks: QuickBooks | null = null): App {
-  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack, quickbooks);
+export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null, checkout: Checkout | null = null, slack: SlackApprovals | null = null, quickbooks: QuickBooks | null = null, goods: GoodsReceipts | null = null): App {
+  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack, quickbooks, goods);
   if (!payments) return inner;
   return {
     // Every response names the card network (SpendWrit-Card-Network, and the label "Simulated card
@@ -79,7 +80,13 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver, 
   };
 }
 
-function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null, checkout: Checkout | null, slack: SlackApprovals | null, quickbooks: QuickBooks | null): App {
+function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null, checkout: Checkout | null, slack: SlackApprovals | null, quickbooks: QuickBooks | null, goods: GoodsReceipts | null): App {
+  // Goods confirmations keep their request IDs in a table of their own, so every other write asks here first.
+  const writeKey = async (request: Request): Promise<string> => {
+    const key = idempotencyKey(request);
+    if (await goods?.used(key)) throw new ProblemError("idempotencyKeyReused", { request_id: key, detail: "Use a new request ID for a different request; to learn what happened to this one, read its status." });
+    return key;
+  };
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);
@@ -116,17 +123,22 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
         }
         let m: RegExpMatchArray | null;
         if (path === "/api/requisitions" && request.method === "POST") {
-          const key = idempotencyKey(request);
+          const key = await writeKey(request);
           const result = await service.createRequisition(persona, key, await readJson(request, key));
           return json(result.ack, result.status);
         }
         if ((m = path.match(/^\/api\/requisitions\/([^/]+)\/quote-requests$/)) && request.method === "POST") {
-          const key = idempotencyKey(request);
+          const key = await writeKey(request);
           const result = await service.requestQuotes(persona, key, decodeURIComponent(m[1]!), await readJson(request, key), schedule);
           return json(result.ack, result.status);
         }
         if ((m = path.match(/^\/api\/requisitions\/([^/]+)\/decision$/)) && request.method === "GET") {
           return json(await service.getDecision(persona, decodeURIComponent(m[1]!)));
+        }
+        if (goods && (m = path.match(/^\/api\/requisitions\/([^/]+)\/goods-received$/)) && request.method === "POST") {
+          const key = idempotencyKey(request);
+          const result = await goods.confirm(persona, key, decodeURIComponent(m[1]!), await readJson(request, key));
+          return json(result.ack, result.status);
         }
         if (approvals && path === "/api/approvals" && request.method === "GET") {
           return json(await approvals.list(persona, url.searchParams.get("status")));
@@ -135,7 +147,7 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
           return json(await approvals.get(persona, decodeURIComponent(m[1]!)));
         }
         if (approvals && (m = path.match(/^\/api\/approvals\/([^/]+)\/decision$/)) && request.method === "POST") {
-          const key = idempotencyKey(request);
+          const key = await writeKey(request);
           const result = await approvals.decide(persona, key, decodeURIComponent(m[1]!), await readJson(request, key));
           // On a replay too: if the first answer's background work never ran, this starts it. It starts once.
           if (checkout && result.ack.state === "approved" && result.ack.requisition_id) schedule(checkout.start(result.ack.requisition_id));
@@ -147,7 +159,7 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
             return json(await payments.killSwitch.state(persona));
           }
           if (request.method === "POST") {
-            const key = idempotencyKey(request);
+            const key = await writeKey(request);
             const result = await payments.killSwitch.set(persona, key, await readJson(request, key));
             return json(result.ack, result.status);
           }
@@ -159,7 +171,7 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
           // The same for an award within the requester's limit, which waits for nobody.
           if (checkout && status.state === "awarded" && status.outcome === "APPROVE_WITHIN_LIMIT" && status.requisition_id) schedule(checkout.start(status.requisition_id, demoRun(persona)));
           // Paid, but not in QuickBooks yet: the first try died or failed. Each purchase is entered once.
-          if (quickbooks && status.state === "paid" && status.requisition_id) schedule(quickbooks.sync(status.requisition_id, demoRun(persona)));
+          if (quickbooks && (status.state === "paid" || status.state === "goods_received") && status.requisition_id) schedule(quickbooks.sync(status.requisition_id, demoRun(persona)));
           return json(status);
         }
         if ((m = path.match(/^\/api\/requests\/([^/]+)\/purchase$/)) && request.method === "GET") {

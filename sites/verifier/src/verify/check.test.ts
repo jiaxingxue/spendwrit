@@ -67,6 +67,19 @@ describe("one purchase", () => {
     expect(await text("paid")).not.toContain("no approval");
   });
 
+  it("reads the goods receipt itself: only one, by a receiver who neither asked nor approved, counts", async () => {
+    const read = async (ending: Ending) => {
+      const { chain, jwks } = await purchaseChain(BUYER, ending);
+      const { verdict } = await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher);
+      expect(verdict).toMatchObject({ ok: true, purchase: { outcome: "paid" } });
+      return verdict.purchase!.text;
+    };
+    expect(await read("paid")).not.toMatch(/goods/i);
+    expect(await read("received")).toMatch(/^Paid, goods received: .*A receiver who neither asked for nor approved the purchase confirmed that the goods arrived\.$/);
+    expect(await read("received by the approver")).toMatch(/^Paid: .*someone who asked for or approved the purchase/);
+    expect(await read("received twice")).toMatch(/^Paid: .*more than once/);
+  });
+
   it.each([["stopped", "not_paid"], ["declined", "not_paid"], ["denied", "not_paid"], ["unknown", "unknown"], ["charged twice", "unknown"], ["no quotes", "unknown"]] as [Ending, string][])("a genuine chain of a purchase that was %s verifies but does not read as paid", async (ending, outcome) => {
     const { chain, jwks } = await purchaseChain(BUYER, ending);
     const { verdict } = await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher);

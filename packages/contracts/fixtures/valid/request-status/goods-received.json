@@ -1,0 +1,16 @@
+{
+  "request_id": "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d",
+  "known": true,
+  "receipt_id": "rcpt_quotes_0001",
+  "action": "request_quotes",
+  "requisition_id": "req_chairs_0001",
+  "state": "goods_received",
+  "outcome": "NEEDS_MANAGER",
+  "reason_codes": [
+    "DOA_NEEDS_MANAGER",
+    "APPROVAL_GRANTED",
+    "WEBHOOK_APPROVED"
+  ],
+  "next": "none",
+  "updated_at": "2027-01-26T16:00:00Z"
+}

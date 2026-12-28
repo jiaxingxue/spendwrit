@@ -107,6 +107,32 @@ paths:
                 $ref: "../schemas/policy-outcome.json"
         "404":
           $ref: "#/components/responses/Problem"
+  /api/requisitions/{requisition_id}/goods-received:
+    post:
+      tags: [requisitions]
+      operationId: confirmGoodsReceived
+      summary: The receiver confirms that the goods of a paid purchase arrived.
+      description: Once per purchase, by the receiver only, and never by the person who asked for or approved it (403 SOD_RECEIVER_CONFLICT). 409 when the purchase is not paid or was already confirmed. Records a signed goods_received receipt; the purchase's status then reads goods_received. No payment or ledger entry changes. Timeout → check status, never resend.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - $ref: "#/components/parameters/RequisitionId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GoodsReceivedBody"
+      responses:
+        "201":
+          $ref: "#/components/responses/WriteAccepted"
+        "200":
+          $ref: "#/components/responses/WriteReplayed"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
   /api/requests/{request_id}/status:
     get:
       tags: [status]
@@ -416,6 +442,14 @@ components:
           items:
             type: string
             enum: [spendwrit-supplier-a, spendwrit-supplier-b, spendwrit-supplier-c]
+    GoodsReceivedBody:
+      type: object
+      required: [received]
+      additionalProperties: false
+      properties:
+        received:
+          type: boolean
+          const: true
     ApprovalInbox:
       type: object
       required: [items]

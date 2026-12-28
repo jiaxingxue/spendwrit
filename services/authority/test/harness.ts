@@ -10,6 +10,7 @@ import { cedarWasmAuthorizer } from "@spendwrit/policy-guard/cedar-wasm-node";
 import { Approvals, type ApprovalsDeps } from "../src/approvals.js";
 import { createApp } from "../src/app.js";
 import { Checkout } from "../src/checkout.js";
+import { GoodsReceipts } from "../src/goods.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { base64url, type IdPrefix, type IdSource } from "../src/ids.js";
 import { AuthorityService } from "../src/service.js";
@@ -128,7 +129,7 @@ export function harness(options: HarnessOptions = {}) {
   const sessions = hmacSessionResolver(secret, () => Math.floor(clock.now / 1000));
   const approvals: Approvals = new Approvals({ store, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver) => service.evaluateApproval(id, approver) });
   const slack: SlackApprovals | null = options.slack ? new SlackApprovals({ ...options.slack, db: d1, cards: approvals.cards, approvals, checkout, now: () => clock.now }) : null;
-  const app = createApp(service, sessions, null, null, null, null, approvals, checkout, slack, quickbooks);
+  const app = createApp(service, sessions, null, null, null, null, approvals, checkout, slack, quickbooks, new GoodsReceipts({ store, receipts, ids, now: () => clock.now }));
   const schedule = (work: Promise<unknown>) => {
     background.push(work);
   };

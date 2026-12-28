@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain browser module without types
-import { GUIDED_PROMPTS, mountGuidedDemo, QUOTES_PROMPT, quotesNotNow, STEPS } from "../public/guided-demo.js";
+import { goodsNotNow, GUIDED_PROMPTS, mountGuidedDemo, QUOTES_PROMPT, quotesNotNow, STEPS } from "../public/guided-demo.js";
 // @ts-expect-error plain browser module without types
 import { mountPersonaSwitch, PERSONAS } from "../public/persona.js";
 
@@ -368,6 +368,25 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
     await Promise.all([demo.runs[2](), demo.runs[2]()]); // a double click
     expect(f.sent).toEqual([QUOTES_PROMPT]);
     expect(QUOTES_PROMPT).not.toMatch(/\b(?:all|three|3)\b/);
+  });
+
+  it("step 5's goods button switches to the receiver only when the newest purchase is paid", async () => {
+    const latest = { quoted: true, state: "paid", inChat: true };
+    expect(goodsNotNow(latest)).toBeNull();
+    for (const [now, why] of [[null, /no purchase yet/], [{ ...latest, state: "goods_received" }, /only once/], [{ ...latest, state: null }, /could not be read/], [{ ...latest, state: "pending_approval" }, /not paid yet/], [{ ...latest, state: "declined" }, /not paid yet/]] as const) expect(goodsNotNow(now)).toMatch(why);
+    expect(panel).toMatch(/<li data-testid="guided-demo-step-5"(?:(?!<\/li>)[\s\S])*data-testid="guided-demo-run-8" data-run="8">Switch to receiver and confirm the goods</);
+    const f = fakePanel();
+    const switched: string[] = [];
+    let state = "pending_approval";
+    let shown = 0;
+    const demo = mountGuidedDemo({ doc: f.doc, storage: f.storage, persona: { set: async (who: string) => { switched.push(who); return {}; }, reset: async () => null, lastFailure: () => null }, purchases: { refresh: async () => {}, latest: () => ({ ...latest, state }), focus: () => void shown++ }, reload: () => {} });
+    await demo.runs[8]();
+    expect(switched).toEqual([]);
+    state = "paid";
+    await demo.runs[8]();
+    expect(switched).toEqual(["receiver"]);
+    expect(shown).toBe(1);
+    expect(f.sent).toEqual([]); // the confirmation itself is always the visitor's own press
   });
 
   it("steps 1 and 6 (both cases) are exactly the prompts /llm/default's scripted fallback answers (functions/llm GUIDED_PROMPTS)", async () => {

@@ -56,6 +56,17 @@ A card that needs a manager is also posted to one private channel in a sandbox S
 - **Limits.** 100 messages in 24 hours and 10 per demo run, because any visitor's purchase can post one. A failed or unclear post is not repeated. The inbox always has the card.
 - Scope: `chat:write`. Table: migration `0009_slack_messages.sql`.
 
+### Goods received (`src/goods.ts`)
+
+| Operation | Route | Notes |
+|---|---|---|
+| `confirmGoodsReceived` | `POST /api/requisitions/{id}/goods-received` | Body `{"received": true}`. 201 WriteAck, `state` `goods_received`, with a signed `goods_received` receipt written in the same transaction. |
+
+- **Who.** The receiver role only, and never the person who asked for or approved the purchase, whatever role their session has (403 `SOD_RECEIVER_CONFLICT`). A purchase within the requester's limit has no approver, so there only the requester is ruled out.
+- **When.** Only a paid purchase of the caller's own demo run, and once: the table's primary key decides a race. Otherwise 409 `not-paid` or `goods-already-received`.
+- **What changes.** One row in `goods_receipts` (migration `0012_goods_receipts.sql`). The purchase stays `paid` in `requests` and `requisitions`, so checkout, spend and QuickBooks read what they always did; the status shows `goods_received`. No money moves, so the kill switch does not stop it.
+- **Known limit.** It covers the whole order. Part deliveries, returns and damaged goods are not built.
+
 ### QuickBooks (`src/quickbooks.ts`)
 
 A paid purchase is entered in one Intuit **sandbox** company: a vendor, a purchase order, a bill linked to it, and the signed `order_confirmed` receipt attached as a text file. Production only, never on a preview; off unless `QBO_CLIENT_ID`, `QBO_CLIENT_SECRET`, `QBO_TOKEN_KEY` (Worker secrets) and `QBO_REALM_ID` (`wrangler.toml`) are all set.
