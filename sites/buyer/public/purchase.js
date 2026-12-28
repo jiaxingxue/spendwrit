@@ -59,6 +59,42 @@ export function describe(status) {
   return { title: status.state === "pending_approval" && Object.hasOwn(WAITS_FOR, status.next) ? WAITS_FOR[status.next] : title, text, tone, step, final };
 }
 
+const AFTER_APPROVAL = ["approved", "checkout_pending", "paid", "goods_received", "declined"];
+/** What the authority's answer says about the approval: "approved", "denied", "expired", or null while open or when none was needed. `waited`: this page saw it wait for one. */
+function decisionIn(status, waited) {
+  if (status.state === "denied") return status.reason_codes?.includes("APPROVAL_EXPIRED") ? "expired" : "denied";
+  const needed = waited || /^(?:NEEDS_|ESCALATE_REVIEW$)/.test(status.outcome ?? "");
+  return needed && (AFTER_APPROVAL.includes(status.state) || (waited && status.state === "outcome_unknown")) ? "approved" : null;
+}
+
+/** The key of the activity row for one approval decision. The inbox uses it too, so a decision never gets two rows. */
+export const decisionKey = (request_id) => `decision-${request_id}`;
+
+/**
+ * Activity rows for what happened to a purchase since this page last read it, wherever it was decided.
+ * `told` keeps what was already said. For a purchase from before
+ * this page load the first answer is history, so it only fills `told`; one created since starts with `told.read` true.
+ */
+export function news(told, status, { id, total } = {}) {
+  const first = told.read !== true;
+  told.read = true;
+  if (status.state === "pending_approval") told.waited = true;
+  const decision = decisionIn(status, told.waited === true);
+  const paid = status.state === "paid" || status.state === "goods_received";
+  const at = Math.min(Date.parse(status.updated_at) || Infinity, Date.now());
+  const amount = total ? ` ${money(total)}` : "";
+  const rows = [];
+  if (decision && !told.decision) {
+    rows.push(decision === "expired"
+      ? { key: decisionKey(id), at, who: "Authority", what: "Closed the approval: nobody decided in time", result: "Expired", tone: "warn" }
+      : { key: decisionKey(id), at, who: "Approver", what: "Decided on the purchase", result: decision === "approved" ? `Approved${amount}` : "Denied", tone: decision === "approved" ? "good" : "warn" });
+  }
+  if (paid && !told.paid) rows.push({ key: `paid-${id}`, at, who: "Authority", what: "Finished the checkout", result: `Paid${amount}`, tone: "good" });
+  told.decision ??= decision;
+  told.paid ||= paid;
+  return first ? [] : rows;
+}
+
 /** The purchase write a page request is, or null: { kind: "create" | "quotes", request_id, requisition_id }. */
 export function purchaseWrite(input, init, origin) {
   if (typeof input !== "string" || String(init?.method).toUpperCase() !== "POST") return null;
@@ -130,8 +166,11 @@ function details(p, status, summary, open) {
       codes.length ? el("div", {}, el("dt", {}, "Reason codes"), el("dd", {}, codeList(codes, "purchase-codes"))) : null));
 }
 
-/** Wire the panel. Returns { setPersona(view), refresh(), latest(), focus() }, or null when the page has none. */
-export function mountPurchases({ doc = document, win = window, api = (...a) => fetch(...a), storage = sessionStorage } = {}) {
+/**
+ * Wire the panel. `onNews` gets an activity row for each approval, denial and payment this page sees happen.
+ * Returns { setPersona(view), refresh(), latest(), focus() }, or null when the page has none.
+ */
+export function mountPurchases({ doc = document, win = window, api = (...a) => fetch(...a), storage = sessionStorage, onNews = () => {} } = {}) {
   const root = doc.querySelector('[data-testid="purchase-status"]');
   if (!root) return null;
   const list = root.querySelector('[data-testid="purchase-list"]');
@@ -146,6 +185,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
   let polls = 0;
   let reading = 0;
   const created = new Set(); // request IDs of the purchases created since this page loaded, which its chat knows
+  const told = new Map(); // purchase key → what the activity list was told about it
   const seen = new Map(); // purchase key → { status, summary, stale (its last read failed), item, drawn }
   const key = (p) => p.requisition_id ?? p.create_id ?? p.quote_id;
 
@@ -219,6 +259,11 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
         if (stale) failed = true;
         if (status?.requisition_id && !p.requisition_id) { seen.delete(key(p)); p.requisition_id = status.requisition_id; save(); }
         seen.set(key(p), { item: el("li", { class: "purchase", "data-testid": "purchase" }), drawn: "", ...seen.get(key(p)), status, summary: summary ?? before?.summary ?? null, of, stale });
+        if (status?.known) {
+          const k = key(p);
+          if (!told.has(k)) told.set(k, { read: created.has(p.create_id) });
+          for (const row of news(told.get(k), status, { id: of, total: chosenQuote(summary ?? before?.summary)?.total })) onNews(row);
+        }
       }));
       if (mine !== reading) return;
       draw();

@@ -4,7 +4,7 @@
 // whoever holds it can read the receipts of that sandbox run up to that purchase.
 import type { ChainExport, Receipt } from "@spendwrit/contracts";
 import type { ChainVerification, CheckResult } from "@spendwrit/receipts";
-import { NO_APPROVAL, REQUEST_ID, check, noApproval, pinsFor, tampered, verifyPurchase, type Pins, type PinnedKeys, type Verdict } from "./check";
+import { NO_APPROVAL, REQUEST_ID, approvalResult, check, evidence, noApproval, pinsFor, tampered, verifyPurchase, type Pins, type PinnedKeys, type Verdict } from "./check";
 
 type Child = Node | string | null;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
@@ -52,8 +52,9 @@ function checkList(checks: { check: string; result: CheckResult; detail?: string
 function receiptItem(receipt: Receipt | undefined, index: number, report: ChainVerification): HTMLElement {
   const checks = report.receipt_checks.filter((c) => c.index === index);
   const bad = checks.some((c) => c.result === "fail");
+  const decided = bad ? null : approvalResult(receipt);
   const item = el("details", { "data-testid": "verify-receipt", "data-result": bad ? "fail" : "pass" },
-    el("summary", {}, el("span", { class: "verify-result" }, bad ? "Fail" : "Pass"), ` ${checks[0]?.seq ?? index} · ${String(receipt?.event ?? "unreadable").replaceAll("_", " ")}`,
+    el("summary", {}, el("span", { class: "verify-result" }, bad ? "Fail" : "Pass"), ` ${checks[0]?.seq ?? index} · ${String(receipt?.event ?? "unreadable").replaceAll("_", " ")}${decided ? `: ${decided}` : ""}`,
       receipt?.amount && !bad ? ` · ${money(receipt.amount)}` : null,
       !bad && noApproval(receipt) ? ` · ${NO_APPROVAL}` : null),
     el("p", { class: "note" }, `${receipt?.receipt_id ?? "no ID"} · ${receipt?.recorded_at ? when(String(receipt.recorded_at)) : "no time"} · signed with ${receipt?.signature?.kid ?? "no key"}`, receipt?.card_network_label ? ` · ${receipt.card_network_label}` : null),
@@ -107,6 +108,18 @@ function tamperDemo(original: Verdict, chain: ChainExport, request_id: string, p
     el("p", { class: "note" }, "This edits a copy in your browser only. The result above stays as it is."), button, output);
 }
 
+/** Saves one finished check as a file. It is made in this browser and sent nowhere. */
+function downloadButton(request_id: string, x: { chain: unknown; keys: PinnedKeys; verdict: Verdict }, pins: Pins): HTMLElement {
+  const file = JSON.stringify(evidence(request_id, new Date().toISOString(), x, pins), null, 2);
+  const button = el("button", { type: "button", "data-testid": "verify-download" }, "Download evidence");
+  button.addEventListener("click", () => {
+    const url = URL.createObjectURL(new Blob([file], { type: "application/json" }));
+    el("a", { href: url, download: `spendwrit-evidence-${request_id}.json` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  });
+  return el("div", { class: "verify-evidence" }, button, el("p", { class: "note" }, "Saves the signed receipts, the public keys used, the result and the time checked as one file on your device."));
+}
+
 /** Coming back to this tab sooner than this shows the same result again. */
 const RECHECK_AFTER_MS = 2000;
 
@@ -141,7 +154,7 @@ export function mount(root: HTMLElement, origin = location.origin): void {
       const { chain, keys, verdict } = await verifyPurchase(request_id, pins, (url, init) => fetch(url, init));
       if (mine !== latest) return;
       const demo = tamperDemo(verdict, chain as ChainExport, request_id, pins, keys);
-      output.replaceChildren(results(verdict, (chain ?? {}) as ChainExport, pins, keys), ...(demo ? [demo] : []));
+      output.replaceChildren(results(verdict, (chain ?? {}) as ChainExport, pins, keys), downloadButton(request_id, { chain, keys, verdict }, pins), ...(demo ? [demo] : []));
       last = { request_id, paid: verdict.purchase?.outcome === "paid", at: Date.now() };
       say(verdict.ok ? "Finished: verified." : "Finished: not verified.");
     } catch (error) {

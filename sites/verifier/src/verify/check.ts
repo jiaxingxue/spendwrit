@@ -69,6 +69,14 @@ export const NO_APPROVAL = "Within the requester's limit, no approval needed";
 /** The award receipt that records the policy's decision to allow it. */
 export const noApproval = (r: Receipt | undefined): boolean => r?.event === "award_made" && r.checks.some((c) => c.check === "policy.within_requester_limit" && c.result === "pass");
 
+const WHERE: Record<string, string> = { slack: "in Slack", inbox: "in the approver inbox", inbox_passkey: "in the approver inbox, with a passkey" };
+/** An approval receipt's result and where it was decided, such as "denied in Slack". Null for any other receipt, or one that names no result. */
+export function approvalResult(r: Receipt | undefined): string | null {
+  if (r?.event !== "approval_decided" || !r.outcome) return null;
+  const method = r.approver_signature?.method ?? "";
+  return [r.outcome === "BLOCK" ? "denied" : "approved", Object.hasOwn(WHERE, method) ? WHERE[method] : null].filter(Boolean).join(" ");
+}
+
 /** What a purchase's receipts record. Only meaningful once the chain has verified. */
 export function summarize(receipts: readonly Receipt[], request_id: string): PurchaseSummary | null {
   const requisition = receipts.find((r) => r.event === "requisition_created" && r.request_id === request_id)?.subject.requisition_id;
@@ -108,6 +116,21 @@ export async function verifyPurchase(request_id: string, pins: Pins, fetcher: Fe
   let chain: unknown;
   try { chain = parseChainExport(text); } catch { throw new Error("The receipt service's answer is not a receipt chain. Nothing was verified."); }
   return { chain, keys, verdict: await check(chain, request_id, pins, keys) };
+}
+
+/**
+ * What "Download evidence" saves: enough to repeat the check elsewhere. The receipts and keys are the
+ * ones that were checked, unchanged; the result is this browser's own and is not signed.
+ */
+export function evidence(request_id: string, checked_at: string, x: { chain: unknown; keys: PinnedKeys; verdict: Verdict }, pins: Pins): Record<string, unknown> {
+  return {
+    format: "spendwrit-verifier-evidence", format_version: "1", synthetic: true,
+    note: "Synthetic sandbox data. The result was computed in a browser and is not signed. To check it, verify the receipts again with the buyer's published keys.",
+    request_id, checked_at,
+    result: { verified: x.verdict.ok, purchase: x.verdict.purchase, report: x.verdict.report },
+    keys: { issuer: pins.issuer, jwks_uri: `${pins.issuer}${JWKS_PATH}`, receipt_kids: x.keys.receiptKids, approval_kids: x.keys.approverKids, jwks: x.keys.jwks },
+    receipts: x.chain,
+  };
 }
 
 /** A copy with one amount raised by one minor unit, as someone editing a stored receipt would. Null if no receipt has one. */

@@ -9,7 +9,7 @@ import { money } from "../public/dom.js";
 // @ts-expect-error plain browser module without types
 import { decide, NOTE_LABEL, readable, settle, whyNot } from "../public/inbox.js";
 // @ts-expect-error plain browser module without types
-import { describe as show, NO_APPROVAL, purchaseWrite, record, verifierLink, watchWrites, withinLimit } from "../public/purchase.js";
+import { NO_APPROVAL, decisionKey, describe as show, news, purchaseWrite, record, verifierLink, watchWrites, withinLimit } from "../public/purchase.js";
 
 const contracts = resolve(import.meta.dirname, "../../../packages/contracts");
 const json = (file: string) => JSON.parse(readFileSync(resolve(contracts, file), "utf8"));
@@ -114,6 +114,46 @@ describe("purchase status", () => {
     expect(show({ state: "pending_approval", next: "owner" }).title).toBe("Waiting for owner approval");
     expect(show({ state: "pending_approval", next: "reviewer" }).title).toBe("Waiting for the owner's review");
     expect(show({ state: "denied", reason_codes: ["APPROVAL_EXPIRED"] }).title).toBe("Approval expired");
+  });
+
+  describe("news for the activity list", () => {
+    const x = { id: QUOTES, total: { amount_minor: 478080, currency: "USD" } };
+    /** The rows after each answer in turn, as result words. */
+    const follow = (...answers: object[]) => {
+      const told = {};
+      return answers.map((a) => news(told, { updated_at: "2026-12-01T10:00:00Z", ...a }, x).map((r: { result: string }) => r.result));
+    };
+    const waiting = { state: "pending_approval", outcome: "NEEDS_MANAGER" };
+
+    it("tells an approval and a payment once each, also when one answer shows both", () => {
+      expect(follow(waiting, { state: "checkout_pending" }, { state: "paid" }, { state: "paid" }, { state: "goods_received" })).toEqual([[], ["Approved $4,780.80"], ["Paid $4,780.80"], [], []]);
+      expect(follow(waiting, { state: "paid" })).toEqual([[], ["Approved $4,780.80", "Paid $4,780.80"]]);
+      // The page never read "waiting", but the policy result says that someone had to approve.
+      expect(follow({ state: "quotes_requested" }, { state: "paid", outcome: "NEEDS_OWNER" })[1]).toEqual(["Approved $4,780.80", "Paid $4,780.80"]);
+      expect(follow(waiting, { state: "declined" }, { state: "declined" })).toEqual([[], ["Approved $4,780.80"], []]);
+    });
+
+    it("tells a denial, and never calls an expired approval a denial", () => {
+      expect(follow(waiting, { state: "denied" }, { state: "denied" })).toEqual([[], ["Denied"], []]);
+      expect(follow(waiting, { state: "denied", reason_codes: ["APPROVAL_EXPIRED"] })).toEqual([[], ["Expired"]]);
+    });
+
+    it("claims no approval where none was needed or given, and no payment that isn't known", () => {
+      expect(follow({ state: "awarded", outcome: "APPROVE_WITHIN_LIMIT" }, { state: "checkout_pending", outcome: "APPROVE_WITHIN_LIMIT" }, { state: "paid", outcome: "APPROVE_WITHIN_LIMIT" })).toEqual([[], [], ["Paid $4,780.80"]]);
+      for (const state of ["blocked", "frozen", "not_found", "awarded"]) expect(follow(waiting, { state }), state).toEqual([[], []]);
+      expect(follow({ state: "quotes_requested" }, { state: "outcome_unknown" })).toEqual([[], []]);
+    });
+
+    it("doesn't repeat what happened before the page was loaded, and uses the authority's time", () => {
+      expect(follow({ state: "paid", outcome: "NEEDS_MANAGER" }, { state: "paid", outcome: "NEEDS_MANAGER" })).toEqual([[], []]);
+      // Created on this page, then paid while its tab was hidden: the first answer is news.
+      expect(news({ read: true }, { state: "paid", outcome: "APPROVE_WITHIN_LIMIT" }, x)).toHaveLength(1);
+      expect(news({ read: true }, { state: "paid", outcome: "ESCALATE_REVIEW" }, x)).toHaveLength(2);
+      const told = {};
+      news(told, waiting, x);
+      const [row] = news(told, { state: "denied", updated_at: "2026-12-01T10:00:00Z" }, x);
+      expect(row).toMatchObject({ key: decisionKey(QUOTES), at: Date.parse("2026-12-01T10:00:00Z") });
+    });
   });
 
   it("follows one purchase from its two writes, keeping both IDs; a refused write changes nothing", () => {

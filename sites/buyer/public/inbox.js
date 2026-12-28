@@ -112,7 +112,7 @@ function facts(card, purchase) {
 /**
  * Wire the inbox. Returns { setPersona(view), refresh(), focus() }, or null when the page has none.
  *
- * :param onDecided: Called after a decision is known, so the purchase status can catch up.
+ * :param onDecided: Called with the state and the purchase's request ID after a decision is known, so the purchase status can catch up.
  */
 export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId = () => crypto.randomUUID(), timeoutMs = 30_000, onDecided = () => {} } = {}) {
   const root = doc.querySelector('[data-testid="approver-inbox"]');
@@ -143,7 +143,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       item.querySelector("h3").textContent = STATUS[state];
       actions.replaceChildren();
       say(state === "approved" ? "good" : "plain", state === "approved" ? "Approved. The authority now does the checkout; follow it under Purchase status." : "Denied. Nothing will be bought.");
-      onDecided(state);
+      onDecided(state, card.request_id);
     };
 
     // Asking what happened changes nothing, so it may be repeated; the decision itself may not.

@@ -112,7 +112,7 @@ export function redactor(getKey) {
 }
 
 /**
- * Mount the list. Returns { add(row), follow({ engine, trace, siteOrigin }) }; `follow` is called once the
+ * Mount the list. Returns { add(row), note(row), follow({ engine, trace, siteOrigin }) }; `follow` is called once the
  * runtime has started. Null when the page has no list.
  */
 export function mountActivityLog(doc = document) {
@@ -137,6 +137,11 @@ export function mountActivityLog(doc = document) {
     rows.set(key, { row, item });
     if (!old) list.append(item);
     while (rows.size > KEEP) { const [first, { item: gone }] = rows.entries().next().value; gone.remove(); rows.delete(first); }
+  }
+
+  /** Add a row that carries its own time, unless its key is already listed: what the visitor did here says more. */
+  function note({ at, ...row }) {
+    if (!rows.has(row.key)) add(row, at);
   }
 
   /**
@@ -183,5 +188,5 @@ export function mountActivityLog(doc = document) {
       return decision;
     };
   }
-  return { add, follow };
+  return { add, note, follow };
 }

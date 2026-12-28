@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { givesReason, nextStepAfterQuotes, offersQuotes, saysNextStep, saysNoQuotes, sendsToModels, warnsOfIds } from "../../../tests/live/reply-checks.mjs";
+import { givesReason, namesProduct, nextStepAfterQuotes, offersQuotes, saysNextStep, saysNoQuotes, sendsToModels, warnsOfIds } from "../../../tests/live/reply-checks.mjs";
 
 const { runs } = JSON.parse(readFileSync(new URL("./live-replies-pr68.json", import.meta.url), "utf8"));
 const quotes = (n) => runs[n - 1].replies[2];
@@ -43,4 +43,26 @@ test("offers of quotes", () => {
 test("sends the visitor to look for models in the requisition", () => {
   for (const bad of ["Make sure the requisition includes the ProSeat 9.", "Check requisition req_AB-c for the models."]) assert.equal(sendsToModels(bad), true, bad);
   for (const good of ["Check Purchase status, where the quotes show the products and prices.", "Check Purchase status to see which models each supplier quoted.", "Check Purchase status to see if it lists the quotes."]) assert.equal(sendsToModels(good), false, good);
+});
+
+// Each supplier's own products, as its catalogue publishes them (services/supplier-kit/src/configs.ts).
+const CATALOGUES = [
+  [{ sku: "A-CHAIR-ERGO-220", title: "ErgoLine 220 ergonomic chair, lumbar support" }, { sku: "A-DESK-SIT-140", title: "SitStand 140 height-adjustable desk" }, { sku: "A-CAB-FILE-3", title: "Three-drawer filing cabinet" }],
+  [{ sku: "B-SEAT-PRO-9", title: "ProSeat 9 ergonomic task chair" }, { sku: "B-LAPTOP-14", title: "NoteBook 14 laptop, 16 GB memory" }, { sku: "B-MON-27", title: "ClearView 27-inch monitor" }],
+  [{ sku: "C-CHAIR-ERGO-STD", title: "Standard ergonomic office chair" }, { sku: "C-CHAIR-BASIC-1", title: "Basic stacking chair" }, { sku: "C-FLOUR-BREAD-25KG", title: "Bread flour, 25 kg sack" }, { sku: "C-PAPER-A4-BOX", title: "Copy paper, box of 5 reams" }],
+];
+const named = (answer) => CATALOGUES.map((items) => namesProduct(answer, items));
+
+test("real answers, step 2: all five name a product of every supplier, run 3 by its model name alone", () => {
+  const { runs: answers } = JSON.parse(readFileSync(new URL("./live-answers-pr79.json", import.meta.url), "utf8"));
+  assert.deepEqual(answers.map(({ answer }) => named(answer)), Array(5).fill([true, true, true]));
+  assert.ok(!answers[2].answer.includes("A-CHAIR-ERGO-220") && !answers[2].answer.includes("ErgoLine 220 ergonomic chair"));
+});
+
+test("step 2: a missing supplier, general words or another model name no product", () => {
+  assert.deepEqual(named("Supplier A: ErgoLine 220, list price $249.00. Supplier B: ProSeat 9, list price $262.00."), [true, true, false]);
+  assert.deepEqual(named("Supplier A's chair has lumbar support ($249.00). Supplier B: ProSeat 9. Supplier C: Standard ergonomic office chair."), [false, true, true]);
+  assert.deepEqual(named("All three suppliers have an ergonomic chair with lumbar support, for $249.00, $262.00 and $271.00."), [false, false, false]);
+  assert.deepEqual(named("ErgoLine 2200, ProSeat 90 and a standard chair."), [false, false, false]);
+  assert.deepEqual(named("A-CHAIR-ERGO-220, B-SEAT-PRO-9 and C-CHAIR-ERGO-STD."), [true, true, true]);
 });

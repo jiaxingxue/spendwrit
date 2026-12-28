@@ -260,6 +260,10 @@ test("design §3 Observable row: the status follows a purchase to paid with the 
     await expect(tid(page, "purchase-state")).toHaveText(title!);
     await expect(purchase).toHaveAttribute("data-tone", tone!);
   }
+  // Approved and paid somewhere else, such as in Slack: one row each, however often the status is read.
+  await expect(activity.locator("li", { hasText: "Approver Decided on the purchase" })).toHaveCount(1);
+  await expect(activity.locator("li", { hasText: "Approver Decided on the purchase" })).toContainText("Approved $4,780.80");
+  await expect(activity.locator("li", { hasText: "Paid $4,780.80" })).toHaveCount(1);
   a.purchase = "blocked";
   a.reasons = ["SPLIT_AGGREGATED"];
   await tid(page, "purchase-refresh").click();
@@ -279,6 +283,39 @@ test("design §3 Observable row: the status follows a purchase to paid with the 
   await tid(page, "guided-demo-open").click();
   expect(new URL((await tid(page, "guided-demo-verifier").getAttribute("href"))!).hash).toBe(`#request_id=${id}`);
 });
+
+test("a decision in the page's inbox gets one activity row, not a second one from the purchase status", async ({ page }) => {
+  await isolate(page, [{ text: "Hello." }]);
+  const a = await authority(page);
+  await page.addInitScript(([create_id, quote_id]) => { if (!sessionStorage.getItem("spendwrit.purchases")) sessionStorage.setItem("spendwrit.purchases", JSON.stringify({ run: "run_test", purchases: [{ requisition_id: "req_chairs_0001", create_id, quote_id }] })); }, [CREATE_ID, fixture.request_id]);
+  await page.goto("/");
+  await expect(tid(page, "purchase-state")).toHaveText("Waiting for manager approval");
+  await tid(page, "approval-approve").click();
+  await tid(page, "approval-confirm").click();
+  await expect(tid(page, "purchase-state")).toHaveText("Checkout pending");
+  a.purchase = "paid";
+  await tid(page, "purchase-refresh").click();
+  const rows = tid(page, "activity-panel").locator("li");
+  await expect(rows.filter({ hasText: "Paid $4,780.80" })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "Decided in the approver inbox" })).toHaveCount(1);
+  await expect(rows.filter({ hasText: "Approver Decided on the purchase" })).toHaveCount(0);
+});
+
+for (const [width, side] of [[1440, true], [1440, false], [1280, true], [1280, false], [1000, true], [800, false]] as const) {
+  test(`the Guided demo button stays beside the persona box at ${width} px with the demo panel ${side ? "open" : "closed"}`, async ({ page }) => {
+    await isolate(page, [{ text: "Hello." }]);
+    await authority(page);
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/");
+    if (side) await tid(page, "guided-demo-open").click();
+    await expect(tid(page, "guided-demo")).toBeVisible({ visible: side });
+    const persona = (await page.locator(".persona").boundingBox())!;
+    const button = (await tid(page, "guided-demo-open").boundingBox())!;
+    expect(Math.abs(button.y - persona.y)).toBeLessThan(8);
+    expect(button.x).toBeGreaterThanOrEqual(persona.x + persona.width);
+    expect(await fits(page)).toBe(true);
+  });
+}
 
 // The Verifier trusts keys by its own exact address, so a local build is shown at a preview address.
 const DEPLOYED = process.env.SPENDWRIT_VERIFIER_URL ?? "";
@@ -309,7 +346,14 @@ test.describe("the independent Verifier", () => {
     await expect(tid(page, "verify-outcome")).toContainText("Simulated card network");
     await expect(tid(page, "verify-receipt")).toHaveCount(12);
     await expect(tid(page, "verify").locator('[data-result="fail"]')).toHaveCount(0);
+    await expect(tid(page, "verify-receipt").filter({ hasText: "approval decided" })).toContainText("approval decided: approved in the approver inbox");
+    await expect(tid(page, "verify-nothing-stored")).toContainText("stores no receipts and no results");
     expect(await fits(page)).toBe(true);
+    const [file] = await Promise.all([page.waitForEvent("download"), tid(page, "verify-download").click()]);
+    expect(file.suggestedFilename()).toBe(`spendwrit-evidence-${CREATE_ID}.json`);
+    const saved = JSON.parse(readFileSync(await file.path(), "utf8"));
+    expect(saved).toMatchObject({ request_id: CREATE_ID, result: { verified: true } });
+    expect(saved.receipts.receipts).toHaveLength(12);
     await tid(page, "tamper-run").click();
     await expect(tid(page, "tamper-result")).toContainText("The change was detected.");
     await expect(tid(page, "tamper-result")).toContainText("First break: receipt 11");

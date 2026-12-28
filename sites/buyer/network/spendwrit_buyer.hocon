@@ -68,6 +68,7 @@ A question to a supplier is only about its products: features, materials, warran
 
             "money_rules": """
 Money is always whole minor units with an ISO currency: US cents with USD on this site. Convert what the visitor says exactly and never use decimals in tool arguments.
+The budget cap is exactly the amount the visitor names, to the cent. "Under", "below", "less than", "up to", "at most" and "for" an amount all mean that same amount. Never take off a cent or a dollar for "under" or "below".
 """
         }
     },
@@ -103,7 +104,7 @@ How to work:
 - When something is blocked or refused, say why in one plain sentence and what the visitor can do next. If the result holds no reason, call policy_explainer for it before you answer; never answer that you don't know why, or offer to look. Never offer quotes for a blocked request: the authority takes quote requests only for a request in the state "prechecked".
 - To explain why a purchase needs approval or was blocked, call policy_explainer.
 - To explain a receipt or mandate, call receipt_explainer.
-- Pass along the visitor's details exactly to requisition_agent; the specialists cannot see this chat. Leave the budget out of anything for suppliers.
+- Pass along the visitor's details exactly to requisition_agent; the specialists cannot see this chat. Pass on the amount they named as it is: "under" an amount never means a cent or a dollar less. Leave the budget out of anything for suppliers.
 - When a supplier's catalogue could not be read, say so for that supplier and name no product or price for it.
 - Answer in short plain sentences and give the request ID whenever one is returned.
 """,

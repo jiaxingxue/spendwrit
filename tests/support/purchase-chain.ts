@@ -9,7 +9,7 @@ export const QUOTE_ID = "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d";
 const DIGEST = "6omp9Qpo2cP9ryrQqlFLFm2VIOg9VY7ZzdryvHWB-5k";
 export type Ending = "paid" | "stopped" | "declined" | "denied" | "unknown" | "charged twice" | "no quotes" | "within limit";
 
-export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer") {
+export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer", method: "inbox" | "slack" | "inbox_passkey" = "inbox") {
   const [receipt, approval, mandate] = await Promise.all([generateEs256KeyPair(), generateEs256KeyPair(), generateEs256KeyPair()]);
   const kid = { receipt: `${prefix}-receipt-test`, approval: `${prefix}-approval-test`, mandate: `${prefix}-mandate-test` };
   const jwks = buildJwks([await exportPublicJwk(mandate.publicKey, { kid: kid.mandate }), await exportPublicJwk(receipt.publicKey, { kid: kid.receipt }), await exportPublicJwk(approval.publicKey, { kid: kid.approval })]);
@@ -39,7 +39,7 @@ export async function purchaseChain(issuer: `https://${string}`, ending: Ending 
   const alone = ending === "within limit";
   await add("award_made", alone ? { outcome: "APPROVE_WITHIN_LIMIT", approved_action_digest: DIGEST, checks: [{ check: "policy.within_requester_limit", result: "pass", reason_code: "DOA_WITHIN_STAFF_LIMIT" }] } : {});
   if (!alone) await add("approval_requested");
-  if (!alone) await add("approval_decided", { actor: { actor_id: "usr_manager_mara", role: "manager" }, approved_action_digest: DIGEST, approver_signature: await signApproval(DIGEST, { kid: kid.approval, privateKey: approval.privateKey }, "inbox", "2027-01-12T17:00:06Z"), ...(ending === "denied" ? { outcome: "BLOCK", checks: fail } : {}) });
+  if (!alone) await add("approval_decided", { actor: { actor_id: "usr_manager_mara", role: "manager" }, outcome: "NEEDS_MANAGER", approved_action_digest: DIGEST, approver_signature: await signApproval(DIGEST, { kid: kid.approval, privateKey: approval.privateKey }, method, "2027-01-12T17:00:06Z"), ...(ending === "denied" ? { outcome: "BLOCK", checks: fail } : {}) });
   if (ending === "stopped") await add("checkout_signed", { outcome: "BLOCK", checks: fail });
   if (ending !== "stopped" && ending !== "denied") {
     await add("checkout_signed");

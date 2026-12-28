@@ -39,6 +39,7 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 | `purchase-status`, `purchase-list`, `purchase-empty`, `purchase-refresh`, `purchase-checked` | Purchases started in this tab, and when they were last read |
 | `purchase`, `purchase-state`, `purchase-text`, `purchase-network`, `purchase-what`, `purchase-reasons`, `purchase-next`, `purchase-verifier`, `purchase-details`, `purchase-codes` | One purchase; `data-state` is the authority's state and `data-tone="good"` only once paid. The network label is the authority's response header. The link opens the Verifier with the request ID in the fragment |
 | `verify-request-id`, `verify-run`, `verify-status`, `verify-again` | Verifier: the request ID that created the purchase, what the check found and when, and a new check |
+| `verify-download`, `verify-nothing-stored` | Saves the receipts, public keys, result and time of the check as one file; the note that this site stores no receipts and no results |
 | `verify-verdict`, `verify-outcome`, `verify-receipt` | `data-result="pass"` only if every check passed and the chain holds that request; what the receipts record (`data-outcome` `paid`, `not_paid`, `unknown`); one per receipt |
 | `tamper-run`, `tamper-result` | Edits one amount on a copy in the browser and shows the break |
 | `synthetic-data-banner` | "SANDBOX, no real money · Synthetic data" banner |

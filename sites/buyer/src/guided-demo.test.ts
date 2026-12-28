@@ -31,6 +31,13 @@ describe("guided demo panel (static)", () => {
     expect(panel).toMatch(/data-testid="guided-demo-card-network">Simulated card network</);
   });
 
+  it("mentions Slack once, at the approval step, without a link or a channel name; the inbox stays the step to follow", () => {
+    const step = panel.match(/<li data-testid="guided-demo-step-4"[\s\S]*?<\/li>/)?.[0] ?? "";
+    expect(step).toContain("private Slack channel, which visitors can't open, so you decide here in the inbox.");
+    expect(panel.match(/slack/gi)).toHaveLength(1);
+    expect(step).not.toMatch(/<a |href|#[a-z]/);
+  });
+
   it("shows the exact fixed prompts the step buttons send (step 1 is the judge-path request)", () => {
     expect(GUIDED_PROMPTS[1]).toBe("20 ergonomic chairs under $6,000 by 30 January");
     for (const n of [1, 6, 7]) {

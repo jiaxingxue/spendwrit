@@ -16,22 +16,24 @@
         <h1>SpendWrit Buyer Desk</h1>
         <p class="tagline">Juniper Bakery Co. (fictional, 14 staff) · Agents shop; nothing is bought without a signed writ. Up to $500 the policy can allow it; above that, a person must approve.</p>
       </div>
-      <div class="persona">
-        <label for="persona-switch">Acting as (demo persona)</label>
-        <select id="persona-switch" data-testid="persona-switch" aria-describedby="persona-note">
-          <option value="requester">requester</option>
-          <option value="manager">manager</option>
-          <option value="receiver">receiver</option>
-          <option value="owner">owner</option>
-          <option value="solo-owner">solo-owner</option>
-        </select>
-        <p class="persona-line">Current persona: <strong data-testid="persona-current">requester</strong></p>
-        <p class="note" data-testid="persona-session" role="status">Session: not checked yet.</p>
-        <p id="persona-note" class="note">Labelled judge-mode switch: the authority issues a signed session for the persona you pick. Every persona is a synthetic member of the fictional Juniper Bakery Co.</p>
-      </div>
-      <div class="demo-controls">
-        <button type="button" class="demo-open" data-testid="guided-demo-open" aria-controls="guided-demo" aria-expanded="false">Guided demo</button>
-        <p class="note">Six steps, about 5 minutes. Sandbox only.</p>
+      <div class="header-tools">
+        <div class="persona">
+          <label for="persona-switch">Acting as (demo persona)</label>
+          <select id="persona-switch" data-testid="persona-switch" aria-describedby="persona-note">
+            <option value="requester">requester</option>
+            <option value="manager">manager</option>
+            <option value="receiver">receiver</option>
+            <option value="owner">owner</option>
+            <option value="solo-owner">solo-owner</option>
+          </select>
+          <p class="persona-line">Current persona: <strong data-testid="persona-current">requester</strong></p>
+          <p class="note" data-testid="persona-session" role="status">Session: not checked yet.</p>
+          <p id="persona-note" class="note">Labelled judge-mode switch: the authority issues a signed session for the persona you pick. Every persona is a synthetic member of the fictional Juniper Bakery Co.</p>
+        </div>
+        <div class="demo-controls">
+          <button type="button" class="demo-open" data-testid="guided-demo-open" aria-controls="guided-demo" aria-expanded="false">Guided demo</button>
+          <p class="note">Six steps, about 5 minutes. Sandbox only.</p>
+        </div>
       </div>
     </header>
 
@@ -63,7 +65,7 @@
         </li>
         <li data-testid="guided-demo-step-4" data-step="4">
           <h3>Switch to manager and approve</h3>
-          <p>Use the labelled persona switch to act as the <em>manager</em>, then approve the card in the approver inbox: <strong>Review and approve</strong> shows what will be sent, and nothing is sent until you confirm there.</p>
+          <p>Use the labelled persona switch to act as the <em>manager</em>, then approve the card in the approver inbox: <strong>Review and approve</strong> shows what will be sent, and nothing is sent until you confirm there. The same approval card also goes to the company's private Slack channel, which visitors can't open, so you decide here in the inbox.</p>
           <p class="look-for"><strong>Look for:</strong> the requester cannot approve their own request; the price and items on the card are the ones the supplier signed, next to the other quotes. <strong>Control:</strong> separation of duties and human approval.</p>
           <p class="step-actions"><button type="button" data-testid="guided-demo-run-4" data-run="4">Switch to manager and open the inbox</button> <label><input type="checkbox" data-testid="guided-demo-done-4" data-done="4"> Done</label></p>
         </li>

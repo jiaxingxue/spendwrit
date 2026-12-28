@@ -22,6 +22,7 @@
       <section aria-labelledby="verify-heading">
         <h2 id="verify-heading">Verify a receipt chain</h2>
         <p>Your browser fetches one purchase's signed receipts, then recomputes every hash and checks every signature with the buyer's published public keys. It detects edits to any recorded receipt.</p>
+        <p data-testid="verify-nothing-stored">This site stores no receipts and no results. Each check reads the signed receipts again and runs from the start.</p>
         <div id="verify" class="verify" data-testid="verify"><p class="note">Loading the checker… If this message stays, the checker could not load and nothing has been verified.</p></div>
       </section>
       <section id="assistant" class="assistant" aria-labelledby="assistant-heading">
