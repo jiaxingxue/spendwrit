@@ -221,7 +221,7 @@ Every other route needs the persona session cookie `__Host-spendwrit_session` (H
 
 Known limit: while the outside check is off, unusual wording can slip past the plain split rule. "Perches for the front counter" matches no keyword, so it is filed under `other` and isn't linked to an earlier chair purchase. The limits on amount and the three-quote rule still apply to it.
 
-**The outside decision check** (Jev) is an outside AI decision service that can only make a decision stricter. It is on in production (J1, J2 and J3 passed their live tests on 27 Dec; J5 has its own in the same workflow, to pass before the deploy that brings it) and off on previews, which never get its key. One switch, `JEV_MODE` in `wrangler.toml`, with a deploy to change it:
+**The outside decision check** (Jev) is an outside AI decision service that can only make a decision stricter. It is on in production (J1, J2 and J3 passed their live tests on 27 Dec, J5 on 28 Dec) and off on previews, which never get its key. One switch, `JEV_MODE` in `wrangler.toml`, with a deploy to change it:
 
 | `JEV_MODE` | What happens |
 |---|---|
