@@ -5,6 +5,7 @@
  */
 import { CURRENCY_EXPONENTS, type ApprovalAction, type CurrencyCode, type IsoDate, type Money } from "@spendwrit/contracts";
 import { ID_PATTERN } from "./ids.js";
+import { PASSKEY_ALGS, type PasskeyAlg, type Registration } from "./webauthn.js";
 
 export const SUPPLIER_IDS = ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] as const;
 export type SupplierId = (typeof SUPPLIER_IDS)[number];
@@ -171,4 +172,18 @@ export function validateApprovalAction(value: unknown): Validation<ApprovalActio
     if (!isRecord(a) || onlyKeys(a, ["client_data_json", "authenticator_data", "signature"], "step_up.assertion") || ![a.client_data_json, a.authenticator_data, a.signature].every((v) => typeof v === "string" && B64U.test(v))) return fail("step_up.assertion is malformed");
   }
   return { ok: true, value: value as unknown as ApprovalAction };
+}
+
+/** Body of POST /api/passkeys (contracts openapi/authority.yaml PasskeyRegistration). */
+export function validatePasskeyRegistration(value: unknown): Validation<Registration & { challenge_id: string }> {
+  const fields = ["challenge_id", "credential_id", "public_key", "alg", "client_data_json", "authenticator_data"];
+  if (!isRecord(value)) return { ok: false, detail: "body must be a JSON object" };
+  const extra = onlyKeys(value, fields, "body");
+  if (extra) return { ok: false, detail: extra };
+  const { challenge_id, credential_id, alg } = value;
+  const text = (v: unknown) => typeof v === "string" && v.length <= 8192 && B64U.test(v);
+  if (typeof challenge_id !== "string" || !ID_PATTERN.test(challenge_id) || typeof credential_id !== "string" || !/^[A-Za-z0-9_-]{16,1024}$/.test(credential_id)) return { ok: false, detail: "challenge_id or credential_id is malformed" };
+  if (!PASSKEY_ALGS.includes(alg as PasskeyAlg)) return { ok: false, detail: "alg must be -7 or -257" };
+  if (![value.public_key, value.client_data_json, value.authenticator_data].every(text)) return { ok: false, detail: "the passkey is malformed" };
+  return { ok: true, value: value as unknown as Registration & { challenge_id: string } };
 }

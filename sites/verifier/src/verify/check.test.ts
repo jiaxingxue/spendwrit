@@ -125,6 +125,17 @@ describe("one purchase", () => {
     expect(approvalResult({ ...approval, approver_signature: { ...approval.approver_signature!, method: "constructor" as "inbox" } })).toBe("approved");
   });
 
+  it("fails a purchase that needed the owner's passkey when its signed approval has none", async () => {
+    const read = async (ending: Ending, method: "inbox" | "slack" | "inbox_passkey", needed = true) => {
+      const { chain, jwks } = await purchaseChain(BUYER, ending, "preview-buyer", method, undefined, needed);
+      return (await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher)).verdict;
+    };
+    expect(await read("paid", "inbox_passkey")).toMatchObject({ ok: true, passkey: true });
+    for (const method of ["inbox", "slack"] as const) expect(await read("paid", method)).toMatchObject({ ok: false, passkey: false, bound: true, report: { valid: true } });
+    expect(await read("denied", "inbox")).toMatchObject({ ok: true, passkey: null });
+    expect(await read("paid", "inbox", false)).toMatchObject({ ok: true, passkey: null });
+  });
+
   it("the downloaded evidence verifies again on its own, and holds the result it was saved with", async () => {
     const { chain, jwks } = await purchaseChain(BUYER, "denied");
     const x = await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher);

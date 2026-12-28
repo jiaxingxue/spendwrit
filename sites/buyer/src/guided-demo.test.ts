@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain browser module without types
 import { DEMO_TESTS, demoTests } from "../public/demo-test.js";
 // @ts-expect-error plain browser module without types
-import { goodsNotNow, GUIDED_PROMPTS, mountGuidedDemo, QUOTES_PROMPT, quotesNotNow, STEPS } from "../public/guided-demo.js";
+import { goodsNotNow, GUIDED_PROMPTS, mountGuidedDemo, OWNER_PROMPT, QUOTES_PROMPT, quotesNotNow, STEPS } from "../public/guided-demo.js";
 // @ts-expect-error plain browser module without types
 import { mountPersonaSwitch, PERSONAS } from "../public/persona.js";
 
@@ -46,6 +46,8 @@ describe("guided demo panel (static)", () => {
       expect(decode(panel.match(new RegExp(`data-testid="guided-demo-prompt-${n}">([^<]+)<`))?.[1] ?? "")).toBe(GUIDED_PROMPTS[n]);
       expect(panel).toMatch(new RegExp(`data-testid="guided-demo-run-${n}"`));
     }
+    expect(panel).toContain(`data-testid="guided-demo-prompt-11">${OWNER_PROMPT}<`);
+    for (const n of [11, 12]) expect(panel).toMatch(new RegExp(`data-testid="guided-demo-run-${n}" data-run="${n}"`));
   });
 
   it("keeps the shell's synthetic banner and the four-persona switch", () => {

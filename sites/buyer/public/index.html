@@ -102,6 +102,12 @@
             <p class="look-for"><strong>Look for:</strong> under Purchase status, that the request is blocked as a split purchase. Its Details show the reason codes of both the split rule and the outside check. <strong>Control:</strong> an outside check that can only make a decision stricter.</p>
             <p class="step-actions"><button type="button" data-testid="guided-demo-run-7" data-run="7">Switch to requester and send the reworded one</button></p>
           </div>
+          <div data-testid="guided-demo-owner">
+            <p>A purchase over $5,000 needs the owner and the owner's passkey. Press Reset demo first, because more chairs after step 1 would count as a split purchase. Then send: <q data-testid="guided-demo-prompt-11">25 ergonomic chairs under $7,000 by 30 January</q>.</p>
+            <p>You set up a passkey on your own phone or computer, for your own demo run. This shows the step; it doesn't prove who you are.</p>
+            <p class="look-for"><strong>Look for:</strong> the manager can't approve it. After the owner does, the Verifier shows "approved in the approver inbox, with a passkey". <strong>Control:</strong> a one-time passkey signature for this exact supplier, items, amount and quote.</p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-run-11" data-run="11">Switch to requester and send it</button> <button type="button" data-testid="guided-demo-run-12" data-run="12">Switch to owner and open the inbox</button></p>
+          </div>
           <div data-testid="guided-demo-supplier-tests">
             <p>You can also make Supplier C misbehave, on one purchase of your own. Both tests are synthetic, and no other visitor's purchase changes. Only Supplier C sells these items, so it wins them fairly. They stay within the requester's limit, so normally nobody has to approve them.</p>
             <p><strong>Overcharge:</strong> <q data-testid="guided-demo-prompt-9">1 box of copy paper under $50 by 30 January</q>. Supplier C asks for $1.00 more than the mandate allows.</p>

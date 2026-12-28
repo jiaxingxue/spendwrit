@@ -103,6 +103,8 @@ interface Deal {
   decision_digest: string;
   reason_codes: readonly ReasonCode[];
   expires_at: string;
+  /** The card asked for the owner's passkey, and the approval was given without one. */
+  passkey_missing: boolean;
   /** As recorded when it was approved or allowed, and as computed again now. */
   approved_action_digest: string;
   digest: string;
@@ -206,6 +208,7 @@ export class Checkout {
         decision_digest: card.gate.decision_digest,
         reason_codes: [...card.gate.reason_codes, "APPROVAL_GRANTED"],
         expires_at: card.expires_at,
+        passkey_missing: card.gate.step_up_required && method !== "inbox_passkey",
         approved_action_digest: row.approved_action_digest,
         digest: await cardDigest(card)
       },
@@ -230,6 +233,7 @@ export class Checkout {
           decision_digest: a.award.policy_decision_digest,
           reason_codes: a.decision.reason_codes,
           expires_at: a.expires_at,
+          passkey_missing: a.decision.step_up_required,
           approved_action_digest: a.approved_action_digest,
           digest: await awardDigest(a.award)
         },
@@ -284,6 +288,7 @@ export class Checkout {
     const request_id = deal.request_id;
     const { digest } = deal;
     if (digest !== deal.approved_action_digest) throw new Refused("checkout.approved_action", "what is to be bought does not match the digest on record");
+    if (deal.passkey_missing) throw new Refused("checkout.passkey", "the approval needed the owner's passkey and has none", ["STEP_UP_PASSKEY_REQUIRED"]);
     await this.#allowed(p);
 
     const network = await this.deps.payments.store.networkMerchant(p.payee.merchant_id);
