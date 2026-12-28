@@ -48,7 +48,7 @@ const LISTED = "UPDATE sanctions_results SET result = 'match', entries_json = '[
 const CLOSE = "UPDATE sanctions_results SET result = 'grey_band', entries_json = '[900001]'";
 const OLD_LIST = "UPDATE sanctions_list SET checked_at = '2027-01-01T00:00:00Z'";
 
-async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[]; slack?: HarnessOptions["slack"]; quickbooks?: HarnessOptions["quickbooks"]; demoTests?: boolean; decisions?: HarnessOptions["decisions"] } = {}) {
+async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[]; slack?: HarnessOptions["slack"]; quickbooks?: HarnessOptions["quickbooks"]; demoTests?: boolean; decisions?: HarnessOptions["decisions"]; sanctioned?: HarnessOptions["sanctioned"] } = {}) {
   const key = await makeWbaKey();
   const now = () => Math.floor((h?.clock.now ?? T0) / 1000);
   const sent: Sent[] = [];
@@ -76,7 +76,7 @@ async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: Mi
     })
   );
   const client = new HttpSupplierClient({ routes, key, agent: BUYER, now: () => h.clock.now, keyCache: new SupplierKeyCache() });
-  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000, ...(options.slack ? { slack: options.slack } : {}), ...(options.quickbooks ? { quickbooks: options.quickbooks } : {}), demoTests: options.demoTests ?? false, ...(options.decisions ? { decisions: options.decisions } : {}) });
+  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000, ...(options.sanctioned ? { sanctioned: options.sanctioned } : {}), ...(options.slack ? { slack: options.slack } : {}), ...(options.quickbooks ? { quickbooks: options.quickbooks } : {}), demoTests: options.demoTests ?? false, ...(options.decisions ? { decisions: options.decisions } : {}) });
   // The sim-acquirer's simulated network delivers to this authority's own webhook.
   const authority = { fetch: (url: string, init?: RequestInit) => h.payments.webhook(new Request(new URL(WEBHOOK_PATH, url).href, init), (work) => void work) };
   const network = new SimulatedCardNetwork(authority, SIM_SECRET, () => h.clock.now);
@@ -100,8 +100,8 @@ async function awarded(options: Parameters<typeof rig>[0] = {}, body: object = C
   await h.settle();
   const card = (await h.approvals.cards.forRequisition(requisition_id, h.clock.now))?.card as ApprovalCard;
   const decision = { persona: MANAGER, key: requestId(), body: { decision: "approve", decision_digest: card?.gate.decision_digest } };
-  const approve = async () => {
-    const answer = await h.call("POST", `/api/approvals/${card.card_id}/decision`, decision);
+  const approve = async (persona: Persona = MANAGER) => {
+    const answer = await h.call("POST", `/api/approvals/${card.card_id}/decision`, { ...decision, persona });
     await h.settle();
     await new Promise((resolve) => setTimeout(resolve, 0));
     return answer;
@@ -337,6 +337,18 @@ describe("a checkout that is not what was approved is refused before any mandate
     await refused(p, reason_code);
     expect(p.h.receipts.records.find((r) => r.outcome === "BLOCK")).toMatchObject({ event: "checkout_signed", sanctions_list: { status }, checks: [{ check: "vendor.sanctions_list", result: "fail", reason_code }] });
     expect((await p.h.call("GET", `/api/requests/${p.round}/purchase`)).json!.sanctions_list).toMatchObject({ status });
+  });
+
+  it("a purchase the owner approved in spite of a close name is paid, unless another entry comes up", async () => {
+    for (const [entry, state] of [[null, "paid"], [900_099, "declined"]] as const) {
+      const p = await awarded({ sanctioned: ["SUPLIER A OFFICE FURNITURES", "SUPLIER B IT EQUIPMENTS", "SUPLIER C GENERAL SUPPLY"], wire: async (send, s, h) => {
+        const answer = await send();
+        if (isRead(s) && entry) h.d1.db.exec(`UPDATE sanctions_results SET entries_json = '[${entry}]'`);
+        return answer;
+      } });
+      expect((await p.approve({ ...MANAGER, actor_id: "usr_owner_jun", role: "owner" })).status).toBe(201);
+      expect(await p.status()).toMatchObject({ state });
+    }
   });
 
   it("the sanctions check is on the receipt of the mandate when all is well", async () => {

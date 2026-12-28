@@ -80,15 +80,26 @@ function alike(a: string, b: string): boolean {
   return distance(a, b, limit) <= limit;
 }
 
-/** All words of the shorter name are in the longer one, where two of them may be written as one. One word alone counts only if it is long enough to mean something. */
+/** Is `name` in `words` as whole words, however either is split: "QOVEXIM" in QO VEXIM TRADING? */
+function runsThrough(name: string, words: readonly string[]): boolean {
+  if (name.length < 5) return false;
+  return words.some((_, from) => {
+    let run = "";
+    for (let i = from; run.length < name.length && i < words.length; i++) run += words[i]!;
+    return run === name;
+  });
+}
+
+/** All words of the shorter name are in the longer one. One word alone counts only if it is long enough to mean something. */
 function contains(a: readonly string[], b: readonly string[]): boolean {
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  return short.join("").length >= (short.length === 1 ? 5 : 8) && short.every((w) => long.includes(w) || long.some((x, i) => i > 0 && long[i - 1]! + x === w));
+  return short.join("").length >= (short.length === 1 ? 5 : 8) && short.every((w) => long.includes(w));
 }
 
 /**
  * A quick look that rules most of a long list out before the real comparison, and never rules out a name
- * that would have matched: every match shares a word with the name, or lacks few of its letters.
+ * that would have matched: every match shares a word with the name, begins with a piece of it, or lacks
+ * few of its letters.
  */
 function worthComparing({ core, joined }: Forms): (normalized: string) => boolean {
   const wanted = new Map<number, number>();
@@ -97,6 +108,8 @@ function worthComparing({ core, joined }: Forms): (normalized: string) => boolea
   const left = new Map<number, number>();
   return (normalized) => {
     if (core.some((word) => normalized.includes(word))) return true;
+    const first = normalized.split(" ", 4).find((w) => w !== "THE" && !LEGAL_FORMS.has(w));
+    if (first === undefined || joined.includes(first)) return true;
     if (normalized.length < joined.length - most) return false;
     for (const [letter, n] of wanted) left.set(letter, n);
     let missing = joined.length;
@@ -127,7 +140,7 @@ export class NameCheck {
     const x = this.#name;
     if (!x || !this.#candidate(normalized)) return;
     const y = forms(normalized);
-    const to = x.sorted === y.sorted ? this.found.same : x.joinedSorted === y.joinedSorted || contains(x.core, y.core) || alike(x.joined, y.joined) || alike(x.joinedSorted, y.joinedSorted) ? this.found.near : null;
+    const to = x.sorted === y.sorted ? this.found.same : x.joinedSorted === y.joinedSorted || contains(x.core, y.core) || runsThrough(x.joined, y.core) || runsThrough(y.joined, x.core) || alike(x.joined, y.joined) || alike(x.joinedSorted, y.joinedSorted) ? this.found.near : null;
     if (to && to.length < MAX_ENTRIES && !to.includes(entry)) to.push(entry);
   }
 

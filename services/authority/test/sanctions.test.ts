@@ -30,6 +30,8 @@ describe("comparing names", () => {
     ["a word split in two", "Qo-Vexim", "QOVEXIM"],
     ["a word split in two and another word", "Qo Vexim Trading", "QOVEXIM"],
     ["the same the other way round", "Qovexim", "QO VEXIM TRADING"],
+    ["split here, and another word there", "Qo Vexim", "QOVEXIM GLOBAL SHIPPING"],
+    ["split there, and another word here", "Qovexim Supplies", "THE QO VEXIM LTD"],
     ["one letter in a short name", "Zylqa", "ZILQA"],
     ["other word order and a misspelling", "Holdngs Imaginary Zzyzx", "ZZYZX IMAGINARY HOLDINGS LTD"]
   ])("%s is a near match", (_, name, entry) => {
@@ -220,6 +222,21 @@ describe("reading the list", () => {
     expect((await row(t))!.failures).toBe(0);
   });
 
+  it.each([
+    ["at the start", "<!doctype html>\n"],
+    ["at the end", SDN.slice(0, -1)]
+  ])("starts over at most 20 times a day on a file that is wrong %s", async (_, file) => {
+    const t = treasury();
+    t.files[0] = file;
+    let failed = 0;
+    for (let i = 0; i < 1440; i++) {
+      if ((await t.sanctions.readPart()) === "failed") failed++;
+      t.clock.now += MINUTE;
+    }
+    expect(failed).toBeGreaterThan(5);
+    expect(failed).toBeLessThan(20);
+  });
+
   it("goes on with smaller parts after a call that was cut short", async () => {
     const t = treasury();
     t.files[0] = sdnFile(Array.from({ length: 3000 }, (_, i) => [i + 1, `SYNTHETIC ENTRY ${i + 1}`, ""]));
@@ -316,7 +333,7 @@ describe("a purchase and the sanctions list", () => {
     await h.d1.prepare("UPDATE sanctions_results SET entries_json = '[900077]'").run();
     const [card] = (await h.call("GET", "/api/approvals", { persona: OWNER })).json!.items as { card_id: string; gate: { decision_digest: string } }[];
     const refused = await h.call("POST", `/api/approvals/${card!.card_id}/decision`, { persona: OWNER, key: requestId(), body: { decision: "approve", decision_digest: card!.gate.decision_digest } });
-    expect(refused).toMatchObject({ status: 409, json: { reason_code: "OFAC_GREY_BAND" } });
+    expect(refused).toMatchObject({ status: 409, json: { reason_code: "OFAC_GREY_BAND", detail: expect.stringContaining("another entry") } });
   });
 
   it("says so when the list has become too old to approve a supplier it cleared", async () => {

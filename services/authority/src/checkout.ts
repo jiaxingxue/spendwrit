@@ -283,6 +283,7 @@ export class Checkout {
     if (Date.parse(p.deal.expires_at) <= this.deps.now()) throw new Refused("checkout.approval_valid", "the approval or the supplier's quote has expired", [approved ? "APPROVAL_EXPIRED" : "QUOTE_EXPIRED"]);
     p.sanctions = await this.deps.screenSupplier(p.payee);
     const { result } = p.sanctions;
+    if (result === "grey_band") await this.deps.receipts.flush(p.scope);
     if (result === "match" || (result !== "clear" && !p.deal.reason_codes.includes(OFAC_CODE[result])) || ("approver_signature_ref" in p.basis && (await unseenEntries(this.deps.store.db, p.sanctions, { receipt_id: p.basis.approver_signature_ref.receipt_id })))) throw new Refused(ON_LIST, `the sanctions list no longer clears this supplier: ${result}`, [OFAC_CODE[result]]);
     if (approved) return;
     const rules = await this.deps.evaluateAllowance(p.deal.requisition_id);

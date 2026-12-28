@@ -283,7 +283,9 @@ export class AuthorityService {
     const screened: Screening[] = [];
     for (const name of new Set([vendor.name, signed_name ?? vendor.name])) screened.push(await this.deps.sanctions.screen(name));
     const ofac = OFAC_STRICTEST.find((r) => r === vendor.ofac || screened.some((s) => s.result === r))!;
-    return { ...vendor, ofac, list: (screened.find((s) => s.result === ofac) ?? screened[0]!).list };
+    const same = screened.filter((s) => s.result === ofac);
+    const entries = [...new Set(same.flatMap((s) => s.list.entries ?? []))].slice(0, 5);
+    return { ...vendor, ofac, list: { ...(same[0] ?? screened[0]!).list, ...(entries.length > 0 ? { entries } : {}) } };
   }
 
   private versions(outcome?: PolicyOutcome): PolicyOutcome["versions"] {

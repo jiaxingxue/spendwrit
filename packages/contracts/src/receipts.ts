@@ -60,7 +60,7 @@ export interface SanctionsListStatus extends Omit<SanctionsList, "digest" | "ent
   /** How many entries and other names the list in use has. */
   entries?: number;
   other_names?: number;
-  /** Attempts to read it that failed since the last good one. */
+  /** Attempts that failed since the last complete read, and any call still running. */
   failures: number;
   reading?: { started_at: Timestamp; entries: number; other_names: number; part_bytes: number };
 }

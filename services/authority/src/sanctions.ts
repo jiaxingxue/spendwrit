@@ -208,7 +208,9 @@ export class Sanctions {
       } catch (error) {
         // What can't be used starts over. Anything else, such as no answer, is asked for again, from where the last good part ended.
         const before = state.progress_json === null || error instanceof Unusable ? null : (JSON.parse(state.progress_json) as Progress);
-        if (state.progress_json !== null) await db.prepare("UPDATE sanctions_read SET progress_json = ? WHERE id = 1 AND next_at = ?").bind(before && JSON.stringify({ ...before, errors: before.errors + 1 }), claimed).run();
+        // Starting over waits longer each time too, however many good parts came before.
+        const next = before ? claimed : iso(now + waitMs(p?.failed_reads ?? failures));
+        if (state.progress_json !== null) await db.prepare("UPDATE sanctions_read SET progress_json = ?, next_at = ? WHERE id = 1 AND next_at = ?").bind(before && JSON.stringify({ ...before, errors: before.errors + 1 }), next, claimed).run();
         throw error;
       }
     } catch (error) {
