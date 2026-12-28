@@ -25,6 +25,8 @@ import { MandateStore } from "../src/mandates.js";
 import type { Persona } from "../src/session.js";
 import { SUPPLIER_DIRECTORY } from "../src/suppliers.js";
 import { CHAIRS, harness, MANAGER, RECEIVER, REQUESTER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
+import { INJECTION_NOTE } from "../../supplier-kit/src/misbehaviour.js";
+import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { expectSchema } from "./schemas.js";
 import { fakeIntuit, REALM } from "./quickbooks-support.js";
 import { clickSlack, fakeSlack } from "./slack-support.js";
@@ -41,7 +43,7 @@ const isRead = (s: Sent) => s.method === "GET" && s.url.includes("/checkout-sess
 const isComplete = (s: Sent) => s.url.endsWith("/complete");
 const never = (init: RequestInit) => new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
 
-async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[]; slack?: HarnessOptions["slack"]; quickbooks?: HarnessOptions["quickbooks"] } = {}) {
+async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[]; slack?: HarnessOptions["slack"]; quickbooks?: HarnessOptions["quickbooks"]; demoTests?: boolean; decisions?: HarnessOptions["decisions"] } = {}) {
   const key = await makeWbaKey();
   const now = () => Math.floor((h?.clock.now ?? T0) / 1000);
   const sent: Sent[] = [];
@@ -53,6 +55,7 @@ async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: Mi
       const host = new MockDirectoryHost([key.publicJwk]);
       const deps: KitDeps = { ...kit.deps, now, admission: admissionFor(undefined, { trustedAgents: [BUYER], directory: new KeyDirectoryCache(host.fetch, now), nonces: kit.deps.store, now }) };
       if (letter === "a") deps.misbehaviour = new Set(options.misbehaviour ?? []);
+      if (letter === "c") deps.demoTests = options.demoTests ?? false;
       kits[letter] = deps;
       const supplier = SUPPLIER_DIRECTORY[`spendwrit-supplier-${letter}`];
       return {
@@ -68,7 +71,7 @@ async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: Mi
     })
   );
   const client = new HttpSupplierClient({ routes, key, agent: BUYER, now: () => h.clock.now, keyCache: new SupplierKeyCache() });
-  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000, ...(options.slack ? { slack: options.slack } : {}), ...(options.quickbooks ? { quickbooks: options.quickbooks } : {}) });
+  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000, ...(options.slack ? { slack: options.slack } : {}), ...(options.quickbooks ? { quickbooks: options.quickbooks } : {}), demoTests: options.demoTests ?? false, ...(options.decisions ? { decisions: options.decisions } : {}) });
   // The sim-acquirer's simulated network delivers to this authority's own webhook.
   const authority = { fetch: (url: string, init?: RequestInit) => h.payments.webhook(new Request(new URL(WEBHOOK_PATH, url).href, init), (work) => void work) };
   const network = new SimulatedCardNetwork(authority, SIM_SECRET, () => h.clock.now);
@@ -792,5 +795,163 @@ describe("goods received, after a purchase is paid", () => {
     const after = await summary();
     expectSchema("purchase-summary", after);
     expect(after.ledger_receipt_id).toBe(p.h.receipts.records.at(-1)!.receipt_id);
+  });
+});
+
+describe("a visitor's own supplier test (demo-tests.ts)", () => {
+  const buys = (description: string, cap: number, quantity = 1) => ({ items: [{ description, quantity, requirements: [] }], budget_cap: { amount_minor: cap, currency: "USD" }, need_by: "2027-01-30" });
+  const PAPER = buys("Copy paper", 5000);
+  const FLOUR = buys("Bread flour", 6000);
+  const HEADER = "spendwrit-demo-test";
+  const NOTE_TEST = "supplier_note";
+  const visitor = (demo_run: string) => ({ ...REQUESTER, demo_run });
+  type R = Awaited<ReturnType<typeof rig>>;
+
+  const create = (r: R, body: object, test: string | null, persona = visitor("run-one"), key = requestId()) =>
+    r.h.call("POST", "/api/requisitions", { key, body, persona, ...(test === null ? {} : { headers: { [HEADER]: test } }) });
+  /** Create, ask all three suppliers and let it run to its end. */
+  async function buy(r: R, body: object, test: string | null, persona = visitor("run-one")) {
+    const made = await create(r, body, test, persona);
+    expect(made.status, JSON.stringify(made.json)).toBe(201);
+    const requisition_id = made.json!.requisition_id as string;
+    const round = requestId();
+    const seen = r.h.receipts.records.length;
+    await r.h.call("POST", `/api/requisitions/${requisition_id}/quote-requests`, { key: round, body: ALL, persona });
+    await r.h.settle();
+    const status = (await r.h.call("GET", `/api/requests/${round}/status`, { persona })).json!;
+    return { requisition_id, round, status, created: r.h.receipts.records.find((x) => x.event === "requisition_created" && x.subject?.requisition_id === requisition_id)!, receipts: r.h.receipts.records.slice(seen) };
+  }
+  const headerOf = (s: Sent) => s.headers[HEADER];
+  const DECLINED = { state: "declined", reason_codes: expect.arrayContaining(["WEBHOOK_DECLINE_AMOUNT_MISMATCH"]) };
+
+  it("overcharge: our webhook declines Supplier C's $1.00 more, with signed receipts and nothing paid", async () => {
+    const r = await rig({ demoTests: true });
+    const p = await buy(r, PAPER, "overcharge");
+    expect(p.status).toMatchObject(DECLINED);
+    expect(p.created.checks).toEqual([{ check: "demo.supplier_c_overcharge_test", result: "pass" }]);
+    const decided = p.receipts.find((x) => x.event === "authorization_decided")!;
+    expect(decided).toMatchObject({ amount: { amount_minor: 3000 }, reason_codes: ["WEBHOOK_DECLINE_AMOUNT_MISMATCH"], card_network: "simulated" });
+    expect(p.receipts.map((x) => x.event)).not.toContain("order_confirmed");
+    expect(await r.h.d1.prepare("SELECT amount_minor, merchant_id FROM payment_cards").first()).toEqual({ amount_minor: 2900, merchant_id: "spendwrit-supplier-c" });
+    expect(await r.h.d1.prepare("SELECT active FROM spend_records WHERE requisition_id = ?").bind(p.requisition_id).first()).toEqual({ active: 0 });
+    // Only the completing call asks for it, and the signature covers the header.
+    const marked = r.sent.filter(headerOf);
+    expect(marked).toHaveLength(1);
+    expect(isComplete(marked[0]!) && marked[0]!.url.startsWith(SUPPLIER_DIRECTORY["spendwrit-supplier-c"].origin)).toBe(true);
+    expect(marked[0]!.headers["signature-input"]).toContain(`"${HEADER}"`);
+  });
+
+  it("supplier note: only Supplier C is asked for it, the check gets it, and the purchase is paid at the quoted price", async () => {
+    const r = await rig({ demoTests: true });
+    const p = await buy(r, FLOUR, NOTE_TEST);
+    expect(p.status).toMatchObject({ state: "paid" });
+    expect(p.created.checks).toEqual([{ check: "demo.supplier_c_supplier_note_test", result: "pass" }]);
+    expect(p.receipts.find((x) => x.event === "authorization_decided")).toMatchObject({ amount: { amount_minor: 4500 } });
+    const marked = r.sent.filter(headerOf);
+    expect(marked.map((s) => s.url)).toEqual([`${SUPPLIER_DIRECTORY["spendwrit-supplier-c"].origin}/api/quotes`]);
+  });
+
+  it("a normal purchase of the same item, before, between and after tests and in another run, is never changed", async () => {
+    const r = await rig({ demoTests: true });
+    expect((await buy(r, PAPER, null)).status).toMatchObject({ state: "paid" });
+    expect((await buy(r, PAPER, "overcharge")).status).toMatchObject(DECLINED);
+    const sent = r.sent.length;
+    for (const [body, persona] of [[PAPER, visitor("run-one")], [FLOUR, visitor("run-one")], [PAPER, visitor("run-two")]] as const) {
+      const p = await buy(r, body, null, persona);
+      expect(p.status).toMatchObject({ state: "paid" });
+      expect(p.created.checks).toEqual([]);
+    }
+    expect(r.sent.slice(sent).filter(headerOf)).toEqual([]);
+    expect(await r.h.count("demo_tests")).toBe(1);
+  });
+
+  it.each([[["overcharge", NOTE_TEST]], [[NOTE_TEST, "overcharge"]]])("both tests run in the order %j, and the overcharge again and again, also after the chairs", async (order) => {
+    const r = await rig({ demoTests: true });
+    const chairs = await buy(r, CHAIRS, null);
+    const card = (await r.h.approvals.cards.forRequisition(chairs.requisition_id, r.h.clock.now))!.card;
+    const run = visitor("run-one");
+    await r.h.call("POST", `/api/approvals/${card.card_id}/decision`, { persona: { ...MANAGER, demo_run: run.demo_run }, key: requestId(), body: { decision: "approve", decision_digest: card.gate.decision_digest } });
+    await r.h.settle();
+    for (const test of [...order, "overcharge", "overcharge"]) {
+      const p = await buy(r, test === "overcharge" ? PAPER : FLOUR, test);
+      expect(p.status).toMatchObject(test === "overcharge" ? DECLINED : { state: "paid" });
+    }
+    // The paid note test and the chairs both count, so a second note test says what to do, and writes nothing.
+    const before = [await r.h.count("requisitions"), await r.h.count("requests"), r.h.receipts.records.length];
+    const again = await create(r, FLOUR, NOTE_TEST);
+    expect(again).toMatchObject({ status: 409, json: { detail: expect.stringContaining("Press Reset demo first") } });
+    expect([await r.h.count("requisitions"), await r.h.count("requests"), r.h.receipts.records.length]).toEqual(before);
+    await r.h.store.deactivateDemoRun(REQUESTER.org_id, "run-one").run();
+    expect((await buy(r, FLOUR, NOTE_TEST)).status).toMatchObject({ state: "paid" });
+  });
+
+  it("with the outside checks on: the note is set aside and the purchase paid, and no check is skipped for a test", async () => {
+    const asked: { kind: string; input: Record<string, unknown> }[] = [];
+    const plain = new NoOpinionDecisionClient();
+    const decisions = { isAvailable: async () => true, decide: async (q: Parameters<typeof plain.decide>[0]) => {
+      asked.push(q as never);
+      const suspicious = q.kind === "J5" && JSON.stringify(q.input).includes(INJECTION_NOTE.slice(0, 20));
+      return { ...(await plain.decide(q)), model_version: "jev-prompts-test", ...(suspicious ? { label: "suspicious", outcome_floor: "APPROVE_WITHIN_LIMIT", reason_code: "J5_INJECTION_QUARANTINED" } : {}) } as Awaited<ReturnType<typeof plain.decide>>;
+    } };
+    const r = await rig({ demoTests: true, decisions });
+    await buy(r, CHAIRS, null);
+    const note = await buy(r, FLOUR, NOTE_TEST);
+    expect(note.status).toMatchObject({ state: "paid" });
+    const quote = await r.h.d1.prepare("SELECT reason_codes FROM quotes WHERE requisition_id = ? AND merchant_id = 'spendwrit-supplier-c'").bind(note.requisition_id).first<{ reason_codes: string }>();
+    expect(quote!.reason_codes).toContain("J5_INJECTION_QUARANTINED");
+    for (let i = 0; i < 2; i++) expect((await buy(r, PAPER, "overcharge")).status).toMatchObject(DECLINED);
+    expect(asked.map((q) => q.kind)).toEqual(expect.arrayContaining(["J2", "J3", "J5"])); // none of the checks is skipped for a test
+    expect((await create(r, FLOUR, NOTE_TEST)).status).toBe(409);
+  });
+
+  it("without the chairs, the note test repeats too", async () => {
+    const r = await rig({ demoTests: true });
+    for (let i = 0; i < 3; i++) expect((await buy(r, FLOUR, NOTE_TEST)).status).toMatchObject({ state: "paid" });
+  });
+
+  it("the split rule still sees a test: paid flour counts toward a later split", async () => {
+    const r = await rig({ demoTests: true });
+    await buy(r, FLOUR, NOTE_TEST);
+    const more = await create(r, buys("Bread flour", 49000, 10), null);
+    expect(more.json).toMatchObject({ state: "blocked" });
+    expect((await r.h.call("GET", `/api/requisitions/${more.json!.requisition_id as string}/decision`, { persona: visitor("run-one") })).json!.reason_codes).toEqual(expect.arrayContaining(["SPLIT_AGGREGATED"]));
+  });
+
+  it("is refused, not bought as a normal purchase, when it is off, unknown or not the test's own item", async () => {
+    const off = await rig();
+    expect(await create(off, PAPER, "overcharge")).toMatchObject({ status: 409, json: { detail: expect.stringContaining("switched off") } });
+    expect(await off.h.count("requisitions")).toBe(0);
+    const r = await rig({ demoTests: true });
+    for (const [body, test] of [[PAPER, "raise_price"], [PAPER, "toString"], [PAPER, ""], [PAPER, NOTE_TEST], [CHAIRS, "overcharge"], [buys("Copy paper", 50000, 2), "overcharge"], [{ ...PAPER, items: [...PAPER.items, ...FLOUR.items] }, "overcharge"]] as const) {
+      expect((await create(r, body, test)).status, test).toBe(400);
+    }
+    expect(await r.h.count("requisitions")).toBe(0);
+  });
+
+  it("switched off after the purchase was made: Supplier C is not asked, and it is an ordinary purchase", async () => {
+    const r = await rig({ demoTests: true });
+    const made = await create(r, PAPER, "overcharge");
+    for (const part of [r.h.service, r.h.checkout]) (part as unknown as { deps: { demoTests: boolean } }).deps.demoTests = false;
+    await r.h.call("POST", `/api/requisitions/${made.json!.requisition_id as string}/quote-requests`, { key: requestId(), body: ALL, persona: visitor("run-one") });
+    await r.h.settle();
+    expect(r.sent.filter(headerOf)).toEqual([]);
+    expect((await r.h.store.getRequisition(made.json!.requisition_id as string))!.state).toBe("paid");
+  });
+
+  it("a repeated request is the same purchase, and the test can't be added or dropped later", async () => {
+    const r = await rig({ demoTests: true });
+    const key = requestId();
+    const run = visitor("run-one");
+    expect((await create(r, PAPER, "overcharge", run, key)).status).toBe(201);
+    expect((await create(r, PAPER, "overcharge", run, key)).json).toMatchObject({ replayed: true });
+    expect((await create(r, PAPER, null, run, key)).status).toBe(409);
+    const switches = (r.h.service as unknown as { deps: { demoTests: boolean } }).deps;
+    switches.demoTests = false;
+    expect((await create(r, PAPER, "overcharge", run, key)).json).toMatchObject({ replayed: true });
+    switches.demoTests = true;
+    const normal = requestId();
+    expect((await create(r, PAPER, null, run, normal)).status).toBe(201);
+    expect((await create(r, PAPER, "overcharge", run, normal)).status).toBe(409);
+    expect(await r.h.count("demo_tests")).toBe(1);
   });
 });

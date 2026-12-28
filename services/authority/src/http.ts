@@ -28,6 +28,7 @@ export const PROBLEMS = {
   approvalRefused: { status: 409, slug: "approval-refused", title: "This card can't be decided that way now", reason_code: "PRICE_RISE_RECONFIRM" },
   notPaid: { status: 409, slug: "not-paid", title: "This purchase is not paid, so its goods can't be confirmed", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   goodsAlreadyReceived: { status: 409, slug: "goods-already-received", title: "The goods of this purchase were already confirmed as received", reason_code: "RECEIPT_REQUEST_MISMATCH" },
+  demoTestRefused: { status: 409, slug: "demo-test-refused", title: "This test can't run now; nothing was created", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   policyInputRejected: { status: 422, slug: "policy-input-rejected", title: "The policy engine refused this request; nothing was created", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   misconfigured: { status: 503, slug: "authority-misconfigured", title: "The authority is not configured on this deployment", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   rateLimited: { status: 429, slug: "rate-limited", title: "Too many requests in the last minute; wait a minute and try again", reason_code: "RECEIPT_REQUEST_MISMATCH" },

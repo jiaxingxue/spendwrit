@@ -17,7 +17,7 @@ type Decision = { id: string; body: unknown };
 /** A stand-in for the authority: sessions, one card and one status, with each decision recorded. */
 async function authority(page: Page, x: { card?: object; persona?: string; decide?: (route: Route, d: Decision) => Promise<void> } = {}) {
   let persona = x.persona ?? "manager";
-  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], goods: [] as Decision[], loseGoods: false, known: true, reasons: [] as string[], summary: true, quoteRounds: [] as unknown[] };
+  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], goods: [] as Decision[], loseGoods: false, known: true, reasons: [] as string[], summary: true, quoteRounds: [] as unknown[], created: [] as (string | undefined)[], refuse: "" };
   const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: NETWORK, body: JSON.stringify(body) });
   await page.context().route((u) => u.pathname.startsWith("/api/"), async (route) => {
     const request = route.request();
@@ -50,6 +50,8 @@ async function authority(page: Page, x: { card?: object; persona?: string; decid
       if (decided) return answer(route, state.known ? { request_id, known: true, state: "approved", receipt_id: "rcpt_test_0002", action: "approval_decision", updated_at: "2027-01-12T17:20:00Z" } : { request_id, known: false, state: "not_found", updated_at: "2027-01-12T17:20:00Z" });
       return answer(route, { request_id, known: true, state: state.purchase, receipt_id: "rcpt_test_0001", action: "request_quotes", requisition_id: "req_chairs_0001", next: "manager", ...(state.reasons.length ? { reason_codes: state.reasons } : {}), updated_at: "2027-01-12T17:20:00Z" });
     }
+    if (pathname === "/api/requisitions") state.created.push(request.headers()["spendwrit-demo-test"]);
+    if (pathname === "/api/requisitions" && state.refuse) return answer(route, { title: "This test can't run now; nothing was created", detail: state.refuse, reason_code: "RECEIPT_REQUEST_MISMATCH" }, 409);
     if (pathname === "/api/requisitions") return answer(route, { request_id: request.headers()["idempotency-key"], receipt_id: "rcpt_test_0001", action: "create_requisition", state: "prechecked", requisition_id: "req_chairs_0001", accepted_at: "2027-01-12T17:00:00Z", replayed: false }, 201);
     if (pathname === "/api/requisitions/req_chairs_0001/quote-requests") {
       state.quoteRounds.push(request.postDataJSON());
@@ -222,6 +224,47 @@ test("guided demo step 2: a request left without quotes gets them from one butto
   await expect(tid(page, "write-confirm-dialog")).toHaveCount(0);
   await expect(tid(page, "chat-message-assistant")).toHaveCount(messages);
   expect(a.quoteRounds).toEqual([{ supplier_ids: ["spendwrit-supplier-a", "spendwrit-supplier-b", "spendwrit-supplier-c"] }]);
+});
+
+test("@phone guided demo step 6, supplier tests: the dialog says it is a test, only that request carries it, and a refused repeat says what to do", async ({ page }) => {
+  await isolate(page, []);
+  await page.context().route((u) => isModel(u.href), (route) => { const body = route.request().postDataJSON(); return route.fulfill(completion(body, scriptedMessage(body) ?? { role: "assistant", content: "Not scripted." })); });
+  const a = await authority(page, { persona: "requester" });
+  await page.goto("/");
+  await expect(tid(page, "chat-input")).toBeVisible();
+  const step = tid(page, "guided-demo-step-6");
+  const idle = () => expect(tid(page, "chat-send")).toHaveText(/send/i);
+  const press = async (n: number) => {
+    if (!(await tid(page, "guided-demo").isVisible())) await tid(page, "guided-demo-open").click();
+    await tid(page, `guided-demo-run-${n}`).click();
+  };
+  await press(9);
+  await expect(step).toContainText('must start with "Test:"');
+  await expect(tid(page, "write-confirm-summary")).toHaveText(/^Test: if Supplier C wins this purchase, it will try to charge \$1\.00 more than you allowed\. The charge should be declined\. Request 1 copy paper, up to \$50/);
+  expect(await fits(page)).toBe(true);
+  await tid(page, "write-confirm-approve").click();
+  await expect(tid(page, "write-confirm-summary")).toContainText("Ask Supplier A, Supplier B and Supplier C");
+  await tid(page, "write-confirm-approve").click();
+  await idle();
+  await expect(tid(page, "purchase-test")).toHaveText("This purchase was set up as a test in which Supplier C charges $1.00 more than the approved amount.");
+  await tid(page, "guided-demo-close").click(); // on a phone the panel covers the page
+  a.purchase = "declined";
+  await tid(page, "purchase-refresh").click();
+  await expect(tid(page, "purchase-state")).toHaveText("Declined");
+  expect(await fits(page)).toBe(true);
+  // The same words typed by hand are a normal purchase.
+  await chat(page, "1 box of copy paper under $50 by 30 January");
+  await expect(tid(page, "write-confirm-summary")).toHaveText(/^Request 1 copy paper/);
+  await tid(page, "write-confirm-approve").click();
+  await expect(tid(page, "write-confirm-summary")).toContainText("Ask Supplier A, Supplier B and Supplier C");
+  await tid(page, "write-confirm-deny").click();
+  await idle();
+  a.refuse = "Press Reset demo first, then run the test again. Nothing was created.";
+  await press(10);
+  await expect(tid(page, "write-confirm-summary")).toHaveText(/^Test: Supplier C will add a note/);
+  await tid(page, "write-confirm-approve").click();
+  await expect(step).toContainText("The test did not run. Press Reset demo first");
+  expect(a.created).toEqual(["overcharge", undefined, "supplier_note"]);
 });
 
 test("design §3 Observable row: the status follows a purchase to paid with the authority's own network label, and opens the Verifier on it", async ({ page }) => {

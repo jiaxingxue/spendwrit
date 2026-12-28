@@ -6,11 +6,13 @@
  * Admission says who is asking; it grants no authority.
  *
  * Checkout writes must also cover `idempotency-key`, so a captured signature cannot be moved to
- * another operation key.
+ * another operation key. A request that asks for a supplier test must cover that header too, so nobody
+ * can add it on the way.
  *
  * ADMISSION = "mock-allow-unsigned" turns the check off; only the local tests set it and no
  * wrangler config does.
  */
+import { DEMO_TEST_HEADER } from "./demo-tests.js";
 import type { KeyDirectoryCache } from "./web-bot-auth/directory.js";
 import { verifyRequest, type AdmissionCode, type NonceClaimer } from "./web-bot-auth/verify.js";
 
@@ -30,7 +32,7 @@ export interface WebBotAuthAdmissionOptions {
 export function webBotAuthAdmission(options: WebBotAuthAdmissionOptions): AdmissionCheck {
   return async (request) => {
     const path = new URL(request.url).pathname;
-    const extraRequired = path.startsWith("/ucp/") ? ["idempotency-key"] : [];
+    const extraRequired = [...(path.startsWith("/ucp/") ? ["idempotency-key"] : []), ...(request.headers.has(DEMO_TEST_HEADER) ? [DEMO_TEST_HEADER] : [])];
     const result = await verifyRequest(request, { ...options, extraRequired });
     return result.ok ? { allowed: true, keyid: result.keyid, agentOrigin: new URL(result.agent).origin } : { allowed: false, code: result.code, detail: result.detail };
   };
