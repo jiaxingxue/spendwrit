@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// size-check: a Tier A PR may change at most 400 lines, not counting
+// size-check: a Tier A PR may change at most 1,500 lines, not counting
 // fixtures and package-lock.json files (build plan: only those two are left
 // out). A binary file counts as BINARY_LINES lines. Tier B PRs (a protected
 // path, a new dependency, a package.json script/workspace/override change, a
-// lockfile package or source change, or the "tier-b" label) may be larger,
-// because Chris reviews them anyway (DECISIONS.md D7).
+// lockfile package or source change, a migration that does more than add, or the
+// "tier-b" label) may be larger, because Chris reviews them anyway (DECISIONS.md D7, D31).
 //
 // Env: EVENT_NAME, BASE_SHA, HEAD_SHA, PR_LABELS (JSON array). Needs full
 // history (actions/checkout fetch-depth: 0).
@@ -15,7 +15,7 @@ import { isPackageJson, workspaceNamesFrom } from "./lib/deps.mjs";
 import { parsePatterns, matchingPatterns } from "./lib/globs.mjs";
 import { envJsonArray, isMain, setOutput, summary } from "./lib/actions.mjs";
 
-export const LIMIT = 400;
+export const LIMIT = 1500;
 
 /** Not counted towards the limit (gitignore-style, see lib/globs.mjs). */
 export const EXCLUDED = ["**/fixtures/**", "**/package-lock.json"];

@@ -210,8 +210,8 @@ you couldn't approve your own gate.
 ## 7. Label and issue
 
 - Create the label `tier-b` (the command is below). Adding it to any PR makes
-  `tier-b-approval` wait for you and lets `size-check` pass a PR over 400 lines
-  (DECISIONS.md D7). Labels can only make a PR stricter.
+  `tier-b-approval` wait for you and lets `size-check` pass a PR over 1,500 lines
+  (DECISIONS.md D7, D31). Labels can only make a PR stricter.
 - **Pin the "Needs Chris" issue** (open it > Pin issue, in the right sidebar).
   The coordinator creates it but can't pin it (no REST endpoint).
 
@@ -280,6 +280,9 @@ you seeing it. So nothing like that ever runs in a job that holds a secret:
   - a lockfile that adds an installed package, or changes the `resolved` host
     or the `integrity` of an existing one, is Tier B (so version bumps are
     Tier B); removing packages is Tier A;
+  - a migration is Tier A only if it is a new file that creates tables or
+    indexes, adds columns or fills a table it creates itself; anything else in
+    `services/*/migrations/` is Tier B (DECISIONS.md D31);
   - a package.json or lockfile the PR doesn't delete but that can't be read
     (for example a fork commit) is Tier B.
 - **Remaining exposure, accepted:** the preview workflow runs the PR's own
@@ -343,7 +346,7 @@ Each `gh secret set` prompts for the value, except `SIM_NETWORK_WEBHOOK_SECRET` 
 from any directory.
 
 ```
-gh label create tier-b --repo jiaxingxue/spendwrit --color B60205 --description "Force Chris's review (tier-b-approval) and allow >400 lines"
+gh label create tier-b --repo jiaxingxue/spendwrit --color B60205 --description "Force Chris's review (tier-b-approval) and allow >1500 lines"
 gh secret set CLOUDFLARE_API_TOKEN --env preview --repo jiaxingxue/spendwrit
 gh secret set CLOUDFLARE_ACCOUNT_ID --env preview --repo jiaxingxue/spendwrit
 gh secret set SESSION_HMAC_KEY --env preview --repo jiaxingxue/spendwrit
