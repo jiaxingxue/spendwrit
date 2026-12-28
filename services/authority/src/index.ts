@@ -33,6 +33,7 @@ import { hmacSessionResolver } from "./session.js";
 import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
 import { SlackApprovals, slackConfigFrom, type SlackEnv } from "./slack.js";
 import { Store } from "./store.js";
+import { pinsFor } from "./supplier-keys.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "./suppliers.js";
 
 /** The one ledger instance; the Supplier Kit reads the same name (services/supplier-kit/src/index.ts). */
@@ -108,7 +109,7 @@ async function supplierClient(env: Env, keys: SigningKeys, agent: HttpsOrigin, p
     console.error("authority: SUPPLIER_MODE is http but", key ? "this request names no supplier origins" : "there is no Web Bot Auth signing key");
     return null;
   }
-  return new HttpSupplierClient({ routes, key: { keyid: key.kid, privateKey: key.privateKey }, agent, now: () => Date.now(), keyCache: supplierKeys });
+  return new HttpSupplierClient({ routes, key: { keyid: key.kid, privateKey: key.privateKey }, agent, now: () => Date.now(), keyCache: supplierKeys, pins: pinsFor(env.DEPLOYMENT) });
 }
 
 const sanctionsFor = (env: Env) => new Sanctions({ db: env.AUTHORITY_DB, now: () => Date.now(), fetch: (url, init) => fetch(url, init) });

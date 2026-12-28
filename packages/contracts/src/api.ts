@@ -54,6 +54,9 @@ export type RequestStatus =
     }
   | { request_id: RequestId; known: false; state: "not_found"; updated_at: Timestamp };
 
+/** What the check of a supplier's signed AgentFacts found. Anything but "valid" makes its quote unusable. */
+export type IdentityCheck = "valid" | "unreadable" | "bad_signature" | "expired" | "wrong_details";
+
 /** schemas/purchase-summary.json: one supplier asked in the newest quote round. */
 export interface PurchaseQuote {
   supplier: Supplier;
@@ -62,6 +65,8 @@ export interface PurchaseQuote {
   total?: Money;
   delivery_by?: IsoDate;
   reason_codes: ReasonCode[];
+  /** Absent when the quote itself was not valid, or came before this check. */
+  identity_check?: IdentityCheck;
 }
 
 /** schemas/purchase-summary.json */

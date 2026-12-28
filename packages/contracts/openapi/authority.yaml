@@ -424,6 +424,7 @@ components:
         entries: { type: integer, minimum: 1 }
         other_names: { type: integer, minimum: 0 }
         failures: { type: integer, minimum: 0, description: "Attempts that failed since the last complete read, and any call still running." }
+        last_error: { type: string, maxLength: 200, description: Why the last of them failed. }
         reading:
           type: object
           description: A new list being read. It is not used before it is complete.

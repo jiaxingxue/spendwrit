@@ -36,6 +36,8 @@ export const TOO_OLD_MS = 47 * HOUR;
 const READ_WITHIN_MS = 20 * HOUR;
 /** After a failure: 5 minutes, 10, 20 and so on, up to two hours. Longer than a part can take. */
 const waitMs = (failures: number) => Math.min(5 * 60_000 * 2 ** Math.min(failures, 10), 2 * HOUR);
+/** The Treasury answers 403 to a request without one, and a Worker sends none by itself. */
+const USER_AGENT = "sanctions-list-reader/1.0";
 const FETCH_TIMEOUT_MS = 20_000;
 /** The real files hold about 19,600 and 20,200. Far fewer means that something else was sent. */
 const LEAST = { entries: 10_000, other_names: 5_000 };
@@ -180,7 +182,7 @@ export class Sanctions {
       const claimed = iso(now + waitMs(since));
       const claim = await db.prepare("UPDATE sanctions_read SET next_at = ?, failures = failures + 1 WHERE id = 1 AND next_at = ? AND failures = ? AND progress_json IS ?").bind(claimed, state.next_at, failures, state.progress_json).run();
       if ((claim.meta.changes ?? 0) === 0) return "idle";
-      const done = (progress: Progress | null, left: number) => db.prepare("UPDATE sanctions_read SET progress_json = ?, next_at = '', failures = ? WHERE id = 1 AND next_at = ?").bind(progress && JSON.stringify(progress), left, claimed);
+      const done = (progress: Progress | null, left: number) => db.prepare("UPDATE sanctions_read SET progress_json = ?, next_at = '', failures = ?, last_error = CASE WHEN ? = 0 THEN NULL ELSE last_error END WHERE id = 1 AND next_at = ?").bind(progress && JSON.stringify(progress), left, left, claimed);
       try {
         if (!p) {
           const names = await this.#names();
@@ -211,7 +213,7 @@ export class Sanctions {
         const before = state.progress_json === null || error instanceof Unusable ? null : (JSON.parse(state.progress_json) as Progress);
         // Starting over waits longer each time too, however many good parts came before.
         const next = before ? claimed : iso(now + waitMs(p?.failed_reads ?? failures));
-        if (state.progress_json !== null) await db.prepare("UPDATE sanctions_read SET progress_json = ?, next_at = ? WHERE id = 1 AND next_at = ?").bind(before && JSON.stringify({ ...before, errors: before.errors + 1 }), next, claimed).run();
+        await db.prepare("UPDATE sanctions_read SET progress_json = ?, next_at = ?, last_error = ? WHERE id = 1 AND next_at = ?").bind(before && JSON.stringify({ ...before, errors: before.errors + 1 }), next, String((error as Error).message).slice(0, 200), claimed).run();
         throw error;
       }
     } catch (error) {
@@ -235,7 +237,7 @@ export class Sanctions {
 
   /** Bytes `first` to `last` of a file. */
   async #ask(file: 0 | 1, first: number, last: number): Promise<Response> {
-    const response = await this.deps.fetch(FILES[file], { headers: { range: `bytes=${first}-${last}` }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const response = await this.deps.fetch(FILES[file], { cache: "no-store", headers: { range: `bytes=${first}-${last}`, "user-agent": USER_AGENT }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (response.status === 206) return response;
     // A whole file, or a web page: too much to read at once. Don't.
     await response.body?.cancel();
@@ -293,7 +295,7 @@ export class Sanctions {
    * name, and nothing about any purchase.
    */
   async status(): Promise<SanctionsListStatus> {
-    const row = await this.deps.db.prepare("SELECT l.checked_at, l.list_date, l.entries, l.other_names, r.failures, json_extract(r.progress_json, '$.started_at') AS started_at, json_extract(r.progress_json, '$.entries') AS entries_read, json_extract(r.progress_json, '$.other_names') AS other_names_read, json_extract(r.progress_json, '$.part_bytes') AS part_bytes FROM sanctions_read r LEFT JOIN sanctions_list l ON l.id = 1 WHERE r.id = 1").first<Pick<ListRow, "list_date" | "entries" | "other_names"> & { checked_at: string | null; failures: number; started_at: string | null; entries_read: number; other_names_read: number; part_bytes: number }>();
+    const row = await this.deps.db.prepare("SELECT l.checked_at, l.list_date, l.entries, l.other_names, r.failures, r.last_error, json_extract(r.progress_json, '$.started_at') AS started_at, json_extract(r.progress_json, '$.entries') AS entries_read, json_extract(r.progress_json, '$.other_names') AS other_names_read, json_extract(r.progress_json, '$.part_bytes') AS part_bytes FROM sanctions_read r LEFT JOIN sanctions_list l ON l.id = 1 WHERE r.id = 1").first<Pick<ListRow, "list_date" | "entries" | "other_names"> & { checked_at: string | null; failures: number; last_error: string | null; started_at: string | null; entries_read: number; other_names_read: number; part_bytes: number }>();
     if (!row) return { source: "OFAC_SDN", status: "missing", failures: 0 };
     const age = row.checked_at === null ? 0 : this.deps.now() - Date.parse(row.checked_at);
     return {
@@ -301,6 +303,7 @@ export class Sanctions {
       status: row.checked_at === null ? "missing" : usable(age) ? "current" : "too_old",
       ...(row.checked_at === null ? {} : { checked_at: row.checked_at, age_minutes: Math.max(0, Math.floor(age / 60_000)), list_date: row.list_date, entries: row.entries, other_names: row.other_names }),
       failures: row.failures,
+      ...(row.last_error === null ? {} : { last_error: row.last_error }),
       ...(row.started_at === null ? {} : { reading: { started_at: row.started_at, entries: row.entries_read, other_names: row.other_names_read, part_bytes: row.part_bytes } })
     };
   }

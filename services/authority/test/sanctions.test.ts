@@ -71,6 +71,8 @@ function treasury() {
       least: { entries: 3, other_names: 2 },
       fetch: async (url, init) => {
         const range = (init.headers as Record<string, string>).range!;
+        // The real one refuses a request without a name for its sender.
+        if (!(init.headers as Record<string, string>)["user-agent"]) return new Response("no", { status: 403 });
         asked.push(range);
         if (site.answer) return site.answer();
         const file = site.files[FILES.indexOf(url as (typeof FILES)[number])]!;
@@ -204,6 +206,7 @@ describe("reading the list", () => {
     }
     expect(t.asked.length).toBeGreaterThan(5);
     expect(t.asked.length).toBeLessThan(20);
+    expect((await t.sanctions.status()).last_error).toBe("the Treasury answered 503");
   });
 
   it("finishes a changed list although every tenth request fails, and forgets those failures", async () => {

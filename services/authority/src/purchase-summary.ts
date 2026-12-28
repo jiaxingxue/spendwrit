@@ -6,7 +6,7 @@
  * Any request ID of the purchase works. The caller needs a session of the same org and demo run;
  * anything else answers 404, like an unknown ID.
  */
-import { CONTRACT_VERSION, type Award, type CurrencyCode, type PurchaseQuote, type PurchaseSummary, type ReasonCode, type ReceiptEvent, type ReceiptId, type SanctionsList } from "@spendwrit/contracts";
+import { CONTRACT_VERSION, type Award, type CurrencyCode, type IdentityCheck, type PurchaseQuote, type PurchaseSummary, type ReasonCode, type ReceiptEvent, type ReceiptId, type SanctionsList } from "@spendwrit/contracts";
 import { ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
 import { signedDeliveryDate } from "./quotes.js";
@@ -25,6 +25,7 @@ interface QuoteRow {
   currency: CurrencyCode | null;
   compliant: number | null;
   reason_codes: string | null;
+  identity_check: IdentityCheck | null;
 }
 
 function toQuote(row: QuoteRow, chosen: string | null, stopped: boolean): PurchaseQuote | null {
@@ -36,6 +37,7 @@ function toQuote(row: QuoteRow, chosen: string | null, stopped: boolean): Purcha
   if (row.state === "sent") return { supplier, status: "waiting", reason_codes };
   if (row.state === "denied") return { supplier, status: "refused", reason_codes: ["QUOTE_REQUEST_DENIED"] };
   const quote: PurchaseQuote = { supplier, status: row.compliant !== 1 ? "excluded" : row.merchant_id === chosen ? "chosen" : "not_chosen", reason_codes };
+  if (row.identity_check !== null) quote.identity_check = row.identity_check;
   // The total is stored only for a quote whose signature was verified, so the date is read only then too.
   if (row.final_total_minor !== null && row.currency !== null) {
     quote.total = { amount_minor: row.final_total_minor, currency: row.currency };
@@ -61,7 +63,7 @@ export async function purchaseSummary(store: Store, receipts: ReceiptLog, person
 
   const rows = (
     await store.db
-      .prepare("SELECT r.request_id, r.merchant_id, r.state, q.jws, q.revised_jws, q.final_total_minor, q.currency, q.compliant, q.reason_codes FROM quote_requests r LEFT JOIN quotes q ON q.quote_request_id = r.quote_request_id WHERE r.request_id = (SELECT request_id FROM quote_requests WHERE requisition_id = ? ORDER BY sent_at DESC, rowid DESC LIMIT 1)")
+      .prepare("SELECT r.request_id, r.merchant_id, r.state, q.jws, q.revised_jws, q.final_total_minor, q.currency, q.compliant, q.reason_codes, q.identity_check FROM quote_requests r LEFT JOIN quotes q ON q.quote_request_id = r.quote_request_id WHERE r.request_id = (SELECT request_id FROM quote_requests WHERE requisition_id = ? ORDER BY sent_at DESC, rowid DESC LIMIT 1)")
       .bind(requisition_id)
       .all<QuoteRow>()
   ).results;

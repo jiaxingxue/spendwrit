@@ -3,7 +3,7 @@
  * returned as prepared statements so the service can commit a whole step in one `batch`
  * (one transaction: all or nothing).
  */
-import type { Category, CurrencyCode, OutcomeLevel, PolicyOutcome, ReasonCode, Requisition, RequestState, Timestamp, WriteAck, WriteAction } from "@spendwrit/contracts";
+import type { Category, CurrencyCode, IdentityCheck, OutcomeLevel, PolicyOutcome, ReasonCode, Requisition, RequestState, Timestamp, WriteAck, WriteAction } from "@spendwrit/contracts";
 import type { DemoTest } from "./demo-tests.js";
 import type { D1DatabaseLike, D1PreparedStatementLike } from "./d1.js";
 import { purchaseCategories } from "./categories.js";
@@ -265,10 +265,12 @@ export class Store {
     compliant: boolean;
     reason_codes: readonly ReasonCode[];
     received_at: Timestamp;
+    identity_check: IdentityCheck | null;
+    agentfacts_jws: string | null;
   }): D1PreparedStatementLike {
     return this.db
-      .prepare("INSERT INTO quotes (quote_request_id, requisition_id, merchant_id, quote_id, quote_hash, jws, revised_jws, revised_quote_hash, final_total_minor, currency, compliant, reason_codes, received_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(q.quote_request_id, q.requisition_id, q.merchant_id, q.quote_id, q.quote_hash, q.jws, q.revised_jws, q.revised_quote_hash, q.final_total_minor, q.currency, q.compliant ? 1 : 0, JSON.stringify(q.reason_codes), q.received_at);
+      .prepare("INSERT INTO quotes (quote_request_id, requisition_id, merchant_id, quote_id, quote_hash, jws, revised_jws, revised_quote_hash, final_total_minor, currency, compliant, reason_codes, received_at, identity_check, agentfacts_jws) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(q.quote_request_id, q.requisition_id, q.merchant_id, q.quote_id, q.quote_hash, q.jws, q.revised_jws, q.revised_quote_hash, q.final_total_minor, q.currency, q.compliant ? 1 : 0, JSON.stringify(q.reason_codes), q.received_at, q.identity_check, q.agentfacts_jws);
   }
 
   async compliantQuoteCount(requisition_id: string): Promise<number> {

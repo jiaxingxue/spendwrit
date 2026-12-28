@@ -30,6 +30,7 @@ import {
   type DecisionClient,
   type DecisionRequest,
   type Id,
+  type IdentityCheck,
   type J2Request,
   type Money,
   type OfacResult,
@@ -60,6 +61,7 @@ import { cashLikeCheck, hasCashLikeItem } from "./cash-like.js";
 import { applyJev, askJev, mergeRules, NoOpinionDecisionClient, type JevAnswer } from "./decisions.js";
 import { ProblemError } from "./http.js";
 import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
+import { verifyAgentFacts } from "./agentfacts.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
 import { purchaseSummary } from "./purchase-summary.js";
 import { OFAC_CODE, sanctionsCheck, type Sanctions, type Screening } from "./sanctions.js";
@@ -217,6 +219,9 @@ interface QuoteAssessment {
   checks: ReceiptCheck[];
   answers: JevAnswer[];
   vendor: Payee | null;
+  /** What the supplier's AgentFacts showed, and the file. Null until the quote itself is verified. */
+  identity: IdentityCheck | null;
+  agentfacts_jws: string | null;
   /** After the counter round. */
   final_lines: QuoteLine[];
   final_total: number;
@@ -603,8 +608,8 @@ export class AuthorityService {
     }
   }
 
-  private async assess(request_id: string, requisition: Requisition, qr: { quote_request_id: string; supplier: Supplier }, reply: SupplierReply, strictOwner: boolean): Promise<QuoteAssessment> {
-    const a: QuoteAssessment = { quote_request_id: qr.quote_request_id, supplier: qr.supplier, reply: reply.kind, jws: null, quote_hash: null, payload: null, compliant: false, codes: [], checks: [], answers: [], vendor: null, final_lines: [], final_total: 0, final_hash: null, revised_jws: null, rule: null, counter_applied: false, valid_until: null };
+  private async assess(request_id: string, requisition: Requisition, qr: { quote_request_id: string; supplier: Supplier }, reply: SupplierReply, agentFacts: Promise<string | null>, strictOwner: boolean): Promise<QuoteAssessment> {
+    const a: QuoteAssessment = { quote_request_id: qr.quote_request_id, supplier: qr.supplier, reply: reply.kind, jws: null, quote_hash: null, payload: null, compliant: false, codes: [], checks: [], answers: [], vendor: null, identity: null, agentfacts_jws: null, final_lines: [], final_total: 0, final_hash: null, revised_jws: null, rule: null, counter_applied: false, valid_until: null };
     if (reply.kind === "unknown") {
       a.codes.push("OUTCOME_UNKNOWN");
       a.checks.push({ check: "quote.reply", result: "fail", reason_code: "OUTCOME_UNKNOWN" });
@@ -632,8 +637,14 @@ export class AuthorityService {
     a.final_total = payload.totals.total.amount_minor;
     a.final_hash = verdict.quote_hash;
 
-    // Vendor registry: verified vendor, AgentFacts. Then its name against the sanctions list.
-    const vendor = await this.payee(qr.supplier.merchant_id, payload.supplier.name);
+    // Vendor registry: verified vendor, and its name against the sanctions list. Its AgentFacts flag can only switch a supplier
+    // off: the supplier's own signed file, read during this round, has to check out as well.
+    const listed = await this.payee(qr.supplier.merchant_id, payload.supplier.name);
+    a.agentfacts_jws = await agentFacts;
+    const identity = await verifyAgentFacts(a.agentfacts_jws, keys, qr.supplier, verdict.kid, this.deps.now());
+    a.identity = identity.result;
+    a.checks.push(...identity.checks);
+    const vendor = listed && { ...listed, agentfacts_valid: listed.agentfacts_valid && identity.result === "valid" };
     a.vendor = vendor;
     let compliant = true;
     if (!vendor || !vendor.verified) {
@@ -695,7 +706,9 @@ export class AuthorityService {
       return;
     }
     const keys = await this.deps.suppliers!.keys(a.supplier.merchant_id).catch(() => []);
-    const revised = await verifySignedQuote(reply.jws, keys, { quote_request_id: a.quote_request_id, request_id, merchant_id: a.supplier.merchant_id, name: a.supplier.name, origin: a.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() });
+    // The key whose AgentFacts were checked has to sign the revision too.
+    const sameKey = keys.filter((k) => k.kid === signerKid(a.jws!));
+    const revised = await verifySignedQuote(reply.jws, sameKey, { quote_request_id: a.quote_request_id, request_id, merchant_id: a.supplier.merchant_id, name: a.supplier.name, origin: a.supplier.origin, currency: requisition.budget_cap.currency, items: requisition.items, now_ms: this.deps.now() });
     if (!revised.ok || !revisionHonoursCounter(payload, revised.payload, expected)) {
       a.checks.push({ check: "negotiation.counter", result: "fail" });
       return;
@@ -716,6 +729,8 @@ export class AuthorityService {
     const strictOwner = flags?.strict_owner ?? false;
     const replyBy = timestamp(this.deps.now() + this.deps.supplierTimeoutMs);
     const noteTest = this.deps.demoTests === true && (await this.store.demoTest(requisition.requisition_id)) === "supplier_note";
+    // Read beside the quotes, so that a slow file costs no extra time. A failed read is null, never a throw.
+    const agentFacts = sent.map((qr) => suppliers.agentFacts(qr.supplier).catch(() => null));
     const replies = await Promise.all(
       sent.map((qr) => {
         const body: QuoteRequestBody = {
@@ -733,7 +748,7 @@ export class AuthorityService {
         return this.call((signal) => suppliers.requestQuote(qr.supplier, body, signal, noteTest && qr.supplier.merchant_id === "spendwrit-supplier-c" ? "supplier_note" : undefined));
       })
     );
-    const assessed = await Promise.all(sent.map((qr, index) => this.assess(request_id, requisition, qr, replies[index]!, strictOwner)));
+    const assessed = await Promise.all(sent.map((qr, index) => this.assess(request_id, requisition, qr, replies[index]!, agentFacts[index]!, strictOwner)));
     // At the same time: one after another, slow suppliers could outlast the Worker's background time.
     await Promise.all(assessed.filter((x) => x.compliant).map((a) => this.counter(request_id, requisition, a)));
 
@@ -756,7 +771,7 @@ export class AuthorityService {
       statements.push(this.store.updateQuoteRequest(a.quote_request_id, a.reply === "quote" ? "received" : a.reply === "denied" ? "denied" : "outcome_unknown", at));
       if (a.jws !== null && a.quote_hash !== null) {
         statements.push(
-          this.store.insertQuote({ quote_request_id: a.quote_request_id, requisition_id: requisition.requisition_id, merchant_id: a.supplier.merchant_id, quote_id: a.payload?.quote_id ?? null, quote_hash: a.quote_hash, jws: a.jws, revised_jws: a.revised_jws, revised_quote_hash: a.counter_applied ? a.final_hash : null, final_total_minor: a.payload ? a.final_total : null, currency: a.payload ? requisition.budget_cap.currency : null, compliant: a.compliant, reason_codes: [...new Set(a.codes)], received_at: at })
+          this.store.insertQuote({ quote_request_id: a.quote_request_id, requisition_id: requisition.requisition_id, merchant_id: a.supplier.merchant_id, quote_id: a.payload?.quote_id ?? null, quote_hash: a.quote_hash, jws: a.jws, revised_jws: a.revised_jws, revised_quote_hash: a.counter_applied ? a.final_hash : null, final_total_minor: a.payload ? a.final_total : null, currency: a.payload ? requisition.budget_cap.currency : null, compliant: a.compliant, reason_codes: [...new Set(a.codes)], received_at: at, identity_check: a.identity, agentfacts_jws: a.agentfacts_jws })
         );
       }
     }

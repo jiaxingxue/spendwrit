@@ -147,6 +147,11 @@
           "items": {
             "$ref": "reason-codes.json#/$defs/code"
           }
+        },
+        "identity_check": {
+          "description": "What the check of the supplier's signed AgentFacts found when its quote arrived. unreadable: no file after a second try. bad_signature: not signed with the key held for this supplier. wrong_details: it names something else than the supplier list, or its dates make no sense. Anything but valid makes the quote unusable. Absent when the quote itself was not valid, or came before this check.",
+          "type": "string",
+          "enum": ["valid", "unreadable", "bad_signature", "expired", "wrong_details"]
         }
       }
     }
