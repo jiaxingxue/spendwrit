@@ -361,6 +361,8 @@ export class Approvals {
     }
     if (method !== "inbox") throw new ProblemError("stepUpRequired", { request_id, detail: "This approval needs the owner's passkey, so it can only be given on the site." });
     if (persona.role !== "owner" || now.reason_codes.includes("SOLO_COOLING_OFF")) throw new ProblemError("stepUpRequired", { request_id, detail: "Approving your own purchase needs a waiting time that this sandbox does not offer. It can still be denied." });
+    // A passkey says who approves, not that anyone asked the supplier about its new payout details.
+    if (now.reason_codes.includes("PAYEE_CHANGE_HOLD")) throw new ProblemError("approvalRefused", { request_id, reason_code: "PAYEE_CHANGE_HOLD", detail: "The supplier's payout details changed, and nobody has confirmed the change. Nothing was approved. It can still be denied." });
     return this.deps.passkeys.verify(persona, row.card.card_id, await cardDigest(row.card), step_up, request_id);
   }
 

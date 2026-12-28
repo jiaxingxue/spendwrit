@@ -40,6 +40,7 @@ export function whyNot(card, persona, decision) {
   if (decision === "approve" && card.gate.step_up_required && persona?.role !== "owner") return persona?.role === "solo_owner"
     ? "Approving your own purchase needs a waiting time as well as a passkey, which this sandbox does not offer. You can still deny it."
     : "Only the owner can approve this one, with a passkey.";
+  if (decision === "approve" && card.gate.reason_codes?.includes("PAYEE_CHANGE_HOLD")) return "The supplier's payout details changed, and nobody has confirmed the change. You can still deny it.";
   return null;
 }
 
@@ -231,12 +232,12 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
           go.disabled = true;
           try { step_up = await passkeys.answer(question); } catch (error) {
             // Nothing was sent. A question can be asked again, so start the step over.
-            if (!item.contains(go)) return;
+            if (!go.isConnected) return;
             confirm(decision);
             say("bad", passkeyProblem(error));
             return;
           }
-          if (!item.contains(go)) return;
+          if (!go.isConnected) return;
         }
         actions.replaceChildren();
         say("plain", "Sending your decision…");

@@ -171,6 +171,19 @@ describe("what a passkey can't do", () => {
     expect(await t.h.count("passkey_approvals")).toBe(0);
   });
 
+  it("release changed payout details that nobody confirmed; a denial works", async () => {
+    const t = await big();
+    t.h.d1.db.exec("UPDATE vendors SET payout_details_changed = 1");
+    const card = await t.buy();
+    expect(card.gate.reason_codes).toEqual(expect.arrayContaining(["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED"]));
+    const device = await PasskeyDevice.make();
+    await t.register(device);
+    expect((await t.approve(card, await t.answer(card, device))).json).toMatchObject({ status: 409, reason_code: "PAYEE_CHANGE_HOLD" });
+    expect(await t.h.count("passkey_approvals")).toBe(0);
+    const deny = { decision: "deny", decision_digest: card.gate.decision_digest };
+    expect((await t.h.call("POST", `/api/approvals/${card.card_id}/decision`, { persona: OWNER, key: requestId(), body: deny })).status).toBe(201);
+  });
+
   it("get past the kill switch, or give a blocked purchase a card", async () => {
     const t = await big();
     const device = await PasskeyDevice.make();
@@ -243,6 +256,18 @@ describe("registering a device", () => {
     const old = (await late.h.call("GET", "/api/passkeys/challenge", { persona: OWNER })).json as unknown as Asked;
     late.h.clock.now += CHALLENGE_TTL_MS;
     expect((await late.h.call("POST", "/api/passkeys", { persona: OWNER, body: await device.registration(old) })).status).toBe(403);
+  });
+
+  it("keeps no questions that nobody answered in time, and keeps the answered ones", async () => {
+    const t = await big();
+    const device = await PasskeyDevice.make();
+    await t.register(device);
+    for (let i = 0; i < 5; i++) await t.h.call("GET", "/api/passkeys/challenge", { persona: OWNER });
+    expect(await t.h.count("passkey_challenges")).toBe(6);
+    t.h.clock.now += CHALLENGE_TTL_MS;
+    await t.h.call("GET", "/api/passkeys/challenge", { persona: OWNER });
+    expect(await t.h.count("passkey_challenges")).toBe(2);
+    expect(await t.h.count("passkeys")).toBe(1);
   });
 
   it("a device that counts its uses must count up", async () => {

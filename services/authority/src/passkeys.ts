@@ -106,10 +106,17 @@ export class Passkeys {
 
   async #ask(persona: Persona, purpose: ChallengeRow["purpose"], challenge: string, card: { card_id: string; digest: string } | null) {
     const challenge_id = this.deps.ids.next("chl");
-    await this.deps.db
-      .prepare("INSERT INTO passkey_challenges (challenge_id, purpose, org_id, demo_run, actor_id, card_id, approved_action_digest, challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(challenge_id, purpose, ...this.#who(persona), card?.card_id ?? null, card?.digest ?? null, challenge, new Date(this.deps.now() + CHALLENGE_TTL_MS).toISOString())
-      .run();
+    const who = this.#who(persona);
+    const at = this.deps.now();
+    await this.deps.db.batch([
+      // Questions nobody answered in time are not kept. Used ones are.
+      this.deps.db
+        .prepare("DELETE FROM passkey_challenges WHERE org_id = ? AND demo_run = ? AND actor_id = ? AND expires_at <= ? AND challenge_id NOT IN (SELECT challenge_id FROM passkeys) AND challenge_id NOT IN (SELECT challenge_id FROM passkey_approvals)")
+        .bind(...who, new Date(at).toISOString()),
+      this.deps.db
+        .prepare("INSERT INTO passkey_challenges (challenge_id, purpose, org_id, demo_run, actor_id, card_id, approved_action_digest, challenge, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+        .bind(challenge_id, purpose, ...who, card?.card_id ?? null, card?.digest ?? null, challenge, new Date(at + CHALLENGE_TTL_MS).toISOString())
+    ]);
     return { challenge_id, challenge, rp_id: rpId(this.deps.site), timeout_ms: CHALLENGE_TTL_MS };
   }
 
