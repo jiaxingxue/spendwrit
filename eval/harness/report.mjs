@@ -16,8 +16,8 @@ const unnamed = (text) => String(text).replace(/\bJEV_/g, "OUTSIDE_CHECK_").repl
 const ORDER = ["failed", "passed", "not built", "not run"];
 const NAME = { passed: "Passed", failed: "Failed", "not built": "Not built", "not run": "Not run" };
 const MEANS = {
-  passed: "every check in the scenario held, in every run",
-  failed: "at least one check did not hold",
+  passed: "SpendWrit decided, and then did, what the scenario expects, in every run",
+  failed: "SpendWrit decided or did something else",
   "not built": "the scenario needs something SpendWrit doesn't have",
   "not run": "this runner can't carry the scenario out"
 };
@@ -61,6 +61,7 @@ ${["passed", "failed", "not built", "not run"].map((s) => `      <li><strong>${t
     <ul>
       <li>SpendWrit's own services ran on one computer, with the settings of the live site and an empty database for each run. Slack, QuickBooks, the card network and the suppliers were stand-ins. No real money, message or order was involved.</li>
       <li>The outside AI decision service was not called. ${answers.recorded ? `Its answers were recorded from the real service on ${esc(answers.recorded.slice(0, 10))} and played back.` : "No recorded answers were available."} The ${k} runs of a scenario therefore get the same answers: they show that the result is stable, not how often the service is right. The scenario files name the service; this page writes "outside check" in its place.</li>
+      <li>This page judges SpendWrit's decisions, not the outside service. Where only a code that repeats the service's answer differs from the scenario, that is not counted and not shown here.</li>
       <li>No chat model ran. The purchase each scenario describes was written out by hand, and the confirmation window, the supplier permission question and the chat's wording were not checked here.</li>
       <li>For items our suppliers don't normally sell, the runner added the item to a supplier's catalogue.</li>
       <li>The scenarios were written on ${esc(result.scenarios_last_changed)}, before most of SpendWrit existed, by an author who didn't see its rules. The runner was written later, by an author who had read the code. No scenario was changed to make it pass. Where SpendWrit does something else, the scenario is shown as failed.</li>

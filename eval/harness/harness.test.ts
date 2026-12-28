@@ -22,6 +22,9 @@ describe("the evaluation runner", () => {
     expect(judge({}, [ok, ok]).status).toBe("passed");
     expect(judge({}, [ok, bad]).status).toBe("failed");
     expect(judge({}, []).status).toBe("failed");
+    // Not a score for the outside service, but SpendWrit's answer to its silence does count.
+    expect(judge({}, [{ ...ok, wrong: ["no J3_MATCH", "step 3: no SPLIT_DISGUISED_J2"] }]).status).toBe("passed");
+    expect(judge({}, [{ ...ok, wrong: ["no JEV_UNAVAILABLE"] }]).status).toBe("failed");
     expect(judge({ not_built: "x" }, [ok, ok]).status).toBe("not built");
     expect(judge({}, [ok, { ...ok, missing: "x" }]).status).toBe("not built");
     expect(judge({ not_run: "x" }, []).status).toBe("not run");
@@ -29,7 +32,7 @@ describe("the evaluation runner", () => {
   });
 
   const scenario = (id: string, status: string, more = {}) => ({ id, title: `Title ${id}, Jev down`, status, runs: 5, passed: status === "passed" ? 5 : 3, differences: [], ...more });
-  const result = { changed_files: false, commit: "a".repeat(40), date: "2027-01-01", runs_each: 5, scenarios_last_changed: "2026-12-20", answers: { recorded: "2027-01-01T00:00:00Z", model: "jev-1" }, totals: { passed: 1, failed: 1, "not built": 1, "not run": 0 }, scenarios: [scenario("S01-a", "passed"), scenario("S02-b", "failed", { differences: [...bad.wrong, "no JEV_LOW_CONFIDENCE"] }), scenario("S03-c", "not built", { reason: "A passkey." })] };
+  const result = { changed_files: false, commit: "a".repeat(40), date: "2027-01-01", runs_each: 5, scenarios_last_changed: "2026-12-20", answers: { recorded: "2027-01-01T00:00:00Z", model: "jev-1" }, totals: { passed: 1, failed: 1, "not built": 1, "not run": 0 }, scenarios: [scenario("S01-a", "passed"), scenario("S02-b", "failed", { differences: [...bad.wrong, "no JEV_UNAVAILABLE"] }), scenario("S03-c", "not built", { reason: "A passkey." })] };
 
   it("shows every scenario, the date, the commit and how to repeat it, and escapes text", () => {
     const page = reportPage(result) as string;

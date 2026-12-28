@@ -31,13 +31,21 @@ export function loadSuite() {
   });
 }
 
+/**
+ * Codes that only repeat what the outside service answered. Chris, 28 Dec: publish whether SpendWrit's final
+ * decision was right, nothing that scores the service. So these don't count towards a status, and the
+ * differences are kept apart. "It's down" is not one of them: how SpendWrit takes that is its own decision.
+ */
+const aboutService = (d) => /\bJ[1-6]_|_J[1-6]\b|\bJEV_LOW_CONFIDENCE\b/.test(d);
+const ours = (run) => run.wrong.filter((d) => !aboutService(d));
+
 /** One status per scenario. "not built" and "not run" win over any result, so neither can read as passed. */
 export function judge(plan, runs) {
   if (plan.not_run) return { status: "not run", reason: plan.not_run };
   const missing = plan.not_built ?? runs.find((r) => r.missing)?.missing;
   if (missing) return { status: "not built", reason: missing };
   if (runs.some((r) => r.unanswered > 0)) return { status: "not run", reason: "There is no recorded answer for a question this scenario asks the outside check." };
-  return { status: runs.length > 0 && runs.every((r) => r.wrong.length === 0) ? "passed" : "failed" };
+  return { status: runs.length > 0 && runs.every((r) => ours(r).length === 0) ? "passed" : "failed" };
 }
 
 export async function runSuite({ runs = 5, only = null, answers, atOnce = 3, log = () => {} }) {
@@ -58,8 +66,9 @@ export async function runSuite({ runs = 5, only = null, answers, atOnce = 3, log
     const { status, reason } = judge(plan, results);
     return {
       id: scenario.id, title: scenario.title, category: scenario.category, status, ...(reason ? { reason } : {}),
-      runs: results.length, passed: status === "passed" || status === "failed" ? results.filter((r) => r.wrong.length === 0).length : 0,
-      differences: status === "failed" ? [...new Set(results.flatMap((r) => r.wrong))] : [],
+      runs: results.length, passed: status === "passed" || status === "failed" ? results.filter((r) => ours(r).length === 0).length : 0,
+      differences: status === "failed" ? [...new Set(results.flatMap(ours))] : [],
+      service_codes: [...new Set(results.flatMap((r) => r.wrong.filter(aboutService)))],
       observed: results.map((r) => r.observed)
     };
   });
@@ -79,7 +88,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
     runs_each: Number(arg("--runs", "5")),
     scenarios_sha256: createHash("sha256").update(Buffer.concat(files)).digest("hex"),
     scenarios_last_changed: git("log", "-1", "--format=%as", "--", "eval/fixtures/scenarios"),
-    answers: { recorded: recordings.recorded ?? null, model: recordings.model ?? null },
+    answers: { recorded: recordings.recorded ?? null },
     totals: Object.fromEntries(["passed", "failed", "not built", "not run"].map((s) => [s, scenarios.filter((x) => x.status === s).length])),
     scenarios,
     synthetic: true

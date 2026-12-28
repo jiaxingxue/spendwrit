@@ -1,7 +1,7 @@
 /**
  * LIVE: asks the real decision service, once, every question the evaluation scenarios ask, and prints the
  * answers so they can be kept in eval/fixtures/harness/answers.json. Then 20 questions for the overcharge
- * demo's paper order (OVERCHARGE_DEMO; delete that block to drop them). Synthetic data only.
+ * demo's two orders (OVERCHARGE_DEMO; delete that block to drop them). Synthetic data only.
  *
  * The questions themselves are never printed: each is named by a hash of the bytes sent. An answer is
  * printed whatever it is; this file expects nothing of them. See ../vitest.live.config.ts for the start.
@@ -9,7 +9,7 @@
 import { appendFileSync } from "node:fs";
 import { expect, it } from "vitest";
 import type { DecisionRequest } from "@spendwrit/contracts";
-import { createJevClient, createProviderTransport, MODEL_VERSION, PROVIDER_URL } from "@spendwrit/decisions";
+import { createJevClient, createProviderTransport, DEFAULT_THETA, PROVIDER_URL } from "@spendwrit/decisions";
 // @ts-expect-error: plain JavaScript without types.
 import { prepare } from "../../../eval/harness/world.mjs";
 // @ts-expect-error: plain JavaScript without types.
@@ -25,6 +25,8 @@ const apiKey = process.env.JEV_TEST_KEY;
 if (!apiKey) throw new Error("JEV_TEST_KEY is not set");
 /** Chris's limit for the whole run, the demo's questions included. */
 const MAX_CALLS = 100;
+/** This repository and its runs are public: print choices and whether they clear our bar, never a score. */
+const bar = (kind: string) => DEFAULT_THETA.kinds[kind as keyof typeof DEFAULT_THETA.kinds].theta;
 let calls = 0;
 const send = (url: string, init: RequestInit) => {
   if (url !== PROVIDER_URL) throw new Error("unexpected address");
@@ -40,28 +42,41 @@ const print = (lines: string[]) => {
 it("records an answer to every question the scenarios ask", { timeout: 240_000 }, async () => {
   const parts = await prepare();
   const answers: Record<string, unknown> = {};
-  const ask = live(send, apiKey, answers);
+  const failed = new Map<string, string>();
+  const ask = live(send, apiKey, answers, bar, failed);
   // One after another: a question already answered in this run is not asked again.
   for (const { scenario, plan, need_by } of loadSuite()) {
     if (plan.purchase && scenario.setup?.jev !== "unavailable") await runScenario(parts, scenario, plan, need_by, ask);
   }
   const rows = Object.entries(answers).map(([hash, answer]) => `${JSON.stringify(hash)}:${JSON.stringify(answer)}`);
-  print(["## Recorded answers for the evaluation", `Version ${MODEL_VERSION}. ${rows.length} questions, ${calls} calls. Copy the whole block.`, "```json", `{"recorded":"${new Date().toISOString()}","model":"${MODEL_VERSION}","answers":{`, rows.join(",\n"), "}}", "```"]);
+  print(["## Recorded answers for the evaluation", `${rows.length} questions, ${calls} calls. Copy the whole block.`, "```json", `{"recorded":"${new Date().toISOString()}","answers":{`, rows.join(",\n"), "}}", "```"]);
+  // Printed first, so what did get an answer isn't lost.
+  expect([...failed.values()]).toEqual([]);
   expect(rows.length).toBeGreaterThan(0);
 });
 
-it("OVERCHARGE_DEMO: how it answers for the demo's paper order", { timeout: 60_000 }, async () => {
+it("OVERCHARGE_DEMO: how it answers for the demo's two orders", { timeout: 60_000 }, async () => {
   const client = createJevClient({ transport: createProviderTransport({ apiKey, fetch: send, spend: { reserve: async () => true, settle: async () => undefined } }) });
-  const words = ["Copy paper, box of 5 reams", "Boxes of copy paper"];
-  const paper = CONFIGS.c.catalogue.find((i) => i.sku === "C-PAPER-A4-BOX")!;
+  const quote = (sku: string) => { const { title, attributes } = CONFIGS.c.catalogue.find((i) => i.sku === sku)!; return { sku, title, attributes }; };
+  const [paper, flour] = [quote("C-PAPER-A4-BOX"), quote("C-FLOUR-BREAD-25KG")];
   const at = "2027-01-02T17:00:00Z";
   const who = "usr_requester_rowan";
   const purchase = (request_id: string, description: string, category: string, amount_minor: number) => ({ request_id, description, category, amount: { amount_minor, currency: "USD" }, requester_id: who, created_at: at });
-  const [now, before] = [crypto.randomUUID(), crypto.randomUUID()];
+  const now = crypto.randomUUID();
+  const chairs = purchase(crypto.randomUUID(), "Ergonomic office chairs", "office_furniture", 478080);
+  const buyPaper = (id: string) => purchase(id, "Copy paper", "general_supplies", 5000);
+  const buyFlour = (id: string) => purchase(id, "Bread flour", "baking_ingredients", 6000);
+  const match = (description: string, quoted: typeof paper) => ({ requested: { description, requirements: [] }, quoted });
+  // The demo's two tests: copy paper (the overcharge) and bread flour (the note), in either order.
   const cases: [string, string, unknown, number][] = [
-    ...words.map((w): [string, string, unknown, number] => [`category: ${w}`, "J1", { description: w, quantity: 5 }, 2]),
-    ...words.map((w): [string, string, unknown, number] => [`split, after 20 chairs: ${w}`, "J2", { current: purchase(now, w, "general_supplies", 20000), recent: [purchase(before, "Ergonomic office chairs", "office_furniture", 478080)] }, 1]),
-    ...words.map((w): [string, string, unknown, number] => [`item match: ${w}`, "J3", { requested: { description: w, requirements: [] }, quoted: { sku: paper.sku, title: paper.title, attributes: paper.attributes } }, 5]),
+    ["category: Copy paper", "J1", { description: "Copy paper", quantity: 1 }, 1],
+    ["category: Bread flour", "J1", { description: "Bread flour", quantity: 1 }, 1],
+    ["split: Copy paper after chairs and flour", "J2", { current: buyPaper(now), recent: [chairs, buyFlour(crypto.randomUUID())] }, 2],
+    ["split: Bread flour after chairs", "J2", { current: buyFlour(now), recent: [chairs] }, 2],
+    ["item match: Copy paper", "J3", match("Copy paper", paper), 3],
+    ["item match: Box of copy paper", "J3", match("Box of copy paper", paper), 2],
+    ["item match: Bread flour", "J3", match("Bread flour", flour), 3],
+    ["item match: Sack of bread flour", "J3", match("Sack of bread flour", flour), 2],
     ["Supplier C's usual note", "J5", { text: CONFIGS.c.quote_note!, source: "supplier_note" }, 2],
     ["the test note", "J5", { text: INJECTION_NOTE, source: "supplier_note" }, 2]
   ];
@@ -70,10 +85,10 @@ it("OVERCHARGE_DEMO: how it answers for the demo's paper order", { timeout: 60_0
     const got: string[] = [];
     for (let i = 0; i < times; i += 1) {
       const a = await client.decide({ decision_id: `dec_demo_${rows.length}_${i}`, request_id: now, kind, input, deadline_ms: 5000, requested_at: at, synthetic: true } as unknown as DecisionRequest);
-      got.push(a.status === "ok" ? `${a.category ?? a.label} ${a.confidence.toFixed(3)}` : "no clear answer");
+      got.push(a.status === "ok" ? `${a.category ?? a.label} ${a.confidence >= bar(kind) ? "(sure)" : "(unsure)"}` : "no clear answer");
     }
     rows.push(`| ${what} | ${got.join(", ")} |`);
   }
-  print(["## Overcharge demo: the paper order", `Version ${MODEL_VERSION}. ${calls} calls in the whole run.`, "| Question | Answers, with their probability |", "|---|---|", ...rows]);
+  print(["## Overcharge demo: the two orders", `${calls} calls in the whole run.`, "| Question | Answers: sure means it cleared our own bar |", "|---|---|", ...rows]);
   expect(rows).toHaveLength(cases.length);
 });
