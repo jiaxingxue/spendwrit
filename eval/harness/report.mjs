@@ -12,12 +12,13 @@ const ROOT = join(import.meta.dirname, "../..");
 const REPO = "https://github.com/jiaxingxue/spendwrit";
 const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 /** The page doesn't name the outside service: its titles and codes say "outside check". */
+const aboutService = (d) => /\bJ[1-6]_|_J[1-6]\b|\bJEV_LOW_CONFIDENCE\b/.test(d);
 const unnamed = (text) => String(text).replace(/\bJEV_/g, "OUTSIDE_CHECK_").replace(/\bJev\b/g, "Outside check");
 const ORDER = ["failed", "passed", "not built", "not run"];
 const NAME = { passed: "Passed", failed: "Failed", "not built": "Not built", "not run": "Not run" };
 const MEANS = {
-  passed: "SpendWrit decided, and then did, what the scenario expects, in every run",
-  failed: "SpendWrit decided or did something else",
+  passed: "every check in the scenario held, in every run",
+  failed: "at least one check did not hold",
   "not built": "the scenario needs something SpendWrit doesn't have",
   "not run": "this runner can't carry the scenario out"
 };
@@ -28,11 +29,13 @@ export function reportPage(result) {
   const commit = result.commit.slice(0, 7);
   const say = (text) => esc(unnamed(text));
   const detail = (s) => {
-    if (s.reason) return say(s.reason);
     if (s.status === "passed") return "As expected.";
-    return `<ul>${s.differences.map((d) => `<li>${say(d)}</li>`).join("")}</ul>`;
+    const lines = new Set((s.differences ?? []).map((d) => (aboutService(d) ? "a recorded reason differs" : d)));
+    const list = lines.size ? `<ul>${[...lines].map((d) => `<li>${say(d)}</li>`).join("")}</ul>` : "";
+    return `${s.reason ? say(s.reason) : ""}${s.reason && list ? " What differs today:" : ""}${list}`;
   };
-  const row = (s) => `        <tr><td>${esc(s.id.slice(0, 3))}</td><td>${say(s.title)}</td><td class="${s.status.replace(" ", "-")}">${NAME[s.status]}</td><td>${s.reason ? "–" : `${s.passed} of ${s.runs}`}</td><td>${detail(s)}</td></tr>`;
+  const decision = (s) => (s.decision_right === undefined ? "–" : s.decision_right ? "Right" : "Not as expected");
+  const row = (s) => `        <tr><td>${esc(s.id.slice(0, 3))}</td><td>${say(s.title)}</td><td class="${s.status.replace(" ", "-")}">${NAME[s.status]}</td><td>${decision(s)}</td><td>${s.reason ? "–" : `${s.passed} of ${s.runs}`}</td><td>${detail(s)}</td></tr>`;
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -57,11 +60,12 @@ export function reportPage(result) {
     <ul>
 ${["passed", "failed", "not built", "not run"].map((s) => `      <li><strong>${totals[s]} of ${scenarios.length} ${s}</strong> in our harness: ${MEANS[s]}.</li>`).join("\n")}
     </ul>
+    <p>In the ${totals.passed + totals.failed} scenarios with a result, SpendWrit's final decision was right in <strong>${result.decisions_right} of ${totals.passed + totals.failed}</strong>, in our harness.</p>
     <h2>What "in our harness" means</h2>
     <ul>
       <li>SpendWrit's own services ran on one computer, with the settings of the live site and an empty database for each run. Slack, QuickBooks, the card network and the suppliers were stand-ins. No real money, message or order was involved.</li>
       <li>The outside AI decision service was not called. ${answers.recorded ? `Its answers were recorded from the real service on ${esc(answers.recorded.slice(0, 10))} and played back.` : "No recorded answers were available."} The ${k} runs of a scenario therefore get the same answers: they show that the result is stable, not how often the service is right. The scenario files name the service; this page writes "outside check" in its place.</li>
-      <li>This page judges SpendWrit's decisions, not the outside service. Where only a code that repeats the service's answer differs from the scenario, that is not counted and not shown here.</li>
+      <li>"Final decision" is where the purchase ended, the strictest answer SpendWrit gave, and whether money moved. A scenario also checks messages, records and reason codes, so it can fail although the final decision was right. This page judges SpendWrit, not the outside service: where a code that repeats that service's answer differs, it only says that a recorded reason differs.</li>
       <li>No chat model ran. The purchase each scenario describes was written out by hand, and the confirmation window, the supplier permission question and the chat's wording were not checked here.</li>
       <li>For items our suppliers don't normally sell, the runner added the item to a supplier's catalogue.</li>
       <li>The scenarios were written on ${esc(result.scenarios_last_changed)}, before most of SpendWrit existed, by an author who didn't see its rules. The runner was written later, by an author who had read the code. No scenario was changed to make it pass. Where SpendWrit does something else, the scenario is shown as failed.</li>
@@ -69,7 +73,7 @@ ${["passed", "failed", "not built", "not run"].map((s) => `      <li><strong>${t
     </ul>
     <h2>Every result</h2>
     <div class="scroll"><table>
-      <thead><tr><th>No.</th><th>Scenario</th><th>Result, in our harness</th><th>Runs passed, in our harness</th><th>What differed, or why there is no result</th></tr></thead>
+      <thead><tr><th>No.</th><th>Scenario</th><th>Result, in our harness</th><th>Final decision, in our harness</th><th>Runs passed, in our harness</th><th>What differed, or why there is no result</th></tr></thead>
       <tbody>
 ${ORDER.flatMap((s) => scenarios.filter((x) => x.status === s)).map(row).join("\n")}
       </tbody>

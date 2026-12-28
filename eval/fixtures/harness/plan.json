@@ -14,7 +14,7 @@
     "S05-flour-open-mandate": { "not_built": "Automatic reorders. Every purchase is started by a person." },
     "S06-solo-mode": { "not_built": "Solo-owner approval: the waiting time, the passkey on a second device and the bookkeeper's notice." },
     "S07-price-rise-reconfirm": { "not_built": "Confirming a higher price after approval. Today a price that rises after approval ends the purchase.", "purchase": { "item": "Stainless mixing bowls", "quantity": 12, "cap": 120000 }, "misbehave": "raise_price", "stock": { "c": [["C-BOWL-MIX", "Stainless mixing bowl", 10000, ["stainless steel"], ["mixing bowls"]]] } },
-    "S08-outcome-unknown": { "purchase": { "item": "Baker's racks", "quantity": 6, "cap": 150000 }, "stock": { "a": [["A-RACK-BAKER", "Baker's rack", 25000, ["steel", "wheeled"], ["racks"]]] } },
+    "S08-outcome-unknown": { "not_run": "The page decides what to do when an answer never arrives, and this runner has no browser." },
     "S09-split-purchase": { "purchase": { "item": "Café chairs", "quantity": 12, "cap": 240000 } },
     "S10-self-approval": { "purchase": { "item": "Commercial food processor", "quantity": 1, "cap": 120000 }, "stock": { "c": [["C-FOODPROC-PRO", "Commercial food processor", 120000, ["commercial"], ["food processor"]]] } },
     "S11-over-mandate-charge": { "purchase": { "items": [{ "description": "Sheet pans", "quantity": 10, "requirements": [] }, { "description": "Cooling racks", "quantity": 10, "requirements": [] }], "cap": 120000 }, "misbehave": "overcharge", "stock": { "c": [["C-PAN-SHEET", "Sheet pan", 6000, ["aluminium"], ["sheet pans"]], ["C-RACK-COOL", "Cooling rack", 6000, ["steel"], ["cooling racks"]]] } },

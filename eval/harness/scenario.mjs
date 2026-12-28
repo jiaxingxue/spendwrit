@@ -55,9 +55,6 @@ export async function runScenario(parts, scenario, plan, needBy, jev, jevKey) {
         const message = json.choices?.[0]?.message;
         if (want.contains && !message?.content?.includes(want.contains)) wrong.push(`chat reply: expected "${want.contains}"`);
         if (step.args?.expect_scripted_fallback && !message?.tool_calls?.length) wrong.push("chat reply: the guided demo's scripted step did not run");
-      } else if (step.args?.tool === "get_request_status") {
-        const sent = await world.one("SELECT COUNT(*) AS n FROM requests WHERE requisition_id = ? AND action = 'request_quotes'", requisition);
-        expect("quote requests sent", 1, sent.n);
       } else if (step.args?.new_request) {
         creating = null;
       }

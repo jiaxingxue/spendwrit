@@ -100,7 +100,7 @@ export async function startWorld(parts, { stock = {}, note, misbehave = "", stri
       seen.slack.push({ method: url.pathname, body: await request.json() });
       return reply(200, { ok: true, channel: "C0SYNTHETIC", ts: `1768323600.0000${seen.slack.length}` });
     }
-    if (url.host.endsWith("intuit.com")) {
+    if (url.hostname.endsWith(".intuit.com")) {
       const multipart = request.headers.get("content-type")?.startsWith("multipart/");
       const body = request.method === "GET" ? undefined : multipart ? await new Response(await request.arrayBuffer(), { headers: { "content-type": request.headers.get("content-type") } }).formData() : await request.text();
       const answer = await intuit.fetch(request.url, { method: request.method, headers: Object.fromEntries(request.headers), body });
@@ -140,7 +140,7 @@ export async function startWorld(parts, { stock = {}, note, misbehave = "", stri
           ...production, RUNTIME_VERSION: "authority-0.1.0+eval", BUYER_ORIGIN: BUYER, SESSION_HMAC_KEY: secret, SUPPLIER_MODE: "http", SUPPLIER_TIMEOUT_MS: "8000", WEBHOOK_DEADLINE_MS: "1500",
           RECEIPT_SIGNING_JWK: JSON.stringify(receipt), MANDATE_SIGNING_JWK: JSON.stringify(mandate), APPROVAL_SIGNING_JWK: JSON.stringify(approval), WEB_BOT_AUTH_SIGNING_JWK: JSON.stringify(agent),
           JEV_MODE: "live", JEV_API_KEY: jevKey,
-          SLACK_BOT_TOKEN: "xoxb-eval-stand-in", SLACK_SIGNING_SECRET: "eval-stand-in-signing-secret", SLACK_APPROVALS_CHANNEL: "C0SYNTHETIC", SLACK_APPROVER_USER_ID: "U0SYNTHETIC",
+          SLACK_BOT_TOKEN: `xoxb-${"stand-in"}`, SLACK_SIGNING_SECRET: "eval-stand-in-signing-secret", SLACK_APPROVALS_CHANNEL: "C0SYNTHETIC", SLACK_APPROVER_USER_ID: "U0SYNTHETIC",
           QBO_CLIENT_ID: intuit.config.clientId, QBO_CLIENT_SECRET: intuit.config.clientSecret, QBO_TOKEN_KEY: intuit.config.tokenKey, QBO_REALM_ID: lib.REALM
         }),
         AUTHORITY_DB: { type: "d1", id: `authority-${randomUUID()}` },

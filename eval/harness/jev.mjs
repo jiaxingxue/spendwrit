@@ -47,6 +47,7 @@ export const live = (send, key, kept, bar, failed) => async (body, hash, seen) =
       if (res.status !== 200) throw new Error(`status ${res.status}`);
       const { model, answers } = await res.json();
       if (model !== JSON.parse(body).model) throw new Error("another version answered");
+      for (const { choice, probabilities } of Object.values(answers)) if (!(probabilities?.[choice] >= 0 && probabilities[choice] <= 1)) throw new Error("unusable answer");
       kept[hash] = { kind, answers: Object.fromEntries(Object.entries(answers).map(([q, { choice, probabilities }]) => [q, { choice, sure: probabilities[choice] >= bar(kind) }])) };
     } catch (error) {
       failed.set(hash, `${kind}: ${error.message}`);
