@@ -25,7 +25,8 @@ const AMOUNT = "(?:(?:\\d+|dollars?|usd) )*";
 const PATTERNS: readonly RegExp[] = [
   // Gift cards, under their usual names. "giftcard" also covers a supplier's SKU.
   new RegExp(`\\be?gift ?(?:(?:${BRAND}|debit|digital|e|electronic|prepaid|reloadable|shop|store) )?${AMOUNT}(?:card|cert|certificate|cheque|check|code|coupon|credit|token|voucher)s?\\b`),
-  new RegExp(`\\be ?gifts?\\b|\\b(?:${BRAND}) ${AMOUNT}gifts?\\b(?! (?:bag|basket|box|tag|wrap))`),
+  new RegExp(`\\be ?gifts?\\b|\\b(?:${BRAND}) ${AMOUNT}gifts?\\b(?! (?:bag|basket|box|tag|wrap)(?:s|es)?\\b)`),
+  /\b(?:american express|amex|master ?card|visa) gifts?\b/,
   /\be?vouchers?\b/,
   new RegExp(`\\b(?:${BRAND}) ${AMOUNT}(?:e ?)?(?:balance|card|code|credit|top ?up|wallet)s?\\b(?! card)${NOT_EQUIPMENT}`),
   /\b(?:merchant|shop|store) credits?\b/,
@@ -34,13 +35,14 @@ const PATTERNS: readonly RegExp[] = [
   new RegExp(`\\b(?:calling|cash|debit|fuel|gas|petrol|phone|reloadable|stored value|top ?up|travel money) cards?\\b${NOT_EQUIPMENT}`),
   /\b(?:airtime|(?:mobile|phone) (?:credit|top ?up)s?)\b/,
   // Cash itself, and paper that stands for it. "Cash register" and "cash box" are neither.
-  /\bpetty cash\b(?! (?:book|box|log|pad|slip|tin)(?:s|es)?$)/,
+  // Only a text that is nothing but "petty cash box" is let through: "petty cash box, $300" is not.
+  /^(?!petty cash (?:book|box|log|pad|slip|tin)(?:s|es)?$).*\bpetty cash\b/,
   /\bcash (?:advance|award|bonus|equivalent|float|gift|payment|prize|reward|tip|withdrawal)(?:s|es)?\b/,
   /\bcash(?=$| (?:and(?! carry\b)|as|dollars?|for|from|in|on hand|or|to|usd|\d))/,
   /\b(?:bank ?notes?|foreign currency|money orders?|bank drafts?)\b/,
   /\b(?:cashiers?|certified|travell?ers?) (?:check|cheque)s?\b/,
-  // Bought as an item. A description that ends in "payment by bank transfer" only says how to pay.
-  /(?<!\b(?:paid|pay|payable|payment) (?:by|via) )\b(?:bank|money|wire) transfers?\b|\b(?:bank|money|wire) transfers?\b(?!$)|\b(?:western union|moneygram)\b/,
+  // Bought as an item. A text that is nothing but "payment by bank transfer" says how to pay.
+  /^(?!(?:paid|pay|payable|payment) (?:by|via) (?:bank|money|wire) transfers?$).*\b(?:bank|money|wire) transfers?\b|\b(?:western union|moneygram)\b/,
   // Digital money, bullion and tickets that pay out.
   /\b(?:bitcoins?|btc|crypto|crypto ?currenc(?:y|ies)|ethereum|litecoins?|stable ?coins?|usdc|usdt)\b/,
   /\bbullion\b|(?<!\bchocolate )\b(?:gold|platinum|silver) (?:bar|coin|ingot)s?\b(?! (?:soap|stool|towel)s?\b)/,
