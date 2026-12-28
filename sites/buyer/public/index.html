@@ -36,7 +36,13 @@
     <div class="session-strip">
       <p class="persona-line">Current persona: <strong data-testid="persona-current">requester</strong></p>
       <p class="session-line" data-testid="persona-session" role="status">Session: not checked yet.</p>
-      <details class="about" data-testid="about-demo">
+      <details class="about" name="under-header" data-testid="session-details">
+        <summary>Technical details</summary>
+        <div class="about-body">
+          <p>The authority signs your session and keeps your demo in its own sandbox run. Run ID: <code data-testid="persona-run">none yet</code></p>
+        </div>
+      </details>
+      <details class="about" name="under-header" data-testid="about-demo">
         <summary>About this demo</summary>
         <div class="about-body">
           <p>All people, suppliers, prices and orders here are synthetic. No real money moves here.</p>

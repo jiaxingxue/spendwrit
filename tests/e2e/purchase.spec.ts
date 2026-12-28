@@ -360,6 +360,23 @@ for (const [width, side] of [[1440, true], [1440, false], [1280, true], [1280, f
   });
 }
 
+test("@phone the line under the header says who is signed in in plain words; the run ID is under Technical details", async ({ page }) => {
+  await isolate(page, [{ text: "Hello." }]);
+  await authority(page);
+  await page.goto("/");
+  const line = tid(page, "persona-session");
+  await expect(line).toHaveText("Signed in as manager (synthetic). This is your own private demo; other visitors can't see it.");
+  await expect(tid(page, "persona-run")).toBeHidden();
+  await tid(page, "session-details").locator("summary").click();
+  await expect(tid(page, "persona-run")).toHaveText("run_test");
+  await tid(page, "persona-switch").selectOption("requester");
+  await expect(line).toContainText("Signed in as requester (synthetic).");
+  // One of the two sections is open at a time, so they never cover each other.
+  await tid(page, "about-demo").locator("summary").click();
+  await expect(tid(page, "persona-run")).toBeHidden();
+  expect(await fits(page)).toBe(true);
+});
+
 test("@phone Start the guided demo opens the panel", async ({ page }) => {
   await isolate(page, [{ text: "Hello." }]);
   await authority(page);
