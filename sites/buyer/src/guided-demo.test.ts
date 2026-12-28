@@ -83,12 +83,13 @@ function fakePage() {
   const select = { value: "requester", addEventListener: (t: string, f: () => void) => void (listeners[t] = f) };
   const current = { textContent: "", dataset: {} as Record<string, string> };
   const line = { textContent: "" };
-  const els: Record<string, unknown> = { '[data-testid="persona-switch"]': select, '[data-testid="persona-current"]': current, '[data-testid="persona-session"]': line };
+  const run = { textContent: "none yet" };
+  const els: Record<string, unknown> = { '[data-testid="persona-switch"]': select, '[data-testid="persona-current"]': current, '[data-testid="persona-session"]': line, '[data-testid="persona-run"]': run };
   const doc = { querySelector: (q: string) => els[q] ?? null };
   const store = new Map<string, string>();
   const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
   const change = (value: string) => { select.value = value; listeners.change?.(); };
-  return { doc, storage, select, current, line, change, store };
+  return { doc, storage, select, current, line, run, change, store };
 }
 
 const view = (persona: string, run = "run_a") => ({ persona, display_name: `${persona} (synthetic)`, demo_run: run });
@@ -113,7 +114,8 @@ describe("persona switch on the authority's signed session", () => {
     expect(a.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /api/session", "POST /api/session"]);
     expect(a.calls[1]!.body).toEqual({ persona: "requester" });
     expect(p.current).toMatchObject({ textContent: "requester", dataset: { session: "signed" } });
-    expect(p.line.textContent).toMatch(/signed by the authority for requester \(synthetic\)/);
+    expect(p.line.textContent).toBe("Signed in as requester (synthetic). This is your own private demo; other visitors can't see it.");
+    expect(p.run.textContent).toBe("run_a"); // under Technical details, not in the line
   });
 
   it("reads an existing signed session (the persona comes from the authority, not storage)", async () => {
@@ -190,6 +192,7 @@ describe("persona switch on the authority's signed session", () => {
     const after = await sw.reset();
     expect(a.calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /api/session", "POST /api/session/reset", "POST /api/session"]);
     expect(after).toMatchObject({ persona: "requester", demo_run: "run_b" });
+    expect(p.run.textContent).toBe("run_b");
     expect(p.current.textContent).toBe("requester");
   });
 
@@ -232,6 +235,7 @@ describe("persona switch on the authority's signed session", () => {
     await sw.set("owner");
     expect(p.current).toMatchObject({ textContent: "unknown", dataset: { session: "unknown" } });
     expect(p.line.textContent).toMatch(/Reload the page before submitting anything/);
+    expect(p.run.textContent).toBe("none yet");
   });
 });
 
