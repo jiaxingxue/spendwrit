@@ -157,6 +157,20 @@ describe("an approval over $5,000", () => {
   });
 });
 
+describe("a gift card under $500", () => {
+  it("goes to the owner, and is approved with the passkey only", async () => {
+    const t = await big();
+    const card = await t.buy({ items: [{ description: "$50 gift cards for staff", quantity: 1, requirements: [] }], budget_cap: { amount_minor: 45_000, currency: "USD" }, need_by: "2027-01-30" });
+    expect(card).toMatchObject({ signed_fields: { amount: { amount_minor: 24_900 } }, gate: { outcome: "NEEDS_OWNER", required_approver_role: "owner", step_up_required: true, reason_codes: expect.arrayContaining(["CASH_LIKE_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED"]) } });
+    const device = await PasskeyDevice.make();
+    await t.register(device);
+    expect((await t.approve(card)).json).toMatchObject(REFUSED);
+    expect((await t.approve(card, await t.answer(card, device), MANAGER)).status).toBe(403);
+    expect(await t.approve(card, await t.answer(card, device))).toMatchObject({ status: 201, json: { state: "approved" } });
+    expect(t.h.receipts.records.findLast((r) => r.event === "approval_decided")).toMatchObject({ actor: { role: "owner" }, outcome: "NEEDS_OWNER", approver_signature: { method: "inbox_passkey" }, checks: expect.arrayContaining([{ check: "approval.step_up", result: "pass", reason_code: "STEP_UP_PASSKEY_REQUIRED" }]) });
+  });
+});
+
 describe("what a passkey can't do", () => {
   it.each<[string, Partial<PolicyOutcome>, number]>([
     ["the rules now block it", { outcome: "BLOCK", reason_codes: ["BUDGET_EXCEEDED"] }, 409],

@@ -78,6 +78,17 @@ describe("one purchase", () => {
     expect(await text("paid")).not.toContain("no approval");
   });
 
+  it("a purchase with a gift card: says whether the owner approved it, from the signed approval", async () => {
+    const summary = async (ending: Ending) => {
+      const { chain, jwks } = await purchaseChain(BUYER, ending);
+      return (await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher)).verdict.purchase!;
+    };
+    expect(await summary("gift card, owner")).toMatchObject({ outcome: "paid", text: expect.stringContaining("and the owner approved it") });
+    for (const ending of ["gift card, manager", "gift card, nobody"] as const) expect((await summary(ending)).text, ending).toContain("No approval by the owner is recorded, which the buyer's rules don't allow.");
+    expect(await summary("gift card, waiting")).toMatchObject({ outcome: "not_paid", text: expect.stringContaining("always needs the owner's approval, whatever the amount.") });
+    expect((await summary("paid")).text).not.toContain("gift card");
+  });
+
   it("reads the goods receipt itself: only one, by a receiver who neither asked nor approved, counts", async () => {
     const read = async (ending: Ending) => {
       const { chain, jwks } = await purchaseChain(BUYER, ending);

@@ -123,9 +123,11 @@ const claimsOf = (presentation: string) => presentation.split("~").slice(1, -1).
 afterEach(() => vi.restoreAllMocks());
 
 describe("an approved purchase", () => {
-  it("over $5,000 is paid once the owner's passkey approved it, and not when the approval has none", async () => {
+  it.each([
+    ["over $5,000", { ...CHAIRS, items: [{ ...CHAIRS.items[0]!, quantity: 25 }], budget_cap: { amount_minor: 700_000, currency: "USD" } }],
+    ["for $450 of gift cards", { ...CHAIRS, items: [{ description: "$50 gift cards for staff", quantity: 9, requirements: [] }], budget_cap: { amount_minor: 45_000, currency: "USD" } }]
+  ])("%s is paid once the owner's passkey approved it, and not when the approval has none", async (_, body) => {
     const OWNER: Persona = { actor_id: "usr_owner_june", role: "owner", org_id: "org_juniper_bakery" };
-    const body = { ...CHAIRS, items: [{ ...CHAIRS.items[0]!, quantity: 25 }], budget_cap: { amount_minor: 700000, currency: "USD" } };
     const decide = async (p: Awaited<ReturnType<typeof awarded>>) => {
       const device = await PasskeyDevice.make();
       type Asked = { challenge_id: string; challenge: string };

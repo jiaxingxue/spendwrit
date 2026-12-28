@@ -23,6 +23,7 @@ export function personText(actor_id) {
 export const WHY = {
   DOA_NEEDS_MANAGER: "The total is more than the requester may spend alone, so a manager has to approve it.",
   DOA_NEEDS_OWNER: "The total is more than a manager may approve, so the owner has to approve it.",
+  CASH_LIKE_NEEDS_OWNER: "Gift cards and other items that work like cash always need the owner's approval, whatever the amount.",
   QUOTES_INSUFFICIENT: "Not enough suppliers sent a quote that can be used.",
   VENDOR_UNVERIFIED: "The supplier is not on the list of verified suppliers.",
   VENDOR_AGENTFACTS_INVALID: "The supplier's identity record could not be verified.",
@@ -137,7 +138,7 @@ const NEXT = {
 /** Codes that end a purchase, and those that only say who would have had to approve or check it: moot once it is stopped. */
 const STOPS = new Set(["QUOTES_INSUFFICIENT", "VENDOR_UNVERIFIED", "VENDOR_AGENTFACTS_INVALID", "OFAC_MATCH", "SPLIT_AGGREGATED", "BUDGET_EXCEEDED", "JEV_UNAVAILABLE_STRICT_OWNER", "KILL_SWITCH_ACTIVE", "APPROVAL_DENIED", "APPROVAL_EXPIRED", "SOD_SELF_APPROVAL", "SOD_RECEIVER_CONFLICT"]);
 const STOPPED_AT_CHECKOUT = /^(?:WEBHOOK_DECLINE|MANDATE|MERCHANT)_/;
-const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "BUDGET_STEP_UP", "PRICE_UNREASONABLE", "SPLIT_DISGUISED_J2", "JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE"]);
+const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "CASH_LIKE_NEEDS_OWNER", "BUDGET_STEP_UP", "PRICE_UNREASONABLE", "SPLIT_DISGUISED_J2", "JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE"]);
 
 /** Findings of checks that can also be unsure or give no answer. The codes don't say which one did, so then none counts as passed. */
 const UNSURE = new Set(["J2_NO_SPLIT_INTENT", "J3_MATCH", "J5_CLEAN"]);

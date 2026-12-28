@@ -8,7 +8,7 @@ export const CREATE_ID = "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60";
 export const QUOTE_ID = "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d";
 export const GOODS_ID = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f";
 const DIGEST = "6omp9Qpo2cP9ryrQqlFLFm2VIOg9VY7ZzdryvHWB-5k";
-export type Ending = "paid" | "stopped" | "declined" | "denied" | "unknown" | "charged twice" | "no quotes" | "within limit" | "received" | "received by the approver" | "received twice";
+export type Ending = "paid" | "stopped" | "declined" | "denied" | "unknown" | "charged twice" | "no quotes" | "within limit" | "received" | "received by the approver" | "received twice" | "gift card, owner" | "gift card, manager" | "gift card, nobody" | "gift card, waiting";
 
 export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer", method: "inbox" | "slack" | "inbox_passkey" = "inbox", test?: string, passkeyNeeded = false) {
   const [receipt, approval, mandate] = await Promise.all([generateEs256KeyPair(), generateEs256KeyPair(), generateEs256KeyPair()]);
@@ -38,10 +38,12 @@ export async function purchaseChain(issuer: `https://${string}`, ending: Ending 
   }
   await add("quote_received");
   const received = ending.startsWith("received");
-  const alone = ending === "within limit";
-  await add("award_made", alone ? { outcome: "APPROVE_WITHIN_LIMIT", approved_action_digest: DIGEST, checks: [{ check: "policy.within_requester_limit", result: "pass", reason_code: "DOA_WITHIN_STAFF_LIMIT" }] } : {});
+  const alone = ending === "within limit" || ending === "gift card, nobody";
+  const giftCard = ending.startsWith("gift card") ? { reason_codes: ["CASH_LIKE_NEEDS_OWNER"] } as Partial<ReceiptDraft> : {};
+  await add("award_made", alone ? { outcome: "APPROVE_WITHIN_LIMIT", approved_action_digest: DIGEST, checks: [{ check: "policy.within_requester_limit", result: "pass", reason_code: "DOA_WITHIN_STAFF_LIMIT" }], ...giftCard } : giftCard);
   if (!alone) await add("approval_requested", passkeyNeeded ? { outcome: "NEEDS_OWNER", reason_codes: ["DOA_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED"] } : {});
-  if (!alone) await add("approval_decided", { actor: passkeyNeeded ? { actor_id: "usr_owner_june", role: "owner" } : { actor_id: "usr_manager_mara", role: "manager" }, outcome: passkeyNeeded ? "NEEDS_OWNER" : "NEEDS_MANAGER", ...(passkeyNeeded && method === "inbox_passkey" ? { checks: [{ check: "approval.step_up", result: "pass", reason_code: "STEP_UP_PASSKEY_REQUIRED" }] } : {}), approved_action_digest: DIGEST, approver_signature: await signApproval(DIGEST, { kid: kid.approval, privateKey: approval.privateKey }, method, "2027-01-12T17:00:06Z"), ...(ending === "denied" ? { outcome: "BLOCK", checks: fail } : {}) });
+  if (ending === "gift card, waiting") return { chain: exportChain({ issuer, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z" }), jwks };
+  if (!alone) await add("approval_decided", { actor: passkeyNeeded || ending === "gift card, owner" ? { actor_id: "usr_owner_june", role: "owner" } : { actor_id: "usr_manager_mara", role: "manager" }, outcome: passkeyNeeded ? "NEEDS_OWNER" : "NEEDS_MANAGER", ...(passkeyNeeded && method === "inbox_passkey" ? { checks: [{ check: "approval.step_up", result: "pass", reason_code: "STEP_UP_PASSKEY_REQUIRED" }] } : {}), approved_action_digest: DIGEST, approver_signature: await signApproval(DIGEST, { kid: kid.approval, privateKey: approval.privateKey }, method, "2027-01-12T17:00:06Z"), ...(ending === "denied" ? { outcome: "BLOCK", checks: fail } : {}) });
   if (ending === "stopped") await add("checkout_signed", { outcome: "BLOCK", checks: fail });
   if (ending !== "stopped" && ending !== "denied") {
     await add("checkout_signed");
@@ -50,7 +52,7 @@ export async function purchaseChain(issuer: `https://${string}`, ending: Ending 
     if (ending === "unknown") await add("outcome_unknown", { ...mandated, checks: fail });
     else await add("authorization_decided", { ...mandated, ...network, ...(ending === "declined" ? { checks: fail } : {}) });
     if (ending === "charged twice") await add("authorization_decided", { ...mandated, ...network, checks: fail });
-    if (ending === "paid" || alone || received) await add("order_confirmed", { ...mandated, ...network });
+    if (ending === "paid" || alone || received || ending.startsWith("gift card")) await add("order_confirmed", { ...mandated, ...network });
     const goods = { actor: ending === "received by the approver" ? { actor_id: "usr_manager_mara", role: "receiver" } : { actor_id: "usr_receiver_kim", role: "receiver" }, request_id: GOODS_ID } as Partial<ReceiptDraft>;
     if (received) await add("goods_received", goods);
     if (ending === "received twice") await add("goods_received", goods);
