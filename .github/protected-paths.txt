@@ -1,4 +1,5 @@
-# Protected paths (build plan section 5, hand-off pack section 10).
+# Protected paths: what waits for Chris since 28 Dec (docs/DECISIONS.md D31, which replaces the
+# list in build plan section 5 and hand-off pack section 10).
 #
 # A PR that changes, adds, deletes or renames any path matching a line below is
 # Tier B: the required check `tier-b-approval` waits until Chris approves the
@@ -23,14 +24,19 @@
 #     or changes the "resolved" host or the "integrity" of an existing one
 #     (a version bump changes integrity, so it is Tier B too);
 #   - a package.json or lockfile the PR doesn't delete but that can't be read;
-#   - any PR labelled `tier-b`.
+#   - a database migration that does anything but add (lib/migrations.mjs): only a
+#     new .sql file that creates tables and indexes, adds columns, or fills a table
+#     it creates itself is Tier A. Changing, renaming or deleting a migration file,
+#     and any statement the check doesn't recognise, is Tier B;
+#   - any PR labelled `tier-b`. Use it whenever you are unsure, and for anything that
+#     could spend real money or reach a real person, which no path can fully describe.
 # Removing packages from a lockfile is Tier A.
-
-# Frozen Day 1 contracts: schemas, OpenAPI, interfaces, golden fixtures and the F2 must-reject file.
-packages/contracts/
 
 # Pinned skill runtime plus the write-confirm patch and duplicate-name check, on every origin.
 sites/*/runtime/
+
+# Buyer Desk build: copies the runtime and consent card, and writes the peers and the CSP frame list.
+sites/buyer/scripts/build.mjs
 
 # Consent UI (peer-load consent cards). Concrete location chosen for WS7/WS6: sites/<origin>/src/consent/
 # (or a single file sites/<origin>/src/consent.<ext>).
@@ -47,47 +53,32 @@ sites/shared/origin-build.mjs
 # (or a single file sites/<origin>/src/actions.<ext>).
 sites/*/src/actions/
 sites/*/src/actions.*
+# The buyer's site actions, copied into its agent manifest and its write confirmation.
+packages/contracts/site-actions/
 
-# Mandates: closed (UCP AP2) and open (RAR) issue/verify, nonce ledger.
-packages/mandates/
+# Mandates that must be refused: the data and the runner of the required check mandate-must-reject.
+packages/contracts/fixtures/must-reject*
+packages/mandates/vitest.must-reject.config.ts
+packages/mandates/test/must-reject.test.ts
+packages/mandates/test/reissue.ts
 
-# Receipts: hash chain, ES256 signing, JWKS, verification library.
-packages/receipts/
-
-# Payments: Issuing cards, authorization webhook, spending controls, kill switch.
-services/authority/payments/
-
-# Approvals: who may approve or deny a purchase, in the inbox and in Slack.
-services/authority/src/approvals.ts
-services/authority/src/slack.ts
-
-# Checkout, mandate records, signing keys and signed sessions in the authority.
-services/authority/src/checkout.ts
-services/authority/src/allowance.ts
-services/authority/src/mandates.ts
+# Signing keys and signed sessions.
 services/authority/src/signing-keys.ts
 services/authority/src/session.ts
+services/supplier-kit/src/keys.ts
 
 # QuickBooks: the connection and its stored tokens.
 services/authority/src/quickbooks.ts
 
-# D1 migrations for every Worker (the deploys apply them to the remote databases).
-services/*/migrations/
+# Stripe clients: they hold the rule that refuses any key that is not a test key.
+services/authority/payments/src/stripe.ts
+services/sim-acquirer/src/stripe.ts
 
-# Sim-acquirer Worker (holds the restricted Stripe key).
-services/sim-acquirer/
+# The outside decision service: a paid account and its spending cap.
+services/authority/src/decision-service.ts
 
 # LLM budget Worker (hosts the /llm/default budget counter: $25 total, judging-week reserve, per-visitor limit).
 services/llm-budget/
-
-# Nonce ledger Worker (which mandates are used up).
-services/nonce-ledger/
-
-# Policy: Cedar policies and policy-guard rules.
-packages/policy-guard/
-
-# Stricter-only decision combiner (file or directory named combiner*).
-packages/decisions/combiner*
 
 # Agent manifests on every origin, including sites/supplier/configs/<x>/public/agent-manifest.json.
 sites/**/agent-manifest.json
@@ -111,6 +102,9 @@ peer_policy*
 # Published public signing keys (written by the Generate keys workflow; part of secret handling).
 **/.well-known/jwks.json
 **/.well-known/http-message-signatures-directory
+# The code that serves them.
+sites/*/functions/.well-known/
+sites/shared/keys.ts
 
 # CI, CODEOWNERS, this list, deploy targets, scripts and templates.
 .github/

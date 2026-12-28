@@ -46,6 +46,7 @@ test("fixtures and lockfiles don't count; docs/handoff does; binaries count 1 li
 });
 
 test("verdict: limit, Tier B allowance and advice", () => {
+  assert.equal(LIMIT, 1500);
   assert.equal(verdict({ total: LIMIT, tier: "A" }).pass, true);
   assert.equal(verdict({ total: LIMIT + 1, tier: "B" }).pass, true);
   const v = verdict({ total: LIMIT + 1, tier: "A" });
@@ -94,17 +95,17 @@ function runScript({ dir, base, head }, labels = []) {
 const lines = (n) => Array.from({ length: n }, (_, i) => `line ${i}`).join("\n") + "\n";
 
 test("end to end on a real git repo", () => {
-  const small = repoWith({ "src/a.ts": lines(400), "packages/x/fixtures/big.json": lines(5000) });
-  const big = repoWith({ "src/a.ts": lines(401) });
-  const bigProtected = repoWith({ "src/a.ts": lines(401), "packages/mandates/x.ts": "x\n" });
-  const bigNewDep = repoWith({ "src/a.ts": lines(401), "packages/p/package.json": JSON.stringify({ name: "p", dependencies: { "left-pad": "1" } }) });
-  const bigKnownDep = repoWith({ "src/a.ts": lines(401), "package.json": JSON.stringify({ name: "root", devDependencies: { vitest: "5.1" } }) });
-  const bigOtherFileDep = repoWith({ "src/a.ts": lines(401), "packages/p/package.json": JSON.stringify({ name: "p", devDependencies: { vitest: "5" } }) });
-  const noListOnMain = repoWith({ "src/a.ts": lines(401), ".github/protected-paths.txt": "nothing-here/\n" }, { protectedOnMain: false });
-  const handoff = repoWith({ "docs/handoff/x.md": lines(401) });
+  const small = repoWith({ "src/a.ts": lines(LIMIT), "packages/x/fixtures/big.json": lines(5000) });
+  const big = repoWith({ "src/a.ts": lines(LIMIT + 1) });
+  const bigProtected = repoWith({ "src/a.ts": lines(LIMIT + 1), "services/authority/src/session.ts": "x\n" });
+  const bigNewDep = repoWith({ "src/a.ts": lines(LIMIT + 1), "packages/p/package.json": JSON.stringify({ name: "p", dependencies: { "left-pad": "1" } }) });
+  const bigKnownDep = repoWith({ "src/a.ts": lines(LIMIT + 1), "package.json": JSON.stringify({ name: "root", devDependencies: { vitest: "5.1" } }) });
+  const bigOtherFileDep = repoWith({ "src/a.ts": lines(LIMIT + 1), "packages/p/package.json": JSON.stringify({ name: "p", devDependencies: { vitest: "5" } }) });
+  const noListOnMain = repoWith({ "src/a.ts": lines(LIMIT + 1), ".github/protected-paths.txt": "nothing-here/\n" }, { protectedOnMain: false });
+  const handoff = repoWith({ "docs/handoff/x.md": lines(LIMIT + 1) });
   try {
-    assert.equal(runScript(small), 0, "400 lines plus fixtures passes");
-    assert.equal(runScript(big), 1, "401 lines in Tier A fails");
+    assert.equal(runScript(small), 0, "1,500 lines plus fixtures passes");
+    assert.equal(runScript(big), 1, "1,501 lines in Tier A fails");
     assert.equal(runScript(big, ["tier-b"]), 0, "label makes it Tier B");
     assert.equal(runScript(bigProtected), 0, "protected path makes it Tier B");
     assert.equal(runScript(bigNewDep), 0, "new dependency makes it Tier B");
