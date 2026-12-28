@@ -12,7 +12,8 @@ const ROOT = join(import.meta.dirname, "../..");
 const REPO = "https://github.com/jiaxingxue/spendwrit";
 const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 /** The page doesn't name the outside service: its titles and codes say "outside check". */
-const aboutService = (d) => /\bJ[1-6]_|_J[1-6]\b|\bJEV_LOW_CONFIDENCE\b/.test(d);
+// The category, and the QuickBooks account chosen from it, are that service's answer too.
+const aboutService = (d) => /^(category|QuickBooks account): |\bJ[1-6]_|_J[1-6]\b|\bJEV_LOW_CONFIDENCE\b/.test(d);
 const unnamed = (text) => String(text).replace(/\bJEV_/g, "OUTSIDE_CHECK_").replace(/\bJev\b/g, "Outside check");
 const ORDER = ["failed", "passed", "not built", "not run"];
 const NAME = { passed: "Passed", failed: "Failed", "not built": "Not built", "not run": "Not run" };

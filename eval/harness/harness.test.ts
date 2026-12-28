@@ -29,14 +29,14 @@ describe("the evaluation runner", () => {
   });
 
   const scenario = (id: string, status: string, more = {}) => ({ id, title: `Title ${id}, Jev down`, status, runs: 5, passed: status === "passed" ? 5 : 3, differences: [], ...more });
-  const result = { changed_files: false, commit: "a".repeat(40), date: "2027-01-01", runs_each: 5, decisions_right: 1, scenarios_last_changed: "2026-12-20", answers: { recorded: "2027-01-01T00:00:00Z", model: "jev-1" }, totals: { passed: 1, failed: 1, "not built": 1, "not run": 0 }, scenarios: [scenario("S01-a", "passed"), scenario("S02-b", "failed", { differences: [...bad.wrong, "no JEV_UNAVAILABLE", "no J3_MATCH"], decision_right: false }), scenario("S03-c", "not built", { reason: "A passkey.", differences: ["final state: expected paid, got blocked"] })] };
+  const result = { changed_files: false, commit: "a".repeat(40), date: "2027-01-01", runs_each: 5, decisions_right: 1, scenarios_last_changed: "2026-12-20", answers: { recorded: "2027-01-01T00:00:00Z", model: "jev-1" }, totals: { passed: 1, failed: 1, "not built": 1, "not run": 0 }, scenarios: [scenario("S01-a", "passed"), scenario("S02-b", "failed", { differences: [...bad.wrong, "no JEV_UNAVAILABLE", "no J3_MATCH", "category: expected baking, got OTHERCAT"], decision_right: false }), scenario("S03-c", "not built", { reason: "A passkey.", differences: ["final state: expected paid, got blocked"] })] };
 
   it("shows every scenario, the date, the commit and how to repeat it, and escapes text", () => {
     const page = reportPage(result) as string;
     for (const text of ["Title S01-a", "Title S02-b", "Title S03-c", "A passkey.", "3 of 5", "2027-01-01", `git checkout ${"a".repeat(40)}`, "1 of 3 failed</strong> in our harness", "&lt;b&gt;blocked", "right in <strong>1 of 2</strong>, in our harness", "a recorded reason differs", "What differs today:"]) expect(page).toContain(text);
     expect(page).not.toContain("<b>");
     // Until its maker agrees, public pages don't name the outside service.
-    expect(page).not.toMatch(/jev|typesafe|J3_/i);
+    expect(page).not.toMatch(/jev|typesafe|J3_|OTHERCAT/i);
     expect(page).not.toMatch(/per \$100/);
   });
 
