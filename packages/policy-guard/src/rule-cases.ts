@@ -57,6 +57,7 @@ export const RULE_CASES: RuleCase[] = [
   // OFAC (Cedar ofac-match; grey band in TS)
   { rule: "ofac", name: "match blocks", input: awardInput({ payee: { ...PAYEE_A, ofac: "match" } }), codes: ["OFAC_MATCH", "VENDOR_VERIFIED", "PRICE_REASONABLE", "BUDGET_WITHIN"], outcome: "BLOCK" },
   { rule: "ofac", name: "grey band goes to review", input: awardInput({ payee: { ...PAYEE_A, ofac: "grey_band" } }), codes: ["OFAC_GREY_BAND", "DOA_NEEDS_MANAGER", "VENDOR_VERIFIED", "PRICE_REASONABLE", "BUDGET_WITHIN"], outcome: "ESCALATE_REVIEW" },
+  { rule: "ofac", name: "no usable list goes to review", input: awardInput({ payee: { ...PAYEE_A, ofac: "unavailable" } }), codes: ["OFAC_LIST_UNAVAILABLE", "DOA_NEEDS_MANAGER", "VENDOR_VERIFIED", "PRICE_REASONABLE", "BUDGET_WITHIN"], outcome: "ESCALATE_REVIEW" },
   { rule: "ofac", name: "clear", input: awardInput(), codes: ["DOA_NEEDS_MANAGER", ...BASE_TAIL], outcome: "NEEDS_MANAGER" },
 
   // Separation of duties (Cedar sod-*)

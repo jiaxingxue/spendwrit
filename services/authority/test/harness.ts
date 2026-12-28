@@ -13,6 +13,8 @@ import { Checkout } from "../src/checkout.js";
 import { GoodsReceipts } from "../src/goods.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { base64url, type IdPrefix, type IdSource } from "../src/ids.js";
+import { REFRESH_AFTER_MS, Sanctions, type SanctionsDeps } from "../src/sanctions.js";
+import { loadList } from "./sanctions-support.js";
 import { AuthorityService } from "../src/service.js";
 import { QuickBooks, type QuickBooksDeps } from "../src/quickbooks.js";
 import { hmacSessionResolver, signSession, type Persona } from "../src/session.js";
@@ -65,6 +67,10 @@ export interface HarnessOptions {
   faults?: string;
   /** Notes on the fixture suppliers' quotes, by merchant ID. */
   notes?: Record<string, string>;
+  /** Names on the sanctions list, read just now. Null: there is no list. Default: one that no supplier is on. */
+  sanctioned?: readonly string[] | null;
+  /** How the list is read again. Default: it isn't. */
+  sanctions?: Partial<SanctionsDeps>;
   supplierTimeoutMs?: number;
   jevDeadlineMs?: number;
   /** Wraps the real policy engine (for example, to record its inputs). */
@@ -85,6 +91,18 @@ export const SIM_SECRET = "synthetic-simnet-secret-for-unit-tests-only";
 export function harness(options: HarnessOptions = {}) {
   const d1 = migratedDb();
   const clock = { now: T0 };
+  const list = new Sanctions({ db: d1, now: () => clock.now, fetch: null, ...options.sanctions });
+  // Stands in for the daily read, however far a test moves the clock. Tests of the read itself set `sanctions`.
+  let read = -Infinity;
+  const readDaily = async () => {
+    if (options.sanctioned === null || options.sanctions || clock.now - read < REFRESH_AFTER_MS) return;
+    read = clock.now;
+    await loadList(d1, clock.now, options.sanctioned);
+  };
+  const sanctions = {
+    refreshIfDue: async () => (await readDaily(), list.refreshIfDue()),
+    screen: async (name: string) => (await readDaily(), list.screen(name))
+  };
   const receipts = new TestReceiptLog(d1);
   const fixtures = new FixtureSupplierClient(() => clock.now, FixtureSupplierClient.parseFaults(options.faults));
   Object.assign(fixtures.notes, options.notes);
@@ -113,6 +131,7 @@ export function harness(options: HarnessOptions = {}) {
     decisions: options.decisions ?? new NoOpinionDecisionClient(),
     receipts,
     suppliers: options.suppliers === undefined ? fixtures : options.suppliers,
+    sanctions,
     ids,
     now: () => clock.now,
     config: JUNIPER_BAKERY_POLICY,
@@ -127,7 +146,7 @@ export function harness(options: HarnessOptions = {}) {
   // Made at test time, never stored: 32 random bytes, base64url.
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const sessions = hmacSessionResolver(secret, () => Math.floor(clock.now / 1000));
-  const approvals: Approvals = new Approvals({ store, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver) => service.evaluateApproval(id, approver) });
+  const approvals: Approvals = new Approvals({ store, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver) => service.checkApproval(id, approver) });
   const slack: SlackApprovals | null = options.slack ? new SlackApprovals({ ...options.slack, db: d1, cards: approvals.cards, approvals, checkout, now: () => clock.now }) : null;
   const app = createApp(service, sessions, null, null, null, null, approvals, checkout, slack, quickbooks, new GoodsReceipts({ store, receipts, ids, now: () => clock.now }));
   const schedule = (work: Promise<unknown>) => {

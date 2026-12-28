@@ -15,7 +15,7 @@
  *
  * Passkey step-up is not built yet: a card that needs one can be denied but not approved.
  */
-import type { ApprovalCard, ApproverSignature, Money, OutcomeLevel, PolicyOutcome, ReasonCode, ReceiptId, RequestState, Role, Supplier, Timestamp, WriteAck } from "@spendwrit/contracts";
+import type { ApprovalCard, ApproverSignature, Money, OutcomeLevel, PolicyOutcome, ReasonCode, ReceiptId, RequestState, Role, SanctionsList, Supplier, Timestamp, WriteAck } from "@spendwrit/contracts";
 import { CONTRACT_VERSION, REASON_CODE_CATALOGUE } from "@spendwrit/contracts";
 import { approvedActionDigest, approvedActionFromCard, signApproval, type ReceiptDraft } from "@spendwrit/receipts";
 import { jcs } from "@spendwrit/policy-guard";
@@ -208,8 +208,8 @@ export interface ApprovalsDeps {
   keys: Pick<SigningKeys, "signer">;
   ids: IdSource;
   now: () => number;
-  /** The rules at the approval stage (AuthorityService.evaluateApproval). */
-  evaluate: (requisition_id: string, approver: { actor_id: Persona["actor_id"]; role: Role }) => Promise<PolicyOutcome>;
+  /** The rules at the approval stage, and the sanctions list they used (AuthorityService.checkApproval). */
+  evaluate: (requisition_id: string, approver: { actor_id: Persona["actor_id"]; role: Role }) => Promise<{ outcome: PolicyOutcome; sanctions_list?: SanctionsList }>;
 }
 
 function refuse(reason_code: ReasonCode, detail: string, request_id: string): ProblemError {
@@ -271,7 +271,7 @@ export class Approvals {
     if (seen) return seen;
     if (row.status !== "pending") throw new ProblemError("approvalRefused", { request_id, reason_code: CLOSED_REASON[row.status], detail: `This card is already ${row.status}.` });
     if (body.decision_digest !== row.card.gate.decision_digest) throw new ProblemError("approvalRefused", { request_id, reason_code: "PRICE_RISE_RECONFIRM", detail: "The decision changed since this card was shown. Read the card again before deciding." });
-    if (body.decision === "approve") await this.mayApprove(persona, row, request_id);
+    const sanctions_list = body.decision === "approve" ? await this.mayApprove(persona, row, request_id) : undefined;
 
     const signer = await this.deps.keys.signer("approval");
     if (!signer) throw new ProblemError("misconfigured", { request_id, detail: "This deployment has no approval signing key. Nothing was decided." });
@@ -307,6 +307,7 @@ export class Approvals {
       ],
       approved_action_digest: digest,
       approver_signature: signature,
+      ...(sanctions_list ? { sanctions_list } : {}),
       versions: policy!.versions,
       recorded_at: at,
       synthetic: true
@@ -336,8 +337,8 @@ export class Approvals {
    * must not hide a change in the rules. Nor must a review for one reason, such as the price, hide a
    * new one, such as a name close to the sanctions list.
    */
-  private async mayApprove(persona: Persona, row: CardRow, request_id: string): Promise<void> {
-    const now = await this.deps.evaluate(row.requisition_id, { actor_id: persona.actor_id, role: persona.role });
+  private async mayApprove(persona: Persona, row: CardRow, request_id: string): Promise<SanctionsList | undefined> {
+    const { outcome: now, sanctions_list } = await this.deps.evaluate(row.requisition_id, { actor_id: persona.actor_id, role: persona.role });
     const sod = now.reason_codes.find((c) => c === "SOD_SELF_APPROVAL" || c === "SOD_RECEIVER_CONFLICT");
     if (sod) throw refuse(sod, "Separation of duties: this persona can't approve this purchase.", request_id);
     const award = await this.deps.store.latestDecision(row.requisition_id);
@@ -349,6 +350,7 @@ export class Approvals {
     if (row.card.gate.step_up_required || now.step_up_required) {
       throw refuse("STEP_UP_PASSKEY_REQUIRED", "This approval needs a passkey step-up, which this deployment does not offer yet. It can still be denied.", request_id);
     }
+    return sanctions_list;
   }
 
   private async replay(persona: Persona, request_id: string, hash: string): Promise<{ status: 200; ack: WriteAck } | null> {

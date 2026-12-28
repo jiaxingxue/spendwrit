@@ -243,7 +243,8 @@ The buyer site's tests fail if only some of these are done. `JEV_API_KEY` can st
 |---|---|---|
 | `DecisionClient` (contracts) | `JEV_MODE` picks it (`src/decision-service.ts`): `live` in production, `off` on previews, `recorded` for tests | J1, J2, J3 and J5 are connected |
 | `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production runs `"http"` against the live supplier sites |
-| Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check and OFAC matcher (WS6, Day 5) |
+| Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check |
+| Sanctions list (`src/sanctions.ts`) | The US Treasury's OFAC SDN list, kept in D1 and read again once it is a day old. No list, or none read for two days: a person decides. A local run never calls the Treasury | In place |
 
 Not today, by build-plan day: passkey step-up and solo mode (Day 11); QBO (WS8, Day 11). The API works with no MCP.
 

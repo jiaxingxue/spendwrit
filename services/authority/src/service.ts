@@ -32,6 +32,7 @@ import {
   type Id,
   type J2Request,
   type Money,
+  type OfacResult,
   type OutcomeLevel,
   type Party,
   type PolicyEngine,
@@ -42,6 +43,7 @@ import {
   type ReasonCode,
   type ReceiptCheck,
   type ReceiptId,
+  type SanctionsList,
   type Requisition,
   type RequestState,
   type RequestStatus,
@@ -59,6 +61,7 @@ import { ProblemError } from "./http.js";
 import { ID_PATTERN, REQUEST_ID_PATTERN, type IdSource } from "./ids.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
 import { purchaseSummary } from "./purchase-summary.js";
+import type { Sanctions, Screening } from "./sanctions.js";
 import type { ReceiptDraft, ReceiptLog, ReceiptScope, StageCondition } from "./receipts.js";
 import { awardDigest, WITHIN_LIMIT, withinLimit, type AwardFacts } from "./allowance.js";
 import { ApprovalStore, buildCard, cardDigest, type StoredCard } from "./approvals.js";
@@ -74,6 +77,7 @@ export interface AuthorityDeps {
   receipts: ReceiptLog;
   /** Null where no supplier client is configured (production until WS6 lands). */
   suppliers: SupplierClient | null;
+  sanctions: Pick<Sanctions, "refreshIfDue" | "screen">;
   ids: IdSource;
   /** Milliseconds since the epoch. */
   now: () => number;
@@ -208,7 +212,7 @@ interface QuoteAssessment {
   codes: ReasonCode[];
   checks: ReceiptCheck[];
   answers: JevAnswer[];
-  vendor: VendorRow | null;
+  vendor: Payee | null;
   /** After the counter round. */
   final_lines: QuoteLine[];
   final_total: number;
@@ -225,6 +229,12 @@ function signerKid(jws: string): string {
   const header = JSON.parse(atob(jws.slice(0, jws.indexOf(".")).replace(/-/g, "+").replace(/_/g, "/"))) as { kid: string };
   return header.kid;
 }
+
+/** A registered supplier with what the sanctions list says about its name now. */
+type Payee = Omit<VendorRow, "ofac"> & { ofac: OfacResult; list: SanctionsList };
+/** The strictest first. A person's own finding is never softened by the list, nor the other way round. */
+const OFAC_STRICTEST: readonly OfacResult[] = ["match", "grey_band", "unavailable", "clear"];
+const OFAC_CODE = { match: "OFAC_MATCH", grey_band: "OFAC_GREY_BAND", unavailable: "OFAC_LIST_UNAVAILABLE", clear: "OFAC_CLEAR" } as const satisfies Record<OfacResult, ReasonCode>;
 
 export class AuthorityService {
   constructor(private readonly deps: AuthorityDeps) {}
@@ -261,6 +271,16 @@ export class AuthorityService {
 
   private async scopeOf(requisition: Pick<Requisition, "org_id" | "requisition_id">): Promise<ReceiptScope> {
     return { org_id: requisition.org_id, demo_run: await this.store.demoRunOf(requisition.requisition_id) };
+  }
+
+  /** Null for a supplier that isn't registered. `signed_name` is the name on its quote, if there is one. */
+  private async payee(merchant_id: string, signed_name?: string): Promise<Payee | null> {
+    const vendor = await this.store.vendor(merchant_id);
+    if (!vendor) return null;
+    const screened: Screening[] = [];
+    for (const name of new Set([vendor.name, signed_name ?? vendor.name])) screened.push(await this.deps.sanctions.screen(name));
+    const ofac = OFAC_STRICTEST.find((r) => r === vendor.ofac || screened.some((s) => s.result === r))!;
+    return { ...vendor, ofac, list: (screened.find((s) => s.result === ofac) ?? screened[0]!).list };
   }
 
   private versions(outcome?: PolicyOutcome): PolicyOutcome["versions"] {
@@ -589,8 +609,8 @@ export class AuthorityService {
     a.final_total = payload.totals.total.amount_minor;
     a.final_hash = verdict.quote_hash;
 
-    // Vendor registry: verified vendor, AgentFacts, OFAC snapshot.
-    const vendor = await this.store.vendor(qr.supplier.merchant_id);
+    // Vendor registry: verified vendor, AgentFacts. Then its name against the sanctions list.
+    const vendor = await this.payee(qr.supplier.merchant_id, payload.supplier.name);
     a.vendor = vendor;
     let compliant = true;
     if (!vendor || !vendor.verified) {
@@ -602,11 +622,13 @@ export class AuthorityService {
     } else {
       a.codes.push("VENDOR_VERIFIED");
     }
-    if (vendor?.ofac === "match") {
-      a.codes.push("OFAC_MATCH");
-      compliant = false;
-    }
     a.checks.push({ check: "vendor.verified", result: vendor?.verified && vendor.agentfacts_valid ? "pass" : "fail" });
+    if (vendor) {
+      // A match makes the quote unusable. Anything else that isn't clear is for a person, if this quote wins.
+      if (vendor.ofac === "match") compliant = false;
+      if (vendor.ofac !== "clear") a.codes.push(OFAC_CODE[vendor.ofac]);
+      a.checks.push({ check: "vendor.sanctions_list", result: vendor.ofac === "clear" ? "pass" : vendor.ofac === "unavailable" ? "skipped" : "fail", reason_code: OFAC_CODE[vendor.ofac] });
+    }
 
     // J3 per line: does the quoted item meet the requirements? J5 on the supplier's free text.
     // The note is asked about beside the first line. A quote without one has nothing to ask.
@@ -669,6 +691,8 @@ export class AuthorityService {
     const suppliers = this.deps.suppliers!;
     const flags = await this.store.orgFlags(requisition.org_id);
     const strictOwner = flags?.strict_owner ?? false;
+    // While the suppliers answer: the list, if ours is a day old.
+    const listRead = this.deps.sanctions.refreshIfDue();
     const replyBy = timestamp(this.deps.now() + this.deps.supplierTimeoutMs);
     const replies = await Promise.all(
       sent.map((qr) => {
@@ -687,6 +711,7 @@ export class AuthorityService {
         return this.call((signal) => suppliers.requestQuote(qr.supplier, body, signal));
       })
     );
+    await listRead;
     const assessed = await Promise.all(sent.map((qr, index) => this.assess(request_id, requisition, qr, replies[index]!, strictOwner)));
     // At the same time: one after another, slow suppliers could outlast the Worker's background time.
     await Promise.all(assessed.filter((x) => x.compliant).map((a) => this.counter(request_id, requisition, a)));
@@ -849,6 +874,7 @@ export class AuthorityService {
         ...(a.payload ? { amount: money(a.final_total, requisition.budget_cap.currency) } : {}),
         reason_codes: [...new Set(a.codes)],
         checks: a.checks,
+        ...(a.vendor ? { sanctions_list: a.vendor.list } : {}),
         versions: this.versions(precheck),
         recorded_at: at
       }));
@@ -866,6 +892,7 @@ export class AuthorityService {
         reason_codes: decision.reason_codes,
         checks: [{ check: "award.best_compliant", result: "pass", reason_code: "AWARD_BEST_COMPLIANT" }, { check: "policy.award", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, ...(allowed ? [WITHIN_LIMIT] : [])],
         ...(allowed ? { approved_action_digest: await awardDigest(award as unknown as AwardFacts) } : {}),
+        sanctions_list: best!.vendor!.list,
         versions: decision.versions,
         recorded_at: at
       }));
@@ -995,7 +1022,7 @@ export class AuthorityService {
     const org_id = this.deps.config.org_id;
     let payee: PolicyInput["payee"];
     if (proposal.merchant_id !== undefined) {
-      const vendor = await this.store.vendor(proposal.merchant_id);
+      const vendor = await this.payee(proposal.merchant_id);
       if (!vendor) {
         throw new ProblemError("notFound", { detail: `${proposal.merchant_id} is not in the vendor registry.` });
       }
@@ -1035,6 +1062,11 @@ export class AuthorityService {
    * with the approver from the session.
    */
   async evaluateApproval(requisition_id: string, approver: Party, receiver?: Party): Promise<PolicyOutcome> {
+    return (await this.checkApproval(requisition_id, approver, receiver)).outcome;
+  }
+
+  /** The same, with the sanctions list it was decided on, for the approval's receipt. */
+  async checkApproval(requisition_id: string, approver: Party, receiver?: Party): Promise<{ outcome: PolicyOutcome; sanctions_list?: SanctionsList }> {
     return this.evaluateAwarded(requisition_id, "approval", { approver, ...(receiver ? { receiver } : {}) });
   }
 
@@ -1044,10 +1076,10 @@ export class AuthorityService {
    * Read-only.
    */
   async evaluateAllowance(requisition_id: string): Promise<PolicyOutcome> {
-    return this.evaluateAwarded(requisition_id, "award", {});
+    return (await this.evaluateAwarded(requisition_id, "award", {})).outcome;
   }
 
-  private async evaluateAwarded(requisition_id: string, stage: "award" | "approval", parties: { approver?: Party; receiver?: Party }): Promise<PolicyOutcome> {
+  private async evaluateAwarded(requisition_id: string, stage: "award" | "approval", parties: { approver?: Party; receiver?: Party }): Promise<{ outcome: PolicyOutcome; sanctions_list?: SanctionsList }> {
     const found = await this.store.getRequisition(requisition_id);
     const award = (await this.store.getAward(requisition_id)) as { request_id: string; total: Money; quote_hash: string; supplier: Supplier } | null;
     if (!found || !award) {
@@ -1055,10 +1087,11 @@ export class AuthorityService {
     }
     const requisition = found.requisition;
     const at = this.nowIso();
-    const vendor = await this.store.vendor(award.supplier.merchant_id);
+    await this.deps.sanctions.refreshIfDue();
+    const vendor = await this.payee(award.supplier.merchant_id, award.supplier.name);
     const demo_run = await this.store.demoRunOf(requisition_id);
     const compliantCount = await this.store.compliantQuoteCount(requisition_id);
-    return this.evaluateEach(await this.store.categoriesOf(requisition), async (category) => {
+    const outcome = await this.evaluateEach(await this.store.categoriesOf(requisition), async (category) => {
       const ctx = await this.policyContext(requisition.org_id, demo_run, category, at, requisition_id, award.supplier.merchant_id);
       const input: PolicyInput = {
         request_id: award.request_id,
@@ -1079,5 +1112,6 @@ export class AuthorityService {
       };
       return input;
     });
+    return { outcome, ...(vendor ? { sanctions_list: vendor.list } : {}) };
   }
 }

@@ -26,6 +26,7 @@ import type { RateLimitEnv } from "./rate-limit.js";
 import { D1ReceiptLog } from "./receipts.js";
 import { signedReceiptChains } from "./receipt-chains.js";
 import { ReceiptRoutes } from "./receipt-routes.js";
+import { Sanctions } from "./sanctions.js";
 import { AuthorityService } from "./service.js";
 import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
 import { hmacSessionResolver } from "./session.js";
@@ -108,6 +109,11 @@ async function supplierClient(env: Env, keys: SigningKeys, agent: HttpsOrigin, p
   return new HttpSupplierClient({ routes, key: { keyid: key.kid, privateKey: key.privateKey }, agent, now: () => Date.now(), keyCache: supplierKeys });
 }
 
+/** A local run never calls the Treasury: its list is loaded into the database by hand. */
+function sanctionsFor(env: Env): Sanctions {
+  return new Sanctions({ db: env.AUTHORITY_DB, now: () => Date.now(), fetch: env.DEPLOYMENT === "local" ? null : (url, init) => fetch(url, init) });
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {
     if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(env.BUYER_ORIGIN ?? "") || !env.RUNTIME_VERSION) {
@@ -141,6 +147,9 @@ export default {
     const issuer = atPreview(buyerOrigin, pr);
     const timeout = Number(env.SUPPLIER_TIMEOUT_MS ?? "8000");
     const supplierTimeoutMs = Number.isSafeInteger(timeout) && timeout >= 100 && timeout <= 20000 ? timeout : 8000;
+    const sanctions = sanctionsFor(env);
+    // A page being opened is the first sign that a purchase may follow.
+    if (new URL(request.url).pathname === "/api/session") ctx.waitUntil(sanctions.refreshIfDue());
     const suppliers = await supplierClient(env, keys, issuer, pr);
     const quickBooksConfig = quickBooksConfigFrom(env);
     const quickbooks = quickBooksConfig && new QuickBooks({ config: quickBooksConfig, store, receipts, ids: randomIds, now: () => Date.now(), origin: buyerOrigin, limiter: env.SESSION_LIMITER });
@@ -164,6 +173,7 @@ export default {
       decisions: decisionClientFor(env, env.DEPLOYMENT, env.AUTHORITY_DB),
       receipts,
       suppliers,
+      sanctions,
       ids: randomIds,
       now: () => Date.now(),
       config: JUNIPER_BAKERY_POLICY,
@@ -175,7 +185,7 @@ export default {
       onCard: async (card, scope) => slack?.post(card, scope),
       onAllowed: (requisition_id) => checkout.start(requisition_id)
     });
-    const approvals: Approvals = new Approvals({ store, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.evaluateApproval(id, approver) });
+    const approvals: Approvals = new Approvals({ store, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.checkApproval(id, approver) });
     const slackConfig = slackConfigFrom(env);
     const slack: SlackApprovals | null = slackConfig && new SlackApprovals({ config: slackConfig, db: env.AUTHORITY_DB, cards: approvals.cards, approvals, checkout, now: () => Date.now() });
     const nowSeconds = () => Math.floor(Date.now() / 1000);

@@ -7,7 +7,7 @@
 /* global document, window, fetch, sessionStorage, setTimeout, clearTimeout, URL */
 import { clock, el, money, readStatus } from "./dom.js";
 import { goodsControl } from "./goods.js";
-import { chosenQuote, codeList, day, itemsText, quotesTable, readPurchase, reasonsList } from "./quotes.js";
+import { chosenQuote, codeList, day, itemsText, quotesTable, readPurchase, reasonsList, sanctionsNote } from "./quotes.js";
 import { explain } from "./reasons.js";
 
 const SAVED = "spendwrit.purchases";
@@ -239,6 +239,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
         view.step === null ? null : el("ol", { class: "purchase-steps", "aria-label": "Progress" }, ...STEPS.map((name, i) => el("li", { "data-step": i < view.step || view.tone === "good" ? "done" : i === view.step ? "current" : "later", ...(i === view.step ? { "aria-current": "step" } : {}) }, name === "Approval" && withinLimit(now) ? "No approval needed" : name))),
         quotesTable(summary),
         reasonsList(now?.reason_codes, "purchase-reasons"),
+        sanctionsNote(summary),
         next && view.tone !== "good" ? el("p", { "data-testid": "purchase-next" }, el("strong", {}, "What you can do: "), next) : null,
         p.create_id && verifierHome && now?.known ? el("p", {}, el("a", { "data-testid": "purchase-verifier", href: verifierLink(verifierHome, p.create_id), target: "_blank", rel: "noopener noreferrer" }, "Check its receipts in the Verifier")) : null,
         details(p, now, summary, open),

@@ -112,8 +112,9 @@
       }
     },
     "ofac": {
+      "description": "unavailable: there is no sanctions list, or it is too old to clear a name.",
       "type": "string",
-      "enum": ["clear", "grey_band", "match"]
+      "enum": ["clear", "grey_band", "match", "unavailable"]
     }
   }
 }

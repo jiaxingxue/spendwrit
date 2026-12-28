@@ -1,4 +1,4 @@
-import type { ActorId, CardNetwork, CardNetworkLabel, CardRef, ContractVersion, DetachedJws, HttpsOrigin, Id, Kid, MandateId, ReceiptId, RequestId, Role, Sha256B64u, Timestamp, VersionTuple } from "./common.js";
+import type { ActorId, CardNetwork, CardNetworkLabel, CardRef, ContractVersion, DetachedJws, HttpsOrigin, Id, IsoDate, Kid, MandateId, ReceiptId, RequestId, Role, Sha256B64u, Timestamp, VersionTuple } from "./common.js";
 import type { Money } from "./money.js";
 import type { OutcomeLevel } from "./outcome.js";
 import type { ReasonCode } from "./reason-codes.js";
@@ -39,6 +39,20 @@ export interface ApproverSignature {
   signed_at: Timestamp;
 }
 
+/** The sanctions list a supplier's name was compared with. The result itself is an OFAC_ reason code. */
+export interface SanctionsList {
+  source: "OFAC_SDN";
+  /** current: read in full from the US Treasury in the last 48 hours. */
+  status: "current" | "too_old" | "missing";
+  /** The date the Treasury last changed it, if it said. */
+  list_date?: IsoDate;
+  /** When it was last read from the Treasury. */
+  checked_at?: Timestamp;
+  digest?: Sha256B64u;
+  /** The Treasury's entry numbers behind a match or near match. Never a name. */
+  entries?: number[];
+}
+
 /** schemas/receipt.json */
 export interface Receipt {
   receipt_id: ReceiptId;
@@ -71,6 +85,8 @@ export interface Receipt {
   /** Optional; always paired with its fixed label (see CARD_NETWORK_LABELS). */
   card_network?: CardNetwork;
   card_network_label?: CardNetworkLabel;
+  /** On quote_received, award_made and approval_decided: the list behind the supplier's OFAC_ code. */
+  sanctions_list?: SanctionsList;
   versions: VersionTuple;
   recorded_at: Timestamp;
   signature: { kid: Kid; alg: "ES256"; jws: DetachedJws };

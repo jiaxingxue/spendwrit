@@ -18,6 +18,7 @@ import { parseChainExport, verifyChain, type Jwks } from "@spendwrit/receipts";
 import { STEP_UP } from "../payments/test/helpers.js";
 import { base64url } from "../src/ids.js";
 import { signSession } from "../src/session.js";
+import { loadList } from "../test/sanctions-support.js";
 import { migrationStatements } from "../test/sqlite-d1.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -110,6 +111,7 @@ beforeAll(async () => {
   await mf.ready;
   const db = await mf.getD1Database("AUTHORITY_DB", "authority");
   for (const statement of migrationStatements()) await db.prepare(statement).run();
+  await loadList(db as never, Date.now());
 }, 120_000);
 
 afterAll(async () => {
@@ -315,5 +317,25 @@ describe("a whole purchase on a preview", () => {
     expect(seen).toMatchObject({ charge: { status: "declined" }, card: { state: "open" } });
     // Once the purchase has ended without an answer, the card is ended too.
     expect(await one("SELECT state FROM payment_cards WHERE card_ref = ?", seen.token!)).toEqual({ state: "revoked" });
+  });
+
+  it("reads the Treasury's list again when a visitor opens the page and it is a day old", async () => {
+    const before = await one("SELECT digest FROM sanctions_state");
+    await (await db()).prepare("UPDATE sanctions_state SET checked_at = '2026-12-01T00:00:00Z'").run();
+    // Invented entries, as many as the real list needs to be believed.
+    const rows = (n: number, line: (i: number) => string) => `${Array.from({ length: n }, (_, i) => line(i + 1)).join("\r\n")}\r\n\u001a`;
+    const sdn = rows(12_000, (i) => `${i},"SYNTHETIC ENTRY ${i}",-0- ,"SYNTH",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- `);
+    const alt = rows(6_000, (i) => `${i},${i},"aka","OTHER SYNTHETIC NAME ${i}",-0- `);
+    intercept = async (request, deliver) => (request.url.endsWith("/SDN.CSV") ? new Response(sdn) : request.url.endsWith("/ALT.CSV") ? new Response(alt) : deliver());
+    await visitor().call(null, "POST", "/api/session", { body: { role: "requester" }, headers: { origin: BUYER } });
+    let now = before;
+    for (let i = 0; i < 100 && now?.digest === before?.digest; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      now = await one("SELECT s.digest, l.names FROM sanctions_state s JOIN sanctions_lists l ON l.digest = s.digest");
+    }
+    expect(now).toMatchObject({ names: 18_000 });
+    expect(outbound.map((r) => r.url).filter((u) => u.includes("treas.gov")).sort()).toEqual(["ALT", "SDN"].map((f) => `https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/${f}.CSV`));
+    // And a purchase goes through on it.
+    expect((await purchase(visitor())).status.state).toBe("paid");
   });
 });

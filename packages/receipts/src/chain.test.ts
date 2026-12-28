@@ -286,3 +286,37 @@ describe("fail closed on any input", () => {
     expect(report).toMatchObject({ valid: false, length: 0, first_break: { scope: "export", checks: ["shape"] } });
   });
 });
+
+describe("the sanctions list on a receipt", () => {
+  const list = { source: "OFAC_SDN", status: "current", list_date: "2027-01-11", checked_at: "2027-01-12T06:00:00Z", digest: "6omp9Qpo2cP9ryrQqlFLFm2VIOg9VY7ZzdryvHWB-5k" } as const;
+  async function verdict(overrides: Partial<Receipt>, event: Receipt["event"] = "quote_received") {
+    const keys = await makeKeys();
+    const writer = new ReceiptChainWriter("chn_synthetic_test", keys.authority);
+    await writer.append(await draftFor(0, event, keys, overrides));
+    const exported = exportChain({ issuer: ISSUER, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z", external_records: [] });
+    return verifyChain(exported, { ...pins(keys), expectedIssuer: ISSUER });
+  }
+  const check = (r: Awaited<ReturnType<typeof verdict>>) => r.receipt_checks.find((c) => c.check === "sanctions_list")!.result;
+  const cleared = [{ check: "vendor.sanctions_list", result: "pass" as const, reason_code: "OFAC_CLEAR" as const }];
+
+  it("passes a supplier cleared on a fresh list, and a receipt from before the check", async () => {
+    const fresh = await verdict({ sanctions_list: list, reason_codes: ["OFAC_CLEAR"] });
+    expect([fresh.valid, check(fresh)]).toEqual([true, "pass"]);
+    const old = await verdict({ reason_codes: ["OFAC_CLEAR"] });
+    expect([old.valid, check(old)]).toEqual([true, "skipped"]);
+    // Not cleared: a person decided, whatever state the list was in.
+    expect((await verdict({ sanctions_list: { source: "OFAC_SDN", status: "missing" }, reason_codes: ["OFAC_LIST_UNAVAILABLE"] })).valid).toBe(true);
+  });
+
+  it.each<[string, Partial<Receipt>, Receipt["event"]?]>([
+    ["cleared with no list", { sanctions_list: { source: "OFAC_SDN", status: "missing" }, reason_codes: ["OFAC_CLEAR"] }],
+    ["cleared with an old list", { sanctions_list: { ...list, checked_at: "2027-01-10T16:59:59Z" }, reason_codes: ["OFAC_CLEAR"] }],
+    ["cleared with an old list, said only in a check", { sanctions_list: { ...list, status: "too_old" }, checks: cleared }],
+    ["cleared on a list read later", { sanctions_list: { ...list, checked_at: "2027-01-12T17:00:01Z" }, checks: cleared }],
+    ["chosen although listed", { sanctions_list: list, reason_codes: ["OFAC_MATCH"], outcome: "NEEDS_MANAGER" }, "award_made"]
+  ])("fails a supplier %s, even under a genuine signature", async (_, overrides, event) => {
+    const report = await verdict(overrides, event);
+    expect([report.valid, check(report)]).toEqual([false, "fail"]);
+    expect(report.first_break).toMatchObject({ checks: ["sanctions_list"], fields: ["sanctions_list"] });
+  });
+});

@@ -8,7 +8,7 @@ import { activityRow, redactor, siteLabel, toolLabel } from "../public/activity-
 // @ts-expect-error plain browser module without types
 import { when } from "../public/dom.js";
 // @ts-expect-error plain browser module without types
-import { day, itemsText, quoteResult, readPurchase } from "../public/quotes.js";
+import { day, itemsText, quoteResult, readPurchase, sanctionsNote } from "../public/quotes.js";
 // @ts-expect-error plain browser module without types
 import { explain, outcomeText, PASSED, personText, WHY } from "../public/reasons.js";
 
@@ -67,6 +67,24 @@ describe("reason codes in words", () => {
     expect(explain(["SPLIT_AGGREGATED", "QUOTES_THREE_REQUIRED", "VENDOR_VERIFIED"]).passed).toEqual(["The supplier is verified."]);
     // The two J3 codes may only be about a losing quote, so they don't tell that the purchase stopped.
     for (const { code, outcome } of codes) if (outcome === "BLOCK" && !code.startsWith("J3_")) expect(explain([code, "QUOTES_THREE_REQUIRED"]).passed, code).toEqual([]);
+  });
+});
+
+describe("the sanctions check in words", () => {
+  const note = (list: Any) => {
+    vi.stubGlobal("document", { createElement: (tag: string) => { const node: Any = { tag, attrs: {}, children: [], setAttribute: (n: string, v: string) => (node.attrs[n] = v), append: (...c: Any[]) => node.children.push(...c) }; return node; } });
+    const node = sanctionsNote(list && { sanctions_list: list });
+    vi.unstubAllGlobals();
+    return node && { text: node.children.map((c: Any) => (typeof c === "string" ? c : c.children.join(""))).join(""), links: node.children.filter((c: Any) => c.tag === "a").map((a: Any) => a.attrs.href) };
+  };
+  const list = { source: "OFAC_SDN", status: "current", list_date: "2027-01-11", checked_at: "2027-01-12T06:00:00Z", digest: "x" };
+
+  it("says which list, how old it is, and where to look an entry up", () => {
+    expect(note(undefined)).toBeNull();
+    expect(note(list)).toEqual({ text: "Sanctions check: compared with the US Treasury's list of 11 January 2027, last read on 12 January 2027.", links: [] });
+    expect(note({ ...list, status: "too_old" }).text).toMatch(/too old to clear a name/);
+    expect(note({ source: "OFAC_SDN", status: "missing" }).text).toBe("Sanctions check: there was no list to check against.");
+    expect(note({ ...list, entries: [900001, "javascript:x"] })).toEqual({ text: expect.stringContaining("Look at entry 900001 on the Treasury's site."), links: ["https://sanctionssearch.ofac.treas.gov/Details.aspx?id=900001"] });
   });
 });
 

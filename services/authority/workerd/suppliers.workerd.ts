@@ -13,6 +13,7 @@ import { Miniflare } from "miniflare";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { base64url } from "../src/ids.js";
 import { signSession } from "../src/session.js";
+import { loadList } from "../test/sanctions-support.js";
 import { migrationStatements } from "../test/sqlite-d1.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -87,6 +88,7 @@ beforeAll(async () => {
   await mf.ready;
   const db = await mf.getD1Database("AUTHORITY_DB", "authority");
   for (const statement of migrationStatements()) await db.prepare(statement).run();
+  await loadList(db as never, Date.now());
   cookie = `__Host-spendwrit_session=${await signSession({ sub: "usr_requester_rowan", role: "requester", org: "org_juniper_bakery", exp: Math.floor(Date.now() / 1000) + 3600 }, SECRET)}`;
 }, 120_000);
 

@@ -151,7 +151,7 @@
               "required": ["receipt_id", "check", "result"],
               "properties": {
                 "receipt_id": { "$ref": "https://spendwrit.dev/contracts/v1/common.json#/$defs/receipt_id" },
-                "check": { "type": "string", "enum": ["hash", "prev_link", "signature", "approver_signature", "mandate_binding", "request_binding", "tsa_checkpoint"] },
+                "check": { "type": "string", "enum": ["hash", "prev_link", "signature", "approver_signature", "sanctions_list", "mandate_binding", "request_binding", "tsa_checkpoint"] },
                 "result": { "type": "string", "enum": ["pass", "fail", "skipped"] },
                 "detail": { "type": "string", "maxLength": 300 }
               }

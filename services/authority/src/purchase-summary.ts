@@ -6,7 +6,7 @@
  * Any request ID of the purchase works. The caller needs a session of the same org and demo run;
  * anything else answers 404, like an unknown ID.
  */
-import { CONTRACT_VERSION, type Award, type CurrencyCode, type PurchaseQuote, type PurchaseSummary, type ReasonCode, type ReceiptEvent, type ReceiptId } from "@spendwrit/contracts";
+import { CONTRACT_VERSION, type Award, type CurrencyCode, type PurchaseQuote, type PurchaseSummary, type ReasonCode, type ReceiptEvent, type ReceiptId, type SanctionsList } from "@spendwrit/contracts";
 import { ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
 import { signedDeliveryDate } from "./quotes.js";
@@ -81,6 +81,14 @@ export async function purchaseSummary(store: Store, receipts: ReceiptLog, person
   // The goods can be confirmed after the purchase was entered in the books, or before.
   const ledger = await newest("ledger_synced");
 
+  // As signed: the newest receipt that chose a supplier, else a quote's, one with entries first.
+  const screened = (
+    await store.db
+      .prepare(`SELECT json_extract(receipt_json, '$.sanctions_list') AS list FROM receipts WHERE request_id = ? AND org_id = ? AND demo_run = ? AND event IN ('award_made', 'quote_received') AND list IS NOT NULL ORDER BY event = 'award_made' DESC, json_extract(list, '$.entries') IS NOT NULL DESC, seq DESC LIMIT 1`)
+      .bind(rows[0]?.request_id ?? "", org_id, demo_run)
+      .first<{ list: string }>()
+  )?.list;
+
   const checked = (await store.latestDecision(requisition_id))?.versions.model_version ?? "none";
 
   return {
@@ -93,6 +101,7 @@ export async function purchaseSummary(store: Store, receipts: ReceiptLog, person
     ...(latest ? { newest_receipt: { receipt_id: latest.receipt_id, event: latest.event, recorded_at: latest.recorded_at } } : {}),
     ...(ledger ? { ledger_receipt_id: ledger.receipt_id } : {}),
     ...(checked !== "none" ? { outside_check_version: checked } : {}),
+    ...(screened ? { sanctions_list: JSON.parse(screened) as SanctionsList } : {}),
     contract_version: CONTRACT_VERSION,
     synthetic: true
   };
