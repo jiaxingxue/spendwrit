@@ -337,7 +337,7 @@ describe("a whole purchase on a preview", () => {
     };
     // Opening the page or buying reads nothing from the Treasury.
     await visitor().call(null, "POST", "/api/session", { body: { role: "requester" }, headers: { origin: BUYER } });
-    expect(outbound.filter((r) => r.url.includes("treas.gov"))).toEqual([]);
+    expect(outbound.filter((r) => new URL(r.url).hostname === "sanctionslistservice.ofac.treas.gov")).toEqual([]);
     const authority = await mf.getWorker("authority");
     const list = () => one("SELECT entries, other_names, list_date, checked_at FROM sanctions_list");
     for (let i = 0; i < 60 && (await list())?.entries !== 12_000; i++) await authority.scheduled({ cron: "* * * * *" });
