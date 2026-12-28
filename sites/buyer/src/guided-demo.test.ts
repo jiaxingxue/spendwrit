@@ -429,7 +429,7 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
 
   it("steps 1 and 6 (all cases) are exactly the prompts /llm/default's scripted fallback answers (functions/llm GUIDED_PROMPTS)", async () => {
     const script = await import("../functions/llm/lib/script");
-    expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6], GUIDED_PROMPTS[7], DEMO_TESTS.overcharge.prompt, DEMO_TESTS.supplier_note.prompt]).toEqual([...script.GUIDED_PROMPTS]);
+    expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6], GUIDED_PROMPTS[7], DEMO_TESTS.overcharge.prompt, DEMO_TESTS.supplier_note.prompt, OWNER_PROMPT]).toEqual([...script.GUIDED_PROMPTS]);
     expect(QUOTES_PROMPT).toBe(script.QUOTES_PROMPT);
     expect(decode(panel.match(/data-testid="guided-demo-prompt-2">([^<]+)</)?.[1] ?? "")).toBe(QUOTES_PROMPT);
     expect(panel).toMatch(/data-testid="guided-demo-run-2" data-run="2"/);
