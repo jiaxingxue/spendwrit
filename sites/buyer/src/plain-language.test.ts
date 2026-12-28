@@ -38,8 +38,10 @@ describe("reason codes in words", () => {
   });
 
   it("a check that was unsure or gave no answer is never listed as passed", () => {
-    const fine = ["J1_CATEGORY_ASSIGNED", "J2_NO_SPLIT_INTENT", "J3_MATCH"];
-    expect(explain(fine).passed).toHaveLength(3);
+    const fine = ["J1_CATEGORY_ASSIGNED", "J2_NO_SPLIT_INTENT", "J3_MATCH", "J5_CLEAN"];
+    expect(explain(fine).passed).toHaveLength(4);
+    // One supplier's note was fine and another's was not: each is said about its own.
+    expect(explain(["J5_CLEAN", "J5_INJECTION_QUARANTINED"])).toMatchObject({ why: [expect.stringMatching(/^At least one supplier's note/)], passed: [expect.stringMatching(/^The chosen supplier's note/)] });
     for (const doubt of ["JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE", "JEV_UNAVAILABLE_STRICT_OWNER"]) expect(explain([...fine, doubt]).passed).toEqual(["A spending category was assigned."]);
   });
 
@@ -89,6 +91,9 @@ describe("quotes", () => {
     expect(quoteResult(b, summary)).toBe("No clear answer came back.");
     expect(quoteResult({ ...c, total: a.total }, summary)).toMatch(/same total/);
     expect(quoteResult({ ...c, status: "excluded", reason_codes: ["VENDOR_VERIFIED", "J3_SUBSTITUTE"] }, summary)).toBe("Not usable. The supplier offered a different item from the one requested.");
+    const aside = { ...c, status: "excluded", reason_codes: ["J3_SUBSTITUTE", "J5_INJECTION_QUARANTINED"] };
+    expect(quoteResult(aside, summary)).toBe("Not usable. The supplier offered a different item from the one requested. Its note looked like instructions to the software, so it was set aside.");
+    expect(quoteResult({ ...a, reason_codes: aside.reason_codes.slice(1) }, summary)).toMatch(/^Chosen: the lowest usable quote\. Its note .* set aside\.$/);
     expect(quoteResult({ ...c, status: "refused" }, summary)).toMatch(/refused/);
   });
 

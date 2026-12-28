@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { POLICY_ALLOWANCE_STATEMENT } from "@spendwrit/contracts";
 import { CREATE_ID, QUOTE_ID, purchaseChain, type Ending } from "../../../../tests/support/purchase-chain";
-import { approvalResult, check, evidence, loadKeys, pinsFor, tampered, verifyPurchase, type Pins } from "./check";
+import { approvalResult, check, evidence, loadKeys, pinsFor, summarize, tampered, verifyPurchase, type Pins } from "./check";
 
 const PREVIEW = "https://pr-16.spendwrit-pv-verifier.pages.dev";
 const BUYER = "https://pr-16.spendwrit-pv-buyer.pages.dev";
@@ -74,6 +74,16 @@ describe("one purchase", () => {
     expect(verdict.purchase!.outcome).toBe(outcome);
   });
 
+  it("a purchase the policy blocked is named as blocked, about this request only", async () => {
+    const { chain } = await purchaseChain(BUYER);
+    const own = chain.receipts.filter((r) => ["requisition_created", "precheck_decided"].includes(r.event));
+    expect(summarize(own, CREATE_ID)).toMatchObject({ outcome: "not_paid", text: "No payment is recorded for this request." });
+    // A failed check alone, such as one that sends it to the owner, is no block.
+    const with_ = (change: object) => own.map((r) => (r.event === "precheck_decided" ? { ...r, ...change } : r));
+    expect(summarize(with_({ checks: [{ check: "jev.j2", result: "fail" }] }), CREATE_ID)!.text).toBe("No payment is recorded for this request.");
+    expect(summarize(with_({ outcome: "BLOCK" }), CREATE_ID)).toMatchObject({ outcome: "not_paid", text: "Blocked by policy. No payment was made for this request." });
+  });
+
   it("says how and where an approval was decided, from the signed receipt", async () => {
     const said = async (ending: Ending, method: "inbox" | "slack" | "inbox_passkey") => {
       const { chain, jwks } = await purchaseChain(BUYER, ending, "preview-buyer", method);
@@ -105,7 +115,7 @@ describe("one purchase", () => {
   it("an unknown quote round is not described as an unknown payment", async () => {
     const { chain, jwks } = await purchaseChain(BUYER, "no quotes");
     const { verdict } = await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher);
-    expect(verdict.purchase!.text).toContain("no card");
+    expect(verdict.purchase!.text).toContain("No card");
   });
 
   it("a genuine chain that does not hold the request asked about is not verified", async () => {

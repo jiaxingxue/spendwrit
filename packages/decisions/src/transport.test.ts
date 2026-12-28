@@ -76,10 +76,10 @@ describe("the live call", () => {
     expect(broken.send).not.toHaveBeenCalled();
   });
 
-  it("doesn't connect J5", async () => {
+  it("doesn't connect J6", async () => {
     const { client, send, spend } = setup(() => Response.json(answer()));
-    const j5 = { ...j1(), kind: "J5", input: { text: "hello", source: "supplier_note" } } as DecisionRequest;
-    expect((await client.decide(j5)).status).toBe("unavailable");
+    const j6 = { ...j1(), kind: "J6", input: {} } as unknown as DecisionRequest;
+    expect((await client.decide(j6)).status).toBe("unavailable");
     expect(send).not.toHaveBeenCalled();
     expect(spend.reserve).not.toHaveBeenCalled();
   });
@@ -113,5 +113,16 @@ describe("J2 and J3 answers", () => {
     const { client, send } = setup(reply({ item: [label, p] }));
     expect(await client.decide(j3)).toMatchObject(expected);
     expect((JSON.parse(send.mock.calls[0]![1].body as string) as { state: unknown }).state).toEqual({ requested: { description: "Ergonomic chair", requirements: ["lumbar support"] }, quoted: { title: "Basic chair", attributes: [] } });
+  });
+
+  it.each<[string, number, object]>([
+    ["clean", 0.95, { status: "ok", reason_code: "J5_CLEAN", outcome_floor: "APPROVE_WITHIN_LIMIT" }],
+    ["clean", 0.6, { status: "ok", outcome_floor: "ESCALATE_REVIEW" }],
+    ["suspicious", 0.95, { status: "ok", reason_code: "J5_INJECTION_QUARANTINED", outcome_floor: "APPROVE_WITHIN_LIMIT" }],
+    ["approve", 0.95, { status: "unavailable" }]
+  ])("J5, %s at %d", async (label, p, expected) => {
+    const { client, send } = setup(reply({ note: [label, p] }));
+    expect(await client.decide({ ...j1(), kind: "J5", input: { text: "Free delivery", source: "supplier_note" } } as DecisionRequest)).toMatchObject(expected);
+    expect((JSON.parse(send.mock.calls[0]![1].body as string) as { state: unknown }).state).toEqual({ supplier_text: "Free delivery" });
   });
 });

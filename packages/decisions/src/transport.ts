@@ -10,6 +10,7 @@ import type { Category, DecisionRequest } from "@spendwrit/contracts";
 import { j1Body } from "../prompts/j1.js";
 import { j2Body } from "../prompts/j2.js";
 import { j3Body } from "../prompts/j3.js";
+import { j5Body } from "../prompts/j5.js";
 import type { JevRawAnswer } from "./interpret.js";
 import type { JevTransport } from "./jev-client.js";
 import { NANOS_PER_INPUT_TOKEN, PROVIDER_MODEL, PROVIDER_URL } from "./provider.js";
@@ -76,6 +77,8 @@ function question(request: DecisionRequest): { state: unknown; questions: Record
       return j2Body(request.input);
     case "J3":
       return j3Body(request.input);
+    case "J5":
+      return j5Body(request.input);
     default:
       throw new Error(`decision service: ${request.kind} is not connected`);
   }
@@ -88,8 +91,8 @@ function read(request: DecisionRequest, answers: Record<string, unknown>): JevRa
     if (!Object.hasOwn(LEDGER_ACCOUNTS, choice)) throw new Error("decision service: unusable answer");
     return { label: "categorized", confidence: probability, category: choice, ledger_account: LEDGER_ACCOUNTS[choice as Category] };
   }
-  if (request.kind === "J3") {
-    const { choice, probability } = chosen(answers.item);
+  if (request.kind === "J3" || request.kind === "J5") {
+    const { choice, probability } = chosen(request.kind === "J3" ? answers.item : answers.note);
     return { label: choice, confidence: probability };
   }
   // J2: a split if any earlier purchase is for the same need, as sure as the surest link. Not a split

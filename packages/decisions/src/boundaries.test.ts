@@ -97,9 +97,8 @@ describe("one way out", () => {
     expect(Object.keys(pkg.dependencies ?? {})).toEqual(["@spendwrit/contracts"]);
   });
 
-  it("the question not connected yet is still marked TODO", () => {
+  it("the questions are the four that are connected", () => {
     const prompts = filesUnder(join(PACKAGE_ROOT, "prompts"));
-    expect(prompts.map((f) => relative(PACKAGE_ROOT, f)).sort()).toEqual(["prompts/J5.md", "prompts/README.md", "prompts/j1.ts", "prompts/j2.ts", "prompts/j3.ts"]);
-    expect(readFileSync(join(PACKAGE_ROOT, "prompts", "J5.md"), "utf8")).toMatch(/TODO/);
+    expect(prompts.map((f) => relative(PACKAGE_ROOT, f)).sort()).toEqual(["prompts/README.md", "prompts/j1.ts", "prompts/j2.ts", "prompts/j3.ts", "prompts/j5.ts"]);
   });
 });
