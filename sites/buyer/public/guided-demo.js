@@ -102,6 +102,11 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     open.setAttribute("aria-expanded", String(visible));
     write(storage, OPEN, visible);
   };
+  // Below that width the panel covers the page, so it closes when a step leads to a part of the page.
+  const lead = (part) => {
+    if (doc.defaultView?.matchMedia?.("(max-width: 999.98px)").matches) show(false);
+    part?.focus();
+  };
   open.addEventListener("click", () => show(panel.hidden));
   // The first screen's main button opens the same panel.
   doc.querySelector('[data-testid="guided-demo-start"]')?.addEventListener("click", () => { show(true); close?.focus(); });
@@ -183,11 +188,11 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
       if (!(await switchTo(4, "manager"))) return;
       say(4, "Now acting as the manager (see the persona line at the top). Open the card in the approver inbox.");
       await inbox?.refresh();
-      inbox?.focus();
+      lead(inbox);
     },
     5: async () => {
       await purchases?.refresh();
-      purchases?.focus();
+      lead(purchases);
     },
     ...Object.fromEntries(Object.entries(SUPPLIER_TESTS).map(([n, test]) => [n, async () => {
       if (chatBusy(doc)) { say(6, BUSY); return; }
@@ -205,7 +210,7 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
       if (why) { say(5, why); return; }
       if (!(await switchTo(5, "receiver"))) return;
       say(5, "Now acting as the receiver. Press Confirm the goods arrived under Purchase status.");
-      purchases.focus();
+      lead(purchases);
     },
     6: () => tryCase(GUIDED_PROMPTS[6], "Sent. Look for the reason it is stopped."),
     7: () => tryCase(GUIDED_PROMPTS[7], "Sent. Once you confirm it, look for the reason under Purchase status."),
@@ -214,7 +219,7 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
       if (!(await switchTo(6, "owner"))) return;
       say(6, "Now acting as the owner (see the persona line at the top). Open the card in the approver inbox.");
       await inbox?.refresh();
-      inbox?.focus();
+      lead(inbox);
     },
   };
   for (const btn of panel.querySelectorAll("button[data-run]")) {

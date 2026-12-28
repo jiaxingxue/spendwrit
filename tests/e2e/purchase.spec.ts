@@ -63,6 +63,12 @@ async function authority(page: Page, x: { card?: object; persona?: string; decid
   });
   return state;
 }
+/** After a step that leads to a part of the page: on a phone the guide has closed by itself, on a wide screen it stays beside the page. */
+async function guideStepsAside(page: Page) {
+  if (page.viewportSize()!.width < 1000) return expect(tid(page, "guided-demo")).toBeHidden();
+  await expect(tid(page, "guided-demo")).toBeVisible();
+  await tid(page, "guided-demo-close").click();
+}
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
 test.describe("approver inbox", () => {
@@ -127,6 +133,10 @@ test.describe("approver inbox", () => {
     });
     await page.context().route((u) => u.pathname.endsWith("/step-up-challenge"), (route) => route.fulfill({ json: { ...common, challenge_id: "chl_approve_0001", challenge: asked.approve, demo_authenticator: false, credential_ids: known.map((k) => k.credential_id) } }));
     await page.goto("/");
+    await tid(page, "guided-demo-open").click();
+    await tid(page, "guided-demo-run-12").click();
+    await expect(tid(page, "guided-demo-step-6")).toContainText("Now acting as the owner");
+    await guideStepsAside(page);
     await tid(page, "approval-approve").click();
     await expect(tid(page, "passkey-why")).toContainText("needs the owner's passkey");
     await expect(tid(page, "passkey-demo-note")).toContainText("It doesn't prove who you are");
@@ -405,7 +415,7 @@ for (const lost of [false, true]) {
     await tid(page, "guided-demo-open").click();
     await tid(page, "guided-demo-run-8").click();
     await expect(tid(page, "guided-demo-step-5")).toContainText("Now acting as the receiver");
-    await tid(page, "guided-demo-close").click();
+    await guideStepsAside(page);
     await tid(page, "goods-received").click();
     const shown = await tid(page, "goods-request-id").innerText();
     await expect(tid(page, "goods-confirm")).toBeFocused();
