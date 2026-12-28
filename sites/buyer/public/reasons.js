@@ -28,7 +28,7 @@ export const WHY = {
   VENDOR_AGENTFACTS_INVALID: "The supplier's identity record could not be verified.",
   OFAC_MATCH: "The supplier matches a name on the sanctions list.",
   OFAC_GREY_BAND: "The supplier's name is close to one on the sanctions list, so a person has to check it.",
-  OFAC_LIST_UNAVAILABLE: "There was no up-to-date sanctions list to check the supplier's name against, so a person has to decide.",
+  OFAC_LIST_UNAVAILABLE: "The supplier's name could not be checked against an up-to-date sanctions list, so a person has to decide.",
   SPLIT_AGGREGATED: "Together with other recent requests for the same kind of item, this goes over a spending limit, so it counts as a split purchase.",
   SPLIT_DISGUISED_J2: "This looks like part of a larger purchase that was split up, so it needs the owner's approval.",
   SOD_SELF_APPROVAL: "The person who asked for a purchase can't also approve it.",

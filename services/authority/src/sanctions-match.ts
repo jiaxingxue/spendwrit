@@ -80,10 +80,10 @@ function alike(a: string, b: string): boolean {
   return distance(a, b, limit) <= limit;
 }
 
-/** All words of the shorter name are in the longer one. One word alone counts only if it is long enough to mean something. */
+/** All words of the shorter name are in the longer one, where two of them may be written as one. One word alone counts only if it is long enough to mean something. */
 function contains(a: readonly string[], b: readonly string[]): boolean {
   const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  return short.join("").length >= (short.length === 1 ? 5 : 8) && short.every((w) => long.includes(w));
+  return short.join("").length >= (short.length === 1 ? 5 : 8) && short.every((w) => long.includes(w) || long.some((x, i) => i > 0 && long[i - 1]! + x === w));
 }
 
 /**

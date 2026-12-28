@@ -8,7 +8,8 @@
  *   - Once a day the timer asks the Treasury whether its files changed. If they didn't, only the time
  *     of that check is written. If they did, it reads them, and the list in use stays until the new
  *     one was read to its end mark, unchanged from the first part to the last, and is not far smaller.
- *   - A failure waits longer each time, up to two hours, and asks for smaller parts.
+ *   - A failure waits longer each time, up to two hours. After a call that Cloudflare cut short, the
+ *     parts are smaller for the rest of that read.
  *   - No list, or one too old, or a name it wasn't compared with: the answer is "unavailable" and a
  *     person decides. It is never taken as clear.
  *   - Vessels and aircraft are left out: a supplier is a company or a person.
@@ -31,7 +32,7 @@ export const REFRESH_AFTER_MS = 24 * HOUR;
 /** The Verifier allows 48 hours at the time of the receipt, which is written a little later than this is asked. */
 export const TOO_OLD_MS = 47 * HOUR;
 /** A read that isn't done by then starts over. */
-const READ_WITHIN_MS = 12 * HOUR;
+const READ_WITHIN_MS = 20 * HOUR;
 /** After a failure: 5 minutes, 10, 20 and so on, up to two hours. Longer than a part can take. */
 const waitMs = (failures: number) => Math.min(5 * 60_000 * 2 ** Math.min(failures, 10), 2 * HOUR);
 const FETCH_TIMEOUT_MS = 20_000;
@@ -53,6 +54,15 @@ export function sanctionsCheck(result: OfacResult): ReceiptCheck {
   return { check: "vendor.sanctions_list", result: result === "clear" ? "pass" : result === "unavailable" ? "skipped" : "fail", reason_code: OFAC_CODE[result] };
 }
 
+/** Entries behind a near match now that the person who decided was not shown: those not on the receipt of the award, or of the approval. */
+export async function unseenEntries(db: D1DatabaseLike, now: Screening, shown: { award_of: string } | { receipt_id: string }): Promise<boolean> {
+  if (now.result !== "grey_band") return false;
+  const [where, id] = "receipt_id" in shown ? ["receipt_id = ?", shown.receipt_id] : ["request_id = ? AND event = 'award_made'", shown.award_of];
+  const row = await db.prepare(`SELECT json_extract(receipt_json, '$.sanctions_list.entries') AS entries FROM receipts WHERE ${where}`).bind(id).first<{ entries: string | null }>();
+  const seen = JSON.parse(row?.entries ?? "[]") as number[];
+  return (now.list.entries ?? []).some((entry) => !seen.includes(entry));
+}
+
 /** A read in progress, between two parts. */
 interface Progress {
   started_at: string;
@@ -66,6 +76,12 @@ interface Progress {
   other_names: number;
   /** SHA-256 over the previous value and the part's bytes. */
   digest: string;
+  /** How much to ask for. */
+  part_bytes: number;
+  /** The row's `failures` when this read began: reads that had to start over. A good part sets it back to that. */
+  failed_reads: number;
+  /** Failures since the last good part that were an error, and not a call cut short. */
+  errors: number;
   /** Entry numbers of vessels and aircraft, whose other names don't count either. */
   left_out: number[];
   names: { name: string; same: number[]; near: number[] }[];
@@ -156,7 +172,8 @@ export class Sanctions {
       // One call at a time: only the one whose UPDATE changes the row goes on. It counts as a failure
       // until it is done, so that a call which is cut short waits like any other failure.
       const { failures } = state;
-      const claimed = iso(now + waitMs(failures));
+      const since = p ? failures - p.failed_reads : failures;
+      const claimed = iso(now + waitMs(since));
       const claim = await db.prepare("UPDATE sanctions_read SET next_at = ?, failures = failures + 1 WHERE id = 1 AND next_at = ? AND failures = ? AND progress_json IS ?").bind(claimed, state.next_at, failures, state.progress_json).run();
       if ((claim.meta.changes ?? 0) === 0) return "idle";
       const done = (progress: Progress | null, left: number) => db.prepare("UPDATE sanctions_read SET progress_json = ?, next_at = '', failures = ? WHERE id = 1 AND next_at = ?").bind(progress && JSON.stringify(progress), left, claimed);
@@ -168,10 +185,14 @@ export class Sanctions {
             await db.batch([db.prepare("UPDATE sanctions_list SET checked_at = ? WHERE id = 1").bind(iso(now)), done(null, 0)]);
             return "unchanged";
           }
-          p = { started_at: iso(now), file: 0, offset: 0, etags, list_date: null, entries: 0, other_names: 0, digest: "", left_out: [], names: names.map((name) => ({ name, same: [], near: [] })) };
-        }
-        if (!(await this.#next(p, Math.max(LEAST_PART_BYTES, (this.deps.part_bytes ?? PART_BYTES) >> Math.min(failures, 10))))) {
+          p = { started_at: iso(now), file: 0, offset: 0, etags, list_date: null, entries: 0, other_names: 0, digest: "", part_bytes: this.deps.part_bytes ?? PART_BYTES, failed_reads: failures, errors: 0, left_out: [], names: names.map((name) => ({ name, same: [], near: [] })) };
           await done(p, failures).run();
+          return "read";
+        }
+        p.part_bytes = Math.max(LEAST_PART_BYTES, p.part_bytes >> Math.max(0, since - p.errors));
+        p.errors = 0;
+        if (!(await this.#next(p))) {
+          await done(p, p.failed_reads).run();
           return "read";
         }
         const least = this.deps.least ?? LEAST;
@@ -182,8 +203,9 @@ export class Sanctions {
         await db.batch([...useList(db, { digest: p.digest, source: sourceOf(p.etags), list_date: p.list_date!, checked_at: p.started_at, entries: p.entries, other_names: p.other_names }, results), done(null, 0)]);
         return "finished";
       } catch (error) {
-        // What can't be used starts over. Anything else, such as no answer, is asked for again.
-        if (error instanceof Unusable && state.progress_json !== null) await db.prepare("UPDATE sanctions_read SET progress_json = NULL WHERE id = 1 AND next_at = ?").bind(claimed).run();
+        // What can't be used starts over. Anything else, such as no answer, is asked for again, from where the last good part ended.
+        const before = state.progress_json === null || error instanceof Unusable ? null : (JSON.parse(state.progress_json) as Progress);
+        if (state.progress_json !== null) await db.prepare("UPDATE sanctions_read SET progress_json = ? WHERE id = 1 AND next_at = ?").bind(before && JSON.stringify({ ...before, errors: before.errors + 1 }), claimed).run();
         throw error;
       }
     } catch (error) {
@@ -226,8 +248,8 @@ export class Sanctions {
   }
 
   /** Read the next part into `p`. True when it was the last one of the last file. */
-  async #next(p: Progress, size_wanted: number): Promise<boolean> {
-    const response = await this.#ask(p.file, p.offset, p.offset + size_wanted - 1);
+  async #next(p: Progress): Promise<boolean> {
+    const response = await this.#ask(p.file, p.offset, p.offset + p.part_bytes - 1);
     const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get("content-range") ?? "");
     const etag = response.headers.get("etag");
     const modified = Date.parse(response.headers.get("last-modified") ?? "");

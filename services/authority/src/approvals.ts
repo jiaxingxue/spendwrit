@@ -25,7 +25,7 @@ import { ID_PATTERN, type IdSource } from "./ids.js";
 import { sha256b64uOf } from "./quotes.js";
 import type { ReceiptLog, ReceiptScope } from "./receipts.js";
 import type { Persona } from "./session.js";
-import { sanctionsCheck, type Screening } from "./sanctions.js";
+import { sanctionsCheck, unseenEntries, type Screening } from "./sanctions.js";
 import type { SigningKeys } from "./signing-keys.js";
 import { DEFAULT_DEMO_RUN, type Next, type Store } from "./store.js";
 import { validateApprovalAction } from "./validate.js";
@@ -345,9 +345,9 @@ export class Approvals {
     if (sod) throw refuse(sod, "Separation of duties: this persona can't approve this purchase.", request_id);
     const award = await this.deps.store.latestDecision(row.requisition_id);
     const then = award?.rules_outcome ?? row.card.gate.outcome;
-    const found = now.reason_codes.find((c) => REVIEW_CODES.has(c) && !award?.reason_codes.includes(c));
+    const found = now.reason_codes.find((c) => REVIEW_CODES.has(c) && !award?.reason_codes.includes(c)) ?? (sanctions && (await unseenEntries(this.deps.store.db, sanctions, { award_of: row.card.request_id })) ? "OFAC_GREY_BAND" : undefined);
     if (now.outcome === "BLOCK" || RANK[now.outcome] > RANK[then] || found) {
-      throw new ProblemError("approvalRefused", { request_id, reason_code: found ?? now.reason_codes[0] ?? "OUTCOME_UNKNOWN", detail: found === "OFAC_LIST_UNAVAILABLE" ? "The sanctions list is too old to check this supplier's name again. Nothing was approved. Try again once the list has been read." : "The spending rules no longer allow this approval. Nothing was approved." });
+      throw new ProblemError("approvalRefused", { request_id, reason_code: found ?? now.reason_codes[0] ?? "OUTCOME_UNKNOWN", detail: found === "OFAC_LIST_UNAVAILABLE" ? "This supplier's name can't be checked against an up-to-date sanctions list right now. Nothing was approved. Try again later." : "The spending rules no longer allow this approval. Nothing was approved." });
     }
     if (row.card.gate.step_up_required || now.step_up_required) {
       throw refuse("STEP_UP_PASSKEY_REQUIRED", "This approval needs a passkey step-up, which this deployment does not offer yet. It can still be denied.", request_id);

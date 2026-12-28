@@ -28,6 +28,8 @@ describe("comparing names", () => {
     ["one telling word, not the first", "Trading Zzyzxco", "ZZYZXCO"],
     ["a leading The", "The Zzyzxco Company", "ZZYZXCO"],
     ["a word split in two", "Qo-Vexim", "QOVEXIM"],
+    ["a word split in two and another word", "Qo Vexim Trading", "QOVEXIM"],
+    ["the same the other way round", "Qovexim", "QO VEXIM TRADING"],
     ["one letter in a short name", "Zylqa", "ZILQA"],
     ["other word order and a misspelling", "Holdngs Imaginary Zzyzx", "ZZYZX IMAGINARY HOLDINGS LTD"]
   ])("%s is a near match", (_, name, entry) => {
@@ -190,13 +192,31 @@ describe("reading the list", () => {
     expect(t.asked.length).toBeLessThan(20);
   });
 
+  it("finishes a changed list although every tenth request fails, and forgets those failures", async () => {
+    const t = treasury();
+    t.files[0] = sdnFile(Array.from({ length: 12_000 }, (_, i) => [i + 1, `SYNTHETIC ENTRY ${i + 1}`, ""]));
+    let ticks = 0;
+    for (let result = ""; result !== "finished"; ticks++) {
+      if (ticks > 200) throw new Error("the read never ended");
+      if (t.asked.length % 10 === 9) t.answer = () => new Response("no", { status: 503 });
+      else delete t.answer;
+      result = await t.sanctions.readPart();
+      t.clock.now += MINUTE;
+    }
+    // Every part was asked for in full: an error is no reason for smaller ones.
+    expect(t.asked.filter((r) => r !== "bytes=0-0").every((r) => { const [a, b] = r.slice(6).split("-").map(Number) as [number, number]; return b - a === 39_999; })).toBe(true);
+    expect((await row(t))!.failures).toBe(0);
+  });
+
   it("goes on with smaller parts after a call that was cut short", async () => {
     const t = treasury();
     t.files[0] = sdnFile(Array.from({ length: 3000 }, (_, i) => [i + 1, `SYNTHETIC ENTRY ${i + 1}`, ""]));
+    await t.sanctions.readPart();
+    t.clock.now += MINUTE;
     expect(await t.sanctions.readPart()).toBe("read");
     const { progress_json } = (await row(t))!;
     // What such a call leaves behind: its claim, and nothing else.
-    await t.db.prepare("UPDATE sanctions_read SET failures = 1, next_at = '2027-01-13T17:05:00Z'").run();
+    await t.db.prepare("UPDATE sanctions_read SET failures = 1, next_at = '2027-01-13T17:06:00Z'").run();
     expect(await t.sanctions.readPart()).toBe("idle");
     t.clock.now += 5 * MINUTE;
     expect(await t.sanctions.readPart()).toBe("read");
@@ -279,6 +299,14 @@ describe("a purchase and the sanctions list", () => {
     expect(refused.json!.reason_code).toBe("OFAC_MATCH");
   });
 
+  it("a close name to another entry than the owner was shown needs another look", async () => {
+    const { h } = await buy({ sanctioned: ["SUPLIER A OFFICE FURNITURES", "SUPLIER B IT EQUIPMENTS", "SUPLIER C GENERAL SUPPLY"] });
+    await h.d1.prepare("UPDATE sanctions_results SET entries_json = '[900077]'").run();
+    const [card] = (await h.call("GET", "/api/approvals", { persona: OWNER })).json!.items as { card_id: string; gate: { decision_digest: string } }[];
+    const refused = await h.call("POST", `/api/approvals/${card!.card_id}/decision`, { persona: OWNER, key: requestId(), body: { decision: "approve", decision_digest: card!.gate.decision_digest } });
+    expect(refused).toMatchObject({ status: 409, json: { reason_code: "OFAC_GREY_BAND" } });
+  });
+
   it("says so when the list has become too old to approve a supplier it cleared", async () => {
     const h = harness({ sanctioned: null });
     await loadList(h.d1, h.clock.now);
@@ -289,7 +317,7 @@ describe("a purchase and the sanctions list", () => {
     const [card] = (await h.call("GET", "/api/approvals", { persona: MANAGER })).json!.items as { card_id: string; gate: { decision_digest: string } }[];
     const decide = () => h.call("POST", `/api/approvals/${card!.card_id}/decision`, { persona: MANAGER, key: requestId(), body: { decision: "approve", decision_digest: card!.gate.decision_digest } });
     const refused = await decide();
-    expect(refused.json).toMatchObject({ reason_code: "OFAC_LIST_UNAVAILABLE", detail: expect.stringContaining("too old") });
+    expect(refused.json).toMatchObject({ reason_code: "OFAC_LIST_UNAVAILABLE", detail: expect.stringContaining("up-to-date sanctions list") });
     await loadList(h.d1, h.clock.now);
     expect((await decide()).status).toBe(201);
     const receipt = await h.d1.prepare("SELECT receipt_json FROM receipts WHERE event = 'approval_decided'").first<{ receipt_json: string }>();

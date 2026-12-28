@@ -73,7 +73,7 @@ export function sanctionsNote(summary) {
   if (!list) return null;
   const read = list.checked_at ? day(String(list.checked_at).slice(0, 10)) : null;
   const text = !read ? "Sanctions check: there was no list to check against."
-    : `Sanctions check: ${list.status === "current" ? "compared with" : "the list was too old to clear a name. It is"} the US Treasury's list${list.list_date ? ` of ${day(list.list_date)}` : ""}, last checked with the Treasury on ${read}.`;
+    : `Sanctions check: ${list.status === "current" ? "it uses" : "the list was too old to clear a name. It is"} the US Treasury's list${list.list_date ? ` of ${day(list.list_date)}` : ""}, last checked with the Treasury on ${read}.`;
   const entries = (Array.isArray(list.entries) ? list.entries : []).filter(Number.isSafeInteger);
   return el("p", { class: "note", "data-testid": "sanctions-note" }, text,
     ...(entries.length ? [" Look at ", ...entries.flatMap((n, i) => [...(i ? [", "] : []), el("a", { href: `${ENTRY}${n}`, target: "_blank", rel: "noopener noreferrer" }, `entry ${n}`)]), " on the Treasury's site."] : []));
