@@ -219,6 +219,9 @@ describe("a whole purchase on a preview", () => {
     expect(longer.report.valid).toBe(true);
     expect(longer.chain.receipts.at(-1)).toMatchObject({ event: "goods_received", actor: { actor_id: "usr_receiver_kim", role: "receiver" } });
     expect(longer.chain.receipts).toHaveLength(chain.receipts.length + 1);
+    // The confirmation's own request ID can't be used again, here for the kill switch: nothing is frozen.
+    const spent = longer.chain.receipts.at(-1)!.request_id;
+    expect(await v.call("owner", "POST", "/api/kill-switch", { key: spent, body: { action: "engage", step_up: STEP_UP, drill: true } })).toMatchObject({ status: 409, json: { reason_code: "IDEMPOTENCY_KEY_REUSED" } });
 
     // The mandate replayed at the supplier, on a new checkout: refused, and nothing more is charged.
     const kit = await mf.getWorker("supplier-a");

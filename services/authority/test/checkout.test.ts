@@ -739,6 +739,18 @@ describe("goods received, after a purchase is paid", () => {
     expect(await confirm(p, { key, id: other })).toMatchObject({ status: 409, json: { reason_code: "IDEMPOTENCY_KEY_REUSED" } });
   });
 
+  it("a confirmation's request ID can't be used again by any other write", async () => {
+    const p = await paid(TWO);
+    const key = requestId();
+    const receipt_id = (await confirm(p, { key })).json!.receipt_id;
+    const before = p.h.receipts.records.length;
+    const writes = ["/api/requisitions", `/api/requisitions/${p.requisition_id}/quote-requests`, "/api/approvals/card_0001/decision"];
+    // The kill switch isn't mounted here; workerd/purchase.workerd.ts tries it.
+    for (const path of writes) expect(await p.h.call("POST", path, { key, body: STAPLER }), path).toMatchObject({ status: 409, json: { reason_code: "IDEMPOTENCY_KEY_REUSED" } });
+    expect(p.h.receipts.records).toHaveLength(before);
+    expect((await p.h.call("GET", `/api/requests/${key}/status`)).json).toMatchObject({ action: "confirm_goods_received", receipt_id });
+  });
+
   it("many confirmations at once: one is recorded", async () => {
     const p = await paid();
     const key = requestId();

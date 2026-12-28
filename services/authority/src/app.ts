@@ -81,6 +81,12 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver, 
 }
 
 function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null, checkout: Checkout | null, slack: SlackApprovals | null, quickbooks: QuickBooks | null, goods: GoodsReceipts | null): App {
+  // Goods confirmations keep their request IDs in a table of their own, so every other write asks here first.
+  const writeKey = async (request: Request): Promise<string> => {
+    const key = idempotencyKey(request);
+    if (await goods?.used(key)) throw new ProblemError("idempotencyKeyReused", { request_id: key, detail: "Use a new request ID for a different request; to learn what happened to this one, read its status." });
+    return key;
+  };
   return {
     async fetch(request, schedule) {
       const url = new URL(request.url);
@@ -117,12 +123,12 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
         }
         let m: RegExpMatchArray | null;
         if (path === "/api/requisitions" && request.method === "POST") {
-          const key = idempotencyKey(request);
+          const key = await writeKey(request);
           const result = await service.createRequisition(persona, key, await readJson(request, key));
           return json(result.ack, result.status);
         }
         if ((m = path.match(/^\/api\/requisitions\/([^/]+)\/quote-requests$/)) && request.method === "POST") {
-          const key = idempotencyKey(request);
+          const key = await writeKey(request);
           const result = await service.requestQuotes(persona, key, decodeURIComponent(m[1]!), await readJson(request, key), schedule);
           return json(result.ack, result.status);
         }
@@ -141,7 +147,7 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
           return json(await approvals.get(persona, decodeURIComponent(m[1]!)));
         }
         if (approvals && (m = path.match(/^\/api\/approvals\/([^/]+)\/decision$/)) && request.method === "POST") {
-          const key = idempotencyKey(request);
+          const key = await writeKey(request);
           const result = await approvals.decide(persona, key, decodeURIComponent(m[1]!), await readJson(request, key));
           // On a replay too: if the first answer's background work never ran, this starts it. It starts once.
           if (checkout && result.ack.state === "approved" && result.ack.requisition_id) schedule(checkout.start(result.ack.requisition_id));
@@ -153,7 +159,7 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
             return json(await payments.killSwitch.state(persona));
           }
           if (request.method === "POST") {
-            const key = idempotencyKey(request);
+            const key = await writeKey(request);
             const result = await payments.killSwitch.set(persona, key, await readJson(request, key));
             return json(result.ack, result.status);
           }

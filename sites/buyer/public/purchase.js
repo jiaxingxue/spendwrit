@@ -243,7 +243,10 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
         p.create_id && verifierHome && now?.known ? el("p", {}, el("a", { "data-testid": "purchase-verifier", href: verifierLink(verifierHome, p.create_id), target: "_blank", rel: "noopener noreferrer" }, "Check its receipts in the Verifier")) : null,
         details(p, now, summary, open),
       ].filter(Boolean));
-      if (focused && focused !== doc.activeElement && s.goods?.node.contains(focused)) focused.focus();
+      if (focused && focused !== doc.activeElement && s.goods?.node.contains(focused)) {
+        if (waits) focused.focus();
+        else root.querySelector("h2")?.focus({ preventScroll: true }); // confirmed: the control is gone
+      }
     }
     for (const [k, s] of seen) if (!purchases.some((p) => key(p) === k)) { s.item.remove(); seen.delete(k); }
     const items = purchases.map((p) => seen.get(key(p)).item);

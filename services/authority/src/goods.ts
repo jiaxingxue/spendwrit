@@ -84,6 +84,11 @@ export class GoodsReceipts {
     return { status: 201, ack };
   }
 
+  /** Whether a confirmation was recorded under this request ID, which then no other write may use. */
+  async used(request_id: string): Promise<boolean> {
+    return (await this.deps.store.goodsReceipt({ request_id })) !== null;
+  }
+
   /** The first answer to this request ID again, or a refusal if the ID was used for anything else. */
   private async replay(persona: Persona, request_id: string, requisition_id: string): Promise<{ status: 200; ack: WriteAck } | null> {
     const row: GoodsReceiptRow | null = await this.deps.store.goodsReceipt({ request_id });

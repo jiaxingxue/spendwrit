@@ -320,6 +320,8 @@ for (const lost of [false, true]) {
     await expect(tid(page, "purchase-state")).toHaveText("Paid, goods received");
     await expect(tid(page, "purchase")).toHaveAttribute("data-tone", "good");
     await expect(tid(page, "goods")).toHaveCount(0);
+    // Keyboard and screen reader users stay in the panel once the button is gone.
+    await expect(tid(page, "purchase-status").getByRole("heading", { level: 2 })).toBeFocused();
     await expect(tid(page, "activity-panel").locator("li", { hasText: "Receiver Confirmed that the goods arrived" })).toHaveCount(1);
     expect(a.goods).toEqual([{ id: shown, body: { received: true } }]);
   });

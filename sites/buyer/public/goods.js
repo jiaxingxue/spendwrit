@@ -48,7 +48,7 @@ export async function settleGoods(api, request_id, timeoutMs) {
 export function goodsControl({ requisition_id, api, onConfirmed = () => {}, newId = () => crypto.randomUUID(), timeoutMs = 30_000 }) {
   const actions = el("div", { class: "card-actions" });
   // Not a live region of its own: the purchase list around it already is one.
-  const result = el("div", { "data-testid": "goods-result" });
+  const result = el("div", { "data-testid": "goods-result", tabindex: "-1" });
   const node = el("div", { class: "goods", "data-testid": "goods" }, actions, result);
   let role;
   let busy = false; // confirming, sending, or sent with no known result
@@ -84,6 +84,7 @@ export function goodsControl({ requisition_id, api, onConfirmed = () => {}, newI
     go.addEventListener("click", async () => {
       actions.replaceChildren();
       say("plain", "Sending your confirmation…");
+      result.focus(); // the button that had it is gone
       const sent_at = Date.now();
       const answer = await confirmGoods(api, requisition_id, request_id, timeoutMs);
       if (answer.kind === "confirmed") { done(); return; }
@@ -108,7 +109,7 @@ export function goodsControl({ requisition_id, api, onConfirmed = () => {}, newI
     const again = el("button", { type: "button", "data-testid": "goods-check-status" }, "Check status");
     again.addEventListener("click", () => void check(request_id, sent_at));
     actions.replaceChildren(again);
-    say("warn", now.kind === "not_received" ? "Outcome unknown. The authority has no record of the confirmation yet, but it may still arrive. It was not sent again; check again in a minute. Request " : "Outcome unknown. The confirmation was not sent again. Request ", el("code", {}, request_id), ".");
+    say("warn", now.kind === "not_received" ? "Outcome unknown. The authority has no record of the confirmation yet, but it may still arrive. It was not sent again; check again in a minute or two. Request " : "Outcome unknown. The confirmation was not sent again. Request ", el("code", {}, request_id), ".");
   }
 
   return {

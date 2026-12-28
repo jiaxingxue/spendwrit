@@ -150,6 +150,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 [data-tone="bad"] { --tone: #b42318; }
 [data-tone="warn"] { --tone: var(--sw-amber); }
 .goods { margin: 12px 0; }
+.goods [data-testid="goods-result"]:focus { outline: none; }
 .goods [data-tone="plain"] { --tone: initial; }
 :is(.approval-card, .goods) [data-tone] p, .purchase-title strong { color: var(--tone, inherit); }
 .purchase p { margin: 0 0 8px; }
