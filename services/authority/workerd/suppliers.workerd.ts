@@ -118,7 +118,9 @@ describe("authority and Supplier Kit Workers together (preview, PR 16)", () => {
     const award = JSON.parse((await db.prepare("SELECT award_json FROM awards").first("award_json")) as string);
     expect(award).toMatchObject({ supplier: { merchant_id: "spendwrit-supplier-a", origin: "https://spendwrit-supplier-a.pages.dev" }, total: { amount_minor: 478080 }, negotiation: { counter_applied: true } });
     expect(award.considered.map((c: { compliant: boolean }) => c.compliant)).toEqual([true, true, true]);
-    const posts = outbound.filter((c) => c.startsWith("POST"));
+    const isPayout = (c: string) => c.endsWith("/api/payout-details");
+    expect(outbound.filter(isPayout).sort()).toEqual(["POST https://pr-16.spendwrit-pv-supplier-a.pages.dev/api/payout-details", "POST https://pr-16.spendwrit-pv-supplier-b.pages.dev/api/payout-details"]);
+    const posts = outbound.filter((c) => c.startsWith("POST") && !isPayout(c));
     expect(posts.sort()).toEqual(["POST https://pr-16.spendwrit-pv-supplier-a.pages.dev/api/quotes", "POST https://pr-16.spendwrit-pv-supplier-a.pages.dev/api/quotes/counter", "POST https://pr-16.spendwrit-pv-supplier-b.pages.dev/api/quotes"]);
     // Nothing outside this PR's sites was called, above all no production origin.
     expect(outbound.every((c) => c.includes("https://pr-16.spendwrit-pv-"))).toBe(true);

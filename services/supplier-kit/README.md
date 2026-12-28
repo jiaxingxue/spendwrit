@@ -29,6 +29,7 @@ Amounts are integer minor units (USD cents). Suppliers A and B reproduce the con
 | `GET /api/catalogue`, `GET /api/supplier` | Read-only public facts that the storefront uses to answer questions. |
 | `POST /api/quotes` | RFC 9421 admission, then a quote as a compact JWS (ES256, JCS payload) plus `quote_hash` (`schemas/signed-quote.json`). |
 | `POST /api/quotes/counter` | The buyer's one counter-offer. Same admission. The buyer sends back the signed quote and one of its published volume rules; the reply is a revised signed quote at the price checkout will charge, or 422. |
+| `POST /api/payout-details` | Where this supplier wants to be paid, as a compact JWS (type `spendwrit-payout+jws`) for the one reading named in `read_id`. Same admission. The reference is synthetic. |
 | `POST /ucp/v1/checkout-sessions` | Create a checkout session. |
 | `GET` / `PUT /ucp/v1/checkout-sessions/{id}` | Read or update a checkout session. |
 | `POST /ucp/v1/checkout-sessions/{id}/complete` | Complete a checkout: the AP2 mandate check, then the authorize request. |
@@ -95,7 +96,7 @@ The buyer back end imports its signer from `@spendwrit/supplier-kit/web-bot-auth
 - `redeem_mandate_again`
 - `timeout`
 
-**One test for one visitor.** With `DEMO_TESTS = "on"`, the buyer can also ask for `overcharge` or the test note on a single request, with the header `spendwrit-demo-test` (`src/demo-tests.ts`). The buyer's RFC 9421 signature must cover that header, so nobody else can ask, and other requests are served as usual. Unset the variable to switch it off: a request that carries the header is then refused.
+**One test for one visitor.** With `DEMO_TESTS = "on"`, the buyer can also ask for `overcharge`, the test note or changed payout details on a single request, with the header `spendwrit-demo-test` (`src/demo-tests.ts`). The buyer's RFC 9421 signature must cover that header, so nobody else can ask, and other requests are served as usual. Unset the variable to switch it off: a request that carries the header is then refused.
 
 ## Peers
 
