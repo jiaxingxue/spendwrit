@@ -2,6 +2,9 @@
 
 *Updated Mon 21 Dec 2026 (PT, build Day 3 caught up). Kept by the build coordinator. Manual steps and approvals: the pinned [Needs Chris](https://github.com/jiaxingxue/spendwrit/issues/4) issue.*
 
+## Hand checks by Chris
+- **28 Dec, Otari test of Supplier B's own chat: passed on the live site**, with Chris's own key and `alibaba/qwen3.8-flash`. It named only the ProSeat 9 (B-SEAT-PRO-9), $262.00 list price, 5-year warranty, with no error.
+
 ## Done since last update (Day 3)
 - All Day 1 and Day 2 PRs merged: contracts #2, claim-check #3, scenarios #6, WS11 tests #7 and #8, policy guard #11, mandates #12.
 - tier-b gate fixed (#13). GitHub doesn't cancel a run waiting at an environment approval, so the gate's concurrency group queued every new push behind it. Stale gate runs are now force-cancelled after each update.

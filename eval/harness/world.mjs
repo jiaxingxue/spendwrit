@@ -36,8 +36,11 @@ async function bundle(resolveDir, contents, platform = "neutral") {
 
 /** Bundled once per process; every world is then started fresh from these. */
 export async function prepare() {
+  // The authority trusts three fixed supplier keys and no others, so its bundle gets this run's throwaway ones.
+  const quotes = await Promise.all(["a", "b", "c"].map((letter) => key(ES256, `eval-quote-${letter}`)));
+  const pins = Object.fromEntries(["a", "b", "c"].map((letter, i) => [`spendwrit-supplier-${letter}`, [publicPart(quotes[i])]]));
   const [authority, sim, nonces, chat, lib] = await Promise.all([
-    bundle(join(SERVICES, "authority"), `export { default } from "./src/index.ts";`),
+    bundle(join(SERVICES, "authority"), `import { SUPPLIER_KEY_PINS } from "./src/supplier-keys.ts"; Object.assign(SUPPLIER_KEY_PINS, ${JSON.stringify(pins)}); export { default } from "./src/index.ts";`),
     bundle(join(SERVICES, "sim-acquirer"), `export { default } from "./src/index.ts";`),
     bundle(join(SERVICES, "nonce-ledger"), `export { default, NonceLedger } from "./src/index.ts";`),
     bundle(join(ROOT, "sites/buyer/functions/llm"), `import { handleDefault } from "./lib/handler"; export { LlmBudget } from "./lib/budget"; export default { fetch: (request, env) => handleDefault({ request, env }) };`),
@@ -53,7 +56,7 @@ export async function prepare() {
   const migrations = join(SERVICES, "authority/migrations");
   const statements = readdirSync(migrations).filter((f) => f.endsWith(".sql")).sort()
     .flatMap((f) => readFileSync(join(migrations, f), "utf8").split(/;\s*$/m).map((q) => q.replace(/^\s*--.*$/gm, "").trim()).filter(Boolean));
-  return { authority, sim, nonces, chat, cedar, statements, lib: await import(pathToFileURL(file).href), kits: new Map() };
+  return { quotes, authority, sim, nonces, chat, cedar, statements, lib: await import(pathToFileURL(file).href), kits: new Map() };
 }
 
 async function key(algorithm, kid) {
@@ -81,9 +84,10 @@ function kit(parts, stock, note) {
  */
 const hashOf = (body) => createHash("sha256").update(body).digest("hex").slice(0, 32);
 
-export async function startWorld(parts, { stock = {}, note, misbehave = "", strictOwner = false, holdComplete = false, jev, jevKey = "eval-stand-in-key" }) {
+export async function startWorld(parts, { stock = {}, note, misbehave = "", badFacts = null, strictOwner = false, holdComplete = false, jev, jevKey = "eval-stand-in-key" }) {
   const { lib } = parts;
-  const [receipt, mandate, approval, agent, ...quotes] = await Promise.all([key(ES256, "eval-receipt"), key(ES256, "eval-mandate"), key(ES256, "eval-approval"), key("Ed25519", "eval-agent"), key(ES256, "eval-quote-a"), key(ES256, "eval-quote-b"), key(ES256, "eval-quote-c")]);
+  const { quotes } = parts;
+  const [receipt, mandate, approval, agent] = await Promise.all([key(ES256, "eval-receipt"), key(ES256, "eval-mandate"), key(ES256, "eval-approval"), key("Ed25519", "eval-agent")]);
   const secret = randomBytes(32).toString("base64url");
   const simSecret = randomBytes(32).toString("base64url");
   const intuit = lib.fakeIntuit();
@@ -122,7 +126,13 @@ export async function startWorld(parts, { stock = {}, note, misbehave = "", stri
     if (letter) seen.toSuppliers.push({ url: request.url, headers, body });
     if (held && url.pathname.endsWith("/complete")) await held;
     const answer = await (await mf.getWorker(name)).fetch(request.url, { method: request.method, headers, ...(body ? { body } : {}) });
-    return new Response(await answer.text(), { status: answer.status, headers: { "content-type": answer.headers.get("content-type") ?? "application/json" } });
+    let content = await answer.text();
+    if (letter && letter === badFacts && url.pathname === "/.well-known/agentfacts.json") {
+      const file = JSON.parse(content);
+      const [head, body_, signature] = file.jws.split(".");
+      content = JSON.stringify({ ...file, jws: `${head}.${body_}.${signature[0] === "A" ? "B" : "A"}${signature.slice(1)}` });
+    }
+    return new Response(content, { status: answer.status, headers: { "content-type": answer.headers.get("content-type") ?? "application/json" } });
   };
   const worker = (name, code, env, extra = {}, modules = {}) => ({
     dev: { outboundService: { type: "fetcher", handler: outbound } },
