@@ -162,6 +162,12 @@
               <button type="button" data-example>20 ergonomic chairs under $6,000 by 30 January</button>
               <button type="button" data-example>Which suppliers' ergonomic chairs have lumbar support?</button>
             </div>
+            <section class="agents" data-testid="agents-row" aria-labelledby="agents-heading" hidden>
+              <h3 id="agents-heading">Agents working for you</h3>
+              <p class="agents-now" data-testid="agents-now" role="status"></p>
+              <ul data-testid="agents-own" aria-label="This desk's agents"></ul>
+              <div data-testid="agents-suppliers"></div>
+            </section>
             <div data-ns-slot="agents"></div>
           </div>
           <!-- The runtime's own settings panel stays unused: the panel above keeps the key in this tab only. -->
