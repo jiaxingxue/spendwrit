@@ -11,7 +11,7 @@ export interface RuleFindings {
   codes: ReasonCode[];
   quotes_required: number;
   linked_request_ids?: RequestId[];
-  /** A step-up trigger fired (owner tier, budget share, outside the open mandate, solo, payee change). */
+  /** A step-up trigger fired (owner tier, cash-like item, budget share, outside the open mandate, solo, payee change). */
   step_up_trigger: boolean;
 }
 
@@ -40,6 +40,12 @@ export function evaluateRules(input: PolicyInput, config: PolicyConfig): RuleFin
     const within = mandate !== undefined && amount <= minor(mandate.per_order_max) && minor(mandate.period_spent) + amount <= minor(mandate.period_max);
     codes.push(within ? "OPEN_MANDATE_WITHIN_ENVELOPE" : "OPEN_MANDATE_OUTSIDE_ENVELOPE");
     stepUp ||= !within;
+  }
+
+  // Gift cards and other cash-like items: always the owner, at every stage and amount, also inside an open mandate.
+  if (input.cash_like_item === true) {
+    codes.push("CASH_LIKE_NEEDS_OWNER");
+    stepUp = true;
   }
 
   // Split (aggregated per org, payee and category over 14 days) and three quotes.
