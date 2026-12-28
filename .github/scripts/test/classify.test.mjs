@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { classify, summaryMarkdown, touchedPaths } from "../lib/classify.mjs";
 import { canonical, dependencyNames, lockfileChanges, newDependencies, resolvedHost, workspaceNamesFrom } from "../lib/deps.mjs";
 import { listPullFiles, contentsReader, MAX_PAGES } from "../classify-pr.mjs";
@@ -26,7 +26,7 @@ test("Tier A: unprotected paths, no label, no new dependency", async () => {
 
 test("Tier B: protected path, including the old name of a rename", async () => {
   const r = await classify({
-    files: [{ filename: "packages/other/x.ts", previous_filename: "packages/mandates/x.ts", status: "renamed" }],
+    files: [{ filename: "packages/other/x.ts", previous_filename: "services/authority/src/session.ts", status: "renamed" }],
     labels: [],
     protectedPathsText: PROTECTED,
     readBase: none,
@@ -34,23 +34,70 @@ test("Tier B: protected path, including the old name of a rename", async () => {
     workspaceNames: new Set()
   });
   assert.equal(r.tier, "B");
-  assert.deepEqual(r.matched.map((x) => x.path), ["packages/mandates/x.ts"]);
+  assert.deepEqual(r.matched.map((x) => x.path), ["services/authority/src/session.ts"]);
 });
 
-test("Tier B: D1 migrations under services/<name>/migrations/", async () => {
-  const r = await classify({
-    files: [
-      { filename: "services/authority/migrations/0002_add_table.sql", status: "added" },
-      { filename: "services/authority/src/index.ts", status: "modified" }
-    ],
+const migration = (sql, file = {}) =>
+  classify({
+    files: [{ filename: "services/authority/migrations/0099_x.sql", status: "added", ...file }],
     labels: [],
     protectedPathsText: PROTECTED,
     readBase: none,
-    readHead: none,
-    workspaceNames: new Set()
+    readHead: async () => sql
   });
-  assert.equal(r.tier, "B");
-  assert.deepEqual(r.matched.map((x) => x.path), ["services/authority/migrations/0002_add_table.sql"]);
+
+test("a new migration that only adds is Tier A", async () => {
+  for (const sql of [
+    "CREATE TABLE t (id TEXT PRIMARY KEY, note TEXT DEFAULT 'a; DROP TABLE b'); -- DROP TABLE c;\nCREATE UNIQUE INDEX t_n ON t (note);\nINSERT INTO t (id) VALUES ('1');",
+    "/* DELETE FROM a; */ create index if not exists a_b on a (b);",
+    "ALTER TABLE a ADD COLUMN b TEXT NOT NULL DEFAULT ''"
+  ]) {
+    const r = await migration(sql);
+    assert.equal(r.tier, "A", `${sql}: ${r.reasons}`);
+  }
+});
+
+test("Tier B: a migration that changes, deletes or can't be read", async () => {
+  for (const sql of [
+    "DROP TABLE a;",
+    "DELETE FROM a;",
+    "UPDATE a SET b = 1;",
+    "CREATE TABLE t (id TEXT); DROP TABLE a;",
+    "CREATE TABLE t (id TEXT); /* x */ DROP /* y */ TABLE a;",
+    "ALTER TABLE a DROP COLUMN b;",
+    "ALTER TABLE a RENAME TO b;",
+    "ALTER TABLE a RENAME COLUMN b TO c;",
+    "INSERT INTO a (b) VALUES (1);",
+    "CREATE TABLE t (id TEXT); INSERT OR REPLACE INTO t VALUES (1);",
+    "CREATE TABLE IF NOT EXISTS a (b TEXT); INSERT INTO a VALUES (1);",
+    "REPLACE INTO a VALUES (1);",
+    "WITH x AS (SELECT 1) DELETE FROM a;",
+    "CREATE UNIQUE INDEX a_b ON a (b);",
+    "CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b; END;",
+    "PRAGMA writable_schema = 1;",
+    "CREATE TABLE t (id TEXT DEFAULT 'x); DROP TABLE a;",
+    "CREATE TABLE t (id TEXT); /* DROP TABLE a;",
+    "-- nothing here",
+    "",
+    null
+  ]) {
+    assert.equal((await migration(sql)).tier, "B", String(sql));
+  }
+});
+
+test("Tier B: changing, renaming or deleting a migration file, or adding one that is not SQL", async () => {
+  const adds = "CREATE TABLE t (id TEXT);";
+  for (const status of ["modified", "removed", "renamed", "copied", undefined]) assert.equal((await migration(adds, { status })).tier, "B", String(status));
+  assert.equal((await migration(adds, { filename: "docs/x.sql", previous_filename: "services/authority/migrations/0001_x.sql", status: "renamed" })).tier, "B", "moved away");
+  assert.equal((await migration(adds, { filename: "services/authority/migrations/run.sh" })).tier, "B");
+  assert.match(summaryMarkdown(await migration("DROP TABLE a;")), /does more than add: "DROP TABLE a"/);
+});
+
+test("the repository's own migrations: the ones that changed existing rows or added triggers would wait", async () => {
+  const dir = new URL("../../../services/authority/migrations/", import.meta.url);
+  const waits = [];
+  for (const f of readdirSync(dir).sort()) if ((await migration(readFileSync(new URL(f, dir), "utf8"))).tier === "B") waits.push(f.slice(0, 4));
+  assert.deepEqual(waits.filter((n) => n <= "0012"), ["0006", "0008"]);
 });
 
 test("Tier B: label tier-b", async () => {

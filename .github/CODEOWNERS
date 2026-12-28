@@ -1,67 +1,69 @@
 # Code owners: Chris (@jiaxingxue) owns every protected path.
 # Same areas as .github/protected-paths.txt (which the tier-b-approval check
-# reads), except package.json / lockfile changes, which the check decides from
-# their contents. CODEOWNERS syntax differs slightly from gitignore, so anchored paths
+# reads), except package.json and lockfile changes and migrations, which the check
+# decides from their contents (migrations are listed here because some still wait
+# for Chris). CODEOWNERS syntax differs slightly from gitignore, so anchored paths
 # carry a leading "/" here. Keep the two files in step; both are Tier C.
 #
 # "Require review from Code Owners" is off while agent PRs appear under Chris's
 # own identity (GitHub can't require a review from a PR's author). Turn it on if
 # the identity check shows PRs authored by the Claude app (SETUP.md, step 11).
 
-# Frozen contracts
-/packages/contracts/                @jiaxingxue
-# Pinned runtime + write-confirm patch
-/sites/*/runtime/                   @jiaxingxue
-# Consent UI
-/sites/*/src/consent/               @jiaxingxue
-/sites/*/src/consent.*              @jiaxingxue
-# Default-model LLM proxy
-/sites/buyer/functions/llm/         @jiaxingxue
-# Site-action dispatch and write confirmation
-/sites/shared/origin-build.mjs      @jiaxingxue
-/sites/*/src/actions/               @jiaxingxue
-/sites/*/src/actions.*              @jiaxingxue
-# Mandates
-/packages/mandates/                 @jiaxingxue
-# Receipts
-/packages/receipts/                 @jiaxingxue
-# Payments
-/services/authority/payments/       @jiaxingxue
-/services/authority/src/approvals.ts @jiaxingxue
-/services/authority/src/slack.ts    @jiaxingxue
-/services/authority/src/checkout.ts  @jiaxingxue
-/services/authority/src/allowance.ts @jiaxingxue
-/services/authority/src/mandates.ts  @jiaxingxue
-/services/authority/src/signing-keys.ts @jiaxingxue
-/services/authority/src/session.ts   @jiaxingxue
-/services/authority/src/quickbooks.ts @jiaxingxue
-# Sim-acquirer
-/services/*/migrations/             @jiaxingxue
-/services/sim-acquirer/             @jiaxingxue
-# LLM budget Worker (default-model budget counter)
-/services/llm-budget/               @jiaxingxue
-# Nonce ledger
-/services/nonce-ledger/             @jiaxingxue
-# Policy
-/packages/policy-guard/             @jiaxingxue
-# Decision combiner
-/packages/decisions/combiner*       @jiaxingxue
-# Agent manifests
-/sites/**/agent-manifest.json       @jiaxingxue
-**/agent-manifest*.json             @jiaxingxue
-# Agent cards
-**/agent-card*.json                 @jiaxingxue
-# peer_policy
-peer_policy*                        @jiaxingxue
-# CSP and headers
-**/_headers                         @jiaxingxue
-# Wrangler deploy configuration
-**/wrangler*.toml                   @jiaxingxue
-**/wrangler*.json                   @jiaxingxue
-**/wrangler*.jsonc                  @jiaxingxue
-**/.wrangler/                       @jiaxingxue
-# Published public signing keys
-**/.well-known/jwks.json            @jiaxingxue
-**/.well-known/http-message-signatures-directory @jiaxingxue
-# CI, CODEOWNERS, protected-path list, deploy targets
-/.github/                           @jiaxingxue
+# Pinned skill runtime plus the write-confirm patch and duplicate-name check, on every origin.
+/sites/*/runtime/                                    @jiaxingxue
+# Buyer Desk build: copies the runtime and consent card, and writes the peers and the CSP frame list.
+/sites/buyer/scripts/build.mjs                       @jiaxingxue
+# Consent UI (peer-load consent cards). Concrete location chosen for WS7/WS6: sites/<origin>/src/consent/
+# (or a single file sites/<origin>/src/consent.<ext>).
+/sites/*/src/consent/                                @jiaxingxue
+/sites/*/src/consent.*                               @jiaxingxue
+# Default-model LLM proxy (site key, budget, per-visitor limit, scripted fallback).
+/sites/buyer/functions/llm/                          @jiaxingxue
+# The suppliers' build: decides which Buyer Desk origin their shared read actions name.
+/sites/shared/origin-build.mjs                       @jiaxingxue
+# Site-action dispatch and write confirmation. Concrete location chosen: sites/<origin>/src/actions/
+# (or a single file sites/<origin>/src/actions.<ext>).
+/sites/*/src/actions/                                @jiaxingxue
+/sites/*/src/actions.*                               @jiaxingxue
+# The buyer's site actions, copied into its agent manifest and its write confirmation.
+/packages/contracts/site-actions/                    @jiaxingxue
+# Mandates that must be refused: the data behind the required check mandate-must-reject.
+/packages/contracts/fixtures/must-reject/            @jiaxingxue
+# Signing keys and signed sessions.
+/services/authority/src/signing-keys.ts              @jiaxingxue
+/services/authority/src/session.ts                   @jiaxingxue
+/services/supplier-kit/src/keys.ts                   @jiaxingxue
+# QuickBooks: the connection and its stored tokens.
+/services/authority/src/quickbooks.ts                @jiaxingxue
+# Stripe clients: they hold the rule that refuses any key that is not a test key.
+/services/authority/payments/src/stripe.ts           @jiaxingxue
+/services/sim-acquirer/src/stripe.ts                 @jiaxingxue
+# The outside decision service: a paid account and its spending cap.
+/services/authority/src/decision-service.ts          @jiaxingxue
+# LLM budget Worker (hosts the /llm/default budget counter: $25 total, judging-week reserve, per-visitor limit).
+/services/llm-budget/                                @jiaxingxue
+# D1 migrations: the check reads them; only additions go in without Chris
+/services/*/migrations/                              @jiaxingxue
+# Agent manifests on every origin, including sites/supplier/configs/<x>/public/agent-manifest.json.
+/sites/**/agent-manifest.json                        @jiaxingxue
+**/agent-manifest*.json                              @jiaxingxue
+# Agent cards (A2A) at any depth.
+**/agent-card*.json                                  @jiaxingxue
+# peer_policy (whichever file or directory carries it, at any depth).
+peer_policy*                                         @jiaxingxue
+# CSP and other response headers for Pages (_headers at any depth).
+**/_headers                                          @jiaxingxue
+# Wrangler deploy configuration at any depth (wrangler.toml, wrangler.<x>.toml, JSON variants).
+**/wrangler*.toml                                    @jiaxingxue
+**/wrangler*.json                                    @jiaxingxue
+**/wrangler*.jsonc                                   @jiaxingxue
+# Wrangler redirected configs (.wrangler/deploy/config.json points wrangler at another config).
+**/.wrangler/                                        @jiaxingxue
+# Published public signing keys (written by the Generate keys workflow; part of secret handling).
+**/.well-known/jwks.json                             @jiaxingxue
+**/.well-known/http-message-signatures-directory     @jiaxingxue
+# The code that serves them.
+/sites/*/functions/.well-known/                      @jiaxingxue
+/sites/shared/keys.ts                                @jiaxingxue
+# CI, CODEOWNERS, this list, deploy targets, scripts and templates.
+/.github/                                            @jiaxingxue
