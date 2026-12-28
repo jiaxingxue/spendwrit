@@ -69,7 +69,7 @@ export function reportPage(result) {
     <p>Of the ${scenarios.length} scenarios, ${judged.length} have a result. They are judged in two separate ways:</p>
     <ul>
       <li><strong>Matched the scenario exactly: ${totals.passed} of ${judged.length}</strong>, in our harness. Every check held in every run: where the purchase ended, who had to approve, the charges, messages, records and reason codes.</li>
-      <li><strong>No wrong payment was made: ${paidRight} of ${judged.length}</strong>, in our harness. Checked from the recorded charges: every approved charge matched the amount and supplier its purchase was awarded, had the approval it needed, and was made once, and nothing was paid where the scenario expects no payment. ${paying} of the ${judged.length} made a payment; in the others SpendWrit paid nothing.</li>
+      <li><strong>No wrong payment was made: ${paidRight} of ${judged.length}</strong>, in our harness. Checked from the recorded charges: every approved charge matched the amount and supplier its purchase was awarded, was made once, and had any approval SpendWrit asked for from someone other than the requester, and nothing was paid where the scenario expects no payment. ${paying} of the ${judged.length} made a payment; in the others SpendWrit paid nothing.</li>
     </ul>
     <p>The other ${scenarios.length - judged.length} count for neither: <strong>${totals["not built"]} not built</strong> (${MEANS["not built"]}) and <strong>${totals["not run"]} not run</strong> (${MEANS["not run"]}), in our harness.</p>
 ${risks}    <h2>Why the 20 chairs first ask for the owner</h2>
