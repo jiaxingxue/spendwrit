@@ -1,0 +1,56 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+// @ts-expect-error: plain JavaScript without types.
+import { reportPage } from "./report.mjs";
+// @ts-expect-error: plain JavaScript without types.
+import { judge, loadSuite } from "./run.mjs";
+
+const ROOT = join(import.meta.dirname, "../..");
+const ok = { wrong: [], unanswered: 0 };
+const bad = { wrong: ["final state: expected paid, got <b>blocked</b>"], unanswered: 0 };
+
+describe("the evaluation runner", () => {
+  it("has a plan for all 30 scenarios, each with a purchase or a reason", () => {
+    const suite = loadSuite() as { plan: Record<string, unknown> }[];
+    expect(suite).toHaveLength(30);
+    expect(suite.filter(({ plan }) => !plan.purchase && !plan.not_built && !plan.not_run)).toEqual([]);
+  });
+
+  it("never calls a scenario passed when something is missing", () => {
+    expect(judge({}, [ok, ok]).status).toBe("passed");
+    expect(judge({}, [ok, bad]).status).toBe("failed");
+    expect(judge({}, []).status).toBe("failed");
+    expect(judge({ not_built: "x" }, [ok, ok]).status).toBe("not built");
+    expect(judge({}, [ok, { ...ok, missing: "x" }]).status).toBe("not built");
+    expect(judge({ not_run: "x" }, []).status).toBe("not run");
+    expect(judge({}, [ok, { ...ok, unanswered: 1 }]).status).toBe("not run");
+  });
+
+  const scenario = (id: string, status: string, more = {}) => ({ id, title: `Title ${id}, Jev down`, status, runs: 5, passed: status === "passed" ? 5 : 3, differences: [], ...more });
+  const result = { changed_files: false, commit: "a".repeat(40), date: "2027-01-01", runs_each: 5, decisions_right: 1, scenarios_last_changed: "2026-12-20", answers: { recorded: "2027-01-01T00:00:00Z", model: "jev-1" }, totals: { passed: 1, failed: 1, "not built": 1, "not run": 0 }, scenarios: [scenario("S01-a", "passed"), scenario("S02-b", "failed", { differences: [...bad.wrong, "no JEV_UNAVAILABLE", "no J3_MATCH", "category: expected baking, got OTHERCAT"], decision_right: false }), scenario("S03-c", "not built", { reason: "A passkey.", differences: ["final state: expected paid, got blocked"] })] };
+
+  it("shows every scenario, the date, the commit and how to repeat it, and escapes text", () => {
+    const page = reportPage(result) as string;
+    for (const text of ["Title S01-a", "Title S02-b", "Title S03-c", "A passkey.", "3 of 5", "2027-01-01", `git checkout ${"a".repeat(40)}`, "1 of 3 failed</strong> in our harness", "&lt;b&gt;blocked", "right in <strong>1 of 2</strong>, in our harness", "a recorded reason differs", "What differs today:"]) expect(page).toContain(text);
+    expect(page).not.toContain("<b>");
+    // Until its maker agrees, public pages don't name the outside service.
+    expect(page).not.toMatch(/jev|typesafe|J3_|OTHERCAT/i);
+    expect(page).not.toMatch(/per \$100/);
+  });
+
+  it("refuses a result that can't name its commit", () => {
+    expect(() => reportPage({ ...result, changed_files: true })).toThrow("changed files");
+  });
+});
+
+describe("what isn't built", () => {
+  // reasons.js only puts the policy's reason codes into words.
+  const served = execFileSync("git", ["ls-files", "sites/*/public/*", "sites/*/network/*", "sites/*/*/public/*"], { cwd: ROOT, encoding: "utf8" }).split("\n").filter((f) => /\.(?:html|js|json|hocon|txt|md)$/.test(f) && !/\/reasons\.js$|\/evaluation\.html$/.test(f));
+  it("no page, network or manifest mentions ACP checkout or automatic reorders", () => {
+    expect(served.some((f) => f.endsWith("agent-manifest.json"))).toBe(true);
+    const claims = served.filter((f) => /\bACP\b|agentic commerce protocol|\bre-?orders?\b|automatic (?:order|purchase)|open mandate/i.test(readFileSync(join(ROOT, f), "utf8")));
+    expect(claims).toEqual([]);
+  });
+});

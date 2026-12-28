@@ -18,12 +18,12 @@ Source of truth for every protocol claim in docs, site copy and the Devpost text
 | Open Agentic Web spec | MVP Profile 0.3 (`c664b0f`) | Conformance target for all five origins | SpendWrit conforms to the spec MVP Profile 0.3 (`c664b0f`) in our harness. |
 | UCP | 2026-08-25, REST | Primary checkout on Suppliers A, B and C | SpendWrit implements UCP 2026-08-25 with its AP2 Mandates extension; AP2 v0.2 is now at FIDO. |
 | UCP AP2 Mandates extension | inside UCP 2026-08-25 | Closed mandate `ap2.checkout_mandate` | The closed mandate is the AP2 Mandates extension of UCP 2026-08-25. |
-| ACP | 2026-04-17 (beta), Supplier B only | Second checkout on Supplier B through the same checkout core | Supplier B also offers ACP 2026-04-17 (beta) checkout. |
+| ACP | 2026-04-17 (beta) | Nowhere: not built. Only its types are in `packages/contracts` | ACP 2026-04-17 checkout is not built. |
 | AP2 | v0.2 (now at FIDO) | Via the UCP extension only | AP2 v0.2 is now at FIDO; we use it through UCP 2026-08-25. |
 | SD-JWT | RFC 9901 | Mandates (ES256, key binding) | Mandates are SD-JWT per RFC 9901. |
 | JWS | RFC 7515 | Supplier-signed checkout and quotes, receipts | Quotes are signed as JWS per RFC 7515. |
 | JCS | RFC 8785 | Canonical JSON for digests | Digests use JCS per RFC 8785. |
-| OAuth RAR | RFC 9396 | Open mandate payload | Open mandates carry an OAuth RAR (RFC 9396) payload. |
+| OAuth RAR | RFC 9396 | Open mandate payload, in the `packages/mandates` library only: no site or service issues or uses one | Automatic reorders are not built. |
 | HTTP Message Signatures with Web Bot Auth | RFC 9421; Web Bot Auth -01; key directory -00 (individual draft, expires 28 Dec 2026) | Buyer back end to supplier requests; supplier admission | Requests are signed per RFC 9421 with Web Bot Auth -01; this proves identity, not authority. |
 | MCP | 2026-07-28 | Remote read-only server at `<buyer>/mcp` | The authority server speaks MCP 2026-07-28, read-only. |
 | A2A | 1.0.x Agent Card | Static card per supplier | Each supplier publishes an A2A 1.0.x Agent Card. |

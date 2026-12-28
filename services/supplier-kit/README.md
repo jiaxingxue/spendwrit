@@ -113,4 +113,4 @@ These are marked as TODOs in the code:
 | Build plan day | Work |
 |---|---|
 | Day 4 | Supplier Pages sites: storefront networks, `agent-manifest.json` and `links.json` |
-| Day 10 | ACP 2026-04-17 binding on B |
+| Not built | ACP 2026-04-17 binding on B |
