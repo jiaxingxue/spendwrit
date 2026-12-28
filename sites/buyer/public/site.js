@@ -28,6 +28,16 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   });
   const persona = mountPersonaSwitch({ onSigned: (view) => { void purchases?.setPersona(view); void inbox?.setPersona(view); } });
   mountGuidedDemo({ persona, inbox, purchases });
+  // The example requests under the chat fill its box. They never send.
+  for (const example of document.querySelectorAll("[data-example]")) {
+    example.addEventListener("click", () => {
+      const input = document.querySelector('[data-testid="chat-input"]');
+      if (!input) return;
+      input.value = example.textContent;
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+      input.focus();
+    });
+  }
   const engine = await startAssistant({ onReady: (runtime) => activity?.follow(runtime) });
   // Fixed checks on what suppliers are asked and what comes back (src/consent/supplier-guard.js).
   if (engine) guardSuppliers(engine, { onSession: (session) => addToday(session.network) });
