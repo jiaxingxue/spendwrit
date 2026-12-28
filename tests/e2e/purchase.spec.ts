@@ -17,7 +17,7 @@ type Decision = { id: string; body: unknown };
 /** A stand-in for the authority: sessions, one card and one status, with each decision recorded. */
 async function authority(page: Page, x: { card?: object; persona?: string; decide?: (route: Route, d: Decision) => Promise<void> } = {}) {
   let persona = x.persona ?? "manager";
-  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], known: true, reasons: [] as string[], summary: true, quoteRounds: [] as unknown[] };
+  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], goods: [] as Decision[], loseGoods: false, known: true, reasons: [] as string[], summary: true, quoteRounds: [] as unknown[] };
   const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: NETWORK, body: JSON.stringify(body) });
   await page.context().route((u) => u.pathname.startsWith("/api/"), async (route) => {
     const request = route.request();
@@ -35,6 +35,13 @@ async function authority(page: Page, x: { card?: object; persona?: string; decid
       state.purchase = "checkout_pending";
       const done = (d.body as { decision: string }).decision === "approve" ? "approved" : "denied";
       return answer(route, { request_id: d.id, receipt_id: "rcpt_test_0002", action: "approval_decision", state: done, accepted_at: "2027-01-12T17:20:00Z", replayed: false }, 201);
+    }
+    if (pathname === "/api/requisitions/req_chairs_0001/goods-received") {
+      const g = { id: request.headers()["idempotency-key"]!, body: request.postDataJSON() };
+      state.goods.push(g);
+      state.purchase = "goods_received";
+      if (state.loseGoods) return route.abort("timedout");
+      return answer(route, { request_id: g.id, receipt_id: "rcpt_test_0004", action: "confirm_goods_received", state: "goods_received", requisition_id: "req_chairs_0001", accepted_at: "2027-01-26T16:00:00Z", replayed: false }, 201);
     }
     if (pathname.startsWith("/api/requests/")) {
       const request_id = pathname.split("/")[3]!;
@@ -283,6 +290,40 @@ test("design §3 Observable row: the status follows a purchase to paid with the 
   await tid(page, "guided-demo-open").click();
   expect(new URL((await tid(page, "guided-demo-verifier").getAttribute("href"))!).hash).toBe(`#request_id=${id}`);
 });
+
+for (const lost of [false, true]) {
+  test(`@phone goods received: only the receiver is offered it, and one press sends one confirmation${lost ? ", also when its answer is lost" : ""}`, async ({ page }) => {
+    await isolate(page, [{ text: "Hello." }]);
+    const a = await authority(page, { persona: "requester" });
+    a.purchase = "paid";
+    a.loseGoods = lost;
+    await page.addInitScript(([create_id, quote_id]) => { if (!sessionStorage.getItem("spendwrit.purchases")) sessionStorage.setItem("spendwrit.purchases", JSON.stringify({ run: "run_test", purchases: [{ requisition_id: "req_chairs_0001", create_id, quote_id }] })); }, [CREATE_ID, QUOTE_ID]);
+    await page.goto("/");
+    await expect(tid(page, "purchase-state")).toHaveText("Paid");
+    await expect(tid(page, "goods-waiting")).toContainText("the receiver confirms that the goods arrived");
+    await expect(tid(page, "goods-received")).toHaveCount(0);
+    // The guided demo's button switches to the receiver and sends nothing.
+    await tid(page, "guided-demo-open").click();
+    await tid(page, "guided-demo-run-8").click();
+    await expect(tid(page, "guided-demo-step-5")).toContainText("Now acting as the receiver");
+    await tid(page, "guided-demo-close").click();
+    await tid(page, "goods-received").click();
+    const shown = await tid(page, "goods-request-id").innerText();
+    await expect(tid(page, "goods-confirm")).toBeFocused();
+    // Reading the status again keeps the open question, with the same request ID.
+    await tid(page, "purchase-refresh").click();
+    await expect(tid(page, "purchase-checked")).toHaveText(/^Up to date/);
+    await expect(tid(page, "goods-request-id")).toHaveText(shown);
+    expect(await fits(page)).toBe(true);
+    expect(a.goods).toHaveLength(0);
+    await tid(page, "goods-confirm").click();
+    await expect(tid(page, "purchase-state")).toHaveText("Paid, goods received");
+    await expect(tid(page, "purchase")).toHaveAttribute("data-tone", "good");
+    await expect(tid(page, "goods")).toHaveCount(0);
+    await expect(tid(page, "activity-panel").locator("li", { hasText: "Receiver Confirmed that the goods arrived" })).toHaveCount(1);
+    expect(a.goods).toEqual([{ id: shown, body: { received: true } }]);
+  });
+}
 
 test("a decision in the page's inbox gets one activity row, not a second one from the purchase status", async ({ page }) => {
   await isolate(page, [{ text: "Hello." }]);

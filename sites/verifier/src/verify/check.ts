@@ -77,6 +77,21 @@ export function approvalResult(r: Receipt | undefined): string | null {
   return [r.outcome === "BLOCK" ? "denied" : "approved", Object.hasOwn(WHERE, method) ? WHERE[method] : null].filter(Boolean).join(" ");
 }
 
+/**
+ * What the receipts say about the goods of a paid order. The buyer's server refuses a confirmation by
+ * whoever asked for or approved the purchase; this reads the same from the signed receipts, without
+ * taking the server's word for it. Null when nobody confirmed the goods.
+ */
+function goodsReceived(own: readonly Receipt[]): { ok: boolean; text: string } | null {
+  const confirmed = own.filter((r) => r.event === "goods_received");
+  const by = confirmed[0]?.actor;
+  if (!by) return null;
+  const others = own.filter((r) => r.event === "requisition_created" || (r.event === "approval_decided" && r.outcome !== "BLOCK"));
+  if (confirmed.length > 1) return { ok: false, text: "The goods were confirmed more than once, which the buyer's rules don't allow." };
+  if (by.role !== "receiver" || others.some((r) => r.actor.actor_id === by.actor_id)) return { ok: false, text: "The goods were confirmed by someone who asked for or approved the purchase, or who is not a receiver, which the buyer's rules don't allow." };
+  return { ok: true, text: "A receiver who neither asked for nor approved the purchase confirmed that the goods arrived." };
+}
+
 /** What a purchase's receipts record. Only meaningful once the chain has verified. */
 export function summarize(receipts: readonly Receipt[], request_id: string): PurchaseSummary | null {
   const requisition = receipts.find((r) => r.event === "requisition_created" && r.request_id === request_id)?.subject.requisition_id;
@@ -86,7 +101,10 @@ export function summarize(receipts: readonly Receipt[], request_id: string): Pur
   const networks = [...new Set(own.flatMap((r) => r.card_network_label ?? []))];
   const failed = (r: Receipt) => r.outcome === "BLOCK" || r.checks.some((c) => c.result === "fail");
   const has = (event: Receipt["event"], bad?: boolean) => own.some((r) => r.event === event && (bad === undefined || failed(r) === bad));
-  if (has("order_confirmed", false)) return { outcome: "paid", text: `Paid: the card authorization was approved and the supplier signed the order.${own.some(noApproval) && !has("approval_decided") ? ` ${NO_APPROVAL}.` : ""}`, networks };
+  if (has("order_confirmed", false)) {
+    const goods = goodsReceived(own);
+    return { outcome: "paid", text: `${goods?.ok ? "Paid, goods received" : "Paid"}: the card authorization was approved and the supplier signed the order.${own.some(noApproval) && !has("approval_decided") ? ` ${NO_APPROVAL}.` : ""}${goods ? ` ${goods.text}` : ""}`, networks };
+  }
   if (has("outcome_unknown")) return { outcome: "unknown", text: has("card_minted") ? "Outcome unknown: the authority could not confirm whether the payment went through." : "Outcome unknown: a step gave no clear answer. No card was issued for this request, so no payment was made.", networks };
   // An approval wins over a later refusal, such as a second charge on the same card.
   if (has("authorization_decided", false)) return { outcome: "unknown", text: "The card authorization was approved, but no signed order is recorded for this request yet.", networks };

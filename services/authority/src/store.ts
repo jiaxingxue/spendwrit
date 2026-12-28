@@ -80,6 +80,20 @@ export interface PriceReference {
   currency: CurrencyCode;
 }
 
+/** A purchase whose goods were confirmed as received (goods.ts, migration 0012). */
+export interface GoodsReceiptRow {
+  requisition_id: string;
+  request_id: string;
+  receipt_id: string;
+  org_id: string;
+  actor_id: string;
+  ack: WriteAck;
+  received_at: Timestamp;
+}
+
+/** Every request ID of a purchase, its goods confirmation included. Takes the requisition ID twice. */
+export const PURCHASE_REQUEST_IDS = "SELECT request_id FROM requests WHERE requisition_id = ? UNION ALL SELECT request_id FROM goods_receipts WHERE requisition_id = ?";
+
 type Raw = Record<string, unknown>;
 
 function toRequestRow(r: Raw): RequestRow {
@@ -177,6 +191,28 @@ export class Store {
   /** Moves the requisition to quotes_requested only from an allowed state; changes = 0 means refused. */
   claimQuoteRound(requisition_id: string, allowed: readonly RequestState[]): D1PreparedStatementLike {
     return this.db.prepare(`UPDATE requisitions SET state = 'quotes_requested' WHERE requisition_id = ? AND state IN (${allowed.map(() => "?").join(", ")})`).bind(requisition_id, ...allowed);
+  }
+
+  // ---------------------------------------------------------------- goods received
+
+  insertGoodsReceipt(row: GoodsReceiptRow): D1PreparedStatementLike {
+    return this.db
+      .prepare("INSERT INTO goods_receipts (requisition_id, request_id, receipt_id, org_id, actor_id, ack_json, received_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+      .bind(row.requisition_id, row.request_id, row.receipt_id, row.org_id, row.actor_id, JSON.stringify(row.ack), row.received_at);
+  }
+
+  /** By the purchase, or by the confirmation's own request ID. */
+  async goodsReceipt(by: { requisition_id: string } | { request_id: string }): Promise<GoodsReceiptRow | null> {
+    const [column, value] = "requisition_id" in by ? ["requisition_id", by.requisition_id] : ["request_id", by.request_id];
+    const row = await this.db.prepare(`SELECT * FROM goods_receipts WHERE ${column} = ?`).bind(value).first<Omit<GoodsReceiptRow, "ack"> & { ack_json: string }>();
+    if (!row) return null;
+    const { ack_json, ...rest } = row;
+    return { ...rest, ack: JSON.parse(ack_json) as WriteAck };
+  }
+
+  /** Everyone who approved this purchase, in the inbox or in Slack. Empty when it needed no approval. */
+  async approversOf(requisition_id: string): Promise<string[]> {
+    return (await this.db.prepare("SELECT d.actor_id FROM approval_decisions d JOIN approval_cards c ON c.card_id = d.card_id WHERE c.requisition_id = ? AND d.decision = 'approved'").bind(requisition_id).all<{ actor_id: string }>()).results.map((r) => r.actor_id);
   }
 
   // ---------------------------------------------------------------- decisions

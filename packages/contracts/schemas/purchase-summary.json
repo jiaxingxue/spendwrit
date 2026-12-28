@@ -89,6 +89,10 @@
         }
       }
     },
+    "ledger_receipt_id": {
+      "description": "The signed ledger_synced receipt of this purchase's entry in the books. Absent until it was entered.",
+      "$ref": "common.json#/$defs/receipt_id"
+    },
     "outside_check_version": {
       "description": "Version of the outside AI decision check behind the newest decision's J1 to J5 reason codes. Absent when that check did not run or never answered.",
       "type": "string",

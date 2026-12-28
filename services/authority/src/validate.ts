@@ -144,6 +144,14 @@ export function validateRequestQuotes(value: unknown): Validation<RequestQuotesB
   return { ok: true, value: { supplier_ids: [...(ids as SupplierId[])] } };
 }
 
+/** Body of POST /api/requisitions/{requisition_id}/goods-received: exactly {"received": true}. */
+export function validateGoodsReceived(value: unknown): Validation<{ received: true }> {
+  if (!isRecord(value)) return { ok: false, detail: "body: must be a JSON object" };
+  const extra = onlyKeys(value, ["received"], "body");
+  if (extra) return { ok: false, detail: extra };
+  return value.received === true ? { ok: true, value: { received: true } } : { ok: false, detail: "received: must be true" };
+}
+
 const B64U = /^[A-Za-z0-9_-]+$/;
 
 /** Body of POST /api/approvals/{card_id}/decision (contracts approval-action.json). */

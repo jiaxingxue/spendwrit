@@ -911,6 +911,10 @@ export class AuthorityService {
       throw new ProblemError("invalidRequest", { detail: "request_id must be a UUID v4" });
     }
     let row = await this.store.getRequest(request_id);
+    const confirmed = row ? null : await this.store.goodsReceipt({ request_id });
+    if (confirmed && confirmed.org_id === persona.org_id) {
+      return { request_id, known: true, receipt_id: confirmed.receipt_id as ReceiptId, action: confirmed.ack.action, state: "goods_received", requisition_id: confirmed.requisition_id, next: "none", updated_at: confirmed.received_at };
+    }
     if (!row || (await this.requestOrg(row)) !== persona.org_id) {
       return { request_id, known: false, state: "not_found", updated_at: this.nowIso() };
     }
@@ -931,6 +935,9 @@ export class AuthorityService {
     if (row.outcome) status.outcome = row.outcome;
     if (row.reason_codes.length > 0) status.reason_codes = row.reason_codes;
     if (row.next) status.next = row.next;
+    // The stored state stays "paid" (goods.ts), so that nothing that reads a paid purchase changes.
+    const goods = row.state === "paid" && row.requisition_id ? await this.store.goodsReceipt({ requisition_id: row.requisition_id }) : null;
+    if (goods) return { ...status, state: "goods_received", next: "none", updated_at: goods.received_at };
     return status;
   }
 

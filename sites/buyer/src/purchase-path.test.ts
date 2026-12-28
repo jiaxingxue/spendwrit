@@ -7,6 +7,8 @@ import { POLICY_ALLOWANCE_STATEMENT } from "@spendwrit/contracts";
 // @ts-expect-error plain browser module without types
 import { money } from "../public/dom.js";
 // @ts-expect-error plain browser module without types
+import { confirmGoods, settleGoods } from "../public/goods.js";
+// @ts-expect-error plain browser module without types
 import { decide, NOTE_LABEL, readable, settle, whyNot } from "../public/inbox.js";
 // @ts-expect-error plain browser module without types
 import { NO_APPROVAL, decisionKey, describe as show, news, purchaseWrite, record, verifierLink, watchWrites, withinLimit } from "../public/purchase.js";
@@ -18,6 +20,34 @@ const ID = "3f2b9c4e-6d1a-4e8b-9a7c-1b2d3e4f5a60";
 const QUOTES = "7a1c2e3d-4b5f-4a6b-8c9d-0e1f2a3b4c5d";
 const answer = (status: number, body: unknown = {}) => vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(async () => Response.json(body, { status }));
 const lost = () => vi.fn<(path: string, init?: RequestInit) => Promise<Response>>(async () => { throw new TypeError("network"); });
+
+describe("goods received", () => {
+  it("sends the confirmation once, with the request ID shown", async () => {
+    const api = answer(201, { request_id: ID, state: "goods_received" });
+    expect(await confirmGoods(api, "req_chairs_0001", ID)).toEqual({ kind: "confirmed" });
+    expect(api).toHaveBeenCalledOnce();
+    const [path, init] = api.mock.calls[0] as [string, RequestInit];
+    expect(path).toBe("/api/requisitions/req_chairs_0001/goods-received");
+    expect((init.headers as Record<string, string>)["idempotency-key"]).toBe(ID);
+    expect(JSON.parse(init.body as string)).toEqual({ received: true });
+  });
+
+  it("a refusal keeps the authority's reason; no clear answer is unknown and never sent again", async () => {
+    expect(await confirmGoods(answer(409, { detail: "Already confirmed." }), "req_chairs_0001", ID)).toEqual({ kind: "refused", reason: "Already confirmed." });
+    for (const api of [lost(), answer(500), answer(201, { request_id: QUOTES, state: "goods_received" }), answer(201, { request_id: ID, state: "paid" }), answer(200, null)]) {
+      expect(await confirmGoods(api, "req_chairs_0001", ID)).toEqual({ kind: "unknown" });
+      expect(api).toHaveBeenCalledOnce();
+    }
+  });
+
+  it("reads what happened with a GET of the same request ID", async () => {
+    const api = answer(200, { request_id: ID, known: true, state: "goods_received" });
+    expect(await settleGoods(api, ID)).toEqual({ kind: "confirmed" });
+    expect((api.mock.calls[0] as [string, RequestInit])[1].method).toBeUndefined();
+    expect(await settleGoods(answer(200, { request_id: ID, known: false, state: "not_found" }), ID)).toEqual({ kind: "not_received" });
+    for (const bad of [lost(), answer(500)]) expect(await settleGoods(bad, ID)).toEqual({ kind: "unknown" });
+  });
+});
 
 describe("approver inbox", () => {
   it("sends the decision once, with the request ID shown and the card's own decision digest", async () => {
@@ -83,7 +113,7 @@ describe("approver inbox", () => {
   });
 
   it("neither module ever writes HTML", () => {
-    for (const f of ["dom.js", "inbox.js", "purchase.js"]) expect(readFileSync(resolve(import.meta.dirname, "../public", f), "utf8")).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    for (const f of ["dom.js", "goods.js", "inbox.js", "purchase.js"]) expect(readFileSync(resolve(import.meta.dirname, "../public", f), "utf8")).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   });
 });
 
@@ -126,7 +156,7 @@ describe("purchase status", () => {
     const waiting = { state: "pending_approval", outcome: "NEEDS_MANAGER" };
 
     it("tells an approval and a payment once each, also when one answer shows both", () => {
-      expect(follow(waiting, { state: "checkout_pending" }, { state: "paid" }, { state: "paid" }, { state: "goods_received" })).toEqual([[], ["Approved $4,780.80"], ["Paid $4,780.80"], [], []]);
+      expect(follow(waiting, { state: "checkout_pending" }, { state: "paid" }, { state: "paid" }, { state: "goods_received" }, { state: "goods_received" })).toEqual([[], ["Approved $4,780.80"], ["Paid $4,780.80"], [], ["Goods received"], []]);
       expect(follow(waiting, { state: "paid" })).toEqual([[], ["Approved $4,780.80", "Paid $4,780.80"]]);
       // The page never read "waiting", but the policy result says that someone had to approve.
       expect(follow({ state: "quotes_requested" }, { state: "paid", outcome: "NEEDS_OWNER" })[1]).toEqual(["Approved $4,780.80", "Paid $4,780.80"]);

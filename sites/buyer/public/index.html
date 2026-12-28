@@ -80,10 +80,11 @@
           <p class="step-actions"><button type="button" data-testid="guided-demo-run-4" data-run="4">Switch to manager and open the inbox</button> <label><input type="checkbox" data-testid="guided-demo-done-4" data-done="4"> Done</label></p>
         </li>
         <li data-testid="guided-demo-step-5" data-step="5">
-          <h3>See "paid", the receipt and the Verifier</h3>
+          <h3>See "paid", confirm the goods and check the receipts</h3>
           <p>Checkout runs by itself after the approval, so the purchase status may go straight to "Paid". It links to the receipts, and those show each checkout step in the Verifier. The single-use card is authorized on the <strong data-testid="guided-demo-card-network">Simulated card network</strong>: the mandate and webhook checks are real, the card network is simulated.</p>
-          <p class="look-for"><strong>Look for:</strong> every check passes in the independent Verifier. <strong>Control:</strong> signed mandate, single-use card, verifiable receipt chain.</p>
-          <p class="step-actions"><button type="button" data-testid="guided-demo-run-5" data-run="5">Show the purchase status</button> <a data-testid="guided-demo-verifier" href="https://spendwrit-verifier.pages.dev/" target="_blank" rel="noopener noreferrer">Open the Verifier</a> <label><input type="checkbox" data-testid="guided-demo-done-5" data-done="5"> Done</label></p>
+          <p>Then act as the <em>receiver</em> and confirm that the goods arrived. The status becomes "Paid, goods received", and the Verifier shows one more signed receipt.</p>
+          <p class="look-for"><strong>Look for:</strong> every check passes in the independent Verifier; only the receiver can confirm the goods, and only once. <strong>Control:</strong> signed mandate, single-use card, verifiable receipt chain, and a receiver who neither asked for nor approved the purchase.</p>
+          <p class="step-actions"><button type="button" data-testid="guided-demo-run-5" data-run="5">Show the purchase status</button> <button type="button" data-testid="guided-demo-run-8" data-run="8">Switch to receiver and confirm the goods</button> <a data-testid="guided-demo-verifier" href="https://spendwrit-verifier.pages.dev/" target="_blank" rel="noopener noreferrer">Open the Verifier</a> <label><input type="checkbox" data-testid="guided-demo-done-5" data-done="5"> Done</label></p>
         </li>
         <li data-testid="guided-demo-step-6" data-step="6">
           <h3>Try a blocked case and the Conformance lab</h3>
@@ -189,7 +190,7 @@
             <li><strong>Award</strong> <span>The lowest usable quote is chosen.</span></li>
             <li><strong>Approval</strong> <span>Up to $500 the policy can allow it. Above that, a person must approve.</span></li>
             <li><strong>Checkout</strong> <span>The writ is signed. It pays that supplier exactly that amount, once.</span></li>
-            <li><strong>Paid</strong> <span>You can check the signed receipts in the Verifier.</span></li>
+            <li><strong>Paid</strong> <span>The receiver confirms once that the goods arrived. You can check the signed receipts in the Verifier.</span></li>
           </ol>
           <p class="note">Purchases you start in this tab appear here. Synthetic data; no real money.</p>
         </div>

@@ -14,6 +14,7 @@ import { createApp } from "./app.js";
 import { Checkout } from "./checkout.js";
 import type { D1DatabaseLike } from "./d1.js";
 import { decisionClientFor, type DecisionServiceEnv } from "./decision-service.js";
+import { GoodsReceipts } from "./goods.js";
 import { problem } from "./http.js";
 import { randomIds } from "./ids.js";
 import { HttpSupplierClient, SupplierKeyCache } from "./http-suppliers.js";
@@ -185,7 +186,7 @@ export default {
     });
     const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer });
     const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: new MandateStore(env.AUTHORITY_DB), receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now(), limits: { run: env.MCP_RUN_LIMITER, address: env.MCP_ADDRESS_LIMITER } });
-    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack, quickbooks);
+    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack, quickbooks, new GoodsReceipts({ store, receipts, ids: randomIds, now: () => Date.now() }));
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };
