@@ -23,7 +23,7 @@ const TOOLS = {
 };
 
 /** A name from the runtime in words. Prefixes that only the software needs go: "spendwrit_supplier_a" is "Supplier A". */
-function words(name) {
+export function words(name) {
   const supplier = /(?:^|_)supplier_([a-z])$/.exec(String(name))?.[1];
   if (supplier) return `Supplier ${supplier.toUpperCase()}`;
   const text = String(name ?? "").replace(/^(?:website|spendwrit)_/, "").replace(/_/g, " ").trim();

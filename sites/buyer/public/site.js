@@ -1,11 +1,12 @@
 // SpendWrit Buyer Desk page script: the buyer-only parts, labelled persona switch
 // (persona.js), guided demo (guided-demo.js), approver inbox (inbox.js), purchase status
-// (purchase.js) and activity list (activity-log.js), on top of the page core shared with the other origins (assistant.js: runtime
+// (purchase.js), activity list (activity-log.js) and agents row (agents-row.js), on top of the page core shared with the other origins (assistant.js: runtime
 // boot, AI model settings with the network guard, and the UI test IDs of
 // tests/e2e/SELECTORS.md for the runtime's chat).
 // The page must keep working when the assistant fails to load.
 /* global document, window */
 import { mountActivityLog } from "./activity-log.js";
+import { mountAgentsRow } from "./agents-row.js";
 import { addToday, startAssistant, tagChat } from "./assistant.js";
 import { guardSuppliers } from "./consent/supplier-guard.js";
 import { mountGuidedDemo } from "./guided-demo.js";
@@ -28,7 +29,18 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   });
   const persona = mountPersonaSwitch({ onSigned: (view) => { void purchases?.setPersona(view); void inbox?.setPersona(view); } });
   mountGuidedDemo({ persona, inbox, purchases });
-  const engine = await startAssistant({ onReady: (runtime) => activity?.follow(runtime) });
+  // The example requests under the chat fill its box. They never send.
+  for (const example of document.querySelectorAll("[data-example]")) {
+    example.addEventListener("click", () => {
+      const input = document.querySelector('[data-testid="chat-input"]');
+      if (!input) return;
+      input.value = example.textContent;
+      input.dispatchEvent(new window.Event("input", { bubbles: true }));
+      input.focus();
+    });
+  }
+  const agents = mountAgentsRow();
+  const engine = await startAssistant({ onReady: (runtime) => { activity?.follow(runtime); agents?.follow(runtime); } });
   // Fixed checks on what suppliers are asked and what comes back (src/consent/supplier-guard.js).
-  if (engine) guardSuppliers(engine, { onSession: (session) => addToday(session.network) });
+  if (engine) guardSuppliers(engine, { onSession: (session) => { addToday(session.network); agents?.addSession(session); } });
 }

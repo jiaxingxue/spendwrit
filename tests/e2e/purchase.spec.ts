@@ -11,7 +11,7 @@ import { completion, gate, isModel, isolate, chat, tid, type Step } from "./supp
 const fixture = JSON.parse(readFileSync(fileURLToPath(new URL("../../packages/contracts/fixtures/valid/approval-card/chairs-manager.json", import.meta.url)), "utf8"));
 const summary = JSON.parse(readFileSync(fileURLToPath(new URL("../../packages/contracts/fixtures/valid/purchase-summary/pending-approval.json", import.meta.url)), "utf8"));
 const NETWORK = { "SpendWrit-Card-Network": "simulated", "SpendWrit-Card-Network-Label": "Simulated card network" };
-const ACTORS: Record<string, [string, string]> = { requester: ["usr_requester_rowan", "requester"], manager: ["usr_manager_mara", "manager"], owner: ["usr_owner_june", "owner"], receiver: ["usr_receiver_kim", "receiver"], "solo-owner": ["usr_owner_june", "solo_owner"] };
+const ACTORS: Record<string, [string, string]> = { requester: ["usr_requester_rowan", "requester"], manager: ["usr_manager_mara", "manager"], owner: ["usr_owner_june", "owner"], receiver: ["usr_receiver_kim", "receiver"] };
 type Decision = { id: string; body: unknown };
 
 /** A stand-in for the authority: sessions, one card and one status, with each decision recorded. */
@@ -316,6 +316,54 @@ for (const [width, side] of [[1440, true], [1440, false], [1280, true], [1280, f
     expect(await fits(page)).toBe(true);
   });
 }
+
+test("@phone the line under the header says who is signed in in plain words; the run ID is under Technical details", async ({ page }) => {
+  await isolate(page, [{ text: "Hello." }]);
+  await authority(page);
+  await page.goto("/");
+  const line = tid(page, "persona-session");
+  await expect(line).toHaveText("Signed in as manager (synthetic). This is your own private demo; other visitors can't see it.");
+  await expect(tid(page, "persona-run")).toBeHidden();
+  await tid(page, "session-details").locator("summary").click();
+  await expect(tid(page, "persona-run")).toHaveText("run_test");
+  await tid(page, "persona-switch").selectOption("requester");
+  await expect(line).toContainText("Signed in as requester (synthetic).");
+  // One of the two sections is open at a time, so they never cover each other.
+  await tid(page, "about-demo").locator("summary").click();
+  await expect(tid(page, "persona-run")).toBeHidden();
+  expect(await fits(page)).toBe(true);
+});
+
+test("@phone Start the guided demo opens the panel", async ({ page }) => {
+  await isolate(page, [{ text: "Hello." }]);
+  await authority(page);
+  await page.goto("/");
+  await expect(tid(page, "guided-demo")).toBeHidden();
+  await tid(page, "guided-demo-start").click();
+  await expect(tid(page, "guided-demo")).toBeVisible();
+  await expect(tid(page, "guided-demo-close")).toBeFocused();
+  await expect(tid(page, "guided-demo-open")).toHaveAttribute("aria-expanded", "true");
+  await tid(page, "guided-demo-close").click();
+  await expect(tid(page, "guided-demo")).toBeHidden();
+});
+
+test("@phone an example request fills the chat box and sends nothing", async ({ page }) => {
+  const seen = await isolate(page, [{ text: "Hello." }]);
+  await authority(page);
+  await page.goto("/");
+  await expect(tid(page, "chat-input")).toBeVisible();
+  for (const example of await tid(page, "chat-examples").getByRole("button").all()) {
+    await example.click();
+    await expect(tid(page, "chat-input")).toHaveValue((await example.textContent())!);
+    await expect(tid(page, "chat-input")).toBeFocused();
+  }
+  await page.waitForTimeout(500);
+  expect(seen.filter((s) => isModel(s.url))).toEqual([]);
+  await expect(page.locator(".ns-msg.user")).toHaveCount(0);
+  // The box still sends when the visitor decides to: the check above can fail.
+  await tid(page, "chat-send").click();
+  await expect.poll(() => seen.filter((s) => isModel(s.url)).length).toBeGreaterThan(0);
+});
 
 // The Verifier trusts keys by its own exact address, so a local build is shown at a preview address.
 const DEPLOYED = process.env.SPENDWRIT_VERIFIER_URL ?? "";

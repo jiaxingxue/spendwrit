@@ -1,0 +1,262 @@
+/* The Buyer Desk page's own look, on top of styles.css. Only index.html loads it, so the
+   suppliers, the Verifier and the Conformance lab, which share styles.css, stay as they are.
+   Green is the desk. Berry blue marks only what is signed or approved. Yellow marks the sandbox. */
+.desk {
+  --sw-green: #1c5a43; --sw-ink: #17211d; --sw-muted: #53605a; --sw-amber: #8a5a00;
+  --deep: #12392c; --sprout: #dff2a6; --berry: #3d43a3; --berry-soft: #eceefb; --tape: #ffd24d;
+  --line: #d5ddd8; --field: #f3f6f4;
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+  --edge: max(24px, calc((100vw - 1320px) / 2));
+  background: #fff; line-height: 1.5;
+}
+.desk :is(h1, h2) { font-family: var(--serif); font-weight: 700; line-height: 1.15; color: var(--sw-ink); }
+.desk a { color: var(--sw-green); text-underline-offset: 2px; }
+.desk :is(a, button, select, input, summary):focus-visible { outline: 3px solid var(--berry); outline-offset: 2px; }
+.desk .synthetic-banner { padding: 5px 16px; font-size: 0.875rem; color: #2b2100; background: var(--tape); }
+
+/* Header: one line */
+.desk .shell-header { gap: 12px 24px; align-items: center; padding: 10px var(--edge); border: 0; }
+.desk .brand { display: flex; flex: 1 1 18rem; gap: 12px; align-items: center; }
+.brand-seal { flex: none; width: 44px; height: 44px; }
+.desk .brand h1 { font-size: 1.375rem; color: var(--sw-ink); }
+.desk .tagline { margin: 0; }
+.desk .header-tools { flex: 0 1 auto; flex-wrap: nowrap; gap: 16px; align-items: center; }
+.desk .persona { display: flex; flex: none; gap: 10px; align-items: center; max-width: none; }
+.desk .persona label { white-space: nowrap; font-size: 0.875rem; font-weight: 600; line-height: 1.25; }
+.desk .persona label span { display: block; font-weight: 400; color: var(--sw-muted); }
+.desk :is(.persona select, .inbox-controls select) { min-height: 44px; margin: 0; padding: 0 10px; font: inherit; color: var(--sw-ink); background: #fff; border: 1px solid #7d8b84; border-radius: 8px; }
+.desk .demo-open { min-height: 44px; padding: 0 16px; color: var(--sw-green); background: #fff; border: 1.5px solid var(--sw-green); border-radius: 8px; white-space: nowrap; }
+.desk .demo-open:hover { background: var(--field); }
+
+/* Who is acting, always in view under the header */
+.session-strip { position: relative; display: flex; flex-wrap: wrap; gap: 2px 20px; align-items: baseline; padding: 7px var(--edge); font-size: 0.875rem; color: var(--sw-muted); background: var(--field); border-block: 1px solid var(--line); overflow-wrap: anywhere; }
+.session-strip p { margin: 0; }
+.session-strip .persona-line { color: var(--sw-ink); }
+.session-line { flex: 1 1 24rem; }
+.about > summary { color: var(--sw-green); font-weight: 600; cursor: pointer; }
+.about-body { position: absolute; top: 100%; right: var(--edge); z-index: 15; display: grid; gap: 10px; width: min(34rem, calc(100vw - 48px)); padding: 18px 20px; color: var(--sw-ink); background: #fff; border: 1px solid var(--line); border-radius: 0 0 12px 12px; box-shadow: 0 14px 30px rgba(18, 57, 44, 0.18); }
+
+/* First screen: what this is, one place to start, and the thing itself */
+.hero { color: #fff; background: var(--deep); }
+.hero-in { display: grid; grid-template-columns: minmax(0, 1fr) 420px; gap: 48px; align-items: center; padding: 28px var(--edge); }
+.hero h2 { max-width: 40rem; margin: 0; font-size: 2.5rem; color: #fff; }
+.hero p { margin: 12px 0 0; font-size: 1.0625rem; }
+.hero .hero-actions { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; margin-top: 20px; font-size: 0.9375rem; }
+.hero a { color: var(--sprout); }
+.hero-start { min-height: 48px; padding: 0 22px; font: inherit; font-size: 1.0625rem; font-weight: 700; color: var(--deep); background: var(--sprout); border: 0; border-radius: 8px; cursor: pointer; }
+.hero-start:hover { background: #fff; }
+.desk .hero :is(a, button):focus-visible { outline-color: #fff; }
+.writ { position: relative; margin: 0; padding: 18px 22px 16px; color: var(--sw-ink); background: #fff; border-radius: 4px; box-shadow: 0 0 0 5px var(--deep), 0 0 0 6px #6f9484; }
+.writ figcaption { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; font-family: var(--serif); font-size: 1.125rem; font-weight: 700; }
+.writ figcaption span { padding: 1px 8px; font: 600 0.8125rem/1.5 system-ui, sans-serif; background: var(--tape); border-radius: 4px; }
+.hero .writ-amount { margin: 2px 0 8px; font-family: var(--serif); font-size: 2rem; font-weight: 700; line-height: 1.2; }
+.writ dl { display: grid; gap: 4px; margin: 0; padding-top: 10px; font-size: 0.875rem; border-top: 1px solid var(--line); }
+.writ dl div { display: grid; grid-template-columns: 6rem minmax(0, 1fr); }
+.writ dt { color: var(--sw-muted); }
+.writ dd { margin: 0; font-weight: 600; }
+.writ-seal { position: absolute; right: 16px; bottom: 14px; width: 68px; height: 68px; }
+
+/* The desk: the chat on the left, the purchase and its approval on the right, the record of what happened below both */
+.desk main { max-width: none; padding: 32px var(--edge) 40px; }
+.desk-work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 32px 36px; align-items: start; }
+.desk main h2 { margin: 0; font-size: 1.5rem; }
+.section-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; min-height: 44px; }
+.desk .assistant { scroll-margin-top: 40px; }
+.desk .assistant > p { margin: 10px 0 0; }
+.desk .byok { margin: 10px 0 0; }
+.desk .byok-panel { max-width: none; margin: 0; background: var(--field); border-color: var(--line); }
+.desk .byok-panel input { min-height: 44px; border: 1px solid #7d8b84; border-radius: 8px; }
+.desk .byok-panel button { min-height: 44px; }
+.desk .assistant .assistant-note { padding: 10px 14px; font-size: 0.9375rem; color: var(--sw-ink); background: var(--field); border-radius: 8px; }
+.desk #assistant-status { min-height: 32px; padding: 6px 110px 0 0; font-size: 0.875rem; color: var(--sw-muted); }
+.desk #agent-app { --ns-primary: #1c5a43; --ns-accent: #d5ddd8; --ns-border: #d5ddd8; --ns-msgbg: #f3f6f4; --ns-muted: #53605a; --ns-fg: #17211d; }
+.desk .assistant-panels { grid-template-columns: minmax(0, 1fr); gap: 12px; margin-top: 8px; }
+.desk #agent-app.ns-composed-app [data-ns-slot="chat"] { height: 520px; }
+/* Before the first message the chat is only as tall as its greeting. It grows when the talk starts. */
+.desk #agent-app.ns-composed-app:not(:has(.ns-msg.user)) [data-ns-slot="chat"] { height: auto; }
+.desk #agent-app.ns-composed-app:not(:has(.ns-msg.user)) .ns-chat { height: auto; min-height: 0; }
+.desk #agent-app.ns-composed-app:not(:has(.ns-msg.user)) .ns-msgs { flex: none; }
+.examples { display: flex; flex-wrap: wrap; gap: 8px; }
+.examples p { flex: 1 1 100%; margin: 0; font-size: 0.875rem; color: var(--sw-muted); }
+.desk .examples button { min-width: 0; max-width: 100%; white-space: normal; min-height: 44px; padding: 8px 14px; font: inherit; font-size: 0.9375rem; text-align: left; color: var(--sw-green); background: var(--field); border: 1px solid #7d8b84; border-radius: 8px; cursor: pointer; }
+.desk .examples button:hover { background: #fff; border-color: var(--sw-green); }
+.desk #agent-app:is(:has(.ns-msg.user), :not(:has(.ns-inputbar))) .examples { display: none; }
+/* The agents row says who works, one agent at a time, so the runtime's cards (one per site) are not shown. */
+.desk #agent-app .ns-agents { display: none; }
+.desk #agent-app .ns-header { padding: 0; border: 0; }
+/* The Developer button shares the status line, unless the runtime has a problem to show there. */
+.desk #agent-app:not(:has(.ns-llmbadge:is(.mock, .error))) .ns-header { margin-top: -34px; }
+.desk #agent-app .ns-title { display: none; } /* the heading above says it already */
+.desk #agent-app .ns-llmbadge { margin: 0 auto 0 0; border-radius: 6px; }
+/* The Activity list names the model of every call, also when the script answers, so only a problem needs a badge here. */
+.desk #agent-app .ns-llmbadge:is(.real, .pending) { display: none; }
+.desk #agent-app .ns-devtoggle { margin-left: auto; }
+.desk #agent-app .ns-chat { border-radius: 12px; }
+.desk #agent-app .ns-inputbar :is(input, button) { min-height: 44px; }
+/* While an agent works, Send becomes Update: white words need the green, not the pale accent. */
+.desk #agent-app .ns-send-steering { background: var(--sw-green); }
+.desk #agent-app .ns-inputbar input { font-size: 16px; border-color: #7d8b84; }
+/* The agents row. Each agent keeps its place and size, whatever it is doing. */
+.agents[hidden], .agents-site[hidden] { display: none; }
+.agents h3 { margin: 0 0 8px; font-size: 0.875rem; }
+.agents-now { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.agents ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); gap: 8px; margin: 0; padding: 0; list-style: none; }
+.agents li { position: relative; min-width: 0; padding: 6px 10px 6px 32px; font-size: 0.875rem; line-height: 1.3; background: #fff; border: 1px solid var(--line); border-radius: 8px; }
+.agents li::before { content: ""; position: absolute; top: 9px; left: 9px; width: 15px; height: 15px; font-size: 11px; font-weight: 700; line-height: 12px; text-align: center; color: #fff; background: #fff; border: 1.5px solid #7d8b84; border-radius: 50%; }
+.agent-name { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.agent-state { font-size: 0.8125rem; color: var(--sw-muted); }
+.agents [data-state="working"] { background: #fff6d6; border-color: var(--sw-ink); }
+.agents [data-state="working"]::before { background: var(--tape); border-color: var(--sw-ink); animation: agent-works 1.2s ease-in-out infinite; }
+.agents [data-state="working"] .agent-state { font-weight: 600; color: var(--sw-ink); }
+.agents [data-state="waiting"]::before { background: var(--line); }
+/* The empty text after "/" keeps the marks silent: the state is there in words. */
+.agents [data-state="finished"]::before { content: "✓" / ""; background: var(--sw-green); border-color: var(--sw-green); }
+.agents [data-state="stopped"]::before { content: "!" / ""; background: #b42318; border-color: #b42318; }
+.agents-site { display: grid; grid-template-columns: 5.5rem minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 8px; }
+.agents-site p { margin: 0; font-size: 0.875rem; font-weight: 600; }
+@keyframes agent-works { 50% { box-shadow: 0 0 0 4px rgba(255, 210, 77, 0.6); } }
+
+/* Quiet buttons everywhere; only the decision that spends is solid */
+.desk :is(.settings-open, .inbox button, .purchases button, .guided-demo button) { min-height: 44px; padding: 0 14px; font: inherit; font-size: 0.9375rem; font-weight: 600; color: var(--sw-green); background: #fff; border: 1px solid #7d8b84; border-radius: 8px; cursor: pointer; }
+.desk :is(.settings-open, .inbox button, .purchases button, .guided-demo button):hover { background: var(--field); }
+.desk .inbox button.primary { color: #fff; background: var(--sw-green); border-color: var(--sw-green); }
+.desk .inbox button.primary:hover:not(:disabled) { background: var(--deep); }
+.desk .inbox button:disabled { color: var(--sw-muted); background: #eef1ef; border-color: var(--line); }
+.desk [data-testid="write-confirm-dialog"] > button { min-height: 44px; border-radius: 8px; font-weight: 600; }
+
+/* Purchase status and approver inbox */
+.desk .purchases { margin: 0; }
+.desk-side .inbox { margin-top: 36px; }
+.purchase-guide { margin-top: 10px; padding: 18px 22px 16px; border: 1px solid var(--line); border-top: 6px solid #9aa8a1; border-radius: 12px; }
+.purchase-guide[hidden] { display: none; }
+.purchase-guide p { margin: 0; }
+.guide-head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.guide-head strong { font-family: var(--serif); font-size: 1.25rem; line-height: 1.2; }
+.guide-head span { padding: 2px 8px; font-size: 0.8125rem; font-weight: 600; color: var(--sw-muted); background: var(--field); border-radius: 4px; }
+.purchase-guide ol { margin: 14px 0 12px; padding: 0; list-style: none; counter-reset: guide; }
+.purchase-guide li { position: relative; padding: 2px 0 14px 8.5rem; font-size: 0.9375rem; counter-increment: guide; }
+.purchase-guide li:last-child { padding-bottom: 0; }
+.purchase-guide li::before { content: counter(guide); position: absolute; top: 0; left: 0; z-index: 1; width: 26px; height: 26px; font-size: 0.8125rem; font-weight: 700; line-height: 23px; text-align: center; color: var(--sw-muted); background: #fff; border: 1.5px solid #7d8b84; border-radius: 50%; }
+.purchase-guide li:not(:last-child)::after { content: ""; position: absolute; top: 26px; bottom: 0; left: 12px; width: 2px; background: var(--line); }
+.purchase-guide li strong { position: absolute; left: 40px; }
+.desk .card-list { margin: 10px 0; }
+.desk .card-list:empty { display: none; }
+.desk :is(.approval-card, .purchase) { max-width: none; padding: 20px 22px; border-color: var(--line); border-radius: 12px; box-shadow: 0 6px 20px rgba(18, 57, 44, 0.07); }
+.desk .purchase { position: relative; border-top: 6px solid var(--sw-green); }
+.desk .purchase[data-tone="bad"] { border-top-color: #b42318; }
+.desk .purchase[data-tone="warn"] { border-top-color: #c98a00; }
+.desk .purchase-title strong { font-family: var(--serif); font-size: 1.5rem; line-height: 1.2; }
+.desk .purchase-what { font-size: 1.125rem; }
+.desk .tag { padding: 2px 8px; font: 600 0.8125rem/1.5 system-ui, sans-serif; background: var(--tape); }
+/* The seal of a purchase that was signed for and paid. */
+.desk .purchase:is([data-state="paid"], [data-state="goods_received"]) { border-top-color: var(--berry); }
+.desk .purchase:is([data-state="paid"], [data-state="goods_received"])::after { content: ""; position: absolute; top: 14px; right: 18px; width: 72px; height: 72px; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cpath fill='%233d43a3' d='M32.0 3.8A6.6 6.6 0 0 1 44.2 6.6A6.6 6.6 0 0 1 54.0 14.4A6.6 6.6 0 0 1 59.5 25.7A6.6 6.6 0 0 1 59.5 38.3A6.6 6.6 0 0 1 54.0 49.6A6.6 6.6 0 0 1 44.2 57.4A6.6 6.6 0 0 1 32.0 60.2A6.6 6.6 0 0 1 19.8 57.4A6.6 6.6 0 0 1 10.0 49.6A6.6 6.6 0 0 1 4.5 38.3A6.6 6.6 0 0 1 4.5 25.7A6.6 6.6 0 0 1 10.0 14.4A6.6 6.6 0 0 1 19.8 6.6A6.6 6.6 0 0 1 32.0 3.8Z'/%3E%3Cpath d='M32 49V17M32 24l-7-6M32 24l7-6M32 31l-10-7M32 31l10-7M32 38l-11-7M32 38l11-7M32 45l-9-6M32 45l9-6' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round'/%3E%3Ccircle cx='22.5' cy='41' r='3.6' fill='%23c9d0ff'/%3E%3Ccircle cx='42' cy='37' r='3.6' fill='%23c9d0ff'/%3E%3C/svg%3E") center / contain no-repeat; }
+.desk .purchase:is([data-state="paid"], [data-state="goods_received"]) > :is(.purchase-title, .purchase-what) { padding-right: 84px; }
+.desk .purchase-steps { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; margin: 16px 0 12px; font-size: 0.8125rem; line-height: 1.3; text-align: center; }
+.desk .purchase-steps li { position: relative; padding: 24px 2px 0; }
+.desk .purchase-steps li::before { content: ""; position: absolute; top: 0; left: 50%; z-index: 1; width: 18px; height: 18px; margin-left: -9px; font-size: 12px; font-weight: 700; line-height: 14px; text-align: center; color: #fff; background: #fff; border: 2px solid #7d8b84; border-radius: 50%; }
+.desk .purchase-steps li + li::after { content: ""; position: absolute; top: 8px; right: 50%; width: 100%; height: 2px; background: var(--line); }
+.desk .purchase-steps [data-step="done"] { color: var(--sw-ink); }
+.desk .purchase-steps [data-step="done"]::before { content: "✓"; background: var(--sw-green); border-color: var(--sw-green); }
+.desk .purchase-steps [data-step="current"]::before { content: ""; background: var(--tape); border-color: var(--sw-ink); }
+.desk .purchase-steps li:is([data-step="done"], [data-step="current"])::after { background: var(--sw-green); }
+.desk .card-table caption { font-weight: 700; }
+.desk .card-table th { font-size: 0.875rem; }
+.desk .card-table table { font-size: 0.9375rem; font-variant-numeric: tabular-nums; }
+.desk .card-table :is(th, td) { padding: 8px 12px 8px 0; border-top-color: var(--line); }
+.desk .card-table :is(th, td):last-child { padding-right: 0; }
+.desk .quotes [data-status="chosen"] :is(th, td) { background: var(--berry-soft); }
+.desk .quotes [data-status="chosen"] th { box-shadow: -8px 0 0 var(--berry-soft); }
+.desk .quotes [data-status="chosen"] td:last-child { box-shadow: 8px 0 0 var(--berry-soft); }
+.desk .inbox-controls { flex-wrap: nowrap; margin: 0; }
+.desk .inbox:not(:has(.approval-card)) [data-testid="inbox-status"] { margin: 12px 0 0; padding: 14px 18px; background: var(--field); border-radius: 8px; }
+.desk .approval-card { border-top: 6px solid var(--tape); }
+.desk .approval-card[data-status="approved"] { border-top-color: var(--berry); }
+.desk .approval-card h3 { font-size: 0.9375rem; color: var(--sw-ink); }
+.desk .card-amount strong { font-family: var(--serif); font-size: 2.125rem; line-height: 1.2; }
+.desk .card-confirm { background: var(--berry-soft); }
+.desk .card-codes li, .desk .card-reason { background: var(--field); font-size: 0.8125rem; }
+
+/* Activity: a ledger */
+.desk .activity { margin-top: 36px; }
+/* While a long approval card scrolls by, the chat stays beside it, as far down as its box and button (about 960px with a talk in it). */
+.desk-chat { position: sticky; top: min(48px, calc(100vh - 960px)); }
+/* With suppliers at work their agents stay in view as well. */
+.desk-chat:has(.agents-site:not([hidden])) { top: min(48px, calc(100vh - 1150px)); }
+.desk .activity ol { max-width: none; margin: 12px 0 0; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.desk .activity ol:empty { display: none; }
+.desk .activity li { grid-template-columns: 7rem minmax(0, 3fr) minmax(0, 2fr); padding: 8px 10px; border-top-color: var(--line); }
+.desk .activity li:nth-child(odd) { background: var(--field); }
+.desk .activity-model { font-size: 0.8125rem; }
+
+/* Footer */
+.desk .shell-footer { max-width: none; padding: 22px var(--edge) 32px; color: #dfe9e4; background: var(--deep); border: 0; }
+.desk .shell-footer :is(a, .note) { color: #fff; }
+
+/* Guided demo panel */
+.desk .guided-demo { top: 31px; padding: 18px 20px; border-left-color: var(--line); }
+.desk .guided-demo h2 { font-size: 1.375rem; color: var(--sw-ink); }
+.desk .guided-steps { margin: 14px 0; padding: 0; list-style: none; counter-reset: step; }
+.desk .guided-steps > li { position: relative; margin: 0; padding: 14px 0 14px 42px; border: 0; border-top: 1px solid var(--line); counter-increment: step; }
+.desk .guided-steps > li::before { content: counter(step); position: absolute; top: 14px; left: 0; width: 28px; height: 28px; font-weight: 700; line-height: 28px; text-align: center; color: var(--sw-green); background: var(--field); border-radius: 50%; }
+.desk .guided-steps > li.is-done::before { content: "✓"; color: #fff; background: var(--sw-green); }
+.desk .guided-steps li.is-done h3::after { content: " done"; font-weight: 400; color: var(--sw-muted); }
+.desk .guided-steps h3 { line-height: 28px; }
+.desk .guided-steps .step-actions { margin-top: 10px; }
+.desk .step-actions label { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; }
+.desk .step-actions input { width: 20px; height: 20px; accent-color: var(--sw-green); }
+.desk .guided-steps button[data-run] { max-width: 100%; padding-block: 8px; color: #fff; text-align: left; background: var(--sw-green); border-color: var(--sw-green); }
+.desk .guided-steps button[data-run]:hover { background: var(--deep); }
+
+/* Once the panel is open, the button that opens it has done its work. */
+.desk.guided-demo-open .hero-actions { display: none; }
+
+/* One column: small screens, and wherever the demo panel takes its share */
+@media (min-width: 1000px) { .desk.guided-demo-open { --edge: 24px; } }
+@media (min-width: 1000px) and (max-width: 1500px) {
+  .desk.guided-demo-open .hero-in { grid-template-columns: minmax(0, 1fr); }
+  .desk.guided-demo-open .writ { display: none; }
+  .desk.guided-demo-open .desk-work { grid-template-columns: minmax(0, 1fr); }
+  .desk.guided-demo-open .desk-chat { position: static; }
+}
+@media (max-width: 1099px) {
+  .hero-in { grid-template-columns: minmax(0, 1fr); }
+  .desk-work { grid-template-columns: minmax(0, 1fr); }
+  .desk-chat { position: static; }
+  .writ { max-width: 420px; width: 100%; }
+}
+@media (max-width: 600px) {
+  .desk { --edge: 16px; }
+  .desk .shell-header { gap: 10px; }
+  .desk .brand { flex-basis: 100%; }
+  .desk .header-tools { width: 100%; justify-content: space-between; align-items: flex-end; }
+  .desk .persona { display: block; }
+  .desk .persona label span { display: inline; }
+  .desk .persona select { margin-top: 4px; }
+  .about { flex-basis: 100%; }
+  .about-body { width: auto; left: var(--edge); }
+  .hero-in { gap: 24px; padding-block: 24px 30px; }
+  .hero h2 { font-size: 2rem; }
+  .hero-start { width: 100%; }
+  .writ { padding-inline: 18px; }
+  .writ-seal { top: 50px; right: 18px; bottom: auto; width: 46px; height: 46px; }
+  .desk main { padding-block: 24px 32px; }
+  .desk :is(.approval-card, .purchase) { padding: 18px 16px; }
+  .desk .activity li { grid-template-columns: minmax(0, 1fr); }
+  .desk .quotes [data-status="chosen"] { background: var(--berry-soft); box-shadow: 0 0 0 6px var(--berry-soft); }
+  .desk .quotes [data-status="chosen"] :is(th, td) { background: none; box-shadow: none; }
+  .desk .guided-demo { padding-inline: 16px; }
+  .purchase-guide { padding: 16px; }
+  .purchase-guide li { padding-left: 40px; }
+  .purchase-guide li strong { position: static; display: block; }
+  .examples button { flex: 1 1 100%; }
+  .agents-site { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .agents ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* The steps read down, so no name is cut. */
+  .desk .purchase-steps { display: block; text-align: left; }
+  .desk .purchase-steps li { padding: 4px 0 4px 30px; font-size: 0.875rem; }
+  .desk .purchase-steps li::before { top: 4px; left: 9px; }
+  .desk .purchase-steps li + li::after { top: -10px; right: auto; left: 8px; width: 2px; height: 14px; }
+}
+@media (max-width: 480px) { .desk .card-table .quotes :is(th, td) { padding: 1px 0; } }
+@media (prefers-reduced-motion: reduce) { .desk *, .desk *::before, .desk *::after { animation: none !important; } }
