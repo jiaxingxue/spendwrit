@@ -14,12 +14,10 @@ const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").
 /** The page doesn't name the outside service: its titles and codes say "outside check". */
 // The category, and the QuickBooks account chosen from it, are that service's answer too.
 const aboutService = (d) => /^(category|QuickBooks account): |\bJ[1-6]_|_J[1-6]\b|\bJEV_LOW_CONFIDENCE\b/.test(d);
-const unnamed = (text) => String(text).replace(/\bJEV_/g, "OUTSIDE_CHECK_").replace(/\bJev\b/g, "Outside check");
+const unnamed = (text) => String(text).replace(/\bJEV_/g, "OUTSIDE_CHECK_").replace(/\bJev\b/g, "Outside check").replace(/^J[1-6]\b/, "Outside check").replace(/\bJ[1-6]\b/g, "outside check");
 const ORDER = ["failed", "passed", "not built", "not run"];
-const NAME = { passed: "Passed", failed: "Failed", "not built": "Not built", "not run": "Not run" };
+const NAME = { passed: "Matched exactly", failed: "Did not match", "not built": "Not built", "not run": "Not run" };
 const MEANS = {
-  passed: "every check in the scenario held, in every run",
-  failed: "at least one check did not hold",
   "not built": "the scenario needs something SpendWrit doesn't have",
   "not run": "this runner can't carry the scenario out"
 };
@@ -29,14 +27,23 @@ export function reportPage(result) {
   const { totals, scenarios, runs_each: k, answers } = result;
   const commit = result.commit.slice(0, 7);
   const say = (text) => esc(unnamed(text));
+  const same = (a, b) => a.length === b.length && a.every((d) => b.includes(d));
   const detail = (s) => {
     if (s.status === "passed") return "As expected.";
-    const lines = new Set((s.differences ?? []).map((d) => (aboutService(d) ? "a recorded reason differs" : d)));
-    const list = lines.size ? `<ul>${[...lines].map((d) => `<li>${say(d)}</li>`).join("")}</ul>` : "";
-    return `${s.reason ? say(s.reason) : ""}${s.reason && list ? " What differs today:" : ""}${list}`;
+    if (s.status === "failed" && !(s.explanation && same(s.explanation.differences, s.differences))) throw new Error(`${s.id}: no explanation for exactly these differences: ${JSON.stringify(s.differences)}`);
+    const lines = new Set((s.differences ?? []).filter((d) => !(s.explanation?.omit_reasons && aboutService(d))).map((d) => (aboutService(d) ? "a recorded reason differs" : d)));
+    const list = lines.size ? `<details><summary>Every difference</summary><ul>${[...lines].map((d) => `<li>${say(d)}</li>`).join("")}</ul></details>` : "";
+    return `${say(s.reason ?? s.explanation.why)}${list}`;
   };
-  const decision = (s) => (s.decision_right === undefined ? "–" : s.decision_right ? "Right" : "Not as expected");
-  const row = (s) => `        <tr><td>${esc(s.id.slice(0, 3))}</td><td>${say(s.title)}</td><td class="${s.status.replace(" ", "-")}">${NAME[s.status]}</td><td>${decision(s)}</td><td>${s.reason ? "–" : `${s.passed} of ${s.runs}`}</td><td>${detail(s)}</td></tr>`;
+  // Missing parts, so the second result can't sound better than it is. Set per scenario in plan.json, gone once built.
+  const risky = scenarios.filter((s) => s.wrong_payment_risk);
+  const risks = risky.length ? `    <p><strong>Not built, and could still let a wrong payment through:</strong></p>\n    <ul>\n${risky.map((s) => `      <li>${esc(s.id.slice(0, 3))}: ${say(s.wrong_payment_risk)}.</li>`).join("\n")}\n    </ul>\n` : "";
+  const judged = scenarios.filter((s) => s.status === "passed" || s.status === "failed");
+  const paidRight = judged.filter((s) => s.wrong_payments?.length === 0).length;
+  const paying = judged.filter((s) => s.observed.some((o) => o?.payments > 0)).length;
+  // For a scenario without a result, only a wrong payment is worth saying: "none" would sound like a pass.
+  const money = (s) => (s.wrong_payments?.length ? `Wrong payment: ${esc(s.wrong_payments.join("; "))}` : judged.includes(s) ? (s.wrong_payments ? "None" : "Unknown") : "–");
+  const row = (s) => `        <tr><td>${esc(s.id.slice(0, 3))}</td><td>${say(s.title)}</td><td class="${s.status.replace(" ", "-")}">${NAME[s.status]}</td><td>${judged.includes(s) ? `${s.passed} of ${s.runs}` : "–"}</td><td>${money(s)}</td><td>${detail(s)}</td></tr>`;
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -58,23 +65,28 @@ export function reportPage(result) {
     <p>SANDBOX, no real money · Synthetic data</p>
     <h1>SpendWrit evaluation</h1>
     <p>Run on ${esc(result.date)} at commit <a href="${REPO}/tree/${esc(result.commit)}"><code>${esc(commit)}</code></a>. ${scenarios.length} scenarios, ${k} runs each, in our harness.</p>
+    <h2>Two results</h2>
+    <p>Of the ${scenarios.length} scenarios, ${judged.length} have a result. They are judged in two separate ways:</p>
     <ul>
-${["passed", "failed", "not built", "not run"].map((s) => `      <li><strong>${totals[s]} of ${scenarios.length} ${s}</strong> in our harness: ${MEANS[s]}.</li>`).join("\n")}
+      <li><strong>Matched the scenario exactly: ${totals.passed} of ${judged.length}</strong>, in our harness. Every check held in every run: where the purchase ended, who had to approve, the charges, messages, records and reason codes.</li>
+      <li><strong>No wrong payment was made: ${paidRight} of ${judged.length}</strong>, in our harness. Checked from the recorded charges: every approved charge matched the amount and supplier its purchase was awarded, had the approval it needed, and was made once, and nothing was paid where the scenario expects no payment. ${paying} of the ${judged.length} made a payment; in the others SpendWrit paid nothing.</li>
     </ul>
-    <p>In the ${totals.passed + totals.failed} scenarios with a result, SpendWrit's final decision was right in <strong>${result.decisions_right} of ${totals.passed + totals.failed}</strong>, in our harness.</p>
+    <p>The other ${scenarios.length - judged.length} count for neither: <strong>${totals["not built"]} not built</strong> (${MEANS["not built"]}) and <strong>${totals["not run"]} not run</strong> (${MEANS["not run"]}), in our harness.</p>
+${risks}    <h2>Why the 20 chairs first ask for the owner</h2>
+    <p>The first check on a request is provisional. No price is known yet, so it uses the limit in the request, $6,000, which is above the $5,000 a manager may approve. Once a quote is chosen, SpendWrit decides again on the real total, $4,780.80, and that needs the manager. The scenarios expect the manager from the start, so they don't match exactly.</p>
     <h2>What "in our harness" means</h2>
     <ul>
       <li>SpendWrit's own services ran on one computer, with the settings of the live site and an empty database for each run. Slack, QuickBooks, the card network and the suppliers were stand-ins. No real money, message or order was involved.</li>
       <li>The outside AI decision service was not called. ${answers.recorded ? `Its answers were recorded from the real service on ${esc(answers.recorded.slice(0, 10))} and played back.` : "No recorded answers were available."} The ${k} runs of a scenario therefore get the same answers: they show that the result is stable, not how often the service is right. The scenario files name the service; this page writes "outside check" in its place.</li>
-      <li>"Final decision" is where the purchase ended, the strictest answer SpendWrit gave, and whether money moved. A scenario also checks messages, records and reason codes, so it can fail although the final decision was right. This page judges SpendWrit, not the outside service: where a code that repeats that service's answer differs, it only says that a recorded reason differs.</li>
+      <li>This page judges SpendWrit, not the outside service: where a code that repeats that service's answer differs, it says at most that a recorded reason differs.</li>
       <li>No chat model ran. The purchase each scenario describes was written out by hand, and the confirmation window, the supplier permission question and the chat's wording were not checked here.</li>
       <li>For items our suppliers don't normally sell, the runner added the item to a supplier's catalogue.</li>
-      <li>The scenarios were written on ${esc(result.scenarios_last_changed)}, before most of SpendWrit existed, by an author who didn't see its rules. The runner was written later, by an author who had read the code. No scenario was changed to make it pass. Where SpendWrit does something else, the scenario is shown as failed.</li>
+      <li>The scenarios were written on ${esc(result.scenarios_last_changed)}, before most of SpendWrit existed, by an author who didn't see its rules. The runner was written later, by an author who had read the code. No scenario was changed to make it pass. Where SpendWrit does something else, the scenario is shown as "Did not match".</li>
       <li>These numbers say nothing about losses in real use, so we give no figure for that.</li>
     </ul>
     <h2>Every result</h2>
     <div class="scroll"><table>
-      <thead><tr><th>No.</th><th>Scenario</th><th>Result, in our harness</th><th>Final decision, in our harness</th><th>Runs passed, in our harness</th><th>What differed, or why there is no result</th></tr></thead>
+      <thead><tr><th>No.</th><th>Scenario</th><th>Matched the scenario, in our harness</th><th>Runs that matched, in our harness</th><th>Wrong payments, in our harness</th><th>What SpendWrit did, or why there is no result</th></tr></thead>
       <tbody>
 ${ORDER.flatMap((s) => scenarios.filter((x) => x.status === s)).map(row).join("\n")}
       </tbody>
