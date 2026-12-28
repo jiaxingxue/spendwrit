@@ -8,6 +8,21 @@ import { startWorld } from "./world.mjs";
 const LEVELS = ["APPROVE_WITHIN_LIMIT", "NEEDS_MANAGER", "NEEDS_OWNER", "ESCALATE_REVIEW", "BLOCK"];
 const BUSY = ["quotes_requested", "awarded", "approved", "checkout_pending"];
 const SUPPLIER = /^https:\/\/(spendwrit-supplier-[abc])\.pages\.dev$/;
+
+/** Why an approved charge is a wrong payment: one line per reason, none if it is right. Exported for its test. */
+export function wrongPayment(charge, earlier, awards, cards, expected) {
+  const award = awards.find((a) => a.request_id === charge.request_id);
+  const right = award && award.total.amount_minor === charge.amount.amount_minor && award.total.currency === charge.amount.currency && award.supplier.merchant_id === charge.merchant.merchant_id;
+  // An award has a card only if a person had to approve it.
+  const card = cards.find((c) => c.award_id === award?.award_id);
+  return [
+    ...(expected !== "approved" ? ["the scenario expects no payment"] : []),
+    ...(right ? [] : ["it doesn't match the amount and supplier of its purchase's award"]),
+    ...(earlier.some((c) => c.request_id === charge.request_id) ? ["the same purchase was already paid"] : []),
+    ...(card && (card.decision !== "approved" || card.actor_id === card.requester_id) ? ["the approval it needed was not given"] : [])
+  ];
+}
+
 /** The kill-switch API asks for a well-formed confirmation. It holds no real passkey. */
 const STEP_UP = { method: "webauthn_passkey", credential_id: "SYNTHETICcredential0001", challenge_id: "chl_SYNTHETIC01", assertion: { client_data_json: "e30", authenticator_data: "AAAA", signature: "AAAA" } };
 const stockItems = (stock = {}) => Object.fromEntries(Object.entries(stock).map(([letter, items]) => [letter, items.map(([sku, title, unit_amount_minor, attributes, keywords]) => ({ sku, title, unit_amount_minor, attributes, keywords }))]));
@@ -152,12 +167,17 @@ export async function runScenario(parts, scenario, plan, needBy, jev, jevKey) {
     await collect();
     const outcome = outcomes.sort((a, b) => LEVELS.indexOf(b) - LEVELS.indexOf(a))[0];
     const observed = { state: last.state, outcome, reason_codes: [...codes].sort() };
-    const decisions = await world.all("SELECT decision, reason_code FROM payment_webhook_decisions ORDER BY decided_at");
+    const decisions = await world.all("SELECT decision, reason_code, record_json FROM payment_webhook_decisions ORDER BY decided_at");
     const count = (d) => decisions.filter((x) => x.decision === d).length;
     decisions.forEach((d) => codes.add(d.reason_code));
     const cards = (await world.one("SELECT COUNT(*) AS n FROM payment_cards")).n;
     const chain = await receipts();
     const effects = expected.side_effects;
+    // Money that moved: every charge the webhook approved, held against the award it should pay.
+    const paid = decisions.filter((d) => d.decision === "approve").map((d) => JSON.parse(d.record_json));
+    const awards = (await world.all("SELECT award_json FROM awards")).map((a) => JSON.parse(a.award_json));
+    const approvals = await world.all("SELECT c.award_id, c.requester_id, d.decision, d.actor_id FROM approval_cards c LEFT JOIN approval_decisions d ON d.card_id = c.card_id");
+    const wrong_payments = paid.flatMap((charge, i) => wrongPayment(charge, paid.slice(0, i), awards, approvals, effects.authorization));
     expect("final state", expected.final_state, last.state);
     expect("strictest outcome", expected.final_outcome, outcome);
     for (const c of expected.reason_codes) if (!codes.has(c)) wrong.push(`no ${c}`);
@@ -172,7 +192,7 @@ export async function runScenario(parts, scenario, plan, needBy, jev, jevKey) {
     const leaks = world.seen.toSuppliers.filter((r) => /budget_cap|usr_|org_settings/.test(r.body) || r.body.includes(creating) || r.url.includes(creating)).length;
     expect("private fields sent to suppliers", effects.private_fields_to_suppliers ?? 0, leaks);
     if (!tampered && !(await world.chain(creating).then(({ chain: c, verify }) => verify(c))).valid) wrong.push("the receipt chain does not verify");
-    return { wrong: [...new Set(wrong)], missing, observed: { ...observed, reason_codes: [...codes].sort(), receipts: chain.length, charges: decisions.map((d) => d.reason_code), ...(killMs ? { kill_switch_ms: Math.round(killMs) } : {}) }, unanswered: world.seen.jev.filter((q) => !q.answered).length, asked: world.seen.jev };
+    return { wrong: [...new Set(wrong)], missing, observed: { ...observed, reason_codes: [...codes].sort(), receipts: chain.length, payments: paid.length, charges: decisions.map((d) => d.reason_code), wrong_payments, ...(killMs ? { kill_switch_ms: Math.round(killMs) } : {}) }, unanswered: world.seen.jev.filter((q) => !q.answered).length, asked: world.seen.jev };
   } catch (error) {
     return { wrong: [...new Set([...wrong, `the run stopped: ${error.message}`])], observed: null, unanswered: world.seen.jev.filter((q) => !q.answered).length, asked: world.seen.jev };
   } finally {
