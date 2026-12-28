@@ -93,6 +93,8 @@
 .desk #agent-app .ns-devtoggle { margin-left: auto; }
 .desk #agent-app .ns-chat { border-radius: 12px; }
 .desk #agent-app .ns-inputbar :is(input, button) { min-height: 44px; }
+/* While an agent works, Send becomes Update: white words need the green, not the pale accent. */
+.desk #agent-app .ns-send-steering { background: var(--sw-green); }
 .desk #agent-app .ns-inputbar input { font-size: 16px; border-color: #7d8b84; }
 .desk #agent-app .ns-agents h3 { font-size: 0.8125rem; letter-spacing: 0; text-transform: none; color: var(--sw-ink); }
 .desk #agent-app #ns-anodes { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -102,7 +104,7 @@
 .desk :is(.settings-open, .inbox button, .purchases button, .guided-demo button) { min-height: 44px; padding: 0 14px; font: inherit; font-size: 0.9375rem; font-weight: 600; color: var(--sw-green); background: #fff; border: 1px solid #7d8b84; border-radius: 8px; cursor: pointer; }
 .desk :is(.settings-open, .inbox button, .purchases button, .guided-demo button):hover { background: var(--field); }
 .desk .inbox button.primary { color: #fff; background: var(--sw-green); border-color: var(--sw-green); }
-.desk .inbox button.primary:hover { background: var(--deep); }
+.desk .inbox button.primary:hover:not(:disabled) { background: var(--deep); }
 .desk .inbox button:disabled { color: var(--sw-muted); background: #eef1ef; border-color: var(--line); }
 .desk [data-testid="write-confirm-dialog"] > button { min-height: 44px; border-radius: 8px; font-weight: 600; }
 
