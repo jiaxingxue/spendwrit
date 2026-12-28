@@ -46,7 +46,7 @@ describe("guided demo panel (static)", () => {
     }
   });
 
-  it("keeps the shell's synthetic banner and the five-persona switch", () => {
+  it("keeps the shell's synthetic banner and the four-persona switch", () => {
     expect(html).toMatch(/data-testid="synthetic-data-banner"[^>]*>SANDBOX, no real money · Synthetic data</);
     const select = html.match(/<select id="persona-switch"[\s\S]*?<\/select>/)?.[0] ?? "";
     expect([...select.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1])).toEqual(PERSONAS);
@@ -125,6 +125,16 @@ describe("persona switch on the authority's signed session", () => {
     expect(a.calls).toHaveLength(1);
     expect(p.select.value).toBe("manager");
     expect(p.current.textContent).toBe("manager");
+  });
+
+  it("a session signed for a persona the menu no longer offers is replaced by the requester", async () => {
+    const p = fakePage();
+    p.store.set("spendwrit.persona", "solo-owner");
+    const a = api((c) => res(200, view(c.method === "GET" ? "solo-owner" : (c.body as { persona: string }).persona)));
+    const sw = mountPersonaSwitch({ doc: p.doc, storage: p.storage, api: a.fn });
+    await sw.ready;
+    expect(a.calls.map((c) => c.body)).toEqual([undefined, { persona: "requester" }]);
+    expect(p.current).toMatchObject({ textContent: "requester", dataset: { session: "signed" } });
   });
 
   it("switching posts only the persona name and shows what the authority signed", async () => {

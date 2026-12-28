@@ -88,6 +88,8 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     write(storage, OPEN, visible);
   };
   open.addEventListener("click", () => show(panel.hidden));
+  // The first screen's main button opens the same panel.
+  doc.querySelector('[data-testid="guided-demo-start"]')?.addEventListener("click", () => { show(true); close?.focus(); });
   close?.addEventListener("click", () => show(false));
 
   const done = new Set(read(storage, DONE, []).filter((n) => Number.isInteger(n) && n >= 1 && n <= STEPS));

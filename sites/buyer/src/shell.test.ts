@@ -12,10 +12,10 @@ describe("Buyer Desk shell", () => {
     expect(html).toMatch(/data-testid="synthetic-data-banner"[^>]*>SANDBOX, no real money · Synthetic data</);
   });
 
-  it("has a labelled persona switch with the five personas and a current-persona line", () => {
+  it("has a labelled persona switch with the four personas and a current-persona line", () => {
     expect(html).toMatch(/<label for="persona-switch">/);
     const select = html.match(/<select id="persona-switch" data-testid="persona-switch"[\s\S]*?<\/select>/)?.[0] ?? "";
-    expect([...select.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1])).toEqual(["requester", "manager", "receiver", "owner", "solo-owner"]);
+    expect([...select.matchAll(/<option value="([^"]+)"/g)].map((m) => m[1])).toEqual(["requester", "manager", "receiver", "owner"]);
     expect(html).toMatch(testid("persona-current"));
   });
 

@@ -7,7 +7,7 @@
 // Every persona is a synthetic member of the fictional Juniper Bakery Co.
 /* global document, sessionStorage, fetch */
 
-export const PERSONAS = ["requester", "manager", "receiver", "owner", "solo-owner"];
+export const PERSONAS = ["requester", "manager", "receiver", "owner"];
 const SAVED = "spendwrit.persona";
 
 /** POST /api/session or /api/session/reset as JSON (same origin; the cookie is set by the response). */
@@ -58,11 +58,11 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
     onSigned(view);
     return view;
   };
-  const readView = async (res) => {
+  const readAny = async (res) => {
     if (!res || !res.ok) return null;
-    const view = await res.json().catch(() => null);
-    return view && PERSONAS.includes(view.persona) ? view : null;
+    return res.json().catch(() => null);
   };
+  const offered = (view) => (view && PERSONAS.includes(view.persona) ? view : null);
 
   const apply = async (request, persona) => {
     const mine = ++seq;
@@ -77,7 +77,7 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
     let res;
     try { res = await request(); } catch { res = null; }
     if (mine !== seq) return null;
-    const view = await readView(res);
+    const view = offered(await readAny(res));
     if (mine !== seq) return null;
     if (view) return signed(view);
     failure = res ? res.status : "network";
@@ -94,7 +94,7 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
     const why = res ? `the authority answered ${res.status}` : "the authority could not be reached";
     let back = null;
     let backRes = null;
-    try { backRes = await api("/api/session", { credentials: "same-origin" }); back = await readView(backRes); } catch { /* offline */ }
+    try { backRes = await api("/api/session", { credentials: "same-origin" }); back = offered(await readAny(backRes)); } catch { /* offline */ }
     if (mine !== seq) return null;
     if (back) {
       signed(back);
@@ -135,10 +135,12 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
     let res = null;
     try { res = await api("/api/session", { credentials: "same-origin" }); } catch { /* offline */ }
     if (first !== seq) return;
-    const view = await readView(res);
+    const held = await readAny(res);
     if (first !== seq) return;
+    const view = offered(held);
     if (view) { signed(view); return; }
-    if (res && res.status === 401) {
+    // No session yet, or one signed for a persona this menu no longer offers: ask for one it does.
+    if ((res && res.status === 401) || held?.persona) {
       await set(start);
       return;
     }

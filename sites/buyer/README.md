@@ -33,7 +33,7 @@ inbox, zero-key replay.
 | `public/site.js`, `public/assistant.js` | Page script: the buyer-only persona switch and guided demo (`site.js`) on the page core shared with the other origins (`assistant.js`: runtime boot, settings, chat test IDs; `sites/shared/origin-build.mjs` copies it) |
 | `public/settings.js` | AI model settings (BYOK), router names for the activity list; network guard. Also copied to the other origins, which use its `siteRouter` mode (no default model) |
 | `scripts/build.mjs` | HOCON → `public/spendwrit_buyer.network.json` with the runtime's parser and validator; assembles `public/` |
-| `public/` | Pages output: `index.html`, `site.js`, `styles.css`, `agent-manifest.json`, `spendwrit_buyer.network.json` (generated, committed), `links.json`, `bridge/`, `404.html` (no script, strict CSP; Pages serves it for unknown paths instead of `index.html`), `_headers` |
+| `public/` | Pages output: `index.html`, `site.js`, `styles.css` (shared with the other origins and the lab), `desk.css` (the Buyer Desk page's own look), `agent-manifest.json`, `spendwrit_buyer.network.json` (generated, committed), `links.json`, `bridge/`, `404.html` (no script, strict CSP; Pages serves it for unknown paths instead of `index.html`), `_headers` |
 
 `public/runtime/`, `public/actions/`, `public/consent/` and `public/site-actions.js` are build output
 (git-ignored copies of the protected sources).
