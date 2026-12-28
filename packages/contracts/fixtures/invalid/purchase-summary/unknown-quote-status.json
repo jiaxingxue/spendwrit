@@ -37,7 +37,8 @@
         "delivery_by": "2027-01-26",
         "reason_codes": [
           "VENDOR_VERIFIED"
-        ]
+        ],
+        "identity_check": "valid"
       },
       {
         "supplier": {
@@ -53,7 +54,8 @@
         "delivery_by": "2027-01-22",
         "reason_codes": [
           "VENDOR_VERIFIED"
-        ]
+        ],
+        "identity_check": "valid"
       },
       {
         "supplier": {

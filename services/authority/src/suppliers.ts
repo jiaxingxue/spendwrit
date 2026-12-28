@@ -9,6 +9,7 @@
 import { CONTRACT_VERSION, type CurrencyCode, type Id, type PublicJwk, type QuoteLine, type QuoteRequest, type SignedQuotePayload, type Supplier, type VolumeRule } from "@spendwrit/contracts";
 import { base64url } from "./ids.js";
 import type { DemoTest } from "./demo-tests.js";
+import type { SignedType } from "./supplier-files.js";
 import type { SupplierId } from "./validate.js";
 
 export const SUPPLIER_DIRECTORY: Record<SupplierId, Supplier> = {
@@ -38,7 +39,9 @@ export interface SupplierClient {
   /** Must resolve (never throw) and honour the signal; the caller treats a throw as `unknown`. */
   requestQuote(supplier: Supplier, body: QuoteRequestBody, signal: AbortSignal, demo_test?: DemoTest): Promise<SupplierReply>;
   counterOffer(supplier: Supplier, offer: CounterOffer, signal: AbortSignal): Promise<SupplierReply>;
-  /** The supplier's pinned public keys (ES256) for quote signatures. */
+  /** The supplier's signed AgentFacts (compact JWS, not verified), or null when they can't be read after a second try. */
+  agentFacts(supplier: Supplier): Promise<string | null>;
+  /** The supplier's public keys (ES256) for everything it signs: fixed in production (supplier-keys.ts). */
   keys(merchant_id: string): Promise<PublicJwk[]>;
 }
 
@@ -65,7 +68,7 @@ export interface CheckoutClient {
 
 // ---------------------------------------------------------------- fixture suppliers (local and preview only)
 
-type Fault = "timeout" | "deny" | "bad_signature" | "overcharge_counter";
+type Fault = "timeout" | "deny" | "bad_signature" | "overcharge_counter" | "no_agentfacts" | "bad_agentfacts";
 
 interface FixtureSupplierConfig {
   unit_minor: number;
@@ -106,7 +109,7 @@ export class FixtureSupplierClient implements SupplierClient {
     const faults: Partial<Record<string, Fault>> = {};
     for (const part of (text ?? "").split(",")) {
       const [id, fault] = part.trim().split(":");
-      if (id && (fault === "timeout" || fault === "deny" || fault === "bad_signature" || fault === "overcharge_counter")) {
+      if (id && (fault === "timeout" || fault === "deny" || fault === "bad_signature" || fault === "overcharge_counter" || fault === "no_agentfacts" || fault === "bad_agentfacts")) {
         faults[id] = fault;
       }
     }
@@ -131,9 +134,17 @@ export class FixtureSupplierClient implements SupplierClient {
     return [(await this.#key(merchant_id)).jwk];
   }
 
-  async #sign(merchant_id: string, payload: SignedQuotePayload, corrupt: boolean): Promise<string> {
+  async agentFacts(supplier: Supplier): Promise<string | null> {
+    const fault = this.faults[supplier.merchant_id];
+    if (fault === "no_agentfacts") return null;
+    const iat = Math.floor(this.now() / 1000);
+    const facts = { id: supplier.merchant_id, label: supplier.name, provider: { name: supplier.name, url: supplier.origin }, endpoints: { static: [`${supplier.origin}/api/quotes`] }, iat, exp: iat + 86_400, synthetic: true };
+    return this.#sign(supplier.merchant_id, facts, fault === "bad_agentfacts", "spendwrit-agentfacts+jws");
+  }
+
+  async #sign(merchant_id: string, payload: object, corrupt: boolean, typ: SignedType = "spendwrit-quote+jws"): Promise<string> {
     const { privateKey, jwk } = await this.#key(merchant_id);
-    const signingInput = `${encodeJson({ alg: "ES256", kid: jwk.kid, typ: "spendwrit-quote+jws" })}.${encodeJson(payload)}`;
+    const signingInput = `${encodeJson({ alg: "ES256", kid: jwk.kid, typ })}.${encodeJson(payload)}`;
     const signature = new Uint8Array(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, privateKey, new TextEncoder().encode(signingInput)));
     if (corrupt) {
       signature[0] = signature[0]! ^ 0xff;

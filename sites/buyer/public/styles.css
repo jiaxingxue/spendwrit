@@ -143,6 +143,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 .card-note summary { color: var(--sw-muted); cursor: pointer; }
 .card-confirm { padding: 12px; background: #f6f8fa; border-radius: 8px; }
 .card-confirm > p { margin: 0; }
+[data-testid="passkey-step"] .card-buttons { margin: 12px 0; }
 .card-confirm > [data-testid="passkey-result"]:not(:empty) { margin: 8px 0; }
 [data-testid="passkey-result"] { color: var(--tone, inherit); }
 .card-buttons { display: flex; flex-wrap: wrap; gap: 8px; }

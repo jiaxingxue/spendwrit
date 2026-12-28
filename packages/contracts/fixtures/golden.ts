@@ -980,8 +980,8 @@ export const purchaseSummaryPendingApproval = {
   budget_cap: { amount_minor: 600000, currency: "USD" },
   need_by: "2027-01-30",
   quotes: [
-    { supplier: { merchant_id: "spendwrit-supplier-a", name: "Supplier A Office Furniture (synthetic)", origin: "https://spendwrit-supplier-a.pages.dev" }, status: "chosen", total: { amount_minor: 478080, currency: "USD" }, delivery_by: "2027-01-26", reason_codes: ["VENDOR_VERIFIED"] },
-    { supplier: { merchant_id: "spendwrit-supplier-c", name: "Supplier C General Supplies (synthetic)", origin: "https://spendwrit-supplier-c.pages.dev" }, status: "not_chosen", total: { amount_minor: 540000, currency: "USD" }, delivery_by: "2027-01-22", reason_codes: ["VENDOR_VERIFIED"] },
+    { supplier: { merchant_id: "spendwrit-supplier-a", name: "Supplier A Office Furniture (synthetic)", origin: "https://spendwrit-supplier-a.pages.dev" }, status: "chosen", total: { amount_minor: 478080, currency: "USD" }, delivery_by: "2027-01-26", reason_codes: ["VENDOR_VERIFIED"], identity_check: "valid" },
+    { supplier: { merchant_id: "spendwrit-supplier-c", name: "Supplier C General Supplies (synthetic)", origin: "https://spendwrit-supplier-c.pages.dev" }, status: "not_chosen", total: { amount_minor: 540000, currency: "USD" }, delivery_by: "2027-01-22", reason_codes: ["VENDOR_VERIFIED"], identity_check: "valid" },
     { supplier: { merchant_id: "spendwrit-supplier-b", name: "Supplier B IT Equipment (synthetic)", origin: "https://spendwrit-supplier-b.pages.dev" }, status: "no_answer", reason_codes: ["OUTCOME_UNKNOWN"] }
   ],
   newest_receipt: { receipt_id: "rcpt_approval_0001", event: "approval_requested", recorded_at: T.awarded },

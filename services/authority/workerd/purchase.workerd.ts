@@ -285,6 +285,29 @@ describe("a whole purchase on a preview", () => {
     expect(chain.receipts.find((r) => r.event === "approval_decided")).toMatchObject({ actor: { role: "owner" }, approver_signature: { method: "inbox_passkey" } });
   });
 
+  it("a supplier whose AgentFacts don't check out is left out, the page is told why, and the others go on", async () => {
+    intercept = async (request, deliver) => {
+      const answer = await deliver();
+      if (request.url !== `${SUPPLIER_A}/.well-known/agentfacts.json`) return answer;
+      const { jws } = (await answer.json()) as { jws: string };
+      const [h, body, sig] = jws.split(".") as [string, string, string];
+      return Response.json({ jws: `${h}.${body}.${sig.startsWith("A") ? "B" : "A"}${sig.slice(1)}` });
+    };
+    const v = visitor();
+    const creating = crypto.randomUUID();
+    const two = { ...CHAIRS, items: [{ ...CHAIRS.items[0]!, quantity: 2 }], budget_cap: { amount_minor: 60000, currency: "USD" } };
+    const requisition_id = (await v.call("requester", "POST", "/api/requisitions", { key: creating, body: two })).json.requisition_id as string;
+    const round = crypto.randomUUID();
+    expect((await v.call("requester", "POST", `/api/requisitions/${requisition_id}/quote-requests`, { key: round, body: ALL })).status).toBe(202);
+    await until(v, round, ["quotes_requested", "awarded", "checkout_pending"]);
+    const quotes = (await v.call("requester", "GET", `/api/requests/${round}/purchase`)).json.quotes as { supplier: { merchant_id: string }; status: string; identity_check?: string; reason_codes: string[] }[];
+    expect(quotes.map((q) => [q.supplier.merchant_id.slice(-1), q.status, q.identity_check])).toEqual([["b", "chosen", "valid"], ["c", "not_chosen", "valid"], ["a", "excluded", "bad_signature"]]);
+    expect(quotes[2]!.reason_codes).toContain("VENDOR_AGENTFACTS_INVALID");
+    const { chain, report } = await verified(creating);
+    expect(report.valid).toBe(true);
+    expect(chain.receipts.filter((r) => r.event === "quote_received" && r.checks.some((c) => c.check === "agentfacts.signature" && c.result === "fail"))).toHaveLength(1);
+  });
+
   it("a checkout altered after the approval ends declined, with no mandate and no card", async () => {
     intercept = async (request, deliver) => {
       const answer = await deliver();

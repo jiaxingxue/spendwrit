@@ -35,6 +35,22 @@ export function quoteResult(quote, summary) {
   return result(quote, summary) + note;
 }
 
+/** Why a supplier's signed identity file (its AgentFacts) was not accepted. */
+const IDENTITY = {
+  unreadable: "The supplier's identity file could not be read, even on a second try.",
+  bad_signature: "The supplier's identity file was not signed with the key held for this supplier.",
+  expired: "The supplier's identity file had expired.",
+  wrong_details: "The supplier's identity file has details or dates that aren't right.",
+};
+const IDENTITY_CODE = "VENDOR_AGENTFACTS_INVALID";
+
+/** Why a quote can't be used. The identity check says exactly what was wrong, where that is known. */
+function notUsable(quote) {
+  const exact = Object.hasOwn(IDENTITY, quote.identity_check ?? "") ? IDENTITY[quote.identity_check] : null;
+  const codes = (quote.reason_codes ?? []).filter((c) => c !== SET_ASIDE && !(exact && c === IDENTITY_CODE));
+  return [exact, ...explain(codes, "quote").why].filter(Boolean).join(" ") || "The reason was not recorded.";
+}
+
 function result(quote, summary) {
   const best = chosenQuote(summary);
   switch (quote.status) {
@@ -42,7 +58,7 @@ function result(quote, summary) {
     case "waiting": return "No answer yet.";
     case "refused": return "The supplier refused to quote.";
     case "no_answer": return "No clear answer came back.";
-    case "excluded": return `Not usable. ${explain(quote.reason_codes?.filter((c) => c !== SET_ASIDE), "quote").why.join(" ") || "The reason was not recorded."}`;
+    case "excluded": return `Not usable. ${notUsable(quote)}`;
     case "not_chosen": {
       if (!isMoney(quote.total) || !isMoney(best?.total) || quote.total.currency !== best.total.currency) return "Not chosen.";
       const more = quote.total.amount_minor - best.total.amount_minor;
@@ -62,7 +78,10 @@ export function quotesTable(summary, caption = "All quotes") {
       el("th", { scope: "row" }, el("bdi", {}, q.supplier.name)),
       el("td", { "data-label": "Total" }, isMoney(q.total) ? money(q.total) : "None"),
       el("td", { "data-label": "Delivery by" }, q.delivery_by ? day(q.delivery_by) : "None"),
-      el("td", { "data-label": "Result" }, quoteResult(q, summary)))))));
+      el("td", { "data-label": "Result" }, quoteResult(q, summary)))))),
+    summary.quotes.some((q) => q.identity_check === "valid")
+      ? el("p", { class: "note", "data-testid": "identity-note" }, "Supplier identity: each usable quote came with an identity file, signed with the key held for that supplier. Suppliers sign it themselves, so no independent company vouches for them.")
+      : null);
 }
 
 /** Reason codes in words: why first, then one line of checks that passed. Null when there are none. */

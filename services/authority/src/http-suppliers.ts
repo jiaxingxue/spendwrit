@@ -3,7 +3,8 @@
  *
  *   POST <origin>/api/quotes            contracts quote-request.json `body`, as its JCS bytes
  *   POST <origin>/api/quotes/counter    the one counter-offer (services/supplier-kit/src/quotes.ts)
- *   GET  <origin>/.well-known/jwks.json the supplier's quote-signing keys
+ *   GET  <origin>/.well-known/agentfacts.json  who the supplier says it is, signed (agentfacts.ts)
+ *   GET  <origin>/.well-known/jwks.json the supplier's signing keys (previews and local runs only)
  *
  *   POST <origin>/ucp/v1/checkout-sessions                UCP 2026-08-25: open a checkout
  *   GET  <origin>/ucp/v1/checkout-sessions/{id}           read it again
@@ -21,7 +22,10 @@
 import type { HttpsOrigin, PublicJwk, Supplier } from "@spendwrit/contracts";
 import { CONTRACT_VERSION } from "@spendwrit/contracts";
 import { readCapped, signedJsonPost, type WebBotAuthKey } from "@spendwrit/supplier-kit/web-bot-auth";
+import { AGENTFACTS_PATH } from "./agentfacts.js";
 import { DEMO_TEST_HEADER, type DemoTest } from "./demo-tests.js";
+import { readSignedFile } from "./supplier-files.js";
+import type { SupplierKeyPins } from "./supplier-keys.js";
 import type { CheckoutClient, CheckoutHeaders, CheckoutReply, CounterOffer, QuoteRequestBody, SupplierClient, SupplierReply, WriteHeaders } from "./suppliers.js";
 
 /** A signed quote holds its payload twice (JSON and JWS), at most 50 lines. */
@@ -62,6 +66,10 @@ export interface HttpSupplierDeps {
   /** Milliseconds since the epoch. */
   now: () => number;
   keyCache: SupplierKeyCache;
+  /** The only keys trusted, by merchant ID (supplier-keys.ts). Null: read them from the supplier's site. */
+  pins: SupplierKeyPins | null;
+  /** How long one try to read a signed file may take. */
+  readAttemptMs?: number;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -175,10 +183,17 @@ export class HttpSupplierClient implements SupplierClient, CheckoutClient {
     return denied(`the supplier refused with HTTP ${status}`);
   }
 
+  async agentFacts(supplier: Supplier): Promise<string | null> {
+    const route = this.#route(supplier.merchant_id, supplier.origin);
+    if (!route) return null;
+    return readSignedFile((signal) => route.fetch(`${route.origin}${AGENTFACTS_PATH}`, { method: "GET", headers: { accept: "application/json" }, redirect: "manual", signal }), this.deps.readAttemptMs);
+  }
+
   /** Throws when the key set cannot be read; the caller then trusts no key. */
   async keys(merchant_id: string): Promise<PublicJwk[]> {
     const route = this.#route(merchant_id);
     if (!route) return [];
+    if (this.deps.pins) return this.deps.pins[merchant_id] ?? [];
     const cached = this.deps.keyCache.get(route.origin, this.deps.now());
     if (cached) return cached;
     const response = await route.fetch(`${route.origin}/.well-known/jwks.json`, { method: "GET", headers: { accept: "application/jwk-set+json, application/json" }, redirect: "manual", signal: AbortSignal.timeout(KEYS_TIMEOUT_MS) });
