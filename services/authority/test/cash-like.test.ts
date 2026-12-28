@@ -17,13 +17,13 @@ describe("which items work like cash", () => {
     "Amazon cards, $25 each", "Google Play codes", "Visa cards", "iTunes card", "Steam credit",
     "prepaid Visa", "Pre-paid debit cards", "prepaid Mastercard gift", "reloadable cards", "phone top-up", "fuel cards", "calling card",
     "Cash", "$200 cash for tips", "petty cash", "cash advance", "cash prizes", "money order", "cashier's check", "travellers' cheques", "traveler’s checks", "wire transfer", "foreign currency",
-    "eGift", "Sephora e-gift", "gift certs", "Visa gift", "Mastercard $50 gift card", "prepaid debit", "prepaid Amex", "pre-loaded card", "Amazon $25 cards", "Starbucks $10.00 card", "GIFTCARD50", "C-GIFTCARD50", "cash tips",
+    "eGift", "Sephora e-gift", "gift certs", "Visa gift", "Mastercard $50 gift card", "prepaid debit", "prepaid Amex", "pre-loaded card", "Amazon $25 cards", "Starbucks $10.00 card", "GIFTCARD50", "C-GIFTCARD50", "cash tips", "cash float", "Cash in envelopes", "cash on hand", "Amazon gifts", "Steam wallet", "Send $400 by wire transfer", "Refund by money transfer", "Payment via wire transfer to Rowan", "Petty cash tin with $200", "petty cash box refill", "Petty cash box, $300",
     "Bitcoin", "cryptocurrency", "USDT", "gold bars", "silver coins", "bullion", "lottery tickets", "scratchcards"
   ])("%s", (text) => expect(isCashLike(text)).toBe(true));
 
   it.each([
     "Ergonomic office chairs with lumbar support", "Bread flour, 25 kg sack", "Copy paper, box of 5 reams", "Desk stapler", "Cash register", "Cash drawer with lock", "cash box", "Cashew nuts", "Business cards", "Greeting cards", "Recipe cards",
-    "Graphics card", "SD card, 64 GB", "Visa card reader", "Debit card terminal", "Credit card machine", "Gift boxes", "Gift wrap", "Gift bags and ribbon", "Target board", "Steam cleaner", "Apple slicer", "Chocolate gold coins", "Prepaid return labels", "Loyalty stamp cards", "Checkered tablecloth", "Cash and carry pallet", "Cash-and-carry order", "Petty cash box", "petty cash books", "Payment by bank transfer", "Silver bar stools", "Gold bar soap"
+    "Graphics card", "SD card, 64 GB", "Visa card reader", "Debit card terminal", "Credit card machine", "Gift boxes", "Gift wrap", "Target gift bags", "Gift bags and ribbon", "Target board", "Steam cleaner", "Apple slicer", "Chocolate gold coins", "Prepaid return labels", "Loyalty stamp cards", "Checkered tablecloth", "Cash and carry pallet", "Cash-and-carry order", "Petty cash box", "petty cash books", "Payment by bank transfer", "Silver bar stools", "Gold bar soap"
   ])("not %s", (text) => expect(isCashLike(text)).toBe(false));
 
   it("looks at the request's requirements and at everything the supplier signed about its lines", () => {
