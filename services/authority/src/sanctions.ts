@@ -235,15 +235,30 @@ export class Sanctions {
     return names.every((name) => compared.has(name));
   }
 
+  async #get(url: string, first: number, last: number): Promise<Response> {
+    try {
+      return await this.deps.fetch(url, { cache: "no-store", redirect: "manual", headers: { range: `bytes=${first}-${last}`, "user-agent": USER_AGENT }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    } catch (error) {
+      throw new Error(`no answer from ${new URL(url).hostname}: ${(error as Error).message}`, { cause: error });
+    }
+  }
+
   /** Bytes `first` to `last` of a file. */
   async #ask(file: 0 | 1, first: number, last: number): Promise<Response> {
-    const response = await this.deps.fetch(FILES[file], { cache: "no-store", headers: { range: `bytes=${first}-${last}`, "user-agent": USER_AGENT }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    let response = await this.#get(FILES[file], first, last);
+    // The Treasury sends every reader on to its storage, at an address that holds for a while only.
+    const to = response.status === 302 ? new URL(response.headers.get("location") ?? "", FILES[file]) : null;
+    if (to) {
+      await response.body?.cancel();
+      if (to.protocol !== "https:" || !to.hostname.endsWith(".amazonaws.com")) throw new Error(`the Treasury sent us to ${to.hostname}`);
+      response = await this.#get(to.href, first, last);
+    }
     if (response.status === 206) return response;
     // A whole file, or a web page: too much to read at once. Don't.
     await response.body?.cancel();
     // Past the end of what is now a shorter file.
     if (response.status === 416) throw new Unusable("the files changed while they were read");
-    throw new Error(`the Treasury answered ${response.status}`);
+    throw new Error(`${to ? "the Treasury's storage" : "the Treasury"} answered ${response.status}`);
   }
 
   /** What tells this version of a file from any other. */

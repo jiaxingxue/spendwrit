@@ -54,6 +54,9 @@ const ALT = altFile([[11, "SUPPLIER A OFFICE FURNITURE"], [13, "SUPPLIER B IT EQ
 const A = "Supplier A Office Furniture (synthetic)";
 const B = "Supplier B IT Equipment (synthetic)";
 
+/** Where the Treasury sends its readers on to, as it does. */
+const STORAGE = "https://synthetic-storage.s3.amazonaws.com/";
+
 /** The timer, the Treasury and a database with the registered suppliers. */
 function treasury() {
   const clock = { now: T0 };
@@ -70,12 +73,14 @@ function treasury() {
       part_bytes: 40_000,
       least: { entries: 3, other_names: 2 },
       fetch: async (url, init) => {
+        const at = FILES.indexOf(url.replace(STORAGE, "") as (typeof FILES)[number]);
         const range = (init.headers as Record<string, string>).range!;
         // The real one refuses a request without a name for its sender.
         if (!(init.headers as Record<string, string>)["user-agent"]) return new Response("no", { status: 403 });
         asked.push(range);
         if (site.answer) return site.answer();
-        const file = site.files[FILES.indexOf(url as (typeof FILES)[number])]!;
+        if (!url.startsWith(STORAGE)) return (asked.pop(), new Response(null, { status: 302, headers: { location: STORAGE + url } }));
+        const file = site.files[at]!;
         const [first, last] = /(\d+)-(\d+)/.exec(range)!.slice(1).map(Number) as [number, number];
         if (first >= file.length) return new Response(null, { status: 416 });
         const part = file.slice(first, last + 1);
@@ -175,6 +180,7 @@ describe("reading the list", () => {
   it.each<[string, (t: Treasury) => void, boolean]>([
     ["an error", (t) => (t.answer = () => new Response("no", { status: 503 })), true],
     ["a whole file instead of a part", (t) => (t.answer = () => new Response(SDN)), true],
+    ["being sent somewhere else", (t) => (t.answer = () => new Response(null, { status: 302, headers: { location: "https://example.com/SDN.CSV" } })), true],
     ["no answer", (t) => (t.answer = () => { throw new Error("network"); }), true],
     ["a web page", (t) => (t.files[1] = "<!doctype html>\n<title>Down for maintenance</title>\n"), false],
     ["a file cut off inside a line", (t) => (t.files[1] = ALT.slice(0, -5)), false],
