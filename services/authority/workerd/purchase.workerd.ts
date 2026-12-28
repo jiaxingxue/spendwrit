@@ -259,7 +259,7 @@ describe("a whole purchase on a preview", () => {
   it("a supplier whose AgentFacts don't check out is left out, the page is told why, and the others go on", async () => {
     intercept = async (request, deliver) => {
       const answer = await deliver();
-      if (!request.url.startsWith(SUPPLIER_A) || !request.url.endsWith("/agentfacts.json")) return answer;
+      if (request.url !== `${SUPPLIER_A}/.well-known/agentfacts.json`) return answer;
       const { jws } = (await answer.json()) as { jws: string };
       const [h, body, sig] = jws.split(".") as [string, string, string];
       return Response.json({ jws: `${h}.${body}.${sig.startsWith("A") ? "B" : "A"}${sig.slice(1)}` });
