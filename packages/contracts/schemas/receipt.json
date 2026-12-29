@@ -88,7 +88,7 @@
       "$ref": "common.json#/$defs/card_network_label"
     },
     "sanctions_list": {
-      "description": "Optional (additive, CONTRACT_CHANGES P-WS4-3). The US Treasury's sanctions list (OFAC SDN) the supplier's name was compared with, on quote_received, award_made, approval_decided and mandate_issued, and on the checkout_signed receipt of a purchase it stopped. The result is the OFAC_ reason code beside it. Entries are the Treasury's own numbers, never names.",
+      "description": "Optional (additive, CONTRACT_CHANGES P-WS4-5). The US Treasury's sanctions list (OFAC SDN) the supplier's name was compared with, on quote_received, award_made, approval_decided and mandate_issued, and on the checkout_signed receipt of a purchase it stopped. The result is the OFAC_ reason code beside it. Entries are the Treasury's own numbers, never names.",
       "type": "object",
       "required": ["source", "status"],
       "additionalProperties": false,

@@ -194,7 +194,7 @@ export const policyInputChairsAward = {
   evaluated_at: T.awarded
 } satisfies PolicyInput;
 
-/** No usable sanctions list: a person has to look (P-WS4-3). */
+/** No usable sanctions list: a person has to look (P-WS4-5). */
 export const policyInputChairsAwardNoList = { ...policyInputChairsAward, payee: { ...policyInputChairsAward.payee, ofac: "unavailable" } } satisfies PolicyInput;
 
 export const policyInputFlour = {
@@ -765,7 +765,7 @@ const receiptChainBodies: ReceiptBody[] = [
 ];
 export const receiptChain = chain(receiptChainBodies);
 
-/** quote_received for a supplier whose synthetic name is close to a synthetic list entry (P-WS4-3), as the next link after receiptApproval. Not part of receiptChain. */
+/** quote_received for a supplier whose synthetic name is close to a synthetic list entry (P-WS4-5), as the next link after receiptApproval. Not part of receiptChain. */
 export const receiptQuoteNearSanctions = chain([
   ...receiptChainBodies,
   {
