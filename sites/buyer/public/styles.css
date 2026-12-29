@@ -31,6 +31,7 @@ body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--sw-ink); ba
 .guided-demo-foot .note[data-tone] { color: var(--tone); }
 .reset-done { margin: 8px 0; padding: 12px; font-weight: 600; color: #116329; background: #e6f4ea; border-radius: 8px; }
 .reset-done[hidden] { display: none; }
+.reset-done:focus { outline: none; }
 @media (min-width: 1000px) { body.guided-demo-open { padding-right: min(26rem, 100vw); } }
 main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 .assistant-note { color: var(--sw-muted); font-size: 0.875rem; }

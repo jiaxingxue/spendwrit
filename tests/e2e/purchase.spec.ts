@@ -193,6 +193,12 @@ test.describe("approver inbox", () => {
     a.card = { ...a.card, status: "approved" };
     await tid(page, "inbox-filter").selectOption("approved");
     await expect(tid(page, "inbox-status")).toHaveText("1 purchase.");
+    // Said only to who decided: a manager's Show list, for one, leaves out what the owner approved.
+    a.waiting = false;
+    await tid(page, "inbox-filter").selectOption("pending");
+    await expect(tid(page, "inbox-decided")).toHaveCount(1);
+    await tid(page, "persona-switch").selectOption("owner");
+    await expect(tid(page, "inbox-status")).toHaveText("Nothing here.");
   });
 
   test("@phone a purchase that needs the owner: the manager is told to switch to the owner, in the inbox and under Purchase status", async ({ page }) => {
@@ -318,6 +324,7 @@ test("@phone Reset demo: a reset without an answer gives the button back and say
   await reset.click();
   await expect(tid(page, "guided-demo-reset-done")).toHaveText("✓ The demo was reset. You have a fresh start: begin with step 1.");
   await expect(tid(page, "guided-demo-reset-done")).toBeInViewport();
+  await expect(tid(page, "guided-demo-reset-done")).toBeFocused();
   await expect(tid(page, "persona-run")).toHaveText("run_fresh");
   expect(await fits(page)).toBe(true);
   await page.reload();

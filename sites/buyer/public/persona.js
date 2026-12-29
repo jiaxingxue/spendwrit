@@ -161,7 +161,7 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
     }
     failure = res ? res.status : "network";
     current.dataset.session = "unsigned";
-    say(res ? unsignedLine(res.status) : "Session: unsigned. The authority could not be reached.");
+    say(res ? unsignedLine(res.status) : "Session: unsigned. The authority could not be reached. Reload the page to try again.");
   })();
   return { set, reset, ready, lastFailure: () => failure };
 }

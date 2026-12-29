@@ -135,7 +135,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
   const sent = new Map(); // card → its item, while a sent decision has no known result: kept through every redraw
   let drawn = "";
   let caption = { text: "" }; // the line above the cards; `count` is set while it is about the waiting ones
-  let decided = null; // the last decision made here, said until the next one: its card leaves the waiting list
+  let decided = null; // the last decision made here, said to who made it until the next one: its card leaves the waiting list
   let ownerWaiting = false; // a purchase of this tab waits for the owner, and the manager's list leaves it out
 
   function cardItem(card, purchase) {
@@ -148,12 +148,13 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     if (card.status !== "pending") return item;
 
     const say = (tone, ...text) => { result.dataset.tone = tone; result.replaceChildren(el("p", {}, ...text)); };
+    const decider = persona?.actor_id;
     const finish = (state) => {
       item.dataset.status = state;
       item.querySelector("h3").textContent = STATUS[state];
       actions.replaceChildren();
       say(state === "approved" ? "good" : "plain", state === "approved" ? "Approved. The authority now does the checkout; follow it under Purchase status." : "Denied. Nothing will be bought.");
-      decided = { state, amount: money(card.signed_fields.amount), payee: card.signed_fields.payee.name };
+      decided = { state, by: decider, amount: money(card.signed_fields.amount), payee: card.signed_fields.payee.name };
       onDecided(state, card.request_id);
     };
 
@@ -280,7 +281,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
 
   function tell() {
     const { text, count } = caption;
-    const about = count === undefined ? null : decided;
+    const about = count === undefined || decided?.by !== persona?.actor_id ? null : decided; // another persona's Show list may not have it
     const parts = [
       about ? el("strong", { "data-testid": "inbox-decided", "data-tone": about.state === "approved" ? "good" : "plain" }, `${STATUS[about.state]}: ${about.amount} to `, theirs(about.payee), `. You can find it under “${about.state}” in the Show list.`) : null,
       count !== undefined && ownerWaiting && persona?.role === "manager" ? el("strong", { "data-testid": "inbox-owner-needed", "data-tone": "warn" }, "A purchase is waiting for the owner. The manager can't approve it. Switch to the owner under “Acting as” at the top of the page.") : null,

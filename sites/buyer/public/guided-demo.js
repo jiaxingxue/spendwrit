@@ -240,6 +240,7 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
 
   const reset = async () => {
     if (resetBtn) resetBtn.disabled = true;
+    if (resetDone) resetDone.hidden = true;
     if (resetStatus) {
       delete resetStatus.dataset.tone;
       resetStatus.textContent = "Resetting the demo… This can take up to 20 seconds.";
@@ -275,7 +276,7 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
   // After a reset: at the top of the panel, which on a phone covers the page.
   if (read(storage, WAS_RESET, false) === true) {
     write(storage, WAS_RESET, false);
-    if (resetDone) { resetDone.hidden = false; resetDone.textContent = "✓ The demo was reset. You have a fresh start: begin with step 1."; }
+    if (resetDone) { resetDone.hidden = false; resetDone.textContent = "✓ The demo was reset. You have a fresh start: begin with step 1."; resetDone.focus(); }
   }
   return { show, mark, reset, runs };
 }
