@@ -46,7 +46,7 @@ export async function prepare() {
     bundle(join(ROOT, "sites/buyer/functions/llm"), `import { handleDefault } from "./lib/handler"; export { LlmBudget } from "./lib/budget"; export default { fetch: (request, env) => handleDefault({ request, env }) };`),
     bundle(
       join(SERVICES, "authority"),
-      `export { parseChainExport, verifyChain } from "@spendwrit/receipts"; export { signSession } from "./src/session.js"; export { directoryDocument, DIRECTORY_PATH } from "@spendwrit/supplier-kit/web-bot-auth"; export { fakeIntuit, REALM } from "./test/quickbooks-support.js";`,
+      `export { parseChainExport, verifyChain } from "@spendwrit/receipts"; export { signSession } from "./src/session.js"; export { directoryDocument, DIRECTORY_PATH } from "@spendwrit/supplier-kit/web-bot-auth"; export { fakeIntuit, REALM } from "./test/quickbooks-support.js"; export { PasskeyDevice } from "./test/passkey-device.js";`,
       "node"
     )
   ]);
@@ -193,7 +193,7 @@ export async function startWorld(parts, { stock = {}, note, misbehave = "", badF
   if (back.status !== 200) throw new Error(`the QuickBooks stand-in did not connect (${back.status})`);
 
   return {
-    call, seen, books: intuit.books, release: () => release?.(),
+    call, seen, passkey: () => lib.PasskeyDevice.make(BUYER), books: intuit.books, release: () => release?.(),
     one: (sql, ...values) => db.prepare(sql).bind(...values).first(),
     all: async (sql, ...values) => (await db.prepare(sql).bind(...values).all()).results,
     chat: async (body) => {

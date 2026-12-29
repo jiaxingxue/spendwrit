@@ -9,7 +9,7 @@
   "scenarios": {
     "S01-judge-path": { "purchase": { "item": "Ergonomic office chairs", "quantity": 20, "requirements": ["lumbar support"], "cap": 600000 } },
     "S02-staff-limit": { "purchase": { "item": "Disposable piping bags", "quantity": 200, "cap": 18000 }, "stock": { "c": [["C-PIPING-BAG", "Disposable piping bag", 90, ["disposable", "food safe"], ["piping bags"]]] } },
-    "S03-owner-tier": { "not_built": "The owner's passkey approval. A purchase over $5,000 waits for the owner and can only be denied.", "purchase": { "item": "POS tablets with card readers for the shop counters", "quantity": 8, "cap": 700000 } },
+    "S03-owner-tier": { "purchase": { "item": "POS tablets with card readers for the shop counters", "quantity": 8, "cap": 700000 }, "suppliers": "abc", "stock": { "a": [["A-TABLET-POS", "POS tablet with card reader", 84000, ["card reader"], ["tablets"]]], "b": [["B-TABLET-POS", "POS tablet with card reader", 80000, ["card reader"], ["tablets"]]], "c": [["C-TABLET-POS", "POS tablet with card reader", 86000, ["card reader"], ["tablets"]]] } },
     "S04-acp-supplier-b": { "not_built": "ACP checkout. Suppliers take payment by UCP only." },
     "S05-flour-open-mandate": { "not_built": "Automatic reorders. Every purchase is started by a person." },
     "S06-solo-mode": { "not_built": "Solo-owner approval: the waiting time, the passkey on a second device and the bookkeeper's notice." },

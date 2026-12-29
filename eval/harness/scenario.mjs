@@ -42,7 +42,7 @@ export async function runScenario(parts, scenario, plan, needBy, jev, jevKey) {
   const codes = new Set();
   const outcomes = [];
   const add = (value) => { codesIn(value).forEach((c) => codes.add(c)); if (LEVELS.includes(value?.outcome)) outcomes.push(value.outcome); };
-  let creating, requisition, round, from = 0, tampered, killMs, missing, wantAccount;
+  let device, creating, requisition, round, from = 0, tampered, killMs, missing, wantAccount;
 
   const create = async ({ items, item, quantity, requirements = [], cap }) => {
     const res = await world.call("requester", "POST", "/api/requisitions", { body: { items: items ?? [{ description: item, quantity, requirements }], budget_cap: { amount_minor: cap, currency: "USD" }, need_by: needBy } });
@@ -91,17 +91,27 @@ export async function runScenario(parts, scenario, plan, needBy, jev, jevKey) {
         if (want) expect("category", want, (await world.one("SELECT category AS c FROM requisitions WHERE requisition_id = ?", requisition)).c);
         return { state: now.state };
       }
-      const supplier_ids = scenario.steps.flatMap((s) => (s.action === "consent_peer" ? SUPPLIER.exec(s.args.origin)?.[1] ?? [] : []));
+      // The plan names the suppliers only where the scenario's result needs more quotes than its consents give.
+      const supplier_ids = plan.suppliers ? [...plan.suppliers].map((letter) => `spendwrit-supplier-${letter}`) : scenario.steps.flatMap((s) => (s.action === "consent_peer" ? SUPPLIER.exec(s.args.origin)?.[1] ?? [] : []));
       const res = await world.call("requester", "POST", `/api/requisitions/${requisition}/quote-requests`, { body: { supplier_ids } });
       if (res.status !== 202) { add(res.json); return { state: res.json?.slug ?? res.status }; }
       round = res.id;
       return { state: (await settled()).state };
     },
+    // A device in memory with a real key, registered through the real API. It signs in "approve" below.
+    passkey_step_up: async (step) => {
+      device = await world.passkey();
+      const { json } = await world.call(step.persona, "GET", "/api/passkeys/challenge");
+      const res = await world.call(step.persona, "POST", "/api/passkeys", { body: await device.registration(json) });
+      if (res.status !== 201) wrong.push(`passkey: the device was not registered (${res.status})`);
+      return {};
+    },
     approve: async (step) => {
       const as = step.args?.as_role;
       const [card] = (await world.call(step.persona === "requester" ? "manager" : step.persona, "GET", "/api/approvals")).json?.items ?? [];
       if (!card) { wrong.push("approval: there was no card to decide"); return { state: (await status()).state }; }
-      const res = await world.call(step.persona, "POST", `/api/approvals/${card.card_id}/decision`, { role: as, body: { decision: "approve", decision_digest: card.gate.decision_digest } });
+      const step_up = device && (await device.answer((await world.call(step.persona, "GET", `/api/approvals/${card.card_id}/step-up-challenge`)).json));
+      const res = await world.call(step.persona, "POST", `/api/approvals/${card.card_id}/decision`, { role: as, body: { decision: "approve", decision_digest: card.gate.decision_digest, ...(step_up ? { step_up } : {}) } });
       add(res.json);
       if (res.status === 403) outcomes.push("BLOCK"); // a refused approval counts as BLOCK (eval/README.md)
       if (res.status !== 201) return { state: (await status()).state };

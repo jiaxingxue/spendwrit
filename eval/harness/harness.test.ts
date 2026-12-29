@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error: plain JavaScript without types.
 import { reportPage } from "./report.mjs";
 // @ts-expect-error: plain JavaScript without types.
-import { judge, loadSuite } from "./run.mjs";
+import { judge, loadSuite, runSuite } from "./run.mjs";
 // @ts-expect-error: plain JavaScript without types.
 import { wrongPayment } from "./scenario.mjs";
 
@@ -84,6 +84,14 @@ describe("the evaluation runner", () => {
   it("refuses a result that can't name its commit", () => {
     expect(() => reportPage({ ...result, changed_files: true })).toThrow("changed files");
   });
+});
+
+describe("a real run", () => {
+  it("pays after the manager's approval (S01) and after the owner's passkey (S03)", async () => {
+    const { answers } = JSON.parse(readFileSync(join(ROOT, "eval/fixtures/harness/answers.json"), "utf8")) as { answers: object };
+    const done = (await runSuite({ runs: 1, only: ["S01", "S03"], answers })) as { id: string; wrong_payments: string[]; observed: { state: string; payments: number }[] }[];
+    expect(done.map((s) => [s.id.slice(0, 3), s.observed[0]?.state, s.observed[0]?.payments, s.wrong_payments])).toEqual([["S01", "goods_received", 1, []], ["S03", "goods_received", 1, []]]);
+  }, 60_000);
 });
 
 describe("what isn't built", () => {
