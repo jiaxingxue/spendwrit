@@ -2,9 +2,10 @@
  * The sanctions check: every supplier's name against the US Treasury's list of Specially Designated
  * Nationals (OFAC's SDN list), read from the Treasury itself.
  *
- *   - Workers on the free plan get 10 ms of computing per call, and the list is 7 MB. So a timer reads
- *     it a small part at a time, one part a minute, and compares each part with the registered
- *     suppliers' names on the way. A purchase only looks the result up. Nothing here runs inside one.
+ *   - The list is 7 MB, and a Worker's computing time per call is limited. So a timer reads it part by
+ *     part, one part a minute, and compares each part with the registered suppliers' names on the way:
+ *     large parts on the live site, small ones on the previews' free plan (SANCTIONS_PART_BYTES). A
+ *     purchase only looks the result up. Nothing here runs inside one.
  *   - Once a day the timer asks the Treasury whether its files changed. If they didn't, only the time
  *     of that check is written. If they did, it reads them, and the list in use stays until the new
  *     one was read to its end mark, unchanged from the first part to the last, and is not far smaller.
@@ -23,12 +24,12 @@ import { MATCHER_VERSION, NameCheck, normalizeName, type NameResult } from "./sa
 const SOURCE = "https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports";
 /** The entries, then their other names. Neither file has a header line. */
 export const FILES = [`${SOURCE}/SDN.CSV`, `${SOURCE}/ALT.CSV`] as const;
-/** What one call can compare in the free plan's 10 ms with room to spare (measured: README.md). */
+/** How much one call reads where SANCTIONS_PART_BYTES is not set: the free plan's size (measured: README.md). */
 export const PART_BYTES = 49_152;
 const LEAST_PART_BYTES = 16_384;
 
 const HOUR = 3_600_000;
-/** Early enough that a changed list, which takes over two hours to read, is in use before the old one is a day old. */
+/** Early enough that a changed list, which takes over two hours to read in small parts, is in use before the old one is a day old. */
 export const REFRESH_AFTER_MS = 20 * HOUR;
 /** The Verifier allows 48 hours at the time of the receipt, which is written a little later than this is asked. */
 export const TOO_OLD_MS = 47 * HOUR;

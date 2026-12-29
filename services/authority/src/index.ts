@@ -26,7 +26,7 @@ import type { RateLimitEnv } from "./rate-limit.js";
 import { D1ReceiptLog } from "./receipts.js";
 import { signedReceiptChains } from "./receipt-chains.js";
 import { ReceiptRoutes } from "./receipt-routes.js";
-import { FILES, Sanctions } from "./sanctions.js";
+import { FILES, PART_BYTES, Sanctions } from "./sanctions.js";
 import { AuthorityService } from "./service.js";
 import { Passkeys } from "./passkeys.js";
 import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
@@ -61,6 +61,8 @@ export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv, SlackEnv,
   SUPPLIER_C?: Fetcher;
   /** Stands in for the Treasury's server in the workerd tests. Never bound in a deployment. */
   TREASURY?: Fetcher;
+  /** Bytes of the sanctions list that one run of the timer reads. Unset: the free plan's size (sanctions.ts). */
+  SANCTIONS_PART_BYTES?: string;
   /** The NonceLedger Durable Object of services/nonce-ledger. Optional: D1 is what refuses a used nonce. */
   NONCE_LEDGER?: { idFromName(name: string): unknown; get(id: never): DurableObjectStubLike };
   /** Worker secret (never in wrangler config): base64url HMAC key for persona session cookies. */
@@ -119,6 +121,7 @@ async function supplierClient(env: Env, keys: SigningKeys, agent: HttpsOrigin, p
 const sanctionsFor = (env: Env) => new Sanctions({
   db: env.AUTHORITY_DB,
   now: () => Date.now(),
+  part_bytes: Number(env.SANCTIONS_PART_BYTES) || PART_BYTES,
   fetch: (url, init) => {
     if (!FILES.includes(url as (typeof FILES)[number])) return fetch(url, init);
     return env.TREASURY ? env.TREASURY.fetch(url, init) : headOverTls(url, init.headers as Record<string, string>, init.signal!);
@@ -126,7 +129,7 @@ const sanctionsFor = (env: Env) => new Sanctions({
 });
 
 export default {
-  /** The one-minute timer (wrangler.toml, [triggers]): a small part of the sanctions list, when one is due. */
+  /** The one-minute timer (wrangler.toml, [triggers]): a part of the sanctions list, when one is due. */
   async scheduled(_event: unknown, env: Env): Promise<void> {
     await sanctionsFor(env).readPart();
   },

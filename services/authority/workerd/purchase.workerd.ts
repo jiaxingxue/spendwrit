@@ -98,6 +98,7 @@ beforeAll(async () => {
           ...text({ DEPLOYMENT: "preview", RUNTIME_VERSION: "authority-0.1.0+workerd", BUYER_ORIGIN: PV_BUYER, SESSION_HMAC_KEY: SECRET, SUPPLIER_MODE: "http", SUPPLIER_TIMEOUT_MS: "4000", WEBHOOK_DEADLINE_MS: "1500", CARD_NETWORK_MODE: "simulated", SIM_NETWORK_WEBHOOK_SECRET: SIM_SECRET }),
           AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` },
           NONCE_LEDGER: ledger,
+          ...text({ SANCTIONS_PART_BYTES: "2097152" }),
           TREASURY: { type: "worker", worker: "treasury" }
         },
         {},
@@ -394,7 +395,8 @@ describe("a whole purchase on a preview", () => {
     expect(outbound.filter((r) => new URL(r.url).hostname === "synthetic-storage.s3.amazonaws.com")).toEqual([]);
     const authority = await mf.getWorker("authority");
     const list = () => one("SELECT entries, other_names, list_date, checked_at FROM sanctions_list");
-    for (let i = 0; i < 60 && (await list())?.entries !== 12_000; i++) await authority.scheduled({ cron: "* * * * *" });
+    // In parts of the live site's size: one run to start, and one for each file.
+    for (let i = 0; i < 3; i++) await authority.scheduled({ cron: "* * * * *" });
     expect(await list()).toMatchObject({ entries: 12_000, other_names: 6_000, list_date: "2026-12-18" });
     const { status, json } = await visitor().call(null, "GET", "/api/sanctions-list");
     expect({ status, json }).toMatchObject({ status: 200, json: { status: "current", age_minutes: 0, entries: 12_000, failures: 0 } });

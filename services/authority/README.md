@@ -264,22 +264,25 @@ The buyer site's tests fail if only some of these are done. `JEV_API_KEY` can st
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check |
 | Sanctions list (`src/sanctions.ts`) | Each supplier's name compared with the US Treasury's OFAC SDN list, by a one-minute timer that reads the list in parts (below). No list, or one older than 47 hours: a person decides | Built; not live until it is deployed and the first list is read |
 
-### Reading the sanctions list on the free plan
+### How the sanctions list is read
 
-The Workers free plan allows 10 ms of computing per call and, for the whole account, 5 million D1 rows read and 100,000 written a day. Measured on 28 Dec 2026 with the Treasury's real files (6.9 MB, 19,635 entries and 20,245 other names) and three suppliers, rows as D1 itself counts them, index rows included:
+A timer reads the list part by part, one part a minute. `SANCTIONS_PART_BYTES` in `wrangler.toml` sets the size: 2 MiB on the live site, which is on the Workers Paid plan (30 seconds of computing per call), and 48 KB on previews, which are on the free plan (10 ms).
 
-| | Calls | Rows read | Rows written | Requests to the Treasury |
+Measured on 28 and 29 Dec 2026 in local D1 with the Treasury's real files (6.9 MB, 19,635 entries and 20,245 other names) and three suppliers, rows as D1 itself counts them, index rows included. The free plan allows 5 million rows read and 100,000 written a day for the whole account:
+
+| | Calls, live site | Calls, preview | Rows read, preview | Rows written, preview |
 |---|---|---|---|---|
-| The whole list read and put into use | 143, one a minute | 583 | 293 | 145 |
-| The check 20 hours after the last one, files unchanged | 1 | 14 | 3 | 2 |
-| Any other minute | 1 | 2 | 0 | 0 |
-| A whole day, files unchanged | 1,440 | about 2,900 | 3 | 2 |
-| A whole day, files changed | 1,440 | about 3,450 | about 290 | 145 |
+| The whole list read and put into use | 5, one a minute | 143, one a minute | 583 | 293 |
+| The check 20 hours after the last one, files unchanged | 1 | 1 | 14 | 3 |
+| Any other minute | 1 | 1 | 2 | 0 |
 
-- Each request to the Treasury is redirected once to its storage, so it counts twice: at most 4 of the 50 a call may make.
-- Computing, in Node on build machines: 1.2 to 2.5 ms for a usual part of 48 KB, and 7 to 9 ms for the first one after a cold start. If Cloudflare cuts a call short, that read goes on with smaller parts, down to 16 KB (about 4 ms cold). Cloudflare's own figure is under Workers, Metrics, CPU time.
+- The live site's whole read takes about 5 minutes, with 31 rows read and 17 written. The preview's takes about 2 hours 25 minutes; it did on 28 Dec, with no failed attempt.
+- Each request to the Treasury is redirected once to its storage, so it counts twice: at most 4 of the 50 a call may make on the free plan.
+- Computing for a 48 KB part: 1.2 to 2.5 ms in Node on build machines, but far more on Cloudflare. Its own figures for the preview's whole read, from the Metrics tab: the median about 13 to 21 ms, 90% of the calls under about 20 to 30 ms, and some about 50 ms. That is over the free plan's 10 ms, although Cloudflare stopped no call. So don't count on the free plan for the live site.
+- Computing for a 2 MiB part: 66 to 125 ms in Node. At ten times that, as with the small parts, it is about 1.3 seconds of the 30 allowed. Not yet measured on Cloudflare.
+- If a call is cut short, that read goes on with parts of half the size, down to 16 KB.
 - After a failure the timer waits 5 minutes, then 10, 20, up to two hours: fewer than 20 attempts a day while nothing works. A good part starts the wait again, but each time a read has to start over waits longer.
-- After the first deploy, every purchase goes to the owner until the first list is complete, about 2 hours 25 minutes.
+- After the first deploy, every purchase goes to the owner until the first list is complete, about 5 minutes on the live site.
 - `GET /api/sanctions-list` tells anyone how old the list in use is, how far a new one has come and how many attempts failed.
 - A supplier added to `vendors` goes to a person until the next check, which then reads the whole list.
 
