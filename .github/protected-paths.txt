@@ -66,6 +66,11 @@ packages/mandates/test/reissue.ts
 services/authority/src/signing-keys.ts
 services/authority/src/session.ts
 services/supplier-kit/src/keys.ts
+# The suppliers' public keys, fixed in the code: who counts as a real supplier.
+services/authority/src/supplier-keys.ts
+# The owner's passkey: which device may approve, and the check of its signature.
+services/authority/src/passkeys.ts
+services/authority/src/webauthn.ts
 
 # QuickBooks: the connection and its stored tokens.
 services/authority/src/quickbooks.ts
