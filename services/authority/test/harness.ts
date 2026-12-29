@@ -12,6 +12,7 @@ import { createApp } from "../src/app.js";
 import { Checkout } from "../src/checkout.js";
 import { GoodsReceipts } from "../src/goods.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
+import { Passkeys } from "../src/passkeys.js";
 import { base64url, type IdPrefix, type IdSource } from "../src/ids.js";
 import { REFRESH_AFTER_MS, Sanctions } from "../src/sanctions.js";
 import { loadList } from "./sanctions-support.js";
@@ -146,9 +147,10 @@ export function harness(options: HarnessOptions = {}) {
   // Made at test time, never stored: 32 random bytes, base64url.
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const sessions = hmacSessionResolver(secret, () => Math.floor(clock.now / 1000));
-  const approvals: Approvals = new Approvals({ store, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver) => service.checkApproval(id, approver) });
+  const passkeys = new Passkeys({ db: d1, ids, now: () => clock.now, site: { origin: "https://spendwrit-buyer.pages.dev" } });
+  const approvals: Approvals = new Approvals({ store, passkeys, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver) => service.checkApproval(id, approver) });
   const slack: SlackApprovals | null = options.slack ? new SlackApprovals({ ...options.slack, db: d1, cards: approvals.cards, approvals, checkout, now: () => clock.now }) : null;
-  const app = createApp(service, sessions, null, null, null, null, approvals, checkout, slack, quickbooks, new GoodsReceipts({ store, receipts, ids, now: () => clock.now }));
+  const app = createApp(service, sessions, null, null, null, null, approvals, checkout, slack, quickbooks, new GoodsReceipts({ store, receipts, ids, now: () => clock.now }), passkeys);
   const schedule = (work: Promise<unknown>) => {
     background.push(work);
   };
@@ -182,5 +184,5 @@ export function harness(options: HarnessOptions = {}) {
     return ((await d1.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<{ n: number }>())?.n ?? 0) as number;
   }
 
-  return { d1, store, service, approvals, payments, checkout, quickbooks, ledger, app, schedule, sessions, receipts, fixtures, clock, call, cookie, settle, count };
+  return { d1, store, passkeys, service, approvals, payments, checkout, quickbooks, ledger, app, schedule, sessions, receipts, fixtures, clock, call, cookie, settle, count };
 }

@@ -83,6 +83,14 @@ export function approvalResult(r: Receipt | undefined): string | null {
   return [r.outcome === "BLOCK" ? "denied" : "approved", Object.hasOwn(WHERE, method) ? WHERE[method] : null].filter(Boolean).join(" ");
 }
 
+/** The receipts of the purchase this request created; none if no receipt names it. */
+function ownReceipts(receipts: readonly Receipt[], request_id: string): Receipt[] {
+  const requisition = receipts.find((r) => r.event === "requisition_created" && r.request_id === request_id)?.subject.requisition_id;
+  if (!requisition) return [];
+  const mandates = new Set(receipts.filter((r) => r.subject.requisition_id === requisition).flatMap((r) => r.subject.mandate_id ?? []));
+  return receipts.filter((r) => r.subject.requisition_id === requisition || (r.subject.mandate_id !== undefined && mandates.has(r.subject.mandate_id)));
+}
+
 /**
  * What the receipts say about the goods of a paid order. The buyer's server refuses a confirmation by
  * whoever asked for or approved the purchase; this reads the same from the signed receipts, without
@@ -96,6 +104,21 @@ function goodsReceived(own: readonly Receipt[]): { ok: boolean; text: string } |
   if (confirmed.length > 1) return { ok: false, text: "The goods were confirmed more than once, which the buyer's rules don't allow." };
   if (by.role !== "receiver" || others.some((r) => r.actor.actor_id === by.actor_id)) return { ok: false, text: "The goods were confirmed by someone who asked for or approved the purchase, or who is not a receiver, which the buyer's rules don't allow." };
   return { ok: true, text: "A receiver who neither asked for nor approved the purchase confirmed that the goods arrived." };
+}
+
+/**
+ * Did this purchase need the owner's passkey, and does the approval have one? Read from the signed receipts:
+ * the policy's own reason codes say that it was needed, and the approval's receipt says how it was given.
+ * Null when none was needed or nothing was approved. The buyer's server checked the device's signature;
+ * this checks the server's signed record of that, not the device itself.
+ */
+function ownersPasskey(own: readonly Receipt[]): boolean | null {
+  const needed = own.some((r) => (r.event === "award_made" || r.event === "approval_requested") && r.reason_codes?.includes("STEP_UP_PASSKEY_REQUIRED"));
+  if (!needed) return null;
+  const approvals = own.filter((r) => r.event === "approval_decided" && r.outcome !== "BLOCK");
+  const went_on = own.some((r) => ["mandate_issued", "card_minted", "authorization_decided", "order_confirmed"].includes(r.event));
+  if (approvals.length === 0) return went_on ? false : null;
+  return approvals.every((r) => r.approver_signature?.method === "inbox_passkey" && ["owner", "solo_owner"].includes(r.actor.role) && r.checks.some((c) => c.check === "approval.step_up" && c.result === "pass"));
 }
 
 /**
@@ -119,10 +142,8 @@ export function summarize(receipts: readonly Receipt[], request_id: string): Pur
 }
 
 function outcomeOf(receipts: readonly Receipt[], request_id: string): (PurchaseSummary & { own: Receipt[] }) | null {
-  const requisition = receipts.find((r) => r.event === "requisition_created" && r.request_id === request_id)?.subject.requisition_id;
-  if (!requisition) return null;
-  const mandates = new Set(receipts.filter((r) => r.subject.requisition_id === requisition).flatMap((r) => r.subject.mandate_id ?? []));
-  const own = receipts.filter((r) => r.subject.requisition_id === requisition || (r.subject.mandate_id !== undefined && mandates.has(r.subject.mandate_id)));
+  const own = ownReceipts(receipts, request_id);
+  if (own.length === 0) return null;
   const networks = [...new Set(own.flatMap((r) => r.card_network_label ?? []))];
   const failed = (r: Receipt) => r.outcome === "BLOCK" || r.checks.some((c) => c.result === "fail");
   const has = (event: Receipt["event"], bad?: boolean) => own.some((r) => r.event === event && (bad === undefined || failed(r) === bad));
@@ -142,8 +163,10 @@ function outcomeOf(receipts: readonly Receipt[], request_id: string): (PurchaseS
 }
 
 export interface Verdict {
-  /** Every check passed and the chain holds the request that was asked about. */
+  /** Every check passed, the chain holds the request that was asked about, and an approval that needed a passkey has one. */
   ok: boolean;
+  /** Whether an approval that needed the owner's passkey was given with one. Null: none was needed. */
+  passkey: boolean | null;
   bound: boolean;
   report: ChainVerification;
   purchase: PurchaseSummary | null;
@@ -156,7 +179,8 @@ export async function check(chain: unknown, request_id: string, pins: Pins, keys
   const first = purchase && receipts!.find((r) => r.event === "requisition_created" && r.request_id === request_id);
   const test = first && first.checks.map((c) => (Object.hasOwn(TESTS, c.check) ? TESTS[c.check] : undefined)).find(Boolean);
   if (test) purchase.test = test;
-  return { ok: report.valid && purchase !== null, bound: purchase !== null, report, purchase };
+  const passkey = purchase ? ownersPasskey(ownReceipts(receipts!, request_id)) : null;
+  return { ok: report.valid && purchase !== null && passkey !== false, passkey, bound: purchase !== null, report, purchase };
 }
 
 export async function verifyPurchase(request_id: string, pins: Pins, fetcher: Fetch): Promise<{ chain: unknown; keys: PinnedKeys; verdict: Verdict }> {

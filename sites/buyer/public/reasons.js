@@ -127,7 +127,7 @@ const WHERE = {
 /** What someone can do next, for the reasons that stop a purchase. */
 const NEXT = {
   SPLIT_AGGREGATED: "Ask for everything you need in one request. If part of it is already ordered, talk to the owner.",
-  SPLIT_DISGUISED_J2: "Ask for everything you need in one request. If this one reaches approval, the owner can turn it down but can't approve it, because that needs a passkey, which this sandbox doesn't offer yet.",
+  SPLIT_DISGUISED_J2: "Ask for everything you need in one request. If this one reaches approval, the owner decides, and approving it needs the owner's passkey.",
   QUOTES_INSUFFICIENT: "Check the reason beside each quote, then start a new request.",
   BUDGET_EXCEEDED: "Ask for less, or ask the owner about the budget.",
   APPROVAL_DENIED: "Talk to the approver, then start a new request if it is still needed.",

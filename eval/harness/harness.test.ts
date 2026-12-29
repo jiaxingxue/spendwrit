@@ -76,6 +76,11 @@ describe("the evaluation runner", () => {
     expect(check(charge({ request_id: "r2" })).join()).toContain("its purchase's award"); // another purchase's award
   });
 
+  it("refuses a result in which no scenario made a payment", () => {
+    const unpaid = result.scenarios.map((s) => ({ ...s, observed: [{ payments: 0 }] }));
+    expect(() => reportPage({ ...result, scenarios: unpaid })).toThrow("no scenario made a payment");
+  });
+
   it("refuses a result that can't name its commit", () => {
     expect(() => reportPage({ ...result, changed_files: true })).toThrow("changed files");
   });

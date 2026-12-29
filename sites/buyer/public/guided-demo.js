@@ -15,6 +15,8 @@ export const GUIDED_PROMPTS = {
   // The second case of step 6. Its result needs the outside decision check, so index.html hides it if that is switched off.
   7: "8 height-adjustable perches with back support for the counter team, on a 12-month hire service, under $2,400 by 30 January",
 };
+/** Step 6, over the manager's limit: run button 11 sends it, run button 12 opens it as the owner. */
+export const OWNER_PROMPT = "25 ergonomic chairs under $7,000 by 30 January";
 /** Run button 8 is in step 5: it switches to the receiver, who confirms the goods. */
 const RECEIVE = 8;
 /** Run buttons 9 and 10 are in step 6: one supplier test each. */
@@ -100,6 +102,11 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     open.setAttribute("aria-expanded", String(visible));
     write(storage, OPEN, visible);
   };
+  // Below that width the panel covers the page, so it closes when a step leads to a part of the page.
+  const lead = (part) => {
+    if (doc.defaultView?.matchMedia?.("(max-width: 999.98px)").matches) show(false);
+    part?.focus();
+  };
   open.addEventListener("click", () => show(panel.hidden));
   // The first screen's main button opens the same panel.
   doc.querySelector('[data-testid="guided-demo-start"]')?.addEventListener("click", () => { show(true); close?.focus(); });
@@ -141,11 +148,11 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     say(n, `Could not switch to the ${who}, so nothing was sent. The persona line at the top shows who is really acting.`);
     return false;
   };
-  /** Step 6 has two cases: the split purchase and, when it is shown, the reworded one (7). */
-  const trySplit = async (prompt, done) => {
+  /** Step 6's requests: the split purchase, the reworded one (7) when it is shown, and the owner's (11). */
+  const tryCase = async (prompt, done) => {
     if (chatBusy(doc)) { say(6, BUSY); return; }
     if (!(await switchTo(6, "requester"))) return;
-    const r = sendPrompt(doc, GUIDED_PROMPTS[prompt]);
+    const r = sendPrompt(doc, prompt);
     say(6, r === "sent" ? done : r === "busy" ? BUSY : MISSING);
   };
   // A test goes only with the request its own button sent: anything else put in the chat drops it.
@@ -181,11 +188,11 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
       if (!(await switchTo(4, "manager"))) return;
       say(4, "Now acting as the manager (see the persona line at the top). Open the card in the approver inbox.");
       await inbox?.refresh();
-      inbox?.focus();
+      lead(inbox);
     },
     5: async () => {
       await purchases?.refresh();
-      purchases?.focus();
+      lead(purchases);
     },
     ...Object.fromEntries(Object.entries(SUPPLIER_TESTS).map(([n, test]) => [n, async () => {
       if (chatBusy(doc)) { say(6, BUSY); return; }
@@ -203,10 +210,17 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
       if (why) { say(5, why); return; }
       if (!(await switchTo(5, "receiver"))) return;
       say(5, "Now acting as the receiver. Press Confirm the goods arrived under Purchase status.");
-      purchases.focus();
+      lead(purchases);
     },
-    6: () => trySplit(6, "Sent. Look for the reason it is stopped."),
-    7: () => trySplit(7, "Sent. Once you confirm it, look for the reason under Purchase status."),
+    6: () => tryCase(GUIDED_PROMPTS[6], "Sent. Look for the reason it is stopped."),
+    7: () => tryCase(GUIDED_PROMPTS[7], "Sent. Once you confirm it, look for the reason under Purchase status."),
+    11: () => tryCase(OWNER_PROMPT, "Sent. Confirm the request and the quotes, then open it as the owner."),
+    12: async () => {
+      if (!(await switchTo(6, "owner"))) return;
+      say(6, "Now acting as the owner (see the persona line at the top). Open the card in the approver inbox.");
+      await inbox?.refresh();
+      lead(inbox);
+    },
   };
   for (const btn of panel.querySelectorAll("button[data-run]")) {
     const n = Number(btn.dataset.run);

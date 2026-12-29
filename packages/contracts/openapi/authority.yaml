@@ -245,6 +245,7 @@ paths:
       tags: [approvals]
       operationId: getStepUpChallenge
       summary: WebAuthn challenge for a passkey step-up bound to this card and its decision digest.
+      description: Owner only, never for their own request, while the card is pending. Good for one approval of this card, for five minutes. It approves nothing.
       parameters:
         - $ref: "#/components/parameters/CardId"
       responses:
@@ -254,6 +255,27 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StepUpChallenge"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
+  /api/passkeys/challenge:
+    get:
+      tags: [approvals]
+      operationId: startPasskeyRegistration
+      summary: WebAuthn challenge to register the owner's own device for this demo run.
+      description: Owner only. The device's answer goes to POST /api/passkeys (body PasskeyRegistration). Like POST /api/session, that is no write under a request ID, because the challenge registers one device, once, and nothing is bought or approved.
+      responses:
+        "200":
+          description: Options for navigator.credentials.create().
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyRegistrationChallenge"
+        "403":
+          $ref: "#/components/responses/Problem"
+        "409":
+          $ref: "#/components/responses/Problem"
   /api/kill-switch:
     get:
       tags: [controls]
@@ -531,6 +553,80 @@ components:
             credential in every mode; outside judge mode the demo authenticator is not registered, so step-up
             is never relaxed.
           type: boolean
+        credential_ids:
+          description: The devices registered in this demo run. Empty means one has to be registered first.
+          type: array
+          items:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{16,1024}$"
+    PasskeyRegistrationChallenge:
+      type: object
+      required: [challenge_id, challenge, rp_id, rp_name, user, algorithms, timeout_ms, exclude_credential_ids]
+      additionalProperties: false
+      properties:
+        challenge_id:
+          $ref: "../schemas/common.json#/$defs/id"
+        challenge:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{22,128}$"
+        rp_id:
+          type: string
+          pattern: "^[a-z0-9.-]+$"
+        rp_name:
+          type: string
+        user:
+          description: The fictional owner. The same for every visitor, and never personal data.
+          type: object
+          required: [id, name]
+          additionalProperties: false
+          properties:
+            id:
+              type: string
+              pattern: "^[A-Za-z0-9_-]+$"
+            name:
+              type: string
+        algorithms:
+          description: COSE algorithm numbers.
+          type: array
+          items:
+            type: integer
+            enum: [-7, -257]
+        timeout_ms:
+          type: integer
+          minimum: 10000
+          maximum: 300000
+        exclude_credential_ids:
+          type: array
+          items:
+            type: string
+            pattern: "^[A-Za-z0-9_-]{16,1024}$"
+    PasskeyRegistration:
+      description: Body of POST /api/passkeys. The server keeps the public key only, for this demo run. In the sandbox this shows the step; it does not prove who the visitor is.
+      type: object
+      required: [challenge_id, credential_id, public_key, alg, client_data_json, authenticator_data]
+      additionalProperties: false
+      properties:
+        challenge_id:
+          $ref: "../schemas/common.json#/$defs/id"
+        credential_id:
+          type: string
+          pattern: "^[A-Za-z0-9_-]{16,1024}$"
+        public_key:
+          description: SubjectPublicKeyInfo, base64url.
+          type: string
+          maxLength: 8192
+          pattern: "^[A-Za-z0-9_-]+$"
+        alg:
+          type: integer
+          enum: [-7, -257]
+        client_data_json:
+          type: string
+          maxLength: 8192
+          pattern: "^[A-Za-z0-9_-]+$"
+        authenticator_data:
+          type: string
+          maxLength: 8192
+          pattern: "^[A-Za-z0-9_-]+$"
     Jwks:
       type: object
       required: [keys]

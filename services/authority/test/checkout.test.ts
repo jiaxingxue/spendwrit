@@ -25,6 +25,7 @@ import { MandateStore } from "../src/mandates.js";
 import type { Persona } from "../src/session.js";
 import { SUPPLIER_DIRECTORY } from "../src/suppliers.js";
 import { CHAIRS, harness, MANAGER, RECEIVER, REQUESTER, requestId, SIM_SECRET, STAPLER, T0, type HarnessOptions } from "./harness.js";
+import { PasskeyDevice } from "./passkey-device.js";
 import { INJECTION_NOTE } from "../../supplier-kit/src/misbehaviour.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
 import { expectSchema } from "./schemas.js";
@@ -127,6 +128,33 @@ const claimsOf = (presentation: string) => presentation.split("~").slice(1, -1).
 afterEach(() => vi.restoreAllMocks());
 
 describe("an approved purchase", () => {
+  it.each([
+    ["over $5,000", { ...CHAIRS, items: [{ ...CHAIRS.items[0]!, quantity: 25 }], budget_cap: { amount_minor: 700_000, currency: "USD" } }],
+    ["for $450 of gift cards", { ...CHAIRS, items: [{ description: "$50 gift cards for staff", quantity: 9, requirements: [] }], budget_cap: { amount_minor: 45_000, currency: "USD" } }]
+  ])("%s is paid once the owner's passkey approved it, and not when the approval has none", async (_, body) => {
+    const OWNER: Persona = { actor_id: "usr_owner_june", role: "owner", org_id: "org_juniper_bakery" };
+    const decide = async (p: Awaited<ReturnType<typeof awarded>>) => {
+      const device = await PasskeyDevice.make();
+      type Asked = { challenge_id: string; challenge: string };
+      await p.h.call("POST", "/api/passkeys", { persona: OWNER, body: await device.registration((await p.h.call("GET", "/api/passkeys/challenge", { persona: OWNER })).json as unknown as Asked) });
+      const step_up = await device.answer((await p.h.call("GET", `/api/approvals/${p.card.card_id}/step-up-challenge`, { persona: OWNER })).json as unknown as Asked);
+      return p.h.approvals.decide(OWNER, requestId(), p.card.card_id, { decision: "approve", decision_digest: p.card.gate.decision_digest, step_up });
+    };
+    const p = await awarded({}, body);
+    await decide(p);
+    await p.h.checkout.start(p.requisition_id);
+    expect(await p.status()).toMatchObject({ state: "paid", outcome: "NEEDS_OWNER" });
+    const complete = JSON.parse(completes(p.sent)[0]!.body) as { ap2: { checkout_mandate: string } };
+    expect(JSON.stringify(claimsOf(complete.ap2.checkout_mandate))).toContain('"method":"inbox_passkey"');
+
+    const q = await awarded({}, body);
+    await decide(q);
+    q.h.d1.db.exec("UPDATE approval_decisions SET approver_signature_json = json_set(approver_signature_json, '$.method', 'inbox')");
+    await q.h.checkout.start(q.requisition_id);
+    expect(await q.status()).toMatchObject({ state: "declined", reason_codes: expect.arrayContaining(["STEP_UP_PASSKEY_REQUIRED"]) as unknown });
+    expect(q.sent.filter((s) => s.url.includes("/ucp/"))).toEqual([]);
+  });
+
   it("is paid once at $4,780.80: checkout, mandate, card, our webhook's approval, signed order", async () => {
     const p = await awarded();
     expect((await p.approve()).status).toBe(201);

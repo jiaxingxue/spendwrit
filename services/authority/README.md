@@ -38,11 +38,12 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 
 - **The card** is written with the award, in one transaction, from fields the supplier signed and the policy decision only. The agent's note is labelled and decides nothing.
 - **Who decides.** The role the policy asked for (the owner may act for a manager, and reviews escalated purchases), never the requester. Cedar's separation-of-duties rules run again at the decision.
-- **The rules run again on an approval.** If they now block, ask for a higher role or need a passkey, it is refused. The kill switch stops approvals; denials still work.
+- **The rules run again on an approval.** If they now block, ask for a higher role, or need a passkey the card was not made for, it is refused. The kill switch stops approvals; denials still work.
 - **One decision per card.** A primary key lets one commit, whoever races. A card expires after 72 hours or with the supplier's quote, whichever is first, and no approval can follow.
 - **Signed.** An approval is signed with the `approval` key over the digest of exactly what was approved. A denial's receipt signs a digest with no lines and a zero amount, so it can never be read as an approval.
 - **Without an approval key** (production until `APPROVAL_SIGNING_JWK` exists) nothing can be decided: 503.
-- **Not built yet:** the passkey step-up (owner-tier cards can be denied, not approved).
+- **The owner's passkey** (`src/passkeys.ts`, `src/webauthn.ts`, migration 0014). A card with `step_up_required` is approved only on the site, by the owner, with a WebAuthn answer from a device registered in the same demo run. The question is a hash over random bytes and the digest of the supplier, amount, items, quote and decision; it is good once, for five minutes. The rules run first, so it never makes up for a block. Checkout refuses such a purchase if its approval has no passkey, and the Verifier fails it. A visitor registers their own device: that shows the step, not who they are.
+- **Not built:** solo mode's waiting time, so a solo owner's own purchase can be denied, not approved.
 - Tables: migration `0007_approvals.sql`.
 
 ### Approvals in Slack (`src/slack.ts`)
@@ -165,10 +166,11 @@ Known limits: used single-use cards stay `active` at Stripe (the webhook decline
 | Current persona | `GET /api/session` | The persona in the cookie, or 401 `session-required`. |
 | Switch persona | `POST /api/session` | Body `{"persona": "requester" \| "manager" \| "receiver" \| "owner" \| "solo-owner"}`. The authority maps it to a synthetic Juniper Bakery Co. actor and role and sets `__Host-spendwrit_session` (HttpOnly, Secure, SameSite=Strict, 8 h). The run claim is server-assigned and kept across switches. `Origin` must be `BUYER_ORIGIN`, or on `DEPLOYMENT = "preview"` only, that Pages project's PR alias `https://pr-<N>.<project>.pages.dev` (matched whole; production accepts `BUYER_ORIGIN` only); JSON only. No usable `SESSION_HMAC_KEY` (unset or under 32 bytes): 503, no cookie. |
 | Reset demo | `POST /api/session/reset` | Body `{}`. In one transaction, retires the old run's spend history (as `resetDemo`) and revokes its open mandates (cards), then issues the same persona on a fresh run, whose kill switch starts off. Other runs are untouched. Same Origin and JSON rules. Old-run requisitions stay readable only from that run's sessions. |
+| Register a passkey | `GET /api/passkeys/challenge`, then `POST /api/passkeys` | Owner only, for the current demo run; at most five devices. The answer to `navigator.credentials.create()` is checked against the one-time challenge (five minutes), and only the public key is kept. No `Idempotency-Key`: the challenge registers one device, once. |
 
 Requisitions are scoped to the demo run too: another run's requisition answers 404 on `quote-requests` and `decision`. Both POSTs are rate limited: see "Rate limits" below.
 
-These are not in the frozen OpenAPI (it names only the `personaSession` security scheme); see the proposal in the PR.
+The session routes are not in the frozen OpenAPI (it names only the `personaSession` security scheme); see the proposal in the PR.
 
 ### Rate limits (`src/rate-limit.ts`, `[[ratelimits]]` in `wrangler.toml`)
 
@@ -231,7 +233,7 @@ Known limit: while the outside check is off, unusual wording can slip past the p
 | anything else, or `live` without the key | Unavailable: a person must approve. The production deploy refuses to start without the key |
 
 - **J1 (category)** gets the item's description and nothing else. Its category is only ever added. An item that no keyword matches is checked as `other` and under J1's category, which is the one shown. So purchases that the plain rule links as a split stay linked, whatever J1 answers.
-- **J2 (disguised split)** compares the items' descriptions with those of the run's recent purchases (14 days), one question each. Long purchases and long histories are sent in several calls, at most 12 per purchase. If that isn't enough, a person must approve. It gets no IDs, people, suppliers or amounts. A link goes to the owner and names the earlier requests. So far only offline tests show that path by itself: in the live runs of 27 Dec, the plain split rule also stopped every reworded demo case, because J1 recognised furniture. An owner-tier card can only be denied for now, since passkey step-up isn't built. It isn't asked for a first purchase, or when everything together stays within the staff limit.
+- **J2 (disguised split)** compares the items' descriptions with those of the run's recent purchases (14 days), one question each. Long purchases and long histories are sent in several calls, at most 12 per purchase. If that isn't enough, a person must approve. It gets no IDs, people, suppliers or amounts. A link goes to the owner and names the earlier requests. So far only offline tests show that path by itself: in the live runs of 27 Dec, the plain split rule also stopped every reworded demo case, because J1 recognised furniture. The owner approves such a card on the site with a passkey, or denies it. It isn't asked for a first purchase, or when everything together stays within the staff limit.
 - **J3 (item match)** compares each quoted title and its attributes with the request. A substitute or a different item leaves that quote out, with the reason on the award. If too few quotes are left, the purchase stops (`QUOTES_INSUFFICIENT`), and the buyer has to start a new request. If none is left, the buyer can ask for quotes again on the same request.
 - **J5 (supplier note)** gets the note on a quote and nothing else, and says whether it only describes the offer or tries to give instructions. Such a note is set aside: `J5_INJECTION_QUARANTINED` goes on the quote, the purchase and the receipt, where `jev.j5` is recorded as failed. It doesn't change who has to approve, and the quote stays usable, because no note is ever read by a decision or shown to anyone: only the signed fields count. A quote without a note has no `jev.j5` check; of the three suppliers, B sends none.
 - **Unsure:** J1 under 0.6 counts as no answer. J2 under 0.7, or J3 or J5 under 0.8, goes to review (`JEV_LOW_CONFIDENCE`). For J3 that means the chosen quote, and any other quote needed to reach the required number. The same quotes count when J3 gives no answer. For J5, only the chosen quote's note counts. A quote left out by an unsure answer stays out, and the purchase goes to review.
@@ -281,7 +283,7 @@ The Workers free plan allows 10 ms of computing per call and, for the whole acco
 - `GET /api/sanctions-list` tells anyone how old the list in use is, how far a new one has come and how many attempts failed.
 - A supplier added to `vendors` goes to a person until the next check, which then reads the whole list.
 
-Not today, by build-plan day: passkey step-up and solo mode (Day 11); QBO (WS8, Day 11). The API works with no MCP.
+Not today, by build-plan day: solo mode (Day 11); QBO (WS8, Day 11). The API works with no MCP.
 
 Decision 12 (`X-SpendWrit-Simulate: budget-spent`) belongs to `/llm/default`, which the buyer site's Pages Function serves (contracts `llm/default-endpoint.md`, producer WS7), so this Worker has no hook for it.
 

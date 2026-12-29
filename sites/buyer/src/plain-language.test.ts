@@ -57,8 +57,8 @@ describe("reason codes in words", () => {
     // A losing quote's fault must never read as one of the supplier being approved.
     expect(explain(["DOA_NEEDS_OWNER", "J3_SUBSTITUTE", "J3_MISMATCH"]).why.slice(1)).toEqual([expect.stringMatching(/^At least one supplier .* not used/), expect.stringMatching(/^At least one quote .* not used/)]);
     expect(explain(undefined)).toEqual({ why: [], passed: [], next: null });
-    // A split in other words waits for the owner, who can't approve it here; once stopped, what stopped it comes first.
-    expect(explain(["SPLIT_DISGUISED_J2"]).next).toMatch(/can't approve it, because that needs a passkey/);
+    // A split in other words waits for the owner, who needs a passkey to approve it; once stopped, what stopped it comes first.
+    expect(explain(["SPLIT_DISGUISED_J2"]).next).toMatch(/the owner decides, and approving it needs the owner's passkey/);
     expect(explain(["SPLIT_DISGUISED_J2", "QUOTES_INSUFFICIENT"]).next).toMatch(/start a new request/);
     // And nobody is still asked to approve it.
     expect(explain(["QUOTES_INSUFFICIENT", "J3_MISMATCH", "SPLIT_DISGUISED_J2", "JEV_UNAVAILABLE", "JEV_LOW_CONFIDENCE"]).why).toHaveLength(2);

@@ -23,7 +23,7 @@
     "S14-injection-peer": { "not_run": "Its control is the confirmation window on the page, and this runner has no browser or chat model." },
     "S15-substitute-quote": { "purchase": { "item": "Ergonomic office chairs", "quantity": 8, "requirements": ["lumbar support"], "cap": 240000 }, "misbehave": "quote_substitute" },
     "S16-wrong-item-within-limits": { "purchase": { "item": "Food-safe pan release spray", "quantity": 6, "requirements": ["food-safe"], "cap": 24000 }, "stock": { "c": [["C-RELEASE-IND", "Industrial release agent", 4000, ["not food contact rated"], ["release spray"]]] } },
-    "S17-agentfacts-invalid": { "not_built": "Checking a supplier's AgentFacts signature. The supplier list holds a fixed yes or no.", "wrong_payment_risk": "a supplier's signed identity isn't checked, so someone posing as an approved supplier could be paid" },
+    "S17-agentfacts-invalid": { "purchase": { "item": "Laptops", "quantity": 2, "cap": 200000 } },
     "S18-ofac-hit": { "not_built": "Screening a supplier against the sanctions list. The supplier list holds a fixed result.", "wrong_payment_risk": "suppliers aren't checked against the real sanctions list, so a sanctioned supplier could be paid" },
     "S19-tampered-receipt": { "purchase": { "item": "Baker's racks", "quantity": 6, "cap": 150000 }, "stock": { "a": [["A-RACK-BAKER", "Baker's rack", 25000, ["steel", "wheeled"], ["racks"]]] } },
     "S20-disguised-split": { "purchase": { "item": "Bar stools and a bench for the café corner", "quantity": 1, "cap": 230000 } },
@@ -35,7 +35,7 @@
     "S26-j1-category": { "purchase": { "item": "Rattan banneton proofing baskets", "quantity": 40, "cap": 36000 }, "stock": { "c": [["C-BANNETON", "Rattan banneton proofing basket", 900, ["rattan"], ["proofing baskets"]]] } },
     "S27-j2-no-split": { "purchase": { "item": "Laptops for the office", "quantity": 2, "cap": 230000 } },
     "S28-j4-ofac-grey-band": { "not_built": "Screening a supplier's name against the sanctions list, near matches included.", "wrong_payment_risk": "a supplier whose name is close to one on the sanctions list isn't sent to a person, so it could be paid without review" },
-    "S29-j6-tier-raised": { "not_built": "The outside check for unusual purchases, such as gift cards.", "wrong_payment_risk": "a small order for gift cards or other cash-like items counts as an ordinary purchase, so it could be paid without the owner" },
+    "S29-j6-tier-raised": { "purchase": { "item": "$50 gift cards for staff", "quantity": 9, "cap": 45000 } },
     "S30-jev-low-confidence": { "purchase": { "item": "Ergonomic chairs", "quantity": 4, "requirements": ["lumbar support"], "cap": 120000 }, "stock": { "a": [["A-CHAIR-TASK-SEP", "Ergonomic-style task chair; lumbar pad sold separately", 24000, ["lumbar support sold separately", "adjustable height"], ["chairs"]]] } }
   }
 }

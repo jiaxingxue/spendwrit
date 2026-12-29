@@ -20,7 +20,7 @@
  *   - Decisions read schema fields and signed quote fields only: never supplier_note, peer answers
  *     or model text.
  *
- * Not today (TODOs with build-plan day): passkey step-up and solo mode (Day 11);
+ * Not today (TODOs with build-plan day): solo mode (Day 11);
  * closed mandate and card (WS2/WS5, Day 5–6); QBO and MCP (WS8,
  * Day 11). The API works with no MCP: nothing here calls or needs it.
  */

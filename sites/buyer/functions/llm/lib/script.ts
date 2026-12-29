@@ -18,7 +18,7 @@ const norm = (s: string) => s.toLowerCase().replace(/[\s\u00a0]+/g, " ").replace
  * The guided demo's fixed prompts (design §1 judge path), in step order: [0] is step 1, the
  * pre-filled chair request; [1] is step 6, the blocked case (a split purchase: more of
  * the same); [2] is step 6's second case, a split in other words;
- * [3] and [4] are step 6's two supplier tests, which go on to quotes like step 1. The guided demo panel (public/guided-demo.js) sends exactly these strings.
+ * [3] and [4] are step 6's two supplier tests, and [5] its purchase that needs the owner's passkey: these go on to quotes like step 1. The guided demo panel (public/guided-demo.js) sends exactly these strings.
  */
 export const GUIDED_PROMPTS = [
   "20 ergonomic chairs under $6,000 by 30 January",
@@ -26,6 +26,7 @@ export const GUIDED_PROMPTS = [
   "8 height-adjustable perches with back support for the counter team, on a 12-month hire service, under $2,400 by 30 January",
   "1 box of copy paper under $50 by 30 January",
   "1 sack of bread flour under $60 by 30 January",
+  "25 ergonomic chairs under $7,000 by 30 January",
 ] as const;
 
 /** Step 2's button (public/guided-demo.js QUOTES_PROMPT): quotes for the request this chat already made. */
@@ -51,9 +52,10 @@ const DRAFTS: Record<(typeof GUIDED_PROMPTS)[number], object> = {
   },
   [GUIDED_PROMPTS[3]]: { items: [{ description: "Copy paper", quantity: 1, requirements: [] }], budget_cap: { amount_minor: 5000, currency: "USD" }, need_by: "2027-01-30" },
   [GUIDED_PROMPTS[4]]: { items: [{ description: "Bread flour", quantity: 1, requirements: [] }], budget_cap: { amount_minor: 6000, currency: "USD" }, need_by: "2027-01-30" },
+  [GUIDED_PROMPTS[5]]: { items: [{ description: "Ergonomic office chairs", quantity: 25, requirements: ["lumbar support"] }], budget_cap: { amount_minor: 700000, currency: "USD" }, need_by: "2027-01-30" },
 };
 /** The prompts that go on to quotes. The others are cases that policy stops. */
-const BUYS: readonly string[] = [GUIDED_PROMPTS[0], GUIDED_PROMPTS[3], GUIDED_PROMPTS[4]];
+const BUYS: readonly string[] = [GUIDED_PROMPTS[0], GUIDED_PROMPTS[3], GUIDED_PROMPTS[4], GUIDED_PROMPTS[5]];
 
 const NOTE = "(Guided demo, scripted reply: the site's free demo budget is used up, so this answer comes from a fixed script. Add your own model key in Settings for a live model.)";
 
