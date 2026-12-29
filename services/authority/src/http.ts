@@ -28,6 +28,8 @@ export const PROBLEMS = {
   approvalRefused: { status: 409, slug: "approval-refused", title: "This card can't be decided that way now", reason_code: "PRICE_RISE_RECONFIRM" },
   notPaid: { status: 409, slug: "not-paid", title: "This purchase is not paid, so its goods can't be confirmed", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   goodsAlreadyReceived: { status: 409, slug: "goods-already-received", title: "The goods of this purchase were already confirmed as received", reason_code: "RECEIPT_REQUEST_MISMATCH" },
+  stepUpRequired: { status: 403, slug: "step-up-required", title: "This approval needs the owner's passkey", reason_code: "STEP_UP_PASSKEY_REQUIRED" },
+  passkeyNotRegistered: { status: 409, slug: "passkey-not-registered", title: "This passkey was not registered", reason_code: "STEP_UP_PASSKEY_REQUIRED" },
   demoTestRefused: { status: 409, slug: "demo-test-refused", title: "This test can't run now; nothing was created", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   policyInputRejected: { status: 422, slug: "policy-input-rejected", title: "The policy engine refused this request; nothing was created", reason_code: "RECEIPT_REQUEST_MISMATCH" },
   misconfigured: { status: 503, slug: "authority-misconfigured", title: "The authority is not configured on this deployment", reason_code: "RECEIPT_REQUEST_MISMATCH" },

@@ -5,8 +5,9 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { CREATE_ID, QUOTE_ID, purchaseChain, type Ending } from "../support/purchase-chain";
+import { verifyAssertion, verifyRegistration, type Registration, type Site } from "../../services/authority/src/webauthn";
 import { scriptedMessage } from "../../sites/buyer/functions/llm/lib/script";
-import { completion, gate, isModel, isolate, chat, tid, type Step } from "./support";
+import { BUYER, completion, gate, isModel, isolate, chat, tid, type Step } from "./support";
 
 const fixture = JSON.parse(readFileSync(fileURLToPath(new URL("../../packages/contracts/fixtures/valid/approval-card/chairs-manager.json", import.meta.url)), "utf8"));
 const summary = JSON.parse(readFileSync(fileURLToPath(new URL("../../packages/contracts/fixtures/valid/purchase-summary/pending-approval.json", import.meta.url)), "utf8"));
@@ -62,6 +63,12 @@ async function authority(page: Page, x: { card?: object; persona?: string; decid
   });
   return state;
 }
+/** After a step that leads to a part of the page: on a phone the guide has closed by itself, on a wide screen it stays beside the page. */
+async function guideStepsAside(page: Page) {
+  if (page.viewportSize()!.width < 1000) return expect(tid(page, "guided-demo")).toBeHidden();
+  await expect(tid(page, "guided-demo")).toBeVisible();
+  await tid(page, "guided-demo-close").click();
+}
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
 test.describe("approver inbox", () => {
@@ -104,6 +111,65 @@ test.describe("approver inbox", () => {
     await tid(page, "approval-confirm").click();
     await expect(card).toHaveAttribute("data-status", "approved");
     expect(a.decisions).toEqual([{ id: shown, body: { decision: "approve", decision_digest: fixture.gate.decision_digest } }]);
+  });
+
+  test("@phone design §2.3 step 6: over $5,000 the owner sets up a passkey on this device, and its answer is good for this card", async ({ page }) => {
+    // Chromium's virtual device stands in for the phone; the authority's own checks run on what it signs.
+    const site = { origin: new URL(BUYER).origin } as Site;
+    const device = await page.context().newCDPSession(page);
+    await device.send("WebAuthn.enable");
+    const { authenticatorId } = await device.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+    await isolate(page, [{ text: "Hello." }]);
+    const a = await authority(page, { persona: "owner", card: { gate: { ...fixture.gate, outcome: "NEEDS_OWNER", required_role: "owner", step_up_required: true, reason_codes: ["DOA_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED"] } } });
+    const asked = { register: "cmVnaXN0ZXItY2hhbGxlbmdlLTAwMDAwMDAwMDE", approve: "YXBwcm92ZS1jaGFsbGVuZ2UtMDAwMDAwMDAwMDE" };
+    const common = { rp_id: new URL(BUYER).hostname, timeout_ms: 300_000 };
+    const known: Registration[] = [];
+    await page.context().route((u) => u.pathname === "/api/passkeys/challenge", (route) => route.fulfill({ json: { ...common, challenge_id: "chl_register_0001", challenge: asked.register, rp_name: "SpendWrit demo", user: { id: "c3BlbmR3cml0", name: "SpendWrit demo owner (synthetic)" }, algorithms: [-7, -257], exclude_credential_ids: known.map((k) => k.credential_id) } }));
+    await page.context().route((u) => u.pathname === "/api/passkeys", async (route) => {
+      const body = route.request().postDataJSON() as Registration;
+      await verifyRegistration(body, asked.register, site);
+      known.push(body);
+      await route.fulfill({ status: 201, json: { credential_id: body.credential_id, registered_at: "2027-01-12T17:19:00Z" } });
+    });
+    await page.context().route((u) => u.pathname.endsWith("/step-up-challenge"), (route) => route.fulfill({ json: { ...common, challenge_id: "chl_approve_0001", challenge: asked.approve, demo_authenticator: false, credential_ids: known.map((k) => k.credential_id) } }));
+    await page.goto("/");
+    await tid(page, "guided-demo-open").click();
+    await tid(page, "guided-demo-run-12").click();
+    await expect(tid(page, "guided-demo-step-6")).toContainText("Now acting as the owner");
+    await guideStepsAside(page);
+    await tid(page, "approval-approve").click();
+    await expect(tid(page, "passkey-why")).toContainText("needs the owner's passkey");
+    await expect(tid(page, "passkey-demo-note")).toContainText("It doesn't prove who you are");
+    await expect(tid(page, "approval-confirm")).toBeHidden();
+    expect(await fits(page)).toBe(true);
+    // A device that can't check the person registers nothing, says so, and leaves the button in reach to try again.
+    await device.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: false });
+    await tid(page, "passkey-register").click();
+    await expect(tid(page, "passkey-result")).toContainText("cancelled or took too long");
+    await expect(tid(page, "passkey-register")).toBeEnabled();
+    await expect(tid(page, "passkey-register")).toBeFocused();
+    expect(known).toHaveLength(0);
+    await device.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: true });
+    await tid(page, "passkey-register").click();
+    await expect(tid(page, "approval-confirm")).toBeFocused();
+    await expect(tid(page, "passkey-result")).toBeEmpty();
+    await expect(tid(page, "approval-confirm")).toHaveText("Approve $4,780.80 with your passkey");
+    expect(known).toHaveLength(1);
+    expect(a.decisions).toHaveLength(0);
+
+    // A finger that isn't recognised approves nothing, and says so.
+    await device.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: false });
+    await tid(page, "approval-confirm").click();
+    await expect(tid(page, "approval-result")).toContainText("Nothing was approved");
+    expect(a.decisions).toHaveLength(0);
+    await device.send("WebAuthn.setUserVerified", { authenticatorId, isUserVerified: true });
+    await tid(page, "approval-confirm").click();
+    await expect(tid(page, "approval-card")).toHaveAttribute("data-status", "approved");
+    expect(a.decisions).toHaveLength(1);
+    const { step_up } = a.decisions[0]!.body as { step_up: { credential_id: string; challenge_id: string; assertion: Parameters<typeof verifyAssertion>[0] } };
+    expect(step_up).toMatchObject({ credential_id: known[0]!.credential_id, challenge_id: "chl_approve_0001" });
+    await verifyAssertion(step_up.assertion, { ...known[0]!, sign_count: 0 }, asked.approve, site);
+    await expect(verifyAssertion(step_up.assertion, { ...known[0]!, sign_count: 0 }, asked.register, site)).rejects.toThrow();
   });
 
   test("the card says so when the other quotes can't be loaded, and still shows what the supplier signed", async ({ page }) => {
@@ -349,7 +415,7 @@ for (const lost of [false, true]) {
     await tid(page, "guided-demo-open").click();
     await tid(page, "guided-demo-run-8").click();
     await expect(tid(page, "guided-demo-step-5")).toContainText("Now acting as the receiver");
-    await tid(page, "guided-demo-close").click();
+    await guideStepsAside(page);
     await tid(page, "goods-received").click();
     const shown = await tid(page, "goods-request-id").innerText();
     await expect(tid(page, "goods-confirm")).toBeFocused();

@@ -7,9 +7,13 @@
 // One press sends one decision, under the request ID shown before it is sent, with the decision
 // digest the card was built from. If no clear answer comes back, the page reads what happened to
 // that request ID. It never sends a decision again by itself.
-/* global document, fetch, crypto, setInterval */
+//
+// Some approvals also need the owner's passkey (passkey.js): the device answers a question made for this
+// card alone, and the answer goes with the decision.
+/* global document, fetch, crypto, setInterval, setTimeout */
 import { el, money, readStatus, requestJson, when } from "./dom.js";
 import { chosenQuote, codeList, day, quotesTable, readPurchase, reasonsList } from "./quotes.js";
+import { answer as answerWithPasskey, askAbout, askToRegister, passkeyProblem, passkeysWork, register } from "./passkey.js";
 import { outcomeText, personText } from "./reasons.js";
 
 export const NOTE_LABEL = "agent's note, not verified";
@@ -33,21 +37,24 @@ export function readable(card) {
 /** Why this persona should not press Approve or Deny here, or null. The authority checks again. */
 export function whyNot(card, persona, decision) {
   if (card.gate.requester_id === persona?.actor_id && persona.role !== "solo_owner") return "You asked for this purchase, so someone else has to decide it.";
-  if (decision === "approve" && card.gate.step_up_required) return "Approving this one needs a passkey, which this sandbox does not offer yet. You can still deny it.";
+  if (decision === "approve" && card.gate.step_up_required && persona?.role !== "owner") return persona?.role === "solo_owner"
+    ? "Approving your own purchase needs a waiting time as well as a passkey, which this sandbox does not offer. You can still deny it."
+    : "Only the owner can approve this one, with a passkey.";
+  if (decision === "approve" && card.gate.reason_codes?.includes("PAYEE_CHANGE_HOLD")) return "The supplier's payout details changed, and nobody has confirmed the change. You can still deny it.";
   return null;
 }
 
 /**
- * Send one decision, once.
+ * Send one decision, once. `step_up` is the passkey's answer, when the card needs one.
  * :return: { kind: "decided", state } | { kind: "refused", reason_code, reason } | { kind: "unknown" }
  */
-export async function decide(api, card, decision, request_id, timeoutMs) {
+export async function decide(api, card, decision, request_id, timeoutMs, step_up) {
   let answer;
   try {
     answer = await requestJson(api, `/api/approvals/${encodeURIComponent(card.card_id)}/decision`, {
       method: "POST",
       headers: { "content-type": "application/json", "idempotency-key": request_id },
-      body: JSON.stringify({ decision, decision_digest: card.gate.decision_digest }),
+      body: JSON.stringify({ decision, decision_digest: card.gate.decision_digest, ...(step_up ? { step_up } : {}) }),
     }, timeoutMs);
   } catch {
     return { kind: "unknown" };
@@ -114,7 +121,7 @@ function facts(card, purchase) {
  *
  * :param onDecided: Called with the state and the purchase's request ID after a decision is known, so the purchase status can catch up.
  */
-export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId = () => crypto.randomUUID(), timeoutMs = 30_000, onDecided = () => {} } = {}) {
+export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId = () => crypto.randomUUID(), timeoutMs = 30_000, onDecided = () => {}, passkeys = { works: passkeysWork, askAbout, askToRegister, register, answer: answerWithPasskey } } = {}) {
   const root = doc.querySelector('[data-testid="approver-inbox"]');
   if (!root) return null;
   const list = root.querySelector('[data-testid="inbox-cards"]');
@@ -165,10 +172,49 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       say("warn", now.kind === "not_received" ? "Outcome unknown. The authority has no record of the decision yet, but it may still arrive. It was not sent again; check again in a minute. Request " : "Outcome unknown. The decision was not sent again. Request ", el("code", {}, request_id), ".");
     };
 
+    /**
+     * The passkey step of an approval, inside the confirmation. `ready(question)` is called when a registered
+     * device can answer, and `ready(null)` while another one is set up. Questions are read before a button is offered, so that the browser's own window
+     * opens straight from the press. `line` stays in the page throughout, so that screen readers announce what it says.
+     */
+    const passkeyStep = async ({ box, line, back }, ready, problem = "") => {
+      const note = (text, tone = "plain") => { line.dataset.tone = tone; line.textContent = text; };
+      if (!passkeys.works()) { await new Promise((resolve) => setTimeout(resolve, 0)); note("This browser can't use passkeys. Open this page in Chrome, Edge, Firefox or Safari itself, not inside another app."); return; }
+      note("Preparing the passkey step…");
+      const question = await passkeys.askAbout(api, card.card_id, timeoutMs);
+      if (!box.isConnected) return;
+      if (!question.ok) { box.replaceChildren(); note(question.reason, "bad"); return; }
+      const known = (question.body.credential_ids ?? []).length > 0;
+      const options = await passkeys.askToRegister(api, timeoutMs);
+      if (!box.isConnected) return;
+      note(problem, "bad");
+      const setUp = el("button", { type: "button", "data-testid": "passkey-register", ...(known ? {} : { class: "primary" }) }, known ? "Set up another device" : "Set up a passkey on this device");
+      setUp.addEventListener("click", async () => {
+        setUp.disabled = true;
+        ready(null);
+        let made;
+        try { made = await passkeys.register(api, options.body, { timeoutMs }); } catch (error) { made = { ok: false, reason: passkeyProblem(error) }; }
+        if (!box.isConnected) return;
+        const known = await passkeyStep({ box, line, back }, ready, made.ok ? "" : made.reason);
+        if (!known) (box.querySelector("button") ?? back).focus();
+      }, { once: true });
+      box.replaceChildren(
+        el("p", { "data-testid": "passkey-why" }, known ? "This approval needs the owner's passkey. Your device asks for your fingerprint, face or PIN, and signs this supplier, these items, this amount and this quote. The signature counts once." : "This approval needs the owner's passkey. This demo run has none yet, so first set one up on this device."),
+        el("p", { class: "note", "data-testid": "passkey-demo-note" }, "This shows the step. It doesn't prove who you are: any visitor can register their own device for their own demo run. Your fingerprint, face or PIN stays on your device, and we keep only a public key. Your device lists the passkey as SpendWrit demo, and you can delete it there afterwards."),
+        ...(options.ok ? [el("div", { class: "card-buttons" }, setUp)] : []));
+      if (!options.ok && !known) note([problem, options.reason].filter(Boolean).join(" "), "bad");
+      if (known) ready(question.body);
+      return known;
+    };
+
     const confirm = (decision) => {
+      const needsPasskey = decision === "approve" && card.gate.step_up_required;
+      let question = null;
       busy.add(card.card_id);
       const request_id = newId();
-      const go = el("button", { type: "button", class: "primary", "data-testid": "approval-confirm" }, decision === "approve" ? `Approve ${money(card.signed_fields.amount)}` : "Deny this purchase");
+      const go = el("button", { type: "button", class: "primary", "data-testid": "approval-confirm" }, decision === "approve" ? `Approve ${money(card.signed_fields.amount)}${needsPasskey ? " with your passkey" : ""}` : "Deny this purchase");
+      const passkeyBox = needsPasskey ? el("div", { "data-testid": "passkey-step" }) : null;
+      const passkeyLine = needsPasskey ? el("p", { role: "status", "data-testid": "passkey-result" }) : null;
       const back = el("button", { type: "button", "data-testid": "approval-cancel" }, "Go back");
       result.replaceChildren();
       actions.replaceChildren(el("div", { class: "card-confirm", role: "group", "aria-label": decision === "approve" ? "Confirm approval" : "Confirm denial" },
@@ -177,15 +223,33 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
           field("Sends", el("code", {}, `POST /api/approvals/${card.card_id}/decision`)),
           field("Request ID", el("code", { "data-testid": "approval-request-id" }, request_id)),
           field("Decision digest", el("code", { "data-testid": "approval-digest" }, card.gate.decision_digest))),
+        passkeyBox,
+        passkeyLine,
         el("div", { class: "card-buttons" }, go, back)));
-      go.focus();
+      if (needsPasskey) {
+        go.hidden = true;
+        void passkeyStep({ box: passkeyBox, line: passkeyLine, back }, (q) => { question = q; go.hidden = !q; if (q) go.focus(); });
+        back.focus();
+      } else go.focus();
       back.addEventListener("click", () => { busy.delete(card.card_id); choices(); actions.querySelector(`[data-decision="${decision}"]`)?.focus(); });
       go.addEventListener("click", async () => {
+        let step_up;
+        if (needsPasskey) {
+          go.disabled = true;
+          try { step_up = await passkeys.answer(question); } catch (error) {
+            // Nothing was sent. A question can be asked again, so start the step over.
+            if (!go.isConnected) return;
+            confirm(decision);
+            say("bad", passkeyProblem(error));
+            return;
+          }
+          if (!go.isConnected) return;
+        }
         actions.replaceChildren();
         say("plain", "Sending your decision…");
         const sent_at = Date.now();
         sent.set(card.card_id, item);
-        const answer = await decide(api, card, decision, request_id, timeoutMs);
+        const answer = await decide(api, card, decision, request_id, timeoutMs, step_up);
         if (answer.kind === "unknown") { await check(request_id, sent_at + timeoutMs); return; }
         sent.delete(card.card_id);
         busy.delete(card.card_id);

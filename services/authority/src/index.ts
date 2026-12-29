@@ -27,6 +27,7 @@ import { D1ReceiptLog } from "./receipts.js";
 import { signedReceiptChains } from "./receipt-chains.js";
 import { ReceiptRoutes } from "./receipt-routes.js";
 import { AuthorityService } from "./service.js";
+import { Passkeys } from "./passkeys.js";
 import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
 import { hmacSessionResolver } from "./session.js";
 import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
@@ -180,7 +181,8 @@ export default {
       onCard: async (card, scope) => slack?.post(card, scope),
       onAllowed: (requisition_id) => checkout.start(requisition_id)
     });
-    const approvals: Approvals = new Approvals({ store, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.evaluateApproval(id, approver) });
+    const passkeys = new Passkeys({ db: env.AUTHORITY_DB, ids: randomIds, now: () => Date.now(), site: { origin: issuer } });
+    const approvals: Approvals = new Approvals({ store, passkeys, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.evaluateApproval(id, approver) });
     const slackConfig = slackConfigFrom(env);
     const slack: SlackApprovals | null = slackConfig && new SlackApprovals({ config: slackConfig, db: env.AUTHORITY_DB, cards: approvals.cards, approvals, checkout, now: () => Date.now() });
     const nowSeconds = () => Math.floor(Date.now() / 1000);
@@ -191,7 +193,7 @@ export default {
     });
     const receiptRoutes = new ReceiptRoutes({ log: receipts, keys, sessions, now: () => Date.now(), issuer });
     const mcp = createMcpServer({ service, sessions, origins: originPolicy(env.BUYER_ORIGIN, env.DEPLOYMENT), mandates: new MandateStore(env.AUTHORITY_DB), receipts: signedReceiptChains({ log: receipts, keys, issuer, now: () => Date.now() }), issuer, now: () => Date.now(), limits: { run: env.MCP_RUN_LIMITER, address: env.MCP_ADDRESS_LIMITER } });
-    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack, quickbooks, new GoodsReceipts({ store, receipts, ids: randomIds, now: () => Date.now() }));
+    const app = createApp(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack, quickbooks, new GoodsReceipts({ store, receipts, ids: randomIds, now: () => Date.now() }), passkeys);
     return app.fetch(request, (work) => ctx.waitUntil(work));
   }
 };

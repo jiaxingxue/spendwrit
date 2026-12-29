@@ -94,6 +94,20 @@ describe("approver inbox", () => {
     const passkey = { ...card, gate: { ...card.gate, step_up_required: true } };
     expect(whyNot(passkey, mara, "approve")).toMatch(/passkey/);
     expect(whyNot(passkey, mara, "deny")).toBeNull();
+    const june = { actor_id: "usr_owner_june", role: "owner" };
+    expect(whyNot(passkey, june, "approve")).toBeNull();
+    const changed = { ...passkey, gate: { ...passkey.gate, reason_codes: ["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED"] } };
+    expect(whyNot(changed, june, "approve")).toMatch(/payout details changed/);
+    expect(whyNot(changed, june, "deny")).toBeNull();
+    expect(whyNot(passkey, { ...june, actor_id: card.gate.requester_id }, "approve")).toMatch(/someone else/);
+    expect(whyNot(passkey, { ...june, role: "solo_owner" }, "approve")).toMatch(/waiting time/);
+  });
+
+  it("sends the passkey's answer with the decision, and leaves it out when there is none", async () => {
+    const api = answer(201, { request_id: ID, state: "approved" });
+    const step_up = { method: "webauthn_passkey" };
+    await decide(api, card, "approve", ID, 1000, step_up);
+    expect(JSON.parse(api.mock.calls[0]![1]!.body as string)).toEqual({ decision: "approve", decision_digest: card.gate.decision_digest, step_up });
   });
 
   it("labels the agent's note exactly as the contract does and offers no card with missing facts", () => {
@@ -113,7 +127,7 @@ describe("approver inbox", () => {
   });
 
   it("neither module ever writes HTML", () => {
-    for (const f of ["dom.js", "goods.js", "inbox.js", "purchase.js"]) expect(readFileSync(resolve(import.meta.dirname, "../public", f), "utf8")).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+    for (const f of ["dom.js", "goods.js", "inbox.js", "passkey.js", "purchase.js"]) expect(readFileSync(resolve(import.meta.dirname, "../public", f), "utf8")).not.toMatch(/innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
   });
 });
 

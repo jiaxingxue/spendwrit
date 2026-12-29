@@ -18,7 +18,8 @@
  * MCP (WS8, ../mcp): POST /mcp is the read-only MCP 2026-07-28 server; it checks Origin and the
  * MCP headers itself and reads the persona session only for tools/call.
  *
- * Not routed yet (404 until then): the passkey step-up challenge (Day 11).
+ * Passkeys (passkeys.ts): GET /api/passkeys/challenge and POST /api/passkeys register the owner's own
+ * device; GET /api/approvals/{id}/step-up-challenge asks it about one card.
  */
 import { IDEMPOTENCY_HEADER } from "@spendwrit/contracts";
 import type { Approvals } from "./approvals.js";
@@ -26,6 +27,7 @@ import type { Checkout } from "./checkout.js";
 import { DEMO_TEST_HEADER } from "./demo-tests.js";
 import type { McpServer } from "../mcp/src/server.js";
 import type { GoodsReceipts } from "./goods.js";
+import type { Passkeys } from "./passkeys.js";
 import type { Payments } from "../payments/src/index.js";
 import { json, problem, ProblemError } from "./http.js";
 import { REQUEST_ID_PATTERN } from "./ids.js";
@@ -42,19 +44,20 @@ export interface App {
   fetch(request: Request, schedule: (work: Promise<unknown>) => void): Promise<Response>;
 }
 
-async function readJson(request: Request, request_id: string): Promise<unknown> {
+async function readJson(request: Request, id?: string): Promise<unknown> {
   const type = request.headers.get("content-type") ?? "";
+  const request_id = id === undefined ? {} : { request_id: id };
   if (!/^application\/json\b/i.test(type)) {
-    throw new ProblemError("invalidRequest", { request_id, detail: "Content-Type must be application/json" });
+    throw new ProblemError("invalidRequest", { ...request_id, detail: "Content-Type must be application/json" });
   }
   const text = await request.text();
   if (text.length > MAX_BODY_BYTES) {
-    throw new ProblemError("invalidRequest", { request_id, detail: "body too large" });
+    throw new ProblemError("invalidRequest", { ...request_id, detail: "body too large" });
   }
   try {
     return JSON.parse(text);
   } catch {
-    throw new ProblemError("invalidRequest", { request_id, detail: "body is not valid JSON" });
+    throw new ProblemError("invalidRequest", { ...request_id, detail: "body is not valid JSON" });
   }
 }
 
@@ -66,8 +69,8 @@ function idempotencyKey(request: Request): string {
   return key;
 }
 
-export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null, checkout: Checkout | null = null, slack: SlackApprovals | null = null, quickbooks: QuickBooks | null = null, goods: GoodsReceipts | null = null): App {
-  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack, quickbooks, goods);
+export function createApp(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null = null, personaSwitch: PersonaSwitch | null = null, mcp: McpServer | null = null, receiptRoutes: ReceiptRoutes | null = null, approvals: Approvals | null = null, checkout: Checkout | null = null, slack: SlackApprovals | null = null, quickbooks: QuickBooks | null = null, goods: GoodsReceipts | null = null, passkeys: Passkeys | null = null): App {
+  const inner = route(service, sessions, payments, personaSwitch, mcp, receiptRoutes, approvals, checkout, slack, quickbooks, goods, passkeys);
   if (!payments) return inner;
   return {
     // Every response names the card network (SpendWrit-Card-Network, and the label "Simulated card
@@ -81,7 +84,7 @@ export function createApp(service: AuthorityService, sessions: PersonaResolver, 
   };
 }
 
-function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null, checkout: Checkout | null, slack: SlackApprovals | null, quickbooks: QuickBooks | null, goods: GoodsReceipts | null): App {
+function route(service: AuthorityService, sessions: PersonaResolver, payments: Payments | null, personaSwitch: PersonaSwitch | null, mcp: McpServer | null, receiptRoutes: ReceiptRoutes | null, approvals: Approvals | null, checkout: Checkout | null, slack: SlackApprovals | null, quickbooks: QuickBooks | null, goods: GoodsReceipts | null, passkeys: Passkeys | null): App {
   // Goods confirmations keep their request IDs in a table of their own, so every other write asks here first.
   const writeKey = async (request: Request): Promise<string> => {
     const key = idempotencyKey(request);
@@ -146,6 +149,16 @@ function route(service: AuthorityService, sessions: PersonaResolver, payments: P
         }
         if (approvals && (m = path.match(/^\/api\/approvals\/([^/]+)$/)) && request.method === "GET") {
           return json(await approvals.get(persona, decodeURIComponent(m[1]!)));
+        }
+        if (approvals && passkeys && (m = path.match(/^\/api\/approvals\/([^/]+)\/step-up-challenge$/)) && request.method === "GET") {
+          return json(await approvals.stepUpChallenge(persona, decodeURIComponent(m[1]!)));
+        }
+        // Like POST /api/session, not a write under a request ID: the one-time challenge plays that part, and nothing is bought or approved.
+        if (passkeys && path === "/api/passkeys/challenge" && request.method === "GET") {
+          return json(await passkeys.startRegistration(persona));
+        }
+        if (passkeys && path === "/api/passkeys" && request.method === "POST") {
+          return json(await passkeys.register(persona, await readJson(request)), 201);
         }
         if (approvals && (m = path.match(/^\/api\/approvals\/([^/]+)\/decision$/)) && request.method === "POST") {
           const key = await writeKey(request);

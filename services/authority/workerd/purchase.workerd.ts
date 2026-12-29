@@ -18,6 +18,7 @@ import { parseChainExport, verifyChain, type Jwks } from "@spendwrit/receipts";
 import { STEP_UP } from "../payments/test/helpers.js";
 import { base64url } from "../src/ids.js";
 import { signSession } from "../src/session.js";
+import { PasskeyDevice } from "../test/passkey-device.js";
 import { migrationStatements } from "../test/sqlite-d1.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -254,6 +255,34 @@ describe("a whole purchase on a preview", () => {
     expect(chain.receipts.slice(-6).map((r) => r.event)).toEqual(["award_made", "checkout_signed", "mandate_issued", "card_minted", "authorization_decided", "order_confirmed"]);
     expect(chain.receipts.some((r) => r.approver_signature)).toBe(false);
     expect(new Set(chain.receipts.flatMap((r) => r.approved_action_digest ?? [])).size).toBe(1);
+  });
+
+  it.each([["a phone (ES256)", -7], ["Windows Hello (RS256)", -257]] as const)("over $5,000 the owner approves with a passkey from %s, once, and the purchase is paid", async (_name, alg) => {
+    const v = visitor();
+    const creating = crypto.randomUUID();
+    const chairs = { ...CHAIRS, items: [{ ...CHAIRS.items[0]!, quantity: 25 }], budget_cap: { amount_minor: 700000, currency: "USD" } };
+    const requisition_id = (await v.call("requester", "POST", "/api/requisitions", { key: creating, body: chairs })).json.requisition_id as string;
+    const round = crypto.randomUUID();
+    await v.call("requester", "POST", `/api/requisitions/${requisition_id}/quote-requests`, { key: round, body: ALL });
+    expect(await until(v, round, ["quotes_requested"])).toMatchObject({ state: "pending_approval" });
+    const [card] = (await v.call("owner", "GET", "/api/approvals")).json.items as { card_id: string; signed_fields: { amount: { amount_minor: number } }; gate: { decision_digest: string; step_up_required: boolean } }[];
+    expect(card).toMatchObject({ signed_fields: { amount: { amount_minor: 597600 } }, gate: { step_up_required: true } });
+    const decide = (step_up?: unknown) => v.call("owner", "POST", `/api/approvals/${card!.card_id}/decision`, { key: crypto.randomUUID(), body: { decision: "approve", decision_digest: card!.gate.decision_digest, ...(step_up ? { step_up } : {}) } });
+    expect(await decide()).toMatchObject({ status: 403 });
+
+    const device = await PasskeyDevice.make(BUYER, alg);
+    const asked = (await v.call("owner", "GET", "/api/passkeys/challenge")).json as { challenge_id: string; challenge: string };
+    expect((await v.call("owner", "POST", "/api/passkeys", { body: await device.registration(asked) })).status).toBe(201);
+    const question = (await v.call("owner", "GET", `/api/approvals/${card!.card_id}/step-up-challenge`)).json as { challenge_id: string; challenge: string };
+    const answer = await device.answer(question);
+    // The same answer sent three times at once approves once.
+    const sent = await Promise.all([decide(answer), decide(answer), decide(answer)]);
+    expect(sent.filter((r) => r.status === 201)).toHaveLength(1);
+    expect(await until(v, round, ["approved", "checkout_pending"])).toMatchObject({ state: "paid" });
+    expect(completes()).toHaveLength(1);
+    const { chain, report } = await verified(creating);
+    expect(report.valid).toBe(true);
+    expect(chain.receipts.find((r) => r.event === "approval_decided")).toMatchObject({ actor: { role: "owner" }, approver_signature: { method: "inbox_passkey" } });
   });
 
   it("a supplier whose AgentFacts don't check out is left out, the page is told why, and the others go on", async () => {

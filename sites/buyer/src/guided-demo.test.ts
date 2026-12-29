@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain browser module without types
 import { DEMO_TESTS, demoTests } from "../public/demo-test.js";
 // @ts-expect-error plain browser module without types
-import { goodsNotNow, GUIDED_PROMPTS, mountGuidedDemo, QUOTES_PROMPT, quotesNotNow, STEPS } from "../public/guided-demo.js";
+import { goodsNotNow, GUIDED_PROMPTS, mountGuidedDemo, OWNER_PROMPT, QUOTES_PROMPT, quotesNotNow, STEPS } from "../public/guided-demo.js";
 // @ts-expect-error plain browser module without types
 import { mountPersonaSwitch, PERSONAS } from "../public/persona.js";
 
@@ -46,6 +46,8 @@ describe("guided demo panel (static)", () => {
       expect(decode(panel.match(new RegExp(`data-testid="guided-demo-prompt-${n}">([^<]+)<`))?.[1] ?? "")).toBe(GUIDED_PROMPTS[n]);
       expect(panel).toMatch(new RegExp(`data-testid="guided-demo-run-${n}"`));
     }
+    expect(panel).toContain(`data-testid="guided-demo-prompt-11">${OWNER_PROMPT}<`);
+    for (const n of [11, 12]) expect(panel).toMatch(new RegExp(`data-testid="guided-demo-run-${n}" data-run="${n}"`));
   });
 
   it("keeps the shell's synthetic banner and the four-persona switch", () => {
@@ -427,7 +429,7 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
 
   it("steps 1 and 6 (all cases) are exactly the prompts /llm/default's scripted fallback answers (functions/llm GUIDED_PROMPTS)", async () => {
     const script = await import("../functions/llm/lib/script");
-    expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6], GUIDED_PROMPTS[7], DEMO_TESTS.overcharge.prompt, DEMO_TESTS.supplier_note.prompt]).toEqual([...script.GUIDED_PROMPTS]);
+    expect([GUIDED_PROMPTS[1], GUIDED_PROMPTS[6], GUIDED_PROMPTS[7], DEMO_TESTS.overcharge.prompt, DEMO_TESTS.supplier_note.prompt, OWNER_PROMPT]).toEqual([...script.GUIDED_PROMPTS]);
     expect(QUOTES_PROMPT).toBe(script.QUOTES_PROMPT);
     expect(decode(panel.match(/data-testid="guided-demo-prompt-2">([^<]+)</)?.[1] ?? "")).toBe(QUOTES_PROMPT);
     expect(panel).toMatch(/data-testid="guided-demo-run-2" data-run="2"/);

@@ -10,7 +10,7 @@ export const GOODS_ID = "2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f";
 const DIGEST = "6omp9Qpo2cP9ryrQqlFLFm2VIOg9VY7ZzdryvHWB-5k";
 export type Ending = "paid" | "stopped" | "declined" | "denied" | "unknown" | "charged twice" | "no quotes" | "within limit" | "received" | "received by the approver" | "received twice" | "gift card, owner" | "gift card, manager" | "gift card, nobody" | "gift card, waiting";
 
-export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer", method: "inbox" | "slack" | "inbox_passkey" = "inbox", test?: string) {
+export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer", method: "inbox" | "slack" | "inbox_passkey" = "inbox", test?: string, passkeyNeeded = false) {
   const [receipt, approval, mandate] = await Promise.all([generateEs256KeyPair(), generateEs256KeyPair(), generateEs256KeyPair()]);
   const kid = { receipt: `${prefix}-receipt-test`, approval: `${prefix}-approval-test`, mandate: `${prefix}-mandate-test` };
   const jwks = buildJwks([await exportPublicJwk(mandate.publicKey, { kid: kid.mandate }), await exportPublicJwk(receipt.publicKey, { kid: kid.receipt }), await exportPublicJwk(approval.publicKey, { kid: kid.approval })]);
@@ -41,9 +41,9 @@ export async function purchaseChain(issuer: `https://${string}`, ending: Ending 
   const alone = ending === "within limit" || ending === "gift card, nobody";
   const giftCard = ending.startsWith("gift card") ? { reason_codes: ["CASH_LIKE_NEEDS_OWNER"] } as Partial<ReceiptDraft> : {};
   await add("award_made", alone ? { outcome: "APPROVE_WITHIN_LIMIT", approved_action_digest: DIGEST, checks: [{ check: "policy.within_requester_limit", result: "pass", reason_code: "DOA_WITHIN_STAFF_LIMIT" }], ...giftCard } : giftCard);
-  if (!alone) await add("approval_requested");
+  if (!alone) await add("approval_requested", passkeyNeeded ? { outcome: "NEEDS_OWNER", reason_codes: ["DOA_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED"] } : {});
   if (ending === "gift card, waiting") return { chain: exportChain({ issuer, receipts: writer.receipts, exported_at: "2027-01-12T18:00:00Z" }), jwks };
-  if (!alone) await add("approval_decided", { actor: ending === "gift card, owner" ? { actor_id: "usr_owner_june", role: "owner" } : { actor_id: "usr_manager_mara", role: "manager" }, outcome: "NEEDS_MANAGER", approved_action_digest: DIGEST, approver_signature: await signApproval(DIGEST, { kid: kid.approval, privateKey: approval.privateKey }, method, "2027-01-12T17:00:06Z"), ...(ending === "denied" ? { outcome: "BLOCK", checks: fail } : {}) });
+  if (!alone) await add("approval_decided", { actor: passkeyNeeded || ending === "gift card, owner" ? { actor_id: "usr_owner_june", role: "owner" } : { actor_id: "usr_manager_mara", role: "manager" }, outcome: passkeyNeeded ? "NEEDS_OWNER" : "NEEDS_MANAGER", ...(passkeyNeeded && method === "inbox_passkey" ? { checks: [{ check: "approval.step_up", result: "pass", reason_code: "STEP_UP_PASSKEY_REQUIRED" }] } : {}), approved_action_digest: DIGEST, approver_signature: await signApproval(DIGEST, { kid: kid.approval, privateKey: approval.privateKey }, method, "2027-01-12T17:00:06Z"), ...(ending === "denied" ? { outcome: "BLOCK", checks: fail } : {}) });
   if (ending === "stopped") await add("checkout_signed", { outcome: "BLOCK", checks: fail });
   if (ending !== "stopped" && ending !== "denied") {
     await add("checkout_signed");
