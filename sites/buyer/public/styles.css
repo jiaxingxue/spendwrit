@@ -28,6 +28,9 @@ body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: var(--sw-ink); ba
 .step-actions { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
 .step-actions button, .guided-demo-foot button, .demo-close { padding: 4px 10px; font: inherit; font-size: 0.875rem; cursor: pointer; }
 .guided-demo-foot { margin-top: 8px; }
+.guided-demo-foot .note[data-tone] { color: var(--tone); }
+.reset-done { margin: 8px 0; padding: 12px; font-weight: 600; color: #116329; background: #e6f4ea; border-radius: 8px; }
+.reset-done[hidden] { display: none; }
 @media (min-width: 1000px) { body.guided-demo-open { padding-right: min(26rem, 100vw); } }
 main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 .assistant-note { color: var(--sw-muted); font-size: 0.875rem; }
@@ -113,6 +116,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 16px 24px; }
 [data-testid="write-confirm-dialog"] > [data-testid="write-confirm-approve"] { color: #fff; background: var(--sw-green); }
 .inbox button:disabled { color: var(--sw-muted); background: #f3f4f6; border-color: #d0d7de; cursor: not-allowed; }
 .inbox-controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+[data-testid="inbox-status"] strong { display: block; margin-bottom: 4px; color: var(--tone, inherit); }
 .inbox-controls select { min-height: 40px; padding: 6px 8px; font: inherit; }
 .card-list { display: grid; gap: 16px; margin: 12px 0; padding: 0; list-style: none; }
 .approval-card, .purchase { max-width: 44rem; padding: 16px; background: #fff; border: 1px solid #d0d7de; border-radius: 8px; overflow-wrap: anywhere; }

@@ -50,6 +50,15 @@ export const withinLimit = (status) => status?.outcome === "APPROVE_WITHIN_LIMIT
 /** Who has to decide. Nobody is a "reviewer" here: the owner does the reviews. */
 const WAITS_FOR = { manager: "Waiting for manager approval", owner: "Waiting for owner approval", reviewer: "Waiting for the owner's review" };
 
+/** Is this purchase waiting for the owner? The owner does the reviews too. */
+export const waitsForOwner = (status) => status?.state === "pending_approval" && ["owner", "reviewer"].includes(status.next);
+/** Whom to switch to for a purchase that waits for an approval this persona can't give, or null. The owner may approve in the manager's place. */
+export function switchTo(status, role) {
+  if (status?.state !== "pending_approval" || !Object.hasOwn(WAITS_FOR, status.next) || role === null || ["owner", "solo_owner"].includes(role)) return null;
+  if (waitsForOwner(status)) return "owner";
+  return role === "manager" ? null : "manager";
+}
+
 /** Nothing more to wait for: the end of the purchase, and for a paid one also its entry in the books, for a short while. */
 export function settled(s) {
   const status = s?.status ?? null;
@@ -183,9 +192,10 @@ function details(p, status, summary, open) {
 
 /**
  * Wire the panel. `onNews` gets an activity row for each approval, denial, payment and goods confirmation this page sees happen.
+ * `onOwnerWaits` gets true while a purchase in this tab waits for the owner, which the manager's inbox doesn't list.
  * Returns { setPersona(view), refresh(), latest(), focus() }, or null when the page has none.
  */
-export function mountPurchases({ doc = document, win = window, api = (...a) => fetch(...a), storage = sessionStorage, onNews = () => {} } = {}) {
+export function mountPurchases({ doc = document, win = window, api = (...a) => fetch(...a), storage = sessionStorage, onNews = () => {}, onOwnerWaits = () => {} } = {}) {
   const root = doc.querySelector('[data-testid="purchase-status"]');
   if (!root) return null;
   const list = root.querySelector('[data-testid="purchase-list"]');
@@ -212,6 +222,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
   const save = () => { try { storage.setItem(SAVED, JSON.stringify({ run, purchases })); } catch { /* storage blocked */ } };
 
   function draw() {
+    onOwnerWaits(purchases.some((p) => waitsForOwner(seen.get(key(p))?.status)));
     empty.hidden = purchases.length > 0;
     for (const p of purchases) {
       const s = seen.get(key(p)) ?? { status: undefined, item: el("li", { class: "purchase", "data-testid": "purchase" }), drawn: "" };
@@ -220,7 +231,8 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
       const waits = s.status?.state === "paid" && !!p.requisition_id;
       if (waits) s.goods ??= goodsControl({ requisition_id: p.requisition_id, api, onConfirmed: () => void refresh() });
       s.goods?.setRole(role);
-      const drawn = JSON.stringify([p, s.status, s.summary]);
+      const who = switchTo(s.status, role);
+      const drawn = JSON.stringify([p, s.status, s.summary, who]);
       if (s.drawn === drawn) continue; // unchanged: say nothing again to a screen reader
       const focused = doc.activeElement;
       s.drawn = drawn;
@@ -236,6 +248,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
         Object.hasOwn(DEMO_TESTS, p.test ?? "") ? el("p", { class: "note", "data-testid": "purchase-test" }, el("strong", {}, DEMO_TESTS[p.test].label)) : null,
         ...(headline(summary) ?? []),
         el("p", { "data-testid": "purchase-text" }, view.text),
+        who ? el("p", { "data-testid": "purchase-switch" }, "To decide it, switch to the ", el("strong", {}, who), " under “Acting as” at the top of the page.") : null,
         withinLimit(now) ? el("p", { "data-testid": "purchase-no-approval" }, `${NO_APPROVAL}.`) : null,
         summary?.ledger_receipt_id ? el("p", { "data-testid": "purchase-ledger" }, "Entered in the QuickBooks sandbox company as a purchase order and a bill.") : null,
         waits ? s.goods.node : null,

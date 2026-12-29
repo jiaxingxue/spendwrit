@@ -26,6 +26,8 @@ export const QUOTES_PROMPT = "Request quotes from the suppliers for this request
 export const STEPS = 6;
 const DONE = "spendwrit.demo.done";
 const OPEN = "spendwrit.demo.open";
+/** Set just before the page reloads after a reset, so that the new page can say that it worked. */
+const WAS_RESET = "spendwrit.demo.reset";
 
 const read = (storage, key, fallback) => { try { return JSON.parse(storage.getItem(key) ?? "null") ?? fallback; } catch { return fallback; } };
 const write = (storage, key, value) => { try { storage.setItem(key, JSON.stringify(value)); } catch { /* storage blocked */ } };
@@ -79,6 +81,14 @@ export function goodsNotNow(latest) {
 const BUSY = "The assistant is still working on the last request, so nothing was sent. Wait until the chat button says Send again, then press this step again.";
 const MISSING = "The assistant has not loaded yet; type the request into the chat instead.";
 
+/** What a reset without a fresh run says: what happened, as far as it is known, and what to do. */
+export function resetProblem(failure) {
+  if (failure === "timeout" || failure === "network") return `${failure === "timeout" ? "The reset got no answer in time" : "The authority could not be reached"}, so it is not known whether the demo was reset. Check your connection, then press Reset demo again. Repeating it is safe.`;
+  if (failure === 429) return "Reset failed: too many demos were started in the last minute. Nothing was reset. Wait a minute, then press Reset demo again.";
+  if (failure === null) return "The reset did not finish, because the persona was changed at the same time. Press Reset demo again.";
+  return `Reset failed: the authority answered ${failure}. Nothing was reset; try again.`;
+}
+
 /**
  * Wire the panel. `persona` is the object mountPersonaSwitch returns (null when it is missing).
  * `inbox` and `purchases` are what mountInbox and mountPurchases return: steps 4 and 5 open them, and
@@ -93,6 +103,7 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
   const progress = panel.querySelector('[data-testid="guided-demo-progress"]');
   const resetBtn = panel.querySelector('[data-testid="guided-demo-reset"]');
   const resetStatus = panel.querySelector('[data-testid="guided-demo-reset-status"]');
+  const resetDone = panel.querySelector('[data-testid="guided-demo-reset-done"]');
   const boxes = [...panel.querySelectorAll("input[data-done]")];
 
   const show = (visible) => {
@@ -224,20 +235,23 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
   };
   for (const btn of panel.querySelectorAll("button[data-run]")) {
     const n = Number(btn.dataset.run);
-    btn.addEventListener("click", () => { void runs[n]?.(); });
+    btn.addEventListener("click", () => { if (resetDone) resetDone.hidden = true; void runs[n]?.(); });
   }
 
   const reset = async () => {
     if (resetBtn) resetBtn.disabled = true;
-    if (resetStatus) resetStatus.textContent = "Resetting the sandbox run…";
+    if (resetStatus) {
+      delete resetStatus.dataset.tone;
+      resetStatus.textContent = "Resetting the demo… This can take up to 20 seconds.";
+    }
     const view = persona ? await persona.reset() : null;
-    const failure = persona && !view ? persona.lastFailure() : null;
-    if (failure !== null && failure !== 503) {
+    const failure = persona && !view ? persona.lastFailure() : 503;
+    if (!view && failure !== 503) {
       // A real failure: keep the steps and the chat, and say what happened.
       if (resetStatus) {
-        resetStatus.textContent = failure === "network"
-          ? "Reset failed: the authority could not be reached. Nothing was reset; try again."
-          : `Reset failed: the authority answered ${failure}. Nothing was reset; try again.`;
+        resetStatus.textContent = resetProblem(failure);
+        resetStatus.dataset.tone = "bad";
+        resetStatus.scrollIntoView?.({ block: "nearest" }); // below the button, so off the screen of a phone
       }
       if (resetBtn) resetBtn.disabled = false;
       return;
@@ -245,10 +259,11 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
     done.clear();
     write(storage, DONE, []);
     write(storage, OPEN, true);
+    if (view) write(storage, WAS_RESET, true);
     paint();
     if (resetStatus) {
       resetStatus.textContent = view
-        ? "Reset done: a fresh sandbox run as the requester. Reloading the page to clear the chat…"
+        ? "Reset done. Reloading the page to clear the chat…"
         : "Steps cleared. The authority is not connected here, so there was no sandbox run to reset. Reloading the page to clear the chat…";
     }
     reload();
@@ -257,5 +272,10 @@ export function mountGuidedDemo({ doc = document, storage = sessionStorage, pers
 
   paint();
   if (read(storage, OPEN, false) === true) show(true);
+  // After a reset: at the top of the panel, which on a phone covers the page.
+  if (read(storage, WAS_RESET, false) === true) {
+    write(storage, WAS_RESET, false);
+    if (resetDone) { resetDone.hidden = false; resetDone.textContent = "✓ The demo was reset. You have a fresh start: begin with step 1."; }
+  }
   return { show, mark, reset, runs };
 }

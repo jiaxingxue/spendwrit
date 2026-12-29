@@ -160,7 +160,7 @@ export async function send(definition, args, context, fetchImpl = fetch, extraHe
  */
 const REASON_MS = 4000;
 /** Said after quotes were requested. It must hold whatever the suppliers answer. */
-const QUOTES_NEXT = "Quotes usually arrive within moments and appear under Purchase status on this page. If it then says the purchase is waiting for manager approval, switch to the manager and select Review and approve in the approver inbox.";
+const QUOTES_NEXT = "Quotes usually arrive within moments and appear under Purchase status on this page. If it then says that the purchase is waiting for approval, switch to the person named there, the manager or the owner, and select Review and approve in the approver inbox.";
 export async function inWords(data, explain, readStatus) {
   if (!data || typeof data !== "object") return data;
   let codes = data.reason_codes ?? (data.reason_code ? [data.reason_code] : []);
