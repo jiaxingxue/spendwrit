@@ -5,7 +5,11 @@ import { describe, expect, it } from "vitest";
 import { matchItem } from "../../services/supplier-kit/src/catalogue.js";
 import { CONFIGS } from "../../services/supplier-kit/src/configs.js";
 // @ts-expect-error: plain JavaScript without types.
-import { demoProblems } from "./demo.mjs";
+import { demoProblems, runDemo } from "./demo.mjs";
+// @ts-expect-error: plain JavaScript without types.
+import { recorded } from "./jev.mjs";
+// @ts-expect-error: plain JavaScript without types.
+import { prepare } from "./world.mjs";
 // @ts-expect-error: plain JavaScript without types.
 import { reportPage } from "./report.mjs";
 // @ts-expect-error: plain JavaScript without types.
@@ -106,6 +110,15 @@ describe("what isn't built", () => {
     const claims = served.filter((f) => /\bACP\b|agentic commerce protocol|\bre-?orders?\b|automatic (?:order|purchase)|open mandate/i.test(readFileSync(join(ROOT, f), "utf8")));
     expect(claims).toEqual([]);
   });
+});
+
+describe("the guided demo", () => {
+  it("gets a sure match for every quoted item, and each supplier test and the gift card end as designed", async () => {
+    const { answers } = JSON.parse(readFileSync(join(ROOT, "eval/fixtures/harness/answers.json"), "utf8")) as { answers: object };
+    const done = (await runDemo(await prepare(), recorded(answers))) as { unanswered: number }[];
+    expect(demoProblems(done, answers)).toEqual([]);
+    expect(done.map((d) => d.unanswered)).toEqual([0, 0, 0, 0]);
+  }, 60_000);
 });
 
 describe("the runner's stock", () => {

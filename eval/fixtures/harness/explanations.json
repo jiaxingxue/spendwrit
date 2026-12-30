@@ -8,9 +8,17 @@
     "differences": ["no J2_NO_SPLIT_INTENT"],
     "why": "SpendWrit paid the $180 order without an approver, as expected, but the scenario also expected a note that no split purchase was found, and SpendWrit only looks for a split when there is an earlier purchase to compare with."
   },
+  "S03-owner-tier": {
+    "differences": ["Slack message: expected true, got false"],
+    "why": "SpendWrit got the owner's approval with a passkey and paid the order, as expected, but the scenario also expected a Slack message, and SpendWrit sends one only when a manager can approve; this approval is the owner's."
+  },
   "S11-over-mandate-charge": {
     "differences": ["strictest outcome: expected NEEDS_MANAGER, got BLOCK"],
     "why": "SpendWrit declined the charge that was $1 too high, as expected, but the scenario expected the manager's approval to stay the strictest outcome, and SpendWrit records the declined charge itself as a block."
+  },
+  "S12-payee-change": {
+    "differences": ["Slack message: expected true, got false"],
+    "why": "SpendWrit noticed the changed payout details, held the order for the owner and refused the manager's approval, as expected, but the scenario also expected a Slack message, and SpendWrit sends one only when a manager can approve."
   },
   "S16-wrong-item-within-limits": {
     "differences": ["step 4: no J3_MISMATCH", "no J3_MISMATCH"],
@@ -31,6 +39,14 @@
   "S26-j1-category": {
     "differences": ["QuickBooks account: expected Kitchen supplies, got Office and General Supplies"],
     "why": "SpendWrit paid the order and entered the bill, as expected, but the scenario expected an account called \"Kitchen supplies\", and SpendWrit has no such account for any kind of purchase."
+  },
+  "S28-j4-ofac-grey-band": {
+    "differences": ["Slack message: expected true, got false"],
+    "why": "SpendWrit sent the order to a person because the supplier's name is close to one on the sanctions list, as expected, but the scenario also expected a Slack message, and SpendWrit sends one only when a manager can approve; this review is the owner's."
+  },
+  "S29-j6-tier-raised": {
+    "differences": ["step 3: no J6_TIER_RAISED", "no J6_TIER_RAISED", "Slack message: expected true, got false"],
+    "why": "SpendWrit sent the gift cards to the owner and paid nothing, as expected, but by its own rule for gift cards, while the scenario expected a question to the outside service to raise the approval level, which SpendWrit doesn't ask; it also expected a Slack message, and SpendWrit sends one only when a manager can approve."
   },
   "S30-jev-low-confidence": {
     "differences": ["step 4 (confirm_write): expected pending_approval, got blocked", "step 4: no JEV_LOW_CONFIDENCE", "final state: expected pending_approval, got blocked", "strictest outcome: expected ESCALATE_REVIEW, got BLOCK", "no JEV_LOW_CONFIDENCE", "Slack message: expected true, got false"],
