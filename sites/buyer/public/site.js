@@ -20,8 +20,9 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   // The banner, persona switch, inbox, purchase status and guided demo work even if the assistant
   // fails to load.
   const activity = mountActivityLog();
-  const purchases = mountPurchases({ onNews: (row) => activity?.note(row) });
-  const inbox = mountInbox({
+  let inbox = null; // the purchases report before it is there
+  const purchases = mountPurchases({ onNews: (row) => activity?.note(row), onOwnerWaits: (yes) => inbox?.ownerWaits(yes) });
+  inbox = mountInbox({
     onDecided: (state, request_id) => {
       activity?.add({ key: decisionKey(request_id), who: "You", what: "Decided in the approver inbox", result: state === "approved" ? "Approved" : "Denied", tone: state === "approved" ? "good" : "warn" });
       void purchases?.refresh();

@@ -18,17 +18,20 @@ type Decision = { id: string; body: unknown };
 /** A stand-in for the authority: sessions, one card and one status, with each decision recorded. */
 async function authority(page: Page, x: { card?: object; persona?: string; decide?: (route: Route, d: Decision) => Promise<void> } = {}) {
   let persona = x.persona ?? "manager";
-  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], goods: [] as Decision[], loseGoods: false, known: true, reasons: [] as string[], summary: true, quoteRounds: [] as unknown[], created: [] as (string | undefined)[], refuse: "" };
+  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], goods: [] as Decision[], loseGoods: false, known: true, reasons: [] as string[], summary: true, quoteRounds: [] as unknown[], created: [] as (string | undefined)[], refuse: "", next: "manager", run: "run_test", stuck: false, waiting: true };
   const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: NETWORK, body: JSON.stringify(body) });
   await page.context().route((u) => u.pathname.startsWith("/api/"), async (route) => {
     const request = route.request();
     const { pathname } = new URL(request.url());
     if (pathname.startsWith("/api/session")) {
-      if (request.method() === "POST") persona = request.postDataJSON()?.persona ?? persona;
+      if (pathname.endsWith("/reset")) {
+        if (state.stuck) return; // no answer, as on a phone that lost its connection
+        state.run = "run_fresh";
+      } else if (request.method() === "POST") persona = request.postDataJSON()?.persona ?? persona;
       const [actor_id, role] = ACTORS[persona]!;
-      return answer(route, { persona, actor_id, role, display_name: `${persona} (synthetic)`, demo_run: "run_test" });
+      return answer(route, { persona, actor_id, role, display_name: `${persona} (synthetic)`, demo_run: state.run });
     }
-    if (pathname === "/api/approvals") return answer(route, { items: persona === "requester" ? [] : [state.card] });
+    if (pathname === "/api/approvals") return answer(route, { items: persona === "requester" || !state.waiting ? [] : [state.card] });
     if (pathname.endsWith("/decision") && request.method() === "POST") {
       const d = { id: request.headers()["idempotency-key"]!, body: request.postDataJSON() };
       state.decisions.push(d);
@@ -49,7 +52,7 @@ async function authority(page: Page, x: { card?: object; persona?: string; decid
       if (pathname.endsWith("/purchase")) return answer(route, state.summary ? { ...summary, request_id } : {}, state.summary ? 200 : 503);
       const decided = state.decisions.some((d) => d.id === request_id);
       if (decided) return answer(route, state.known ? { request_id, known: true, state: "approved", receipt_id: "rcpt_test_0002", action: "approval_decision", updated_at: "2027-01-12T17:20:00Z" } : { request_id, known: false, state: "not_found", updated_at: "2027-01-12T17:20:00Z" });
-      return answer(route, { request_id, known: true, state: state.purchase, receipt_id: "rcpt_test_0001", action: "request_quotes", requisition_id: "req_chairs_0001", next: "manager", ...(state.reasons.length ? { reason_codes: state.reasons } : {}), updated_at: "2027-01-12T17:20:00Z" });
+      return answer(route, { request_id, known: true, state: state.purchase, receipt_id: "rcpt_test_0001", action: "request_quotes", requisition_id: "req_chairs_0001", next: state.next, ...(state.reasons.length ? { reason_codes: state.reasons } : {}), updated_at: "2027-01-12T17:20:00Z" });
     }
     if (pathname === "/api/requisitions") state.created.push(request.headers()["spendwrit-demo-test"]);
     if (pathname === "/api/requisitions" && state.refuse) return answer(route, { title: "This test can't run now; nothing was created", detail: state.refuse, reason_code: "RECEIPT_REQUEST_MISMATCH" }, 409);
@@ -140,6 +143,8 @@ test.describe("approver inbox", () => {
     await tid(page, "approval-approve").click();
     await expect(tid(page, "passkey-why")).toContainText("needs the owner's passkey");
     await expect(tid(page, "passkey-demo-note")).toContainText("It doesn't prove who you are");
+    await expect(tid(page, "passkey-hint")).toContainText("choose Windows Hello");
+    await expect(tid(page, "passkey-hint")).toContainText("turn on Passwords under AutoFill From");
     await expect(tid(page, "approval-confirm")).toBeHidden();
     expect(await fits(page)).toBe(true);
     // A device that can't check the person registers nothing, says so, and leaves the button in reach to try again.
@@ -170,6 +175,48 @@ test.describe("approver inbox", () => {
     expect(step_up).toMatchObject({ credential_id: known[0]!.credential_id, challenge_id: "chl_approve_0001" });
     await verifyAssertion(step_up.assertion, { ...known[0]!, sign_count: 0 }, asked.approve, site);
     await expect(verifyAssertion(step_up.assertion, { ...known[0]!, sign_count: 0 }, asked.register, site)).rejects.toThrow();
+  });
+
+  test("@phone once an approved card has left the waiting list, the inbox still says that it was approved and where it is", async ({ page }) => {
+    await isolate(page, [{ text: "Hello." }]);
+    const a = await authority(page);
+    await page.goto("/");
+    await tid(page, "approval-approve").click();
+    await tid(page, "approval-confirm").click();
+    await expect(tid(page, "approval-card")).toHaveAttribute("data-status", "approved");
+    a.waiting = false;
+    await tid(page, "inbox-refresh").click();
+    await expect(tid(page, "approval-card")).toHaveCount(0);
+    await expect(tid(page, "inbox-status")).toHaveText("Approved: $4,780.80 to Supplier A Office Furniture (synthetic). You can find it under “approved” in the Show list.Nothing else is waiting here.");
+    expect(await fits(page)).toBe(true);
+    a.waiting = true;
+    a.card = { ...a.card, status: "approved" };
+    await tid(page, "inbox-filter").selectOption("approved");
+    await expect(tid(page, "inbox-status")).toHaveText("1 purchase.");
+    // Said only to who decided: a manager's Show list, for one, leaves out what the owner approved.
+    a.waiting = false;
+    await tid(page, "inbox-filter").selectOption("pending");
+    await expect(tid(page, "inbox-decided")).toHaveCount(1);
+    await tid(page, "persona-switch").selectOption("owner");
+    await expect(tid(page, "inbox-status")).toHaveText("Nothing here.");
+  });
+
+  test("@phone a purchase that needs the owner: the manager is told to switch to the owner, in the inbox and under Purchase status", async ({ page }) => {
+    await isolate(page, [{ text: "Hello." }]);
+    const a = await authority(page);
+    a.waiting = false; // the authority doesn't list the owner's cards to a manager
+    a.next = "owner";
+    await page.addInitScript(([create_id, quote_id]) => { if (!sessionStorage.getItem("spendwrit.purchases")) sessionStorage.setItem("spendwrit.purchases", JSON.stringify({ run: "run_test", purchases: [{ requisition_id: "req_chairs_0001", create_id, quote_id }] })); }, [CREATE_ID, QUOTE_ID]);
+    await page.goto("/");
+    await expect(tid(page, "purchase-state")).toHaveText("Waiting for owner approval");
+    await expect(tid(page, "purchase-switch")).toContainText("switch to the owner");
+    await expect(tid(page, "inbox-owner-needed")).toContainText("Switch to the owner");
+    expect(await fits(page)).toBe(true);
+    a.waiting = true;
+    await tid(page, "persona-switch").selectOption("owner");
+    await expect(tid(page, "approval-approve")).toBeEnabled();
+    await expect(tid(page, "purchase-switch")).toHaveCount(0);
+    await expect(tid(page, "inbox-owner-needed")).toHaveCount(0);
   });
 
   test("the card says so when the other quotes can't be loaded, and still shows what the supplier signed", async ({ page }) => {
@@ -255,6 +302,34 @@ test.describe("approver inbox", () => {
     await expect(tid(page, "approval-lines")).toContainText(html);
     await expect(tid(page, "approver-inbox").locator("img, b")).toHaveCount(0);
   });
+});
+
+test("@phone Reset demo: a reset without an answer gives the button back and says what to do, and one that worked says so at the top", async ({ page }) => {
+  await isolate(page, [{ text: "Hello." }]);
+  const a = await authority(page, { persona: "requester" });
+  a.stuck = true;
+  await page.clock.install();
+  await page.goto("/");
+  await expect(tid(page, "persona-current")).toHaveAttribute("data-session", "signed");
+  await tid(page, "guided-demo-open").click();
+  await expect(tid(page, "guided-demo-reset-done")).toBeHidden();
+  const reset = tid(page, "guided-demo-reset");
+  await reset.click();
+  await expect(reset).toBeDisabled();
+  await page.clock.fastForward(13_000);
+  await expect(tid(page, "guided-demo-reset-status")).toContainText("press Reset demo again");
+  await expect(tid(page, "guided-demo-reset-status")).toBeInViewport({ ratio: 0.95 });
+  await expect(reset).toBeEnabled();
+  a.stuck = false;
+  await reset.click();
+  await expect(tid(page, "guided-demo-reset-done")).toHaveText("✓ The demo was reset. You have a fresh start: begin with step 1.");
+  await expect(tid(page, "guided-demo-reset-done")).toBeInViewport();
+  await expect(tid(page, "guided-demo-reset-done")).toBeFocused();
+  await expect(tid(page, "persona-run")).toHaveText("run_fresh");
+  expect(await fits(page)).toBe(true);
+  await page.reload();
+  await expect(tid(page, "guided-demo")).toBeVisible();
+  await expect(tid(page, "guided-demo-reset-done")).toBeHidden();
 });
 
 test("guided demo step 2: a request left without quotes gets them from one button, once, with the scripted replies", async ({ page }) => {

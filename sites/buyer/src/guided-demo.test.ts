@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain browser module without types
 import { DEMO_TESTS, demoTests } from "../public/demo-test.js";
 // @ts-expect-error plain browser module without types
-import { goodsNotNow, GUIDED_PROMPTS, mountGuidedDemo, OWNER_PROMPT, QUOTES_PROMPT, quotesNotNow, STEPS } from "../public/guided-demo.js";
+import { goodsNotNow, GUIDED_PROMPTS, mountGuidedDemo, OWNER_PROMPT, QUOTES_PROMPT, quotesNotNow, resetProblem, STEPS } from "../public/guided-demo.js";
 // @ts-expect-error plain browser module without types
 import { mountPersonaSwitch, PERSONAS } from "../public/persona.js";
 
@@ -97,7 +97,7 @@ function fakePage() {
 }
 
 const view = (persona: string, run = "run_a") => ({ persona, display_name: `${persona} (synthetic)`, demo_run: run });
-const res = (status: number, body?: unknown) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+const res = (status: number, body?: unknown) => ({ status, headers: new Headers(), text: async () => JSON.stringify(body) ?? "" });
 
 function api(handler: (c: Call) => ReturnType<typeof res> | Promise<ReturnType<typeof res>>) {
   const calls: Call[] = [];
@@ -230,6 +230,46 @@ describe("persona switch on the authority's signed session", () => {
     expect(sw.lastFailure()).toBe("network");
   });
 
+  /** Never answers; ends only when the page gives up. */
+  const hang = (init: { signal?: AbortSignal }) => new Promise<never>((_, no) => init.signal!.addEventListener("abort", () => no(new DOMException("aborted", "AbortError"))));
+
+  it("no session request waits for ever: a reset without an answer ends, keeps the persona and can be repeated", async () => {
+    const p = fakePage();
+    let stuck = true;
+    const a = api((c) => (c.path === "/api/session/reset" ? res(200, view("requester", "run_b")) : res(200, view("requester", "run_a"))));
+    const fn = (path: string, init: { method?: string; body?: string; signal?: AbortSignal } = {}) => (stuck && path === "/api/session/reset" ? hang(init) : a.fn(path, init));
+    const sw = mountPersonaSwitch({ doc: p.doc, storage: p.storage, api: fn, timeouts: { change: 10, read: 10 } });
+    await sw.ready;
+    expect(await sw.reset()).toBeNull();
+    expect(sw.lastFailure()).toBe("timeout");
+    expect(p.current).toMatchObject({ textContent: "requester", dataset: { session: "signed" } });
+    expect(p.line.textContent).toMatch(/did not answer in time/);
+    stuck = false;
+    expect(await sw.reset()).toMatchObject({ demo_run: "run_b" });
+  });
+
+  it("the first session read and a switch give up too, also when even the read afterwards hangs", async () => {
+    const p = fakePage();
+    const sw = mountPersonaSwitch({ doc: p.doc, storage: p.storage, api: (_: string, init: { signal?: AbortSignal }) => hang(init), timeouts: { change: 10, read: 10 } });
+    await sw.ready;
+    expect(p.line.textContent).toMatch(/could not be reached/);
+    expect(await sw.set("manager")).toBeNull();
+    expect(p.current).toMatchObject({ textContent: "unknown", dataset: { session: "unknown" } });
+  });
+
+  it("a reset whose answer was lost counts as done when the session already holds a fresh run, also if the switch to the requester fails", async () => {
+    const p = fakePage();
+    let run = "run_a";
+    const a = api((c) => {
+      if (c.method === "GET") return res(200, view("manager", run));
+      if (c.path === "/api/session/reset") { run = "run_b"; throw new Error("answer lost"); }
+      return res(500);
+    });
+    const sw = mountPersonaSwitch({ doc: p.doc, storage: p.storage, api: a.fn });
+    await sw.ready;
+    expect(await sw.reset()).toMatchObject({ demo_run: "run_b" });
+  });
+
   it("a failed switch whose session can't be read either shows unknown, never the choice", async () => {
     const p = fakePage();
     let gets = 0;
@@ -247,7 +287,7 @@ function fakePanel() {
   const sent: string[] = [];
   const input = { value: "", dispatchEvent: () => true };
   const send = { click: () => void sent.push(input.value) };
-  const status = { textContent: "" };
+  const status = { textContent: "", dataset: {} as Record<string, string> };
   const resetBtn = { disabled: false, addEventListener: () => {} };
   const panelEls: Record<string, unknown> = { '[data-testid="guided-demo-reset"]': resetBtn, '[data-testid="guided-demo-reset-status"]': status };
   const panel = { hidden: true, querySelector: (q: string) => panelEls[q] ?? null, querySelectorAll: () => [] };
@@ -289,6 +329,21 @@ describe("guided demo steps and reset when the persona switch fails", () => {
     expect(f.status.textContent).toBe("Reset failed: the authority answered 500. Nothing was reset; try again.");
     expect(f.storage.getItem("spendwrit.demo.done")).toBe("[1,2]");
     expect(f.resetBtn.disabled).toBe(false);
+  });
+
+  it("a reset without an answer turns the button on again, claims neither result and says what to do", async () => {
+    for (const [failure, why] of [["timeout", /no answer in time/], ["network", /could not be reached/]] as const) {
+      const f = fakePanel();
+      let reloads = 0;
+      await mountGuidedDemo({ doc: f.doc, storage: f.storage, persona: persona(failure), reload: () => void reloads++ }).reset();
+      expect(reloads).toBe(0);
+      expect(f.resetBtn.disabled).toBe(false);
+      expect(f.status.textContent).toMatch(why);
+      expect(f.status.textContent).toMatch(/not known whether the demo was reset.*press Reset demo again/);
+      expect(f.status.textContent).not.toMatch(/Nothing was reset/);
+    }
+    expect(resetProblem(429)).toMatch(/Wait a minute/);
+    expect(resetProblem(null)).toMatch(/Press Reset demo again/);
   });
 
   it("with the authority not connected (503) reset clears the steps and reloads", async () => {

@@ -11,7 +11,7 @@ import { confirmGoods, settleGoods } from "../public/goods.js";
 // @ts-expect-error plain browser module without types
 import { decide, NOTE_LABEL, readable, settle, whyNot } from "../public/inbox.js";
 // @ts-expect-error plain browser module without types
-import { NO_APPROVAL, decisionKey, describe as show, news, purchaseWrite, record, verifierLink, watchWrites, withinLimit } from "../public/purchase.js";
+import { NO_APPROVAL, decisionKey, describe as show, news, purchaseWrite, record, switchTo, verifierLink, watchWrites, withinLimit } from "../public/purchase.js";
 
 const contracts = resolve(import.meta.dirname, "../../../packages/contracts");
 const json = (file: string) => JSON.parse(readFileSync(resolve(contracts, file), "utf8"));
@@ -92,7 +92,7 @@ describe("approver inbox", () => {
     for (const d of ["approve", "deny"]) expect(whyNot(card, { ...mara, actor_id: card.gate.requester_id }, d)).toMatch(/someone else/);
     expect(whyNot(card, { actor_id: card.gate.requester_id, role: "solo_owner" }, "approve")).toBeNull();
     const passkey = { ...card, gate: { ...card.gate, step_up_required: true } };
-    expect(whyNot(passkey, mara, "approve")).toMatch(/passkey/);
+    expect(whyNot(passkey, mara, "approve")).toMatch(/passkey\. Switch to the owner/);
     expect(whyNot(passkey, mara, "deny")).toBeNull();
     const june = { actor_id: "usr_owner_june", role: "owner" };
     expect(whyNot(passkey, june, "approve")).toBeNull();
@@ -158,6 +158,15 @@ describe("purchase status", () => {
     expect(show({ state: "pending_approval", next: "owner" }).title).toBe("Waiting for owner approval");
     expect(show({ state: "pending_approval", next: "reviewer" }).title).toBe("Waiting for the owner's review");
     expect(show({ state: "denied", reason_codes: ["APPROVAL_EXPIRED"] }).title).toBe("Approval expired");
+  });
+
+  it("names whom to switch to while a purchase waits for someone else, and nobody otherwise", () => {
+    const waits = (next: string, role: string | null, state = "pending_approval") => switchTo({ state, next }, role);
+    for (const next of ["owner", "reviewer"]) for (const role of ["requester", "manager", "receiver"]) expect(waits(next, role)).toBe("owner");
+    for (const role of ["requester", "receiver"]) expect(waits("manager", role)).toBe("manager");
+    for (const [next, role] of [["manager", "manager"], ["manager", "owner"], ["owner", "owner"], ["reviewer", "owner"], ["owner", null], ["system", "requester"]] as const) expect(waits(next, role)).toBeNull();
+    expect(waits("owner", "manager", "paid")).toBeNull();
+    expect(switchTo(null, "manager")).toBeNull();
   });
 
   describe("news for the activity list", () => {
