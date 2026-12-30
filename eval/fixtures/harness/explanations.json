@@ -10,7 +10,7 @@
   },
   "S03-owner-tier": {
     "differences": ["Slack message: expected true, got false"],
-    "why": "SpendWrit got the owner's approval with a passkey and paid the order, as expected, but the scenario also expected a Slack message, and SpendWrit sends one only when a manager can approve: the owner's approvals stay in SpendWrit, because they need the passkey."
+    "why": "SpendWrit got the owner's approval with a passkey and paid the order, as expected, but the scenario also expected a Slack message, and SpendWrit sends one only when a manager can approve; this approval is the owner's."
   },
   "S11-over-mandate-charge": {
     "differences": ["strictest outcome: expected NEEDS_MANAGER, got BLOCK"],
