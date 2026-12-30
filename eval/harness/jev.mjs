@@ -39,9 +39,9 @@ export const madeUp = async (body, hash, seen) => {
  * The real service, for the recording run only (services/authority/live). Keeps the choices in `kept`; `bar` is
  * our threshold per kind. A question that got no answer goes into `failed` and is not asked, or paid for, again.
  */
-export const live = (send, key, kept, bar, failed) => async (body, hash, seen) => {
+export const live = (send, key, kept, bar, failed, asking = new Map()) => async (body, hash, seen) => {
   const kind = kindOf(body);
-  if (!kept[hash] && !failed.has(hash)) {
+  const ask = async () => {
     try {
       const res = await send("https://api.typesafe.ai/v1/systemone", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body, redirect: "manual" });
       if (res.status !== 200) throw new Error(`status ${res.status}`);
@@ -52,6 +52,11 @@ export const live = (send, key, kept, bar, failed) => async (body, hash, seen) =
     } catch (error) {
       failed.set(hash, `${kind}: ${error.message}`);
     }
+  };
+  // Three suppliers with the same item ask the same question at the same time: that is one call.
+  if (!kept[hash] && !failed.has(hash)) {
+    if (!asking.has(hash)) asking.set(hash, ask());
+    await asking.get(hash);
   }
   seen.push({ kind, hash, answered: hash in kept });
   return kept[hash] ? { status: 200, json: reply(body, kept[hash].answers) } : { status: 503, json: {} };

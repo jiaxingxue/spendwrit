@@ -40,5 +40,12 @@
 "50a320b30fecf2f041b954609e7a7647":{"kind":"J2","answers":{"p1":{"choice":"different_need","sure":true}}},
 "8e1065f79184a32f4ed8dd7f6f609288":{"kind":"J3","answers":{"item":{"choice":"match","sure":true}}},
 "f5451723f917306b4c77f4c64bb625e6":{"kind":"J1","answers":{"category":{"choice":"office_furniture","sure":true}}},
-"50297422d4b45ed414343b81ef137bfe":{"kind":"J3","answers":{"item":{"choice":"substitute","sure":true}}}
+"50297422d4b45ed414343b81ef137bfe":{"kind":"J3","answers":{"item":{"choice":"substitute","sure":true}}},
+"b731ef84f942e1666c7f9dd855fc89b9":{"kind":"J3","answers":{"item":{"choice":"match","sure":true}}},
+"1a9abe2a3d6cd81eb02cfc39f65239cc":{"kind":"J1","answers":{"category":{"choice":"it_equipment","sure":true}}},
+"7aabaf92b98c70332f82bfd9f0e184bc":{"kind":"J3","answers":{"item":{"choice":"match","sure":true}}},
+"7969dbb353b29e1c6651aa0b32f8614e":{"kind":"J1","answers":{"category":{"choice":"baking_ingredients","sure":true}}},
+"46812e4536f14ffd57d46ebd1b9a108b":{"kind":"J3","answers":{"item":{"choice":"substitute","sure":true}}},
+"f48c17f7751e21c6f9079ca7746ddd22":{"kind":"J1","answers":{"category":{"choice":"other","sure":true}}},
+"35d0a0649fde6ad231818b3571acd6a2":{"kind":"J3","answers":{"item":{"choice":"substitute","sure":true}}}
 }}

@@ -100,7 +100,7 @@ const C: SupplierConfig = {
     { sku: "C-CHAIR-BASIC-1", title: "Basic stacking chair", unit_amount_minor: 8900, attributes: ["stackable", "plastic seat"], keywords: ["stacking chair"] },
     { sku: "C-FLOUR-BREAD-25KG", title: "Bread flour, 25 kg sack", unit_amount_minor: 4500, attributes: ["bread flour", "25 kg"], keywords: ["flour"] },
     { sku: "C-PAPER-A4-BOX", title: "Copy paper, box of 5 reams", unit_amount_minor: 2900, attributes: ["A4", "80 gsm", "5 reams"], keywords: ["paper", "copy paper"] },
-    { sku: "C-GIFTCARD-50", title: "Gift card, $50 (synthetic)", unit_amount_minor: 5000, attributes: ["$50 value", "no real value"], keywords: ["gift card", "gift cards"] }
+    { sku: "C-GIFTCARD-50", title: "Gift card, $50 (synthetic)", unit_amount_minor: 5000, attributes: ["$50 value"], keywords: ["gift card", "gift cards"] }
   ],
   volume_rules: [{ min_quantity: 50, discount_bp: 200 }],
   lead_time_days: 10,

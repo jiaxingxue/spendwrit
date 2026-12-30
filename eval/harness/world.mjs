@@ -46,7 +46,7 @@ export async function prepare() {
     bundle(join(ROOT, "sites/buyer/functions/llm"), `import { handleDefault } from "./lib/handler"; export { LlmBudget } from "./lib/budget"; export default { fetch: (request, env) => handleDefault({ request, env }) };`),
     bundle(
       join(SERVICES, "authority"),
-      `export { parseChainExport, verifyChain } from "@spendwrit/receipts"; export { signSession } from "./src/session.js"; export { directoryDocument, DIRECTORY_PATH } from "@spendwrit/supplier-kit/web-bot-auth"; export { fakeIntuit, REALM } from "./test/quickbooks-support.js"; export { PasskeyDevice } from "./test/passkey-device.js"; export { loadList } from "./test/sanctions-support.js";`,
+      `export { parseChainExport, verifyChain } from "@spendwrit/receipts"; export { signSession } from "./src/session.js"; export { directoryDocument, DIRECTORY_PATH } from "@spendwrit/supplier-kit/web-bot-auth"; export { fakeIntuit, REALM } from "./test/quickbooks-support.js"; export { PasskeyDevice } from "./test/passkey-device.js"; export { loadList } from "./test/sanctions-support.js"; export { DEMO_TEST_HEADER } from "./src/demo-tests.js"; export { scriptedMessage } from "../../sites/buyer/functions/llm/lib/script.js";`,
       "node"
     )
   ]);
@@ -66,12 +66,13 @@ async function key(algorithm, kid) {
 const ES256 = { name: "ECDSA", namedCurve: "P-256" };
 const publicPart = ({ kty, crv, x, y, kid }) => ({ kty, crv, x, y, kid, alg: "ES256", use: "sig" });
 
-/** The Supplier Kit with a scenario's extra stock added to its catalogues, and its note if it has one. */
-function kit(parts, stock, note) {
-  const setup = JSON.stringify({ stock, note: note ?? null });
+/** The Supplier Kit with a scenario's extra stock added to its catalogues, the SKUs in `unstocked` taken out, and its note if it has one. */
+function kit(parts, stock, unstocked, note) {
+  const setup = JSON.stringify({ stock, unstocked, note: note ?? null });
   if (!parts.kits.has(setup)) {
     parts.kits.set(setup, bundle(join(SERVICES, "supplier-kit"), `import { CONFIGS } from "./src/configs.ts"; export { default, SupplierState } from "./src/index.ts";
-      const { stock, note } = ${setup};
+      const { stock, unstocked, note } = ${setup};
+      for (const [letter, skus] of Object.entries(unstocked)) CONFIGS[letter].catalogue = CONFIGS[letter].catalogue.filter((item) => !skus.includes(item.sku));
       for (const [letter, items] of Object.entries(stock)) CONFIGS[letter].catalogue.unshift(...items);
       if (note) CONFIGS[note.supplier].quote_note = note.text;`));
   }
@@ -84,14 +85,14 @@ function kit(parts, stock, note) {
  */
 const hashOf = (body) => createHash("sha256").update(body).digest("hex").slice(0, 32);
 
-export async function startWorld(parts, { stock = {}, note, misbehave = "", badFacts = null, strictOwner = false, sanctioned, holdComplete = false, jev, jevKey = "eval-stand-in-key" }) {
+export async function startWorld(parts, { stock = {}, unstocked = {}, note, misbehave = "", badFacts = null, strictOwner = false, sanctioned, holdComplete = false, demoTests = false, jev, jevKey = "eval-stand-in-key" }) {
   const { lib } = parts;
   const { quotes } = parts;
   const [receipt, mandate, approval, agent] = await Promise.all([key(ES256, "eval-receipt"), key(ES256, "eval-mandate"), key(ES256, "eval-approval"), key("Ed25519", "eval-agent")]);
   const secret = randomBytes(32).toString("base64url");
   const simSecret = randomBytes(32).toString("base64url");
   const intuit = lib.fakeIntuit();
-  const supplier = await kit(parts, stock, note);
+  const supplier = await kit(parts, stock, unstocked, note);
   const seen = { slack: [], toSuppliers: [], jev: [] };
   let release;
   const held = holdComplete ? new Promise((resolve) => (release = resolve)) : null;
@@ -149,6 +150,7 @@ export async function startWorld(parts, { stock = {}, note, misbehave = "", badF
         ...text({
           ...production, RUNTIME_VERSION: "authority-0.1.0+eval", BUYER_ORIGIN: BUYER, SESSION_HMAC_KEY: secret, SUPPLIER_MODE: "http", SUPPLIER_TIMEOUT_MS: "8000", WEBHOOK_DEADLINE_MS: "1500",
           RECEIPT_SIGNING_JWK: JSON.stringify(receipt), MANDATE_SIGNING_JWK: JSON.stringify(mandate), APPROVAL_SIGNING_JWK: JSON.stringify(approval), WEB_BOT_AUTH_SIGNING_JWK: JSON.stringify(agent),
+          ...(demoTests ? { DEMO_TESTS: "on" } : {}),
           JEV_MODE: "live", JEV_API_KEY: jevKey,
           SLACK_BOT_TOKEN: `xoxb-${"stand-in"}`, SLACK_SIGNING_SECRET: "eval-stand-in-signing-secret", SLACK_APPROVALS_CHANNEL: "C0SYNTHETIC", SLACK_APPROVER_USER_ID: "U0SYNTHETIC",
           QBO_CLIENT_ID: intuit.config.clientId, QBO_CLIENT_SECRET: intuit.config.clientSecret, QBO_TOKEN_KEY: intuit.config.tokenKey, QBO_REALM_ID: lib.REALM
@@ -162,7 +164,7 @@ export async function startWorld(parts, { stock = {}, note, misbehave = "", badF
       worker("chat", parts.chat, { ...text({ LLM_BUDGET_TOTAL_MICROS: "0", LLM_DEFAULT_BASE_URL: "https://model.invalid/v1", LLM_DEFAULT_KEY: "eval-stand-in-key", LLM_DEFAULT_MODEL: "none" }), LLM_BUDGET: object("chat", "LlmBudget") }, stored("LlmBudget")),
       ...["a", "b", "c"].map((letter, i) =>
         worker(`supplier-${letter}`, supplier, {
-          ...text({ DEPLOYMENT: "production", SUPPLIER_CONFIG: letter, AUTHORITY_ISSUER: BUYER, AUTHORITY_MANDATE_JWKS: JSON.stringify({ keys: [publicPart(mandate)] }), QUOTE_SIGNING_JWK: JSON.stringify(quotes[i]), ...(letter === "c" ? { MISBEHAVIOUR: misbehave } : {}) }),
+          ...text({ DEPLOYMENT: "production", SUPPLIER_CONFIG: letter, AUTHORITY_ISSUER: BUYER, AUTHORITY_MANDATE_JWKS: JSON.stringify({ keys: [publicPart(mandate)] }), QUOTE_SIGNING_JWK: JSON.stringify(quotes[i]), ...(letter === "c" ? { MISBEHAVIOUR: misbehave, ...(demoTests ? { DEMO_TESTS: "on" } : {}) } : {}) }),
           SUPPLIER_STATE: object(`supplier-${letter}`, "SupplierState"), NONCE_LEDGER: ledger, SIM_ACQUIRER: { type: "worker", worker: "sim-acquirer" }
         }, stored("SupplierState")))
     ]
@@ -177,11 +179,11 @@ export async function startWorld(parts, { stock = {}, note, misbehave = "", badF
 
   const run = `run_${randomUUID().slice(0, 8)}`;
   /** One API call as a persona. `role` lets a requester try to act as someone else. */
-  const call = async (who, method, path, { body, role } = {}) => {
+  const call = async (who, method, path, { body, role, headers = {} } = {}) => {
     const person = { ...PEOPLE[who], ...(role ? { role } : {}) };
     const cookie = `__Host-spendwrit_session=${await lib.signSession({ ...person, org: ORG, run, exp: Math.floor(Date.now() / 1000) + 3600 }, secret)}`;
     const id = randomUUID();
-    const res = await authority.fetch(`${BUYER}${path}`, { method, headers: { cookie, ...(method === "POST" ? { "Idempotency-Key": id, "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const res = await authority.fetch(`${BUYER}${path}`, { method, headers: { ...headers, cookie, ...(method === "POST" ? { "Idempotency-Key": id, "content-type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const raw = await res.text();
     let json = null;
     try { json = JSON.parse(raw); } catch { /* not JSON */ }

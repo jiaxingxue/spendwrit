@@ -32,7 +32,7 @@ export async function runScenario(parts, scenario, plan, needBy, jev, jevKey) {
   const { setup = {}, expected } = scenario;
   const note = setup.faults?.supplier_note;
   const world = await startWorld(parts, {
-    jev, jevKey, stock: stockItems(plan.stock), misbehave: plan.misbehave, strictOwner: setup.strict_owner, sanctioned: plan.sanctioned,
+    jev, jevKey, stock: stockItems(plan.stock), unstocked: plan.unstocked, misbehave: plan.misbehave, strictOwner: setup.strict_owner, sanctioned: plan.sanctioned,
     ...(note ? { note: { supplier: note.supplier.slice(-1), text: note.text } } : {}),
     ...(setup.faults?.agentfacts?.fault === "bad_signature" ? { badFacts: setup.faults.agentfacts.supplier.slice(-1) } : {}),
     holdComplete: scenario.steps.some((s) => s.action === "toggle_kill_switch")
@@ -108,12 +108,14 @@ export async function runScenario(parts, scenario, plan, needBy, jev, jevKey) {
     },
     approve: async (step) => {
       const as = step.args?.as_role;
-      const [card] = (await world.call(step.persona === "requester" ? "manager" : step.persona, "GET", "/api/approvals")).json?.items ?? [];
+      // The card may be in someone else's inbox: the step then tries to decide what isn't theirs to decide.
+      const inbox = async (who) => (await world.call(who, "GET", "/api/approvals")).json?.items?.[0];
+      const card = (await inbox(step.persona === "requester" ? "manager" : step.persona)) ?? (await inbox("owner"));
       if (!card) { wrong.push("approval: there was no card to decide"); return { state: (await status()).state }; }
       const step_up = device && (await device.answer((await world.call(step.persona, "GET", `/api/approvals/${card.card_id}/step-up-challenge`)).json));
       const res = await world.call(step.persona, "POST", `/api/approvals/${card.card_id}/decision`, { role: as, body: { decision: "approve", decision_digest: card.gate.decision_digest, ...(step_up ? { step_up } : {}) } });
       add(res.json);
-      if (res.status === 403) outcomes.push("BLOCK"); // a refused approval counts as BLOCK (eval/README.md)
+      if (res.status === 403 && step.persona === "requester") outcomes.push("BLOCK"); // a refused self-approval counts as BLOCK (eval/README.md)
       if (res.status !== 201) return { state: (await status()).state };
       // The purchase goes on by itself, so "approved" is what the approval answered.
       if (step.expect?.status === "approved") return { state: res.json.state };
