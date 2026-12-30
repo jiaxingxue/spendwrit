@@ -6,6 +6,9 @@
 - **28 Dec, Otari test of Supplier B's own chat: passed on the live site**, with Chris's own key and `alibaba/qwen3.8-flash`. It named only the ProSeat 9 (B-SEAT-PRO-9), $262.00 list price, 5-year warranty, with no error.
 - **28 Dec, owner's passkey (PR 90): passed on the preview**, on Chris's Windows PC (Edge, Windows Hello) and iPhone (Apple's Passwords app). The $5,976.00 purchase was paid and verified on both. On the PC all 14 receipts passed, "with a passkey", and cancelling said that nothing was approved. On the iPhone, Passwords first had to be turned on under AutoFill From in Settings.
 
+## Evaluation
+- **30 Dec, 30 scenarios at 72d7780, in our harness:** 25 ran, five times each. 10 matched exactly, 13 did not, 4 not built, 3 not run. No wrong payment in the 23 with a result; 6 of them made a payment. Every result and reason: `sites/buyer/public/evaluation.html` (live with the next production deploy).
+
 ## Done since last update (Day 3)
 - All Day 1 and Day 2 PRs merged: contracts #2, claim-check #3, scenarios #6, WS11 tests #7 and #8, policy guard #11, mandates #12.
 - tier-b gate fixed (#13). GitHub doesn't cancel a run waiting at an environment approval, so the gate's concurrency group queued every new push behind it. Stale gate runs are now force-cancelled after each update.
