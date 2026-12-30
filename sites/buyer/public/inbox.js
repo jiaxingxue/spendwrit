@@ -43,7 +43,7 @@ export function whyNot(card, persona, decision) {
   if (card.gate.requester_id === persona?.actor_id && persona.role !== "solo_owner") return "You asked for this purchase, so someone else has to decide it.";
   if (decision === "approve" && card.gate.step_up_required && persona?.role !== "owner") return persona?.role === "solo_owner"
     ? "Approving your own purchase needs a waiting time as well as a passkey, which this sandbox does not offer. You can still deny it."
-    : "Only the owner can approve this one, with a passkey.";
+    : "This purchase needs the owner, with a passkey. Switch to the owner under “Acting as” at the top of the page to approve it.";
   if (decision === "approve" && card.gate.reason_codes?.includes("PAYEE_CHANGE_HOLD") && !card.payout_change) return "The supplier's payout details changed, and this card doesn't show the new ones, so the change can't be confirmed here. You can still deny it.";
   return null;
 }
@@ -135,7 +135,7 @@ function facts(card, purchase) {
 }
 
 /**
- * Wire the inbox. Returns { setPersona(view), refresh(), focus() }, or null when the page has none.
+ * Wire the inbox. Returns { setPersona(view), refresh(), focus(), ownerWaits(yes) }, or null when the page has none.
  *
  * :param onDecided: Called with the state and the purchase's request ID after a decision is known, so the purchase status can catch up.
  */
@@ -152,6 +152,9 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
   const busy = new Set(); // cards being confirmed or sent: a quiet refresh waits for them
   const sent = new Map(); // card → its item, while a sent decision has no known result: kept through every redraw
   let drawn = "";
+  let caption = { text: "" }; // the line above the cards; `count` is set while it is about the waiting ones
+  let decided = null; // the last decision made here, said to who made it until the next one: its card leaves the waiting list
+  let ownerWaiting = false; // a purchase of this tab waits for the owner, and the manager's list leaves it out
 
   function cardItem(card, purchase) {
     if (!readable(card)) return el("li", { class: "approval-card", "data-testid": "approval-card-unreadable" }, "This card is missing details an approver needs, so it can't be decided here.");
@@ -163,11 +166,13 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     if (card.status !== "pending") return item;
 
     const say = (tone, ...text) => { result.dataset.tone = tone; result.replaceChildren(el("p", {}, ...text)); };
+    const decider = persona?.actor_id;
     const finish = (state) => {
       item.dataset.status = state;
       item.querySelector("h3").textContent = STATUS[state];
       actions.replaceChildren();
       say(state === "approved" ? "good" : "plain", state === "approved" ? "Approved. The authority now does the checkout; follow it under Purchase status." : "Denied. Nothing will be bought.");
+      decided = { state, by: decider, amount: money(card.signed_fields.amount), payee: card.signed_fields.payee.name };
       onDecided(state, card.request_id);
     };
 
@@ -219,6 +224,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       box.replaceChildren(
         el("p", { "data-testid": "passkey-why" }, known ? "This approval needs the owner's passkey. Your device asks for your fingerprint, face or PIN, and signs this supplier, these items, this amount and this quote. The signature counts once." : "This approval needs the owner's passkey. This demo run has none yet, so first set one up on this device."),
         el("p", { class: "note", "data-testid": "passkey-demo-note" }, "This shows the step. It doesn't prove who you are: any visitor can register their own device for their own demo run. Your fingerprint, face or PIN stays on your device, and we keep only a public key. Your device lists the passkey as SpendWrit demo, and you can delete it there afterwards."),
+        el("p", { class: "note", "data-testid": "passkey-hint" }, el("strong", {}, "On Windows"), ", choose Windows Hello when you are asked where to save the passkey. ", el("strong", {}, "On an iPhone"), ", if it can't save the passkey, open Settings, find AutoFill & Passwords, turn on Passwords under AutoFill From, and try again."),
         ...(options.ok ? [el("div", { class: "card-buttons" }, setUp)] : []));
       if (!options.ok && !known) note([problem, options.reason].filter(Boolean).join(" "), "bad");
       if (known) ready(question.body);
@@ -297,7 +303,16 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     return item;
   }
 
-  const show = (text, items = []) => { drawn = ""; line.textContent = text; list.replaceChildren(...items); };
+  function tell() {
+    const { text, count } = caption;
+    const about = count === undefined || decided?.by !== persona?.actor_id ? null : decided; // another persona's Show list may not have it
+    const parts = [
+      about ? el("strong", { "data-testid": "inbox-decided", "data-tone": about.state === "approved" ? "good" : "plain" }, `${STATUS[about.state]}: ${about.amount} to `, theirs(about.payee), `. You can find it under “${about.state}” in the Show list.`) : null,
+      count !== undefined && ownerWaiting && persona?.role === "manager" ? el("strong", { "data-testid": "inbox-owner-needed", "data-tone": "warn" }, "A purchase is waiting for the owner. The manager can't approve it. Switch to the owner under “Acting as” at the top of the page.") : null,
+    ].filter(Boolean);
+    line.replaceChildren(...parts, count === 0 && parts.length ? (about ? "Nothing else is waiting here." : "Nothing is waiting for the manager.") : text);
+  }
+  const show = (text, items = [], count = undefined) => { drawn = ""; caption = { text, count }; tell(); list.replaceChildren(...items); };
 
   /** Someone is confirming a card or a decision is being sent. One with no known result is kept through a redraw. */
   const inUse = () => [...busy].some((id) => !sent.has(id));
@@ -327,7 +342,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     for (const id of sent.keys()) busy.add(id);
     const others = items.map((card, i) => [card, purchases[i]]).filter(([card]) => !sent.has(card?.card_id));
     const count = others.length + sent.size;
-    show(count === 0 ? "Nothing here." : `${count} purchase${count === 1 ? "" : "s"}.`, [...sent.values(), ...others.map(([card, purchase]) => cardItem(card, purchase))]);
+    show(count === 0 ? "Nothing here." : `${count} purchase${count === 1 ? "" : "s"}.`, [...sent.values(), ...others.map(([card, purchase]) => cardItem(card, purchase))], (filter?.value ?? "pending") === "pending" ? count : undefined);
     drawn = now;
   }
 
@@ -339,10 +354,15 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     refresh,
     setPersona(view) {
       // Another run, or this one was reset. No session at all (null) says nothing about the run.
-      if (view && run !== null && view.demo_run !== run) sent.clear();
+      if (view && run !== null && view.demo_run !== run) { sent.clear(); decided = null; }
       if (view) run = view.demo_run;
       persona = view;
       return refresh();
+    },
+    ownerWaits(yes) {
+      if (yes === ownerWaiting) return;
+      ownerWaiting = yes;
+      if (caption.count !== undefined) tell();
     },
     focus() { const h = root.querySelector("h2"); h?.scrollIntoView({ block: "start" }); h?.focus(); },
   };

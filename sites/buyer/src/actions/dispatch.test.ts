@@ -143,7 +143,7 @@ describe("site-action dispatch", () => {
 
     it("after quotes were requested, says where they appear and what comes next, and claims no result", async () => {
       const result = await run("request_quotes", { requisition_id: "req_2", supplier_ids: ["spendwrit-supplier-a"] }, async () => json(202, { ...blocked, action: "request_quotes", state: "quotes_requested" }));
-      expect(result.what_the_visitor_can_do).toMatch(/within moments.*Purchase status.*If it then says.*switch to the manager/);
+      expect(result.what_the_visitor_can_do).toMatch(/within moments.*Purchase status.*If it then says.*switch to the person named there, the manager or the owner,/);
       expect(result.why_in_plain_words).toBeUndefined();
     });
 

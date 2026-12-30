@@ -75,7 +75,7 @@ const quotesText = (id: string) => `Request binding quotes for ${id} from all th
 // True whatever the result was: sent, declined in the write dialog, refused or unclear.
 const QUOTES_DONE = "The quote step has finished; its result is shown above, including the reason if no quotes were requested.";
 /** Holds whether or not the quotes were requested, and whatever the suppliers answer. */
-const QUOTES_NEXT = "Requested quotes usually arrive within moments and appear under Purchase status. If it then says the purchase is waiting for manager approval, switch to the manager and select Review and approve.";
+const QUOTES_NEXT = "Requested quotes usually arrive within moments and appear under Purchase status. If it then says that the purchase is waiting for approval, switch to the person named there, the manager or the owner, and select Review and approve.";
 const ASK_QUOTES = new RegExp(`Request binding quotes for (${REQ_ID}) from all three suppliers\\.`);
 
 /**
