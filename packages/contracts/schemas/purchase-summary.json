@@ -99,6 +99,10 @@
       "minLength": 1,
       "maxLength": 80
     },
+    "sanctions_list": {
+      "description": "The sanctions list the chosen supplier's name was compared with, as on its signed receipt. With no chosen supplier: the list behind the quotes, with the entries of one that is not clear. Absent for purchases from before the check existed.",
+      "$ref": "receipt.json#/properties/sanctions_list"
+    },
     "contract_version": {
       "$ref": "common.json#/$defs/contract_version"
     },

@@ -15,7 +15,7 @@ Deterministic purchase policy for the authority service. It takes a `PolicyInput
 | Open mandate envelope (autonomous): per-order and period caps | `OPEN_MANDATE_WITHIN_ENVELOPE` (APPROVE), `OPEN_MANDATE_OUTSIDE_ENVELOPE` (NEEDS_OWNER) | TS; Cedar `open-mandate-path` is the permit |
 | Three quotes above $2,500 (on the aggregate total) | `QUOTES_THREE_REQUIRED` (info, precheck), `QUOTES_INSUFFICIENT` (BLOCK, award and later) | TS |
 | Verified vendor (from award on, a payee must be present) | `VENDOR_VERIFIED` (info), `VENDOR_UNVERIFIED` (BLOCK), `VENDOR_AGENTFACTS_INVALID` (BLOCK) | Cedar `vendor-unverified`, `vendor-agentfacts-invalid`; info code in TS |
-| OFAC snapshot result | `OFAC_CLEAR` (info), `OFAC_GREY_BAND` (ESCALATE_REVIEW), `OFAC_MATCH` (BLOCK) | Cedar `ofac-match`; others in TS |
+| OFAC snapshot result | `OFAC_CLEAR` (info), `OFAC_GREY_BAND` and `OFAC_LIST_UNAVAILABLE` (ESCALATE_REVIEW), `OFAC_MATCH` (BLOCK) | Cedar `ofac-match`; others in TS |
 | Separation of duties: requester ≠ approver ≠ receiver (a solo owner is exempt in solo mode) | `SOD_SELF_APPROVAL`, `SOD_RECEIVER_CONFLICT` (BLOCK) | Cedar `sod-self-approval`, `sod-receiver-conflict` |
 | Aggregated split: per org, payee and category, across sessions, agents and requesters, 14 days; the aggregate crosses a DoA tier or the quote threshold that the single request doesn't | `SPLIT_AGGREGATED` (BLOCK) + `linked_request_ids` | TS (`split.ts`) |
 | Payee or bank-detail change | `PAYEE_CHANGE_HOLD` (ESCALATE_REVIEW) until confirmed out of band; a passkey step-up either way | TS |

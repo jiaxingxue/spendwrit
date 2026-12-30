@@ -68,8 +68,11 @@ export interface OrgFlags {
 
 export interface VendorRow {
   merchant_id: string;
+  /** The registered name: what the sanctions check compares. */
+  name: string;
   verified: boolean;
   agentfacts_valid: boolean;
+  /** A result set by hand. The stricter of this and the sanctions list counts (service.ts). */
   ofac: "clear" | "grey_band" | "match";
   payout_details_changed: boolean;
 }
@@ -358,7 +361,7 @@ export class Store {
 
   async vendor(merchant_id: string): Promise<VendorRow | null> {
     const r = await this.db.prepare("SELECT * FROM vendors WHERE merchant_id = ?").bind(merchant_id).first<Raw>();
-    return r ? { merchant_id, verified: r.verified === 1, agentfacts_valid: r.agentfacts_valid === 1, ofac: r.ofac as VendorRow["ofac"], payout_details_changed: r.payout_details_changed === 1 } : null;
+    return r ? { merchant_id, name: r.name as string, verified: r.verified === 1, agentfacts_valid: r.agentfacts_valid === 1, ofac: r.ofac as VendorRow["ofac"], payout_details_changed: r.payout_details_changed === 1 } : null;
   }
 
   async priceReference(category: Category): Promise<PriceReference | null> {

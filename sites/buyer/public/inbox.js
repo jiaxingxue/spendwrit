@@ -12,7 +12,7 @@
 // card alone, and the answer goes with the decision.
 /* global document, fetch, crypto, setInterval, setTimeout */
 import { el, money, readStatus, requestJson, when } from "./dom.js";
-import { chosenQuote, codeList, day, quotesTable, readPurchase, reasonsList } from "./quotes.js";
+import { chosenQuote, codeList, day, quotesTable, readPurchase, reasonsList, sanctionsNote } from "./quotes.js";
 import { answer as answerWithPasskey, askAbout, askToRegister, passkeyProblem, passkeysWork, register } from "./passkey.js";
 import { outcomeText, personText } from "./reasons.js";
 
@@ -102,6 +102,7 @@ function facts(card, purchase) {
       field("Why", reasonsList(g.reason_codes, "approval-reasons") ?? "No reason was recorded."),
       field("Requested by", el("span", { "data-testid": "approval-requester" }, personText(g.requester_id))),
       field("Decide before", when(card.expires_at))),
+    sanctionsNote(purchase),
     ...(purchase ? [quotesTable(purchase), el("p", { class: "note", "data-testid": "approval-scope" }, "The date needed and the other quotes are background. You approve only the supplier, items and amount that the supplier signed.")] : [el("p", { class: "note", "data-testid": "approval-no-quotes" }, "The other quotes and the date needed could not be loaded. Select Refresh to try again before you decide.")]),
     el("details", { class: "card-note", "data-testid": "approval-note" }, el("summary", {}, NOTE_LABEL), el("p", {}, theirs(String(card.agent_note?.text ?? "") || "The agent left no note."))),
     el("details", { class: "card-note", "data-testid": "approval-details" }, el("summary", {}, "Details"),

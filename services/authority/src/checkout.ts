@@ -19,6 +19,9 @@
  *   - Suppliers, mandates and cards see the quote round's request ID only. The ID that created the
  *     purchase opens its receipt chain without a session, so it never leaves here.
  *
+ * The supplier's name is compared with the sanctions list again at the same two moments. A match, or a
+ * doubt that nobody was shown before approving, stops the purchase.
+ *
  * An award within the requester's limit (allowance.ts) needs nobody's approval. Its mandate says so
  * and points to the signed policy receipt instead of an approver, and the rules run again right
  * before it is issued: if they would now ask for anyone's approval, nothing is bought.
@@ -33,6 +36,7 @@ import type { D1PreparedStatementLike } from "./d1.js";
 import type { IdSource } from "./ids.js";
 import { MandateStore } from "./mandates.js";
 import type { ReceiptLog, ReceiptScope } from "./receipts.js";
+import { OFAC_CODE, sanctionsCheck, unseenEntries, type Screening } from "./sanctions.js";
 import type { SigningKeys } from "./signing-keys.js";
 import type { Next, RequestRow, Store } from "./store.js";
 import type { CheckoutClient, CheckoutReply } from "./suppliers.js";
@@ -45,6 +49,7 @@ const MIN_LIFETIME_SECONDS = 60;
 const DECISION_WAIT_MS = [50, 100, 200, 400, 800];
 /** Opening and reading a checkout move no money: a short wait leaves room for the call that does. */
 const SHORT_CALL_MS = 5000;
+const ON_LIST = "vendor.sanctions_list";
 const HANDLER = "com.spendwrit.issuing_card";
 const HANDLER_ID = /^spendwrit_issuing_card_[a-z0-9_]{1,32}$/;
 const ORDER_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -65,6 +70,8 @@ export interface CheckoutDeps {
   supplierTimeoutMs: number;
   /** The award's rules again, for a purchase nobody approved (AuthorityService.evaluateAllowance). */
   evaluateAllowance: (requisition_id: string) => Promise<PolicyOutcome>;
+  /** What the sanctions list says about the supplier now (AuthorityService.screenSupplier). */
+  screenSupplier: (supplier: Supplier) => Promise<Screening>;
   /**
    * The nonce ledger suppliers read. The webhook's D1 transaction is what consumes a nonce; this
    * copies the result so a supplier refuses a used mandate before it asks for money.
@@ -120,6 +127,7 @@ interface Purchase {
   total: Money;
   versions: ReceiptDraft["versions"];
   basis: Basis;
+  sanctions?: Screening;
   session_id?: string;
   mandate?: { id: `mdc_${string}`; nonce: string; expires_at: number };
   card?: MintedCard;
@@ -277,6 +285,10 @@ export class Checkout {
     if (await this.deps.payments.store.killSwitchActive(p.scope.org_id, p.scope.demo_run)) throw new Refused("checkout.kill_switch", "the kill switch is on", ["KILL_SWITCH_ACTIVE"]);
     const approved = "approver_signature_ref" in p.basis;
     if (Date.parse(p.deal.expires_at) <= this.deps.now()) throw new Refused("checkout.approval_valid", "the approval or the supplier's quote has expired", [approved ? "APPROVAL_EXPIRED" : "QUOTE_EXPIRED"]);
+    p.sanctions = await this.deps.screenSupplier(p.payee);
+    const { result } = p.sanctions;
+    if (result === "grey_band") await this.deps.receipts.flush(p.scope);
+    if (result === "match" || (result !== "clear" && !p.deal.reason_codes.includes(OFAC_CODE[result])) || ("approver_signature_ref" in p.basis && (await unseenEntries(this.deps.store.db, p.sanctions, { receipt_id: p.basis.approver_signature_ref.receipt_id })))) throw new Refused(ON_LIST, `the sanctions list no longer clears this supplier: ${result}`, [OFAC_CODE[result]]);
     if (approved) return;
     const rules = await this.deps.evaluateAllowance(p.deal.requisition_id);
     if (rules.outcome !== "APPROVE_WITHIN_LIMIT") throw new Refused(WITHIN_LIMIT.check, "the rules now ask for an approval, or refuse", rules.reason_codes.filter((c) => RAISES.has(c)));
@@ -358,7 +370,7 @@ export class Checkout {
         at
       }),
       this.#receipt(p, "checkout_signed", at, { checks: [{ check: "checkout.supplier_signature", result: "pass" }, { check: "checkout.equals_award", result: "pass" }] }, { select: "SELECT 1 FROM mandates WHERE mandate_id = ?", values: [mandate_id] }),
-      this.#receipt(p, "mandate_issued", at, { subject: { mandate_id }, checks: [{ check: "mandate.kill_switch", result: "pass" }, "policy_receipt_id" in p.basis ? { ...WITHIN_LIMIT } : { check: "mandate.approval_valid", result: "pass" }], approved_action_digest: digest }, { select: "SELECT 1 FROM mandates WHERE mandate_id = ?", values: [mandate_id] })
+      this.#receipt(p, "mandate_issued", at, { subject: { mandate_id }, checks: [{ check: "mandate.kill_switch", result: "pass" }, "policy_receipt_id" in p.basis ? { ...WITHIN_LIMIT } : { check: "mandate.approval_valid", result: "pass" }, ...(p.sanctions ? [sanctionsCheck(p.sanctions.result)] : [])], ...(p.sanctions ? { sanctions_list: p.sanctions.list } : {}), approved_action_digest: digest }, { select: "SELECT 1 FROM mandates WHERE mandate_id = ?", values: [mandate_id] })
     ]);
     if (!changed(inserted)) {
       await this.#allowed(p);
@@ -453,7 +465,7 @@ export class Checkout {
     const check = refused ? refused.check : end instanceof Unknown ? end.check : "checkout.run";
     const reasons: readonly ReasonCode[] = refused ? refused.reasons : ["OUTCOME_UNKNOWN"];
     // The contract has no event for a purchase that stopped: checkout_signed with the failed check says where.
-    const receipt = this.#receipt(p, refused ? "checkout_signed" : "outcome_unknown", at, { ...(p.mandate ? { subject: { mandate_id: p.mandate.id } } : {}), checks: [fail(check, reasons[0])], reason_codes: [...reasons], ...(refused ? { outcome: "BLOCK" as const } : {}) }, this.#pending(p));
+    const receipt = this.#receipt(p, refused ? "checkout_signed" : "outcome_unknown", at, { ...(p.mandate ? { subject: { mandate_id: p.mandate.id } } : {}), checks: [fail(check, reasons[0])], ...(check === ON_LIST && p.sanctions ? { sanctions_list: p.sanctions.list } : {}), reason_codes: [...reasons], ...(refused ? { outcome: "BLOCK" as const } : {}) }, this.#pending(p));
     const results = await this.deps.store.db.batch([
       receipt,
       // Not bought: it stops counting as spend. Unknown keeps counting if it may have been paid.

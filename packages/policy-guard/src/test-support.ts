@@ -116,7 +116,7 @@ export const arbPolicyInput: fc.Arbitrary<PolicyInput> = fc
       fc.record({
         verified_vendor: fc.boolean(),
         agentfacts_valid: fc.boolean(),
-        ofac: fc.constantFrom("clear", "grey_band", "match" as const),
+        ofac: fc.constantFrom("clear", "grey_band", "match", "unavailable" as const),
         payout_details_changed: fc.boolean(),
         confirmed: fc.option(fc.boolean(), { nil: undefined })
       }),

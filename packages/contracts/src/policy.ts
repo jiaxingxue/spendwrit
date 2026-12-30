@@ -31,7 +31,7 @@ export interface Requisition {
 }
 
 export type PolicyStage = "precheck" | "award" | "approval" | "reconfirm" | "autonomous";
-export type OfacResult = "clear" | "grey_band" | "match";
+export type OfacResult = "clear" | "grey_band" | "match" | "unavailable";
 
 /** schemas/policy-input.json — schema fields only; no free text. */
 export interface PolicyInput {

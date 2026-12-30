@@ -99,6 +99,14 @@
       "summary": "Fuzzy OFAC score in the grey band; a human reviews (J4 may assist)."
     },
     {
+      "code": "OFAC_LIST_UNAVAILABLE",
+      "kind": "vendor",
+      "outcome": "ESCALATE_REVIEW",
+      "owner": "WS1",
+      "source": "Chris 28 Dec 2026 (sanctions check)",
+      "summary": "No OFAC list, or none read in the last two days, so no name can be cleared; a human reviews."
+    },
+    {
       "code": "SPLIT_AGGREGATED",
       "kind": "policy",
       "outcome": "BLOCK",
