@@ -125,9 +125,9 @@ describe("the runner's stock", () => {
   });
 
   it("without a sure match for a demo item, says which one", () => {
-    const done = [{ name: "gift card", state: "blocked", expected: "pending_approval", items: ["h1"] }, { name: "paper", state: "declined", expected: "declined", items: ["h2"] }];
+    const done = [{ name: "item 1", state: "blocked", expected: "pending_approval", items: ["h1"] }, { name: "paper", state: "declined", expected: "declined", items: ["h2"] }];
     const answer = (choice: string, sure: boolean) => ({ answers: { item: { choice, sure } } });
-    expect(demoProblems(done, { h1: answer("substitute", true), h2: answer("match", true) })).toEqual(["gift card: the quoted item is not a sure match (substitute)", "gift card: ended blocked, expected pending_approval"]);
+    expect(demoProblems(done, { h1: answer("substitute", true), h2: answer("match", true) })).toEqual(["item 1: the quoted item is not a sure match (substitute)", "item 1: ended blocked, expected pending_approval"]);
     expect(demoProblems(done.slice(1), { h2: answer("match", false) })).toEqual(["paper: the quoted item is not a sure match (match, unsure)"]);
     expect(demoProblems(done.slice(1), {})).toEqual(["paper: the quoted item is not a sure match (no answer)"]);
   });
