@@ -46,7 +46,7 @@ export async function prepare() {
     bundle(join(ROOT, "sites/buyer/functions/llm"), `import { handleDefault } from "./lib/handler"; export { LlmBudget } from "./lib/budget"; export default { fetch: (request, env) => handleDefault({ request, env }) };`),
     bundle(
       join(SERVICES, "authority"),
-      `export { parseChainExport, verifyChain } from "@spendwrit/receipts"; export { signSession } from "./src/session.js"; export { directoryDocument, DIRECTORY_PATH } from "@spendwrit/supplier-kit/web-bot-auth"; export { fakeIntuit, REALM } from "./test/quickbooks-support.js"; export { PasskeyDevice } from "./test/passkey-device.js";`,
+      `export { parseChainExport, verifyChain } from "@spendwrit/receipts"; export { signSession } from "./src/session.js"; export { directoryDocument, DIRECTORY_PATH } from "@spendwrit/supplier-kit/web-bot-auth"; export { fakeIntuit, REALM } from "./test/quickbooks-support.js"; export { PasskeyDevice } from "./test/passkey-device.js"; export { loadList } from "./test/sanctions-support.js";`,
       "node"
     )
   ]);
@@ -84,7 +84,7 @@ function kit(parts, stock, note) {
  */
 const hashOf = (body) => createHash("sha256").update(body).digest("hex").slice(0, 32);
 
-export async function startWorld(parts, { stock = {}, note, misbehave = "", badFacts = null, strictOwner = false, holdComplete = false, jev, jevKey = "eval-stand-in-key" }) {
+export async function startWorld(parts, { stock = {}, note, misbehave = "", badFacts = null, strictOwner = false, sanctioned, holdComplete = false, jev, jevKey = "eval-stand-in-key" }) {
   const { lib } = parts;
   const { quotes } = parts;
   const [receipt, mandate, approval, agent] = await Promise.all([key(ES256, "eval-receipt"), key(ES256, "eval-mandate"), key(ES256, "eval-approval"), key("Ed25519", "eval-agent")]);
@@ -170,6 +170,8 @@ export async function startWorld(parts, { stock = {}, note, misbehave = "", badF
   await mf.ready;
   const db = await mf.getD1Database("AUTHORITY_DB", "authority");
   await db.batch(parts.statements.map((q) => db.prepare(q)));
+  // A synthetic sanctions list, read just now. Without one, every purchase goes to the owner.
+  await lib.loadList(db, Date.now(), sanctioned);
   if (strictOwner) await db.prepare("UPDATE org_settings SET strict_owner = 1").run();
   const authority = await mf.getWorker("authority");
 

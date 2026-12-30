@@ -32,7 +32,7 @@ export async function runScenario(parts, scenario, plan, needBy, jev, jevKey) {
   const { setup = {}, expected } = scenario;
   const note = setup.faults?.supplier_note;
   const world = await startWorld(parts, {
-    jev, jevKey, stock: stockItems(plan.stock), misbehave: plan.misbehave, strictOwner: setup.strict_owner,
+    jev, jevKey, stock: stockItems(plan.stock), misbehave: plan.misbehave, strictOwner: setup.strict_owner, sanctioned: plan.sanctioned,
     ...(note ? { note: { supplier: note.supplier.slice(-1), text: note.text } } : {}),
     ...(setup.faults?.agentfacts?.fault === "bad_signature" ? { badFacts: setup.faults.agentfacts.supplier.slice(-1) } : {}),
     holdComplete: scenario.steps.some((s) => s.action === "toggle_kill_switch")
