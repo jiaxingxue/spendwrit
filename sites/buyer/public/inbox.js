@@ -10,6 +10,9 @@
 //
 // Some approvals also need the owner's passkey (passkey.js): the device answers a question made for this
 // card alone, and the answer goes with the decision.
+//
+// If the supplier's payout details changed, the owner also has to say that they checked the change with
+// the supplier another way. The page can't check that; the authority records who said it.
 /* global document, fetch, crypto, setInterval, setTimeout */
 import { el, money, readStatus, requestJson, when } from "./dom.js";
 import { chosenQuote, codeList, day, quotesTable, readPurchase, reasonsList, sanctionsNote } from "./quotes.js";
@@ -31,7 +34,8 @@ export function readable(card) {
   const g = card?.gate;
   return [card?.card_id, card?.expires_at, s?.payee?.name, s?.payee?.merchant_id, s?.payee?.origin, s?.quote_hash, s?.signer_kid, g?.outcome, g?.requester_id, g?.decision_digest].every((v) => typeof v === "string" && v !== "")
     && isMoney(s.amount) && Array.isArray(s.lines) && s.lines.length > 0 && s.lines.every((l) => typeof l?.title === "string" && typeof l.sku === "string" && Number.isSafeInteger(l.quantity) && isMoney(l.unit_amount))
-    && Array.isArray(g.reason_codes) && card.synthetic === true;
+    && Array.isArray(g.reason_codes) && card.synthetic === true
+    && (card.payout_change === undefined || [card.payout_change?.before, card.payout_change?.now].every((v) => typeof v === "string" && v !== ""));
 }
 
 /** Why this persona should not press Approve or Deny here, or null. The authority checks again. */
@@ -39,22 +43,23 @@ export function whyNot(card, persona, decision) {
   if (card.gate.requester_id === persona?.actor_id && persona.role !== "solo_owner") return "You asked for this purchase, so someone else has to decide it.";
   if (decision === "approve" && card.gate.step_up_required && persona?.role !== "owner") return persona?.role === "solo_owner"
     ? "Approving your own purchase needs a waiting time as well as a passkey, which this sandbox does not offer. You can still deny it."
-    : "Only the owner can approve this one, with a passkey.";
-  if (decision === "approve" && card.gate.reason_codes?.includes("PAYEE_CHANGE_HOLD")) return "The supplier's payout details changed, and nobody has confirmed the change. You can still deny it.";
+    : "This purchase needs the owner, with a passkey. Switch to the owner under “Acting as” at the top of the page to approve it.";
+  if (decision === "approve" && card.gate.reason_codes?.includes("PAYEE_CHANGE_HOLD") && !card.payout_change) return "The supplier's payout details changed, and this card doesn't show the new ones, so the change can't be confirmed here. You can still deny it.";
   return null;
 }
 
 /**
- * Send one decision, once. `step_up` is the passkey's answer, when the card needs one.
+ * Send one decision, once. `step_up` is the passkey's answer, when the card needs one, and
+ * `payout_change_confirmed` the owner's word that they checked a payout change.
  * :return: { kind: "decided", state } | { kind: "refused", reason_code, reason } | { kind: "unknown" }
  */
-export async function decide(api, card, decision, request_id, timeoutMs, step_up) {
+export async function decide(api, card, decision, request_id, timeoutMs, step_up, payout_change_confirmed = false) {
   let answer;
   try {
     answer = await requestJson(api, `/api/approvals/${encodeURIComponent(card.card_id)}/decision`, {
       method: "POST",
       headers: { "content-type": "application/json", "idempotency-key": request_id },
-      body: JSON.stringify({ decision, decision_digest: card.gate.decision_digest, ...(step_up ? { step_up } : {}) }),
+      body: JSON.stringify({ decision, decision_digest: card.gate.decision_digest, ...(step_up ? { step_up } : {}), ...(payout_change_confirmed ? { payout_change_confirmed } : {}) }),
     }, timeoutMs);
   } catch {
     return { kind: "unknown" };
@@ -86,6 +91,17 @@ function dates(purchase) {
   ];
 }
 
+/** What the supplier's payout details were, and what they are now. */
+function payoutChange({ before, now, test }) {
+  return el("div", { class: "card-confirm", "data-testid": "approval-payout-change" },
+    el("p", {}, el("strong", {}, "The supplier's payout details changed.")),
+    el("dl", { class: "card-facts" },
+      field("Before", el("code", { "data-testid": "approval-payout-before" }, before)),
+      field("Now", el("code", { "data-testid": "approval-payout-now" }, now))),
+    el("p", {}, "Someone may be posing as the supplier. Ask the supplier another way, such as a phone number you already had. Don't use contact details from the quote."),
+    el("p", { class: "note" }, "These are synthetic references, not bank accounts.", test ? " You asked for this change as a test, so it counts for this purchase only." : ""));
+}
+
 /** The card's facts: signed fields first, then why it is here, then the other quotes. `purchase` may be null. */
 function facts(card, purchase) {
   const s = card.signed_fields;
@@ -102,6 +118,7 @@ function facts(card, purchase) {
       field("Why", reasonsList(g.reason_codes, "approval-reasons") ?? "No reason was recorded."),
       field("Requested by", el("span", { "data-testid": "approval-requester" }, personText(g.requester_id))),
       field("Decide before", when(card.expires_at))),
+    ...(card.payout_change ? [payoutChange(card.payout_change)] : []),
     sanctionsNote(purchase),
     ...(purchase ? [quotesTable(purchase), el("p", { class: "note", "data-testid": "approval-scope" }, "The date needed and the other quotes are background. You approve only the supplier, items and amount that the supplier signed.")] : [el("p", { class: "note", "data-testid": "approval-no-quotes" }, "The other quotes and the date needed could not be loaded. Select Refresh to try again before you decide.")]),
     el("details", { class: "card-note", "data-testid": "approval-note" }, el("summary", {}, NOTE_LABEL), el("p", {}, theirs(String(card.agent_note?.text ?? "") || "The agent left no note."))),
@@ -118,7 +135,7 @@ function facts(card, purchase) {
 }
 
 /**
- * Wire the inbox. Returns { setPersona(view), refresh(), focus() }, or null when the page has none.
+ * Wire the inbox. Returns { setPersona(view), refresh(), focus(), ownerWaits(yes) }, or null when the page has none.
  *
  * :param onDecided: Called with the state and the purchase's request ID after a decision is known, so the purchase status can catch up.
  */
@@ -135,6 +152,9 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
   const busy = new Set(); // cards being confirmed or sent: a quiet refresh waits for them
   const sent = new Map(); // card → its item, while a sent decision has no known result: kept through every redraw
   let drawn = "";
+  let caption = { text: "" }; // the line above the cards; `count` is set while it is about the waiting ones
+  let decided = null; // the last decision made here, said to who made it until the next one: its card leaves the waiting list
+  let ownerWaiting = false; // a purchase of this tab waits for the owner, and the manager's list leaves it out
 
   function cardItem(card, purchase) {
     if (!readable(card)) return el("li", { class: "approval-card", "data-testid": "approval-card-unreadable" }, "This card is missing details an approver needs, so it can't be decided here.");
@@ -146,11 +166,13 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     if (card.status !== "pending") return item;
 
     const say = (tone, ...text) => { result.dataset.tone = tone; result.replaceChildren(el("p", {}, ...text)); };
+    const decider = persona?.actor_id;
     const finish = (state) => {
       item.dataset.status = state;
       item.querySelector("h3").textContent = STATUS[state];
       actions.replaceChildren();
       say(state === "approved" ? "good" : "plain", state === "approved" ? "Approved. The authority now does the checkout; follow it under Purchase status." : "Denied. Nothing will be bought.");
+      decided = { state, by: decider, amount: money(card.signed_fields.amount), payee: card.signed_fields.payee.name };
       onDecided(state, card.request_id);
     };
 
@@ -202,6 +224,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       box.replaceChildren(
         el("p", { "data-testid": "passkey-why" }, known ? "This approval needs the owner's passkey. Your device asks for your fingerprint, face or PIN, and signs this supplier, these items, this amount and this quote. The signature counts once." : "This approval needs the owner's passkey. This demo run has none yet, so first set one up on this device."),
         el("p", { class: "note", "data-testid": "passkey-demo-note" }, "This shows the step. It doesn't prove who you are: any visitor can register their own device for their own demo run. Your fingerprint, face or PIN stays on your device, and we keep only a public key. Your device lists the passkey as SpendWrit demo, and you can delete it there afterwards."),
+        el("p", { class: "note", "data-testid": "passkey-hint" }, el("strong", {}, "On Windows"), ", choose Windows Hello when you are asked where to save the passkey. ", el("strong", {}, "On an iPhone"), ", if it can't save the passkey, open Settings, find AutoFill & Passwords, turn on Passwords under AutoFill From, and try again."),
         ...(options.ok ? [el("div", { class: "card-buttons" }, setUp)] : []));
       if (!options.ok && !known) note([problem, options.reason].filter(Boolean).join(" "), "bad");
       if (known) ready(question.body);
@@ -216,6 +239,11 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
       const go = el("button", { type: "button", class: "primary", "data-testid": "approval-confirm" }, decision === "approve" ? `Approve ${money(card.signed_fields.amount)}${needsPasskey ? " with your passkey" : ""}` : "Deny this purchase");
       const passkeyBox = needsPasskey ? el("div", { "data-testid": "passkey-step" }) : null;
       const passkeyLine = needsPasskey ? el("p", { role: "status", "data-testid": "passkey-result" }) : null;
+      const checked = decision === "approve" && card.payout_change ? el("input", { type: "checkbox", "data-testid": "approval-payout-confirm" }) : null;
+      if (checked) {
+        go.disabled = true;
+        checked.addEventListener("change", () => { go.disabled = !checked.checked; });
+      }
       const back = el("button", { type: "button", "data-testid": "approval-cancel" }, "Go back");
       result.replaceChildren();
       actions.replaceChildren(el("div", { class: "card-confirm", role: "group", "aria-label": decision === "approve" ? "Confirm approval" : "Confirm denial" },
@@ -224,12 +252,13 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
           field("Sends", el("code", {}, `POST /api/approvals/${card.card_id}/decision`)),
           field("Request ID", el("code", { "data-testid": "approval-request-id" }, request_id)),
           field("Decision digest", el("code", { "data-testid": "approval-digest" }, card.gate.decision_digest))),
+        checked ? el("p", {}, el("label", {}, checked, " I checked this change with the supplier another way, and the new details are right.")) : null,
         passkeyBox,
         passkeyLine,
         el("div", { class: "card-buttons" }, go, back)));
       if (needsPasskey) {
         go.hidden = true;
-        void passkeyStep({ box: passkeyBox, line: passkeyLine, back }, (q) => { question = q; go.hidden = !q; if (q) go.focus(); });
+        void passkeyStep({ box: passkeyBox, line: passkeyLine, back }, (q) => { question = q; go.hidden = !q; if (q) (checked && !checked.checked ? checked : go).focus(); });
         back.focus();
       } else go.focus();
       back.addEventListener("click", () => { busy.delete(card.card_id); choices(); actions.querySelector(`[data-decision="${decision}"]`)?.focus(); });
@@ -250,7 +279,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
         say("plain", "Sending your decision…");
         const sent_at = Date.now();
         sent.set(card.card_id, item);
-        const answer = await decide(api, card, decision, request_id, timeoutMs, step_up);
+        const answer = await decide(api, card, decision, request_id, timeoutMs, step_up, checked?.checked === true);
         if (answer.kind === "unknown") { await check(request_id, sent_at + timeoutMs); return; }
         sent.delete(card.card_id);
         busy.delete(card.card_id);
@@ -274,7 +303,16 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     return item;
   }
 
-  const show = (text, items = []) => { drawn = ""; line.textContent = text; list.replaceChildren(...items); };
+  function tell() {
+    const { text, count } = caption;
+    const about = count === undefined || decided?.by !== persona?.actor_id ? null : decided; // another persona's Show list may not have it
+    const parts = [
+      about ? el("strong", { "data-testid": "inbox-decided", "data-tone": about.state === "approved" ? "good" : "plain" }, `${STATUS[about.state]}: ${about.amount} to `, theirs(about.payee), `. You can find it under “${about.state}” in the Show list.`) : null,
+      count !== undefined && ownerWaiting && persona?.role === "manager" ? el("strong", { "data-testid": "inbox-owner-needed", "data-tone": "warn" }, "A purchase is waiting for the owner. The manager can't approve it. Switch to the owner under “Acting as” at the top of the page.") : null,
+    ].filter(Boolean);
+    line.replaceChildren(...parts, count === 0 && parts.length ? (about ? "Nothing else is waiting here." : "Nothing is waiting for the manager.") : text);
+  }
+  const show = (text, items = [], count = undefined) => { drawn = ""; caption = { text, count }; tell(); list.replaceChildren(...items); };
 
   /** Someone is confirming a card or a decision is being sent. One with no known result is kept through a redraw. */
   const inUse = () => [...busy].some((id) => !sent.has(id));
@@ -304,7 +342,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     for (const id of sent.keys()) busy.add(id);
     const others = items.map((card, i) => [card, purchases[i]]).filter(([card]) => !sent.has(card?.card_id));
     const count = others.length + sent.size;
-    show(count === 0 ? "Nothing here." : `${count} purchase${count === 1 ? "" : "s"}.`, [...sent.values(), ...others.map(([card, purchase]) => cardItem(card, purchase))]);
+    show(count === 0 ? "Nothing here." : `${count} purchase${count === 1 ? "" : "s"}.`, [...sent.values(), ...others.map(([card, purchase]) => cardItem(card, purchase))], (filter?.value ?? "pending") === "pending" ? count : undefined);
     drawn = now;
   }
 
@@ -316,10 +354,15 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     refresh,
     setPersona(view) {
       // Another run, or this one was reset. No session at all (null) says nothing about the run.
-      if (view && run !== null && view.demo_run !== run) sent.clear();
+      if (view && run !== null && view.demo_run !== run) { sent.clear(); decided = null; }
       if (view) run = view.demo_run;
       persona = view;
       return refresh();
+    },
+    ownerWaits(yes) {
+      if (yes === ownerWaiting) return;
+      ownerWaiting = yes;
+      if (caption.count !== undefined) tell();
     },
     focus() { const h = root.querySelector("h2"); h?.scrollIntoView({ block: "start" }); h?.focus(); },
   };

@@ -56,8 +56,9 @@ async function rig(options: { wire?: (send: Send, url: string, init: RequestInit
     })
   );
   const client = new HttpSupplierClient({ routes, key, agent: options.agent ?? BUYER, now: () => T0, keyCache: new SupplierKeyCache(), pins: options.pins ?? null, readAttemptMs: 100 });
-  const posts = () => calls.filter((c) => c.startsWith("POST"));
-  return { client, calls, posts };
+  const isPayout = (c: string) => c.endsWith("/api/payout-details");
+  const posts = () => calls.filter((c) => c.startsWith("POST") && !isPayout(c));
+  return { client, calls, posts, payoutReads: () => calls.filter(isPayout) };
 }
 
 function body(origin: HttpsOrigin = BUYER) {
@@ -79,7 +80,7 @@ async function round(client: HttpSupplierClient, supplierTimeoutMs = 5000) {
 
 describe("a quote round over signed HTTP", () => {
   it("gets three verified quotes, counters Supplier A once and awards it at $4,780.80", async () => {
-    const { client, posts } = await rig();
+    const { client, posts, payoutReads } = await rig();
     const { h, status, award } = await round(client);
     expect(status).toMatchObject({ state: "pending_approval", outcome: "NEEDS_MANAGER" });
     expect(award).toMatchObject({
@@ -91,6 +92,7 @@ describe("a quote round over signed HTTP", () => {
     expect((award!.considered as { compliant: boolean; total: { amount_minor: number } }[]).map((c) => [c.compliant, c.total.amount_minor]).sort()).toEqual([[true, 478080], [true, 524000], [true, 542000]].sort());
     // One quote request each and one counter: B publishes no rule, C's starts at 50 units.
     expect(posts().sort()).toEqual([`POST ${A.origin}/api/quotes`, `POST ${A.origin}/api/quotes/counter`, `POST ${SUPPLIER_DIRECTORY["spendwrit-supplier-b"].origin}/api/quotes`, `POST ${SUPPLIER_DIRECTORY["spendwrit-supplier-c"].origin}/api/quotes`].sort());
+    expect(payoutReads().sort()).toEqual(Object.values(SUPPLIER_DIRECTORY).map((s) => `POST ${s.origin}/api/payout-details`).sort());
     expect(await h.count("quotes")).toBe(3);
   });
 

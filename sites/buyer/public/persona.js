@@ -6,14 +6,18 @@
 // but labels it "unsigned": nothing can be submitted as that persona there.
 // Every persona is a synthetic member of the fictional Juniper Bakery Co.
 /* global document, sessionStorage, fetch */
+import { requestJson } from "./dom.js";
 
 export const PERSONAS = ["requester", "manager", "receiver", "owner"];
 const SAVED = "spendwrit.persona";
 
-/** POST /api/session or /api/session/reset as JSON (same origin; the cookie is set by the response). */
-export async function sessionRequest(api, path, body) {
-  const init = { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) };
-  return api(path, init);
+/** Every session request ends within these limits, so a lost connection never leaves a control stuck. */
+const CHANGE_MS = 12_000;
+const READ_MS = 8000;
+
+/** POST /api/session or /api/session/reset as JSON (same origin; the cookie is set by the response): { status, body }. */
+export function sessionRequest(api, path, body, timeoutMs = CHANGE_MS) {
+  return requestJson(api, path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) }, timeoutMs);
 }
 
 const signedLine = (view) => `Signed in as ${view.display_name ?? view.persona}. This is your own private demo; other visitors can't see it.`;
@@ -23,6 +27,7 @@ const unsignedLine = (status) => (status === 503
 
 /**
  * Wire the switch. Returns { set(persona), reset(), ready, lastFailure() } for the guided demo.
+ * `reset()` gives the persona view once a fresh run is signed, or null when that is not known.
  * Later answers win over earlier ones only if they belong to the latest request (no flicker on
  * fast switching).
  *
@@ -34,15 +39,17 @@ const unsignedLine = (status) => (status === 503
  *
  * `onSigned` gets each persona view the authority confirmed, and null when none is signed any more.
  */
-export function mountPersonaSwitch({ doc = document, storage = sessionStorage, api = fetch, onSigned = () => {} } = {}) {
+export function mountPersonaSwitch({ doc = document, storage = sessionStorage, api = fetch, onSigned = () => {}, timeouts = {} } = {}) {
   const select = doc.querySelector('[data-testid="persona-switch"]');
   const current = doc.querySelector('[data-testid="persona-current"]');
   const line = doc.querySelector('[data-testid="persona-session"]');
   const run = doc.querySelector('[data-testid="persona-run"]');
   if (!select || !current) return null;
+  const { change = CHANGE_MS, read = READ_MS } = timeouts;
+  const readSession = () => requestJson(api, "/api/session", {}, read);
   let seq = 0;
   let confirmed = null; // the last view the authority signed, or null
-  let failure = null; // null after a signed answer; 503, another status, or "network" after a failed one
+  let failure = null; // null after a signed answer; 503, another status, "timeout" or "network" after a failed one
   const remember = (persona) => { try { storage.setItem(SAVED, persona); } catch { /* storage blocked */ } };
   const show = (persona, state) => {
     select.value = persona;
@@ -62,10 +69,7 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
     onSigned(view);
     return view;
   };
-  const readAny = async (res) => {
-    if (!res || !res.ok) return null;
-    return res.json().catch(() => null);
-  };
+  const held = (res) => (res && res.status >= 200 && res.status < 300 ? res.body : null);
   const offered = (view) => (view && PERSONAS.includes(view.persona) ? view : null);
 
   const apply = async (request, persona) => {
@@ -78,13 +82,13 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
       show(persona, "pending");
       say("Session: asking the authority to sign this persona…");
     }
-    let res;
-    try { res = await request(); } catch { res = null; }
+    let res = null;
+    let lost = "network";
+    try { res = await request(); } catch (error) { if (error?.name === "AbortError") lost = "timeout"; }
     if (mine !== seq) return null;
-    const view = offered(await readAny(res));
-    if (mine !== seq) return null;
+    const view = offered(held(res));
     if (view) return signed(view);
-    failure = res ? res.status : "network";
+    failure = res ? res.status : lost;
     if (failure === 503) {
       // The authority is not connected: nothing is signed or submitted as anyone here.
       confirmed = null;
@@ -96,14 +100,14 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
       return null;
     }
     // Any other failure: the cookie may still hold an earlier persona. Show what it holds.
-    const why = res ? `the authority answered ${res.status}` : "the authority could not be reached";
+    const why = res ? `the authority answered ${res.status}` : lost === "timeout" ? "the authority did not answer in time" : "the authority could not be reached";
     let back = null;
     let backRes = null;
-    try { backRes = await api("/api/session", { credentials: "same-origin" }); back = offered(await readAny(backRes)); } catch { /* offline */ }
+    try { backRes = await readSession(); back = offered(held(backRes)); } catch { /* offline */ }
     if (mine !== seq) return null;
     if (back) {
       signed(back);
-      failure = res ? res.status : "network";
+      failure = res ? res.status : lost;
       current.dataset.error = "switch-failed";
       say(`Error: could not switch to ${persona} (${why}). Still acting as ${back.display_name ?? back.persona}.`);
       return null;
@@ -124,10 +128,16 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
 
   const set = (persona) => {
     delete current.dataset.error;
-    return apply(() => sessionRequest(api, "/api/session", { persona }), persona);
+    return apply(() => sessionRequest(api, "/api/session", { persona }, change), persona);
   };
-  const reset = () => apply(() => sessionRequest(api, "/api/session/reset"), "requester")
-    .then((view) => (view && view.persona !== "requester" ? set("requester") : view));
+  const reset = async () => {
+    const before = confirmed?.demo_run;
+    let view = await apply(() => sessionRequest(api, "/api/session/reset", {}, change), "requester");
+    // The answer was lost, but the session read afterwards already holds another run: the reset did happen.
+    if (!view && before && confirmed && confirmed.demo_run !== before) view = confirmed;
+    // Whoever ends up acting, the run is fresh.
+    return view && view.persona !== "requester" ? (await set("requester")) ?? view : view;
+  };
 
   select.addEventListener("change", () => { void set(select.value); });
 
@@ -139,20 +149,19 @@ export function mountPersonaSwitch({ doc = document, storage = sessionStorage, a
   show(start, "pending");
   const ready = (async () => {
     let res = null;
-    try { res = await api("/api/session", { credentials: "same-origin" }); } catch { /* offline */ }
+    try { res = await readSession(); } catch { /* offline */ }
     if (first !== seq) return;
-    const held = await readAny(res);
-    if (first !== seq) return;
-    const view = offered(held);
+    const now = held(res);
+    const view = offered(now);
     if (view) { signed(view); return; }
     // No session yet, or one signed for a persona this menu no longer offers: ask for one it does.
-    if ((res && res.status === 401) || held?.persona) {
+    if ((res && res.status === 401) || now?.persona) {
       await set(start);
       return;
     }
     failure = res ? res.status : "network";
     current.dataset.session = "unsigned";
-    say(res ? unsignedLine(res.status) : "Session: unsigned. The authority could not be reached.");
+    say(res ? unsignedLine(res.status) : "Session: unsigned. The authority could not be reached. Reload the page to try again.");
   })();
   return { set, reset, ready, lastFailure: () => failure };
 }

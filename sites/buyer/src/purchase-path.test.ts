@@ -11,7 +11,7 @@ import { confirmGoods, settleGoods } from "../public/goods.js";
 // @ts-expect-error plain browser module without types
 import { decide, NOTE_LABEL, readable, settle, whyNot } from "../public/inbox.js";
 // @ts-expect-error plain browser module without types
-import { NO_APPROVAL, decisionKey, describe as show, news, purchaseWrite, record, verifierLink, watchWrites, withinLimit } from "../public/purchase.js";
+import { NO_APPROVAL, decisionKey, describe as show, news, purchaseWrite, record, switchTo, verifierLink, watchWrites, withinLimit } from "../public/purchase.js";
 
 const contracts = resolve(import.meta.dirname, "../../../packages/contracts");
 const json = (file: string) => JSON.parse(readFileSync(resolve(contracts, file), "utf8"));
@@ -92,13 +92,17 @@ describe("approver inbox", () => {
     for (const d of ["approve", "deny"]) expect(whyNot(card, { ...mara, actor_id: card.gate.requester_id }, d)).toMatch(/someone else/);
     expect(whyNot(card, { actor_id: card.gate.requester_id, role: "solo_owner" }, "approve")).toBeNull();
     const passkey = { ...card, gate: { ...card.gate, step_up_required: true } };
-    expect(whyNot(passkey, mara, "approve")).toMatch(/passkey/);
+    expect(whyNot(passkey, mara, "approve")).toMatch(/passkey\. Switch to the owner/);
     expect(whyNot(passkey, mara, "deny")).toBeNull();
     const june = { actor_id: "usr_owner_june", role: "owner" };
     expect(whyNot(passkey, june, "approve")).toBeNull();
     const changed = { ...passkey, gate: { ...passkey.gate, reason_codes: ["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED"] } };
     expect(whyNot(changed, june, "approve")).toMatch(/payout details changed/);
     expect(whyNot(changed, june, "deny")).toBeNull();
+    const shown = { ...changed, payout_change: { before: "SYNTHETIC-PAYOUT-A-0001", now: "SYNTHETIC-PAYOUT-A-0002", changed_at: "2027-01-12T16:00:00Z", test: false } };
+    expect(whyNot(shown, june, "approve")).toBeNull();
+    expect(whyNot(shown, mara, "approve")).toMatch(/needs the owner/);
+    expect([readable(shown), readable({ ...shown, payout_change: { before: "SYNTHETIC-PAYOUT-A-0001" } })]).toEqual([true, false]);
     expect(whyNot(passkey, { ...june, actor_id: card.gate.requester_id }, "approve")).toMatch(/someone else/);
     expect(whyNot(passkey, { ...june, role: "solo_owner" }, "approve")).toMatch(/waiting time/);
   });
@@ -108,6 +112,8 @@ describe("approver inbox", () => {
     const step_up = { method: "webauthn_passkey" };
     await decide(api, card, "approve", ID, 1000, step_up);
     expect(JSON.parse(api.mock.calls[0]![1]!.body as string)).toEqual({ decision: "approve", decision_digest: card.gate.decision_digest, step_up });
+    await decide(api, card, "approve", ID, 1000, step_up, true);
+    expect(JSON.parse(api.mock.calls[1]![1]!.body as string)).toEqual({ decision: "approve", decision_digest: card.gate.decision_digest, step_up, payout_change_confirmed: true });
   });
 
   it("labels the agent's note exactly as the contract does and offers no card with missing facts", () => {
@@ -158,6 +164,15 @@ describe("purchase status", () => {
     expect(show({ state: "pending_approval", next: "owner" }).title).toBe("Waiting for owner approval");
     expect(show({ state: "pending_approval", next: "reviewer" }).title).toBe("Waiting for the owner's review");
     expect(show({ state: "denied", reason_codes: ["APPROVAL_EXPIRED"] }).title).toBe("Approval expired");
+  });
+
+  it("names whom to switch to while a purchase waits for someone else, and nobody otherwise", () => {
+    const waits = (next: string, role: string | null, state = "pending_approval") => switchTo({ state, next }, role);
+    for (const next of ["owner", "reviewer"]) for (const role of ["requester", "manager", "receiver"]) expect(waits(next, role)).toBe("owner");
+    for (const role of ["requester", "receiver"]) expect(waits("manager", role)).toBe("manager");
+    for (const [next, role] of [["manager", "manager"], ["manager", "owner"], ["owner", "owner"], ["reviewer", "owner"], ["owner", null], ["system", "requester"]] as const) expect(waits(next, role)).toBeNull();
+    expect(waits("owner", "manager", "paid")).toBeNull();
+    expect(switchTo(null, "manager")).toBeNull();
   });
 
   describe("news for the activity list", () => {

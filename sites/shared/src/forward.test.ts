@@ -64,7 +64,7 @@ describe("supplier forwarding", () => {
       expect(res.status, `${method} ${path}`).toBe(status);
     }
     expect(fetch).not.toHaveBeenCalled();
-    for (const [path, method] of [["/api/catalogue", "GET"], ["/api/supplier", "GET"], ["/api/quotes", "POST"], ["/api/quotes/counter", "POST"], ["/ucp/v1/checkout-sessions", "POST"],
+    for (const [path, method] of [["/api/catalogue", "GET"], ["/api/supplier", "GET"], ["/api/quotes", "POST"], ["/api/quotes/counter", "POST"], ["/api/payout-details", "POST"], ["/ucp/v1/checkout-sessions", "POST"],
       ["/ucp/v1/checkout-sessions/cs_1", "GET"], ["/ucp/v1/checkout-sessions/cs_1/complete", "POST"], ["/ucp/v1/checkout-sessions/cs_1", "PUT"], ["/ucp/v1/checkout-sessions/cs_1/cancel", "POST"], ["/.well-known/ucp", "GET"]] as const) {
       expect((await supplierForward({ request: req(path, { method, ...(method !== "GET" ? { body: "{}" } : {}) }), env })).status, `${method} ${path}`).toBe(200);
     }

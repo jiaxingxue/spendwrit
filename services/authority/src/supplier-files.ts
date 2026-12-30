@@ -87,6 +87,12 @@ export async function verifyCompact(jws: unknown, typ: SignedType, keys: readonl
   return payload ? { ok: true, kid, payload } : { ok: false, at: "signature", detail: "signature does not verify" };
 }
 
+/** The kid that signed a quote whose signature was already verified. */
+export function signerKid(jws: string): string {
+  const header = JSON.parse(atob(jws.slice(0, jws.indexOf(".")).replace(/-/g, "+").replace(/_/g, "/"))) as { kid: string };
+  return header.kid;
+}
+
 /** Two tries of this long end well inside the time a supplier has to quote. */
 export const READ_ATTEMPT_MS = 2500;
 const READ_ATTEMPTS = 2;

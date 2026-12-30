@@ -95,6 +95,8 @@ export interface Receipt {
   reason_codes?: ReasonCode[];
   checks: ReceiptCheck[];
   approved_action_digest?: Sha256B64u;
+  /** SHA-256 of the payout details this step read or confirmed. */
+  payout_details_digest?: Sha256B64u;
   approver_signature?: ApproverSignature;
   /** Optional; always paired with its fixed label (see CARD_NETWORK_LABELS). */
   card_network?: CardNetwork;

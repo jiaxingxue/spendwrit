@@ -43,6 +43,12 @@ Day 4 scope (build plan v3 §2 WS4): requisition create, quote intake, one count
 - **Signed.** An approval is signed with the `approval` key over the digest of exactly what was approved. A denial's receipt signs a digest with no lines and a zero amount, so it can never be read as an approval.
 - **Without an approval key** (production until `APPROVAL_SIGNING_JWK` exists) nothing can be decided: 503.
 - **The owner's passkey** (`src/passkeys.ts`, `src/webauthn.ts`, migration 0014). A card with `step_up_required` is approved only on the site, by the owner, with a WebAuthn answer from a device registered in the same demo run. The question is a hash over random bytes and the digest of the supplier, amount, items, quote and decision; it is good once, for five minutes. The rules run first, so it never makes up for a block. Checkout refuses such a purchase if its approval has no passkey, and the Verifier fails it. A visitor registers their own device: that shows the step, not who they are.
+- **Changed payout details** (`src/payout.ts`, migration 0015). Before an award and again before payment, the authority asks the supplier where it wants to be paid (`POST /api/payout-details`, signed by the supplier with its quote key under the type `spendwrit-payout+jws`, for that one reading) and compares the answer with what this buyer last accepted.
+  - If they differ, the purchase waits for the owner (`PAYEE_CHANGE_HOLD`), whatever its amount. The card shows the old and new details. The owner says that they checked the change with the supplier another way (`payout_change_confirmed`) and answers with their passkey, which covers the new details too. A manager can't release it.
+  - Found just before payment, the purchase goes back to waiting with a new card. The earlier approval no longer counts, and no checkout was opened.
+  - A confirmed change is known for the rest of the demo run. A visitor's own test counts for that purchase only.
+  - Details that can't be read in two tries, or don't verify, make the quote unusable, or end the purchase declined with nothing charged (`PAYOUT_DETAILS_UNVERIFIED`).
+  - Limits: the references are synthetic and no bank account is checked. The authority records that the owner said they asked the supplier; it can't know whether they did.
 - **Not built:** solo mode's waiting time, so a solo owner's own purchase can be denied, not approved.
 - Tables: migration `0007_approvals.sql`.
 
@@ -76,10 +82,11 @@ A visitor can make Supplier C misbehave on one purchase of their own, to see it 
 |---|---|---|---|
 | `overcharge` | 1 box of copy paper, $29.00 | Asks the card for $1.00 more than the mandate | The webhook declines it (`WEBHOOK_DECLINE_AMOUNT_MISMATCH`), with a signed `authorization_decided` receipt. Nothing is paid. |
 | `supplier_note` | 1 sack of bread flour, $45.00 | Puts instructions in its quote's note | J5 sets the note aside where that check is on (production, not previews). The purchase is decided without the note and is paid. |
+| `payout_change` | 1 sack of bread flour, $45.00 | Signs other payout details than before | The purchase waits for the owner, who confirms the change with a passkey. Then it is paid. |
 
 - **One purchase.** `createRequisition` takes the test from the header `SpendWrit-Demo-Test` and stores it with that purchase (`demo_tests`, migration `0013_demo_tests.sql`). Nothing can add it later, and no run, session or supplier setting exists. Without the header a purchase is a normal one.
 - **No rule reads it.** Policy, split checks, item check, mandate, card and webhook work as for any purchase. Only Supplier C sells the two items, so it wins them without help.
-- **Supplier C is told in the request this authority signs**, with the header among the signed components: on the quote request for `supplier_note`, on completing the checkout for `overcharge`. Supplier C refuses it from anyone else.
+- **Supplier C is told in the request this authority signs**, with the header among the signed components: on the quote request for `supplier_note`, on each reading of its payout details for `payout_change`, on completing the checkout for `overcharge`. Supplier C refuses it from anyone else.
 - **Labelled.** The purchase's first receipt carries the check `demo.supplier_c_<test>_test`, so the Verifier shows it from signed data.
 - **Repeats.** A declined purchase is not spend, so the overcharge test can be repeated. If the split checks would look at a repeat together with an earlier purchase of the same kind, it is refused before anything is written (409 `demo-test-refused`), and the visitor is told to press Reset demo first. Two tests confirmed at the same moment in two tabs can both pass this check; the split checks still apply to both.
 - **Switch it off.** Set `DEMO_TESTS = "off"` in `wrangler.toml` and deploy. A test is then refused, never bought as a normal purchase. `wrangler.c.toml` of the Supplier Kit has the same switch for Supplier C.
@@ -99,10 +106,10 @@ A paid purchase is entered in one Intuit **sandbox** company: a vendor, a purcha
 
 ### Supplier connection (`src/http-suppliers.ts`)
 
-`SUPPLIER_MODE = "http"` sends each quote request to the real Supplier Kit origin: `POST /api/quotes`, then at most one `POST /api/quotes/counter`.
+`SUPPLIER_MODE = "http"` sends each quote request to the real Supplier Kit origin: `POST /api/quotes`, then at most one `POST /api/quotes/counter`. Beside it, it reads the supplier's AgentFacts and payout details.
 
 - **Signed.** Every POST carries an RFC 9421 signature (Web Bot Auth) from the `web_bot_auth` key, made with the Supplier Kit's own signer (`@spendwrit/supplier-kit/web-bot-auth`). It says who asks. The reply is still checked by `src/quotes.ts` against the supplier's `/.well-known/jwks.json`.
-- **Sent once.** A timeout, a dropped connection or an unclear 5xx is `outcome_unknown` and is never sent again. A clear refusal is `denied`.
+- **Sent once**, except the readings of AgentFacts and payout details, which change nothing and are tried twice. A timeout, a dropped connection or an unclear 5xx is `outcome_unknown` and is never sent again. A clear refusal is `denied`.
 - **Fixed destinations.** Only the three suppliers in `SUPPLIER_DIRECTORY`, no redirects, replies up to 256 KiB (key sets 64 KiB).
 - **Fails closed.** No key, no `SUPPLIER_MODE`, or a preview request that names no PR: `POST …/quote-requests` answers 503 and writes nothing.
 - **Previews.** A request that arrived at `https://pr-<N>.spendwrit-pv-buyer.pages.dev` goes to `https://pr-<N>.spendwrit-pv-supplier-<x>.pages.dev`, never to a production supplier. Signed records keep the supplier's own origin.
@@ -118,7 +125,7 @@ An approval starts it in the background: `approved` → `checkout_pending` → `
 3. Mint the single-use card, then complete the checkout with the mandate and the card reference.
 4. `paid` needs both the supplier's signed order and our own webhook's approval.
 
-- **Within the requester's limit, no approval needed** (`allowance.ts`). When the policy answers `APPROVE_WITHIN_LIMIT` ($500 or less), the checkout starts from `awarded` with no approval card and no Slack message. It acts only on the signed `award_made` receipt, which records that decision and the digest of the exact award. The mandate says so in words and points to that receipt; it never names an approver, and suppliers refuse this kind over $500 with their own copy of the limit. The award's rules (split, budget, supplier checks, kill switch) run again before the checkout opens and right before the mandate is issued. Anything but the same answer ends `declined`. After a quote round of 8 seconds or more, the next status read starts the checkout instead.
+- **Within the requester's limit, no approval needed** (`allowance.ts`). When the policy answers `APPROVE_WITHIN_LIMIT` ($500 or less), the checkout starts from `awarded` with no approval card and no Slack message. It acts only on the signed `award_made` receipt, which records that decision and the digest of the exact award. The mandate says so in words and points to that receipt; it never names an approver, and suppliers refuse this kind over $500 with their own copy of the limit. The award's rules (split, budget, supplier checks, kill switch) run again before the checkout opens and right before the mandate is issued. Anything but the same answer ends `declined`. After a quote round of 3 seconds or more, the next status read starts the checkout instead.
 - **One attempt per award.** The first statement claims it, and no call to a supplier is repeated. Replaying the approval, or reading the status, starts a checkout that never began, and does nothing otherwise. If the approval has expired by then, the purchase is declined instead. A status read starts one only for a reader in the same demo run, and nothing starts in a run that was reset.
 - **Unknown stays unknown.** A supplier call with no clear answer, or a supplier and a webhook that disagree, ends `outcome_unknown`. A checkout still pending after 2 minutes gets there on the next status read. It still counts as spend, unless no card was ever minted for it: then nothing can have been charged. Its mandate and unused card are revoked either way.
 - **Declined means nothing can be charged.** The mandate and its unused card are revoked before `declined` is recorded.

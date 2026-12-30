@@ -57,6 +57,9 @@ export type RequestStatus =
 /** What the check of a supplier's signed AgentFacts found. Anything but "valid" makes its quote unusable. */
 export type IdentityCheck = "valid" | "unreadable" | "bad_signature" | "expired" | "wrong_details";
 
+/** What the check of a supplier's signed payout details found. "changed" waits for the owner; the last three make its quote unusable. */
+export type PayoutCheck = "same" | "changed" | "unreadable" | "bad_signature" | "wrong_details";
+
 /** schemas/purchase-summary.json: one supplier asked in the newest quote round. */
 export interface PurchaseQuote {
   supplier: Supplier;
@@ -67,6 +70,8 @@ export interface PurchaseQuote {
   reason_codes: ReasonCode[];
   /** Absent when the quote itself was not valid, or came before this check. */
   identity_check?: IdentityCheck;
+  /** Absent when the quote was not usable anyway, or came before this check. */
+  payout_check?: PayoutCheck;
 }
 
 /** schemas/purchase-summary.json */
@@ -100,6 +105,8 @@ export interface ApprovalAction {
   decision: "approve" | "deny";
   decision_digest: Sha256B64u;
   step_up?: PasskeyStepUp;
+  /** Needed to approve a card with payout_change: checked with the supplier another way. */
+  payout_change_confirmed?: true;
   comment?: string;
 }
 

@@ -56,7 +56,7 @@ paths:
           description: Makes this one purchase a supplier test of the guided demo, in which Supplier C misbehaves (sandbox only). Kept with the purchase and named on its first receipt. 409 when tests are off, or when the split checks would look at a repeat together with an earlier one (reset the demo run first).
           schema:
             type: string
-            enum: [overcharge, supplier_note]
+            enum: [overcharge, supplier_note, payout_change]
       requestBody:
         required: true
         content:

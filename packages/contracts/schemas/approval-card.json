@@ -53,6 +53,18 @@
         "decision_digest": { "$ref": "common.json#/$defs/sha256_b64u" }
       }
     },
+    "payout_change": {
+      "description": "Only on a card made because the supplier's payout details changed (PAYEE_CHANGE_HOLD). before: what this buyer last accepted. now: what the supplier signed for this purchase. test: the visitor asked Supplier C to change them (guided demo).",
+      "type": "object",
+      "required": ["before", "now", "changed_at", "test"],
+      "additionalProperties": false,
+      "properties": {
+        "before": { "$ref": "#/$defs/payout_ref" },
+        "now": { "$ref": "#/$defs/payout_ref" },
+        "changed_at": { "description": "The date the supplier signed for its change.", "$ref": "common.json#/$defs/timestamp" },
+        "test": { "type": "boolean" }
+      }
+    },
     "agent_note": {
       "type": "object",
       "required": ["label", "collapsed", "text"],
@@ -68,5 +80,8 @@
     "expires_at": { "$ref": "common.json#/$defs/timestamp" },
     "contract_version": { "$ref": "common.json#/$defs/contract_version" },
     "synthetic": { "$ref": "common.json#/$defs/synthetic" }
+  },
+  "$defs": {
+    "payout_ref": { "description": "A synthetic payout reference, not a bank account.", "type": "string", "pattern": "^[A-Z0-9-]{8,64}$" }
   }
 }
