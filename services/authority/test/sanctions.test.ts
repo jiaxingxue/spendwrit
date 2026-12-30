@@ -1,5 +1,6 @@
 /** The sanctions check: the matcher, reading the Treasury's files, and what each result does to a purchase. Every listed name is invented. */
 import { describe, expect, it } from "vitest";
+import { MATCHER_VERSION } from "../src/sanctions-match.js";
 import { FILES, Sanctions } from "../src/sanctions.js";
 import { CHAIRS, harness, MANAGER, requestId, STAPLER, T0, type HarnessOptions } from "./harness.js";
 import { compare, loadList, SYNTHETIC_LIST } from "./sanctions-support.js";
@@ -33,6 +34,7 @@ describe("comparing names", () => {
     ["split here, and another word there", "Qo Vexim", "QOVEXIM GLOBAL SHIPPING"],
     ["split there, and another word here", "Qovexim Supplies", "THE QO VEXIM LTD"],
     ["one letter in a short name", "Zylqa", "ZILQA"],
+    ["a typo and another ending", "Zzyzx Imaginary Supplies", "ZZYZX IMAGNARY SUPPLY"],
     ["other word order and a misspelling", "Holdngs Imaginary Zzyzx", "ZZYZX IMAGINARY HOLDINGS LTD"]
   ])("%s is a near match", (_, name, entry) => {
     expect(compare(name, [entry])).toEqual({ result: "grey_band", entries: [900_001] });
@@ -160,6 +162,22 @@ describe("reading the list", () => {
     expect(await t.sanctions.readPart()).toBe("read");
   });
 
+  it("compares every name again at once when the rules changed, also halfway through a read", async () => {
+    const t = treasury();
+    await t.run();
+    await t.db.prepare("UPDATE sanctions_list SET source = replace(source, ?, '[1,')").bind(`[${MATCHER_VERSION},`).run();
+    expect(await t.sanctions.readPart()).toBe("read");
+    // By now it has read part of the first file. Then the rules change again.
+    await t.sanctions.readPart();
+    await t.db.prepare("UPDATE sanctions_read SET progress_json = json_set(progress_json, '$.matcher', 1)").run();
+    t.asked.length = 0;
+    expect(await t.sanctions.readPart()).toBe("read");
+    expect(t.asked).toEqual(["bytes=0-0", "bytes=0-0"]);
+    expect(await t.run()).toBe("finished");
+    expect(await t.sanctions.readPart()).toBe("idle");
+    expect((await t.sanctions.screen(A)).result).toBe("match");
+  });
+
   it("tells anyone how old the list is and how far a new one has come, and no name", async () => {
     const t = treasury();
     expect(await t.sanctions.status()).toEqual({ source: "OFAC_SDN", status: "missing", failures: 0 });
@@ -277,6 +295,7 @@ describe("reading the list", () => {
 
 const OWNER = { ...MANAGER, actor_id: "usr_owner_june" as const, role: "owner" as const };
 const C = "Supplier C General Supplies";
+const CLOSE = ["SUPLIER A OFFICE FURNITURES", "SUPLIER B IT EQUIPMENTS", "SUPLIER C GENERAL SUPPLY"];
 
 /** One stapler from every supplier; Supplier C is the cheapest. */
 async function buy(options: HarnessOptions) {
@@ -291,6 +310,10 @@ async function buy(options: HarnessOptions) {
 }
 
 describe("a purchase and the sanctions list", () => {
+  it.each([[A, 900_001], [B, 900_002], [C, 900_003]])("%s is close to its own misspelled entry and no other", (name, entry) => {
+    expect(compare(name, CLOSE)).toEqual({ result: "grey_band", entries: [entry] });
+  });
+
   it("goes on as before when no supplier is on it, and says which list that was", async () => {
     const { status, summary } = await buy({});
     expect(status).toMatchObject({ outcome: "APPROVE_WITHIN_LIMIT", reason_codes: expect.arrayContaining(["OFAC_CLEAR"]) });
@@ -313,7 +336,7 @@ describe("a purchase and the sanctions list", () => {
   });
 
   it.each([
-    ["a close name", ["SUPLIER A OFFICE FURNITURES", "SUPLIER B IT EQUIPMENTS", "SUPLIER C GENERAL SUPPLY"], "OFAC_GREY_BAND", "current"],
+    ["a close name", CLOSE, "OFAC_GREY_BAND", "current"],
     ["no list", null, "OFAC_LIST_UNAVAILABLE", "missing"]
   ])("waits for the owner, however small it is, with %s", async (_, sanctioned, code, list) => {
     const { h, status, summary } = await buy({ sanctioned });
@@ -328,7 +351,7 @@ describe("a purchase and the sanctions list", () => {
   });
 
   it("is checked again at the approval: a supplier listed since then can't be approved", async () => {
-    const { h, status } = await buy({ sanctioned: ["SUPLIER A OFFICE FURNITURES", "SUPLIER B IT EQUIPMENTS", "SUPLIER C GENERAL SUPPLY"] });
+    const { h, status } = await buy({ sanctioned: CLOSE });
     expect(status.state).toBe("pending_approval");
     await loadList(h.d1, h.clock.now, ["SUPPLIER A OFFICE FURNITURE", "SUPPLIER B IT EQUIPMENT", C]);
     const [card] = (await h.call("GET", "/api/approvals", { persona: OWNER })).json!.items as { card_id: string; gate: { decision_digest: string } }[];
@@ -338,7 +361,7 @@ describe("a purchase and the sanctions list", () => {
   });
 
   it("a close name to another entry than the owner was shown needs another look", async () => {
-    const { h } = await buy({ sanctioned: ["SUPLIER A OFFICE FURNITURES", "SUPLIER B IT EQUIPMENTS", "SUPLIER C GENERAL SUPPLY"] });
+    const { h } = await buy({ sanctioned: CLOSE });
     await h.d1.prepare("UPDATE sanctions_results SET entries_json = '[900077]'").run();
     const [card] = (await h.call("GET", "/api/approvals", { persona: OWNER })).json!.items as { card_id: string; gate: { decision_digest: string } }[];
     const refused = await h.call("POST", `/api/approvals/${card!.card_id}/decision`, { persona: OWNER, key: requestId(), body: { decision: "approve", decision_digest: card!.gate.decision_digest } });
