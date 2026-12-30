@@ -15,11 +15,11 @@ export interface NameResult {
 }
 
 const MAX_ENTRIES = 5;
-/** At most this share of the letters may differ in a near match. */
-const MAX_DIFFERENCE = 0.15;
+/** At most this share of the letters may differ in a near match: a typo and another ending, such as SUPLIER C GENERAL SUPPLY for SUPPLIER C GENERAL SUPPLIES. */
+const MAX_DIFFERENCE = 0.2;
 
 /** Raise this when the rules below change: every name is then compared again. */
-export const MATCHER_VERSION = 1;
+export const MATCHER_VERSION = 2;
 
 const LEGAL_FORMS = new Set("AG AS BV CO COMPANY CORP CORPORATION GMBH INC INCORPORATED JSC LIMITED LLC LLP LTD NV OAO OOO PJSC PLC PTE PTY SA SAL SARL SPA SRL".split(" "));
 
