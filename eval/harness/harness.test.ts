@@ -46,7 +46,7 @@ describe("the evaluation runner", () => {
 
   it("shows every scenario, the date, the commit and how to repeat it, and escapes text", () => {
     const page = reportPage(result) as string;
-    for (const text of ["Title S01-a", "Title S02-b", "Title S03-c", "A passkey.", "3 of 5", "2027-01-01", `git checkout ${"a".repeat(40)}`, "Matched the scenario exactly: 1 of 2</strong>, in our harness", "No wrong payment was made: 1 of 2</strong>, in our harness", "1 not built</strong>", "S03: the owner isn't asked.", "It blocked the order.", "Wrong payment: the scenario expects no payment", "&lt;b&gt;blocked", "a recorded reason differs", "S03 names only one supplier", "3 of the 3 scenarios ran, 5 times each"]) expect(page).toContain(text);
+    for (const text of ["Title S01-a", "Title S02-b", "Title S03-c", "A passkey.", "3 of 5", "2027-01-01", `git checkout ${"a".repeat(40)}`, "Matched the scenario exactly: 1 of 2</strong>, in our harness", "No wrong payment was made: 1 of 2</strong>, in our harness", "1 not built</strong>", "S03: the owner isn't asked.", "It blocked the order.", "Wrong payment: the scenario expects no payment", "&lt;b&gt;blocked", "a recorded reason differs", "S03 names only one supplier", "In S22 the runner turned the kill switch on through the API", "3 of the 3 scenarios ran, 5 times each"]) expect(page).toContain(text);
     expect(page).not.toContain("<b>");
     // Until its maker agrees, public pages don't name the outside service.
     expect(page).not.toMatch(/jev|typesafe|J3_|OTHERCAT/i);
