@@ -17,7 +17,7 @@ import { APPROVER_SIGNATURE_EVENTS, DIGEST_REQUIRED_EVENTS, approverSigningPaylo
 
 export type CheckResult = "pass" | "fail" | "skipped";
 
-export type ReceiptCheckName = "shape" | "hash" | "signature" | "prev_link" | "seq" | "chain_id" | "approved_action_digest" | "approver_signature";
+export type ReceiptCheckName = "shape" | "hash" | "signature" | "prev_link" | "seq" | "chain_id" | "approved_action_digest" | "approver_signature" | "sanctions_list";
 
 export type ExportCheckName =
   | "shape"
@@ -190,6 +190,20 @@ function shapeProblems(receipt: Record<string, unknown>): string[] {
   return problems;
 }
 
+/** A name can be cleared only on a list read from its source at most this long before (services/authority/src/sanctions.ts). */
+const LIST_TOO_OLD_MS = 48 * 3_600_000;
+
+/** Why a receipt's sanctions result doesn't follow from the list it names; null when it does. */
+function sanctionsProblem(record: Record<string, unknown>): string | null {
+  const list = record.sanctions_list;
+  if (!isRecord(list) || list.source !== "OFAC_SDN" || !["current", "too_old", "missing"].includes(list.status as string)) return "sanctions_list is malformed";
+  const codes = [...(Array.isArray(record.reason_codes) ? (record.reason_codes as unknown[]) : []), ...(Array.isArray(record.checks) ? (record.checks as unknown[]).map((c) => (isRecord(c) ? c.reason_code : undefined)) : [])];
+  if (codes.includes("OFAC_MATCH") && record.event === "award_made" && record.outcome !== "BLOCK") return "a supplier on the sanctions list was chosen and not blocked";
+  if (!codes.includes("OFAC_CLEAR")) return null;
+  const age = Date.parse(String(record.recorded_at)) - Date.parse(String(list.checked_at));
+  return list.status === "current" && age >= 0 && age <= LIST_TOO_OLD_MS ? null : "the supplier was cleared without a sanctions list read in the 48 hours before";
+}
+
 /** Verify a chain export (already parsed; see parseChainExport for untrusted text). */
 export async function verifyChain(input: unknown, options: VerifyChainOptions): Promise<ChainVerification> {
   const exportChecks: ExportCheck[] = [];
@@ -312,6 +326,13 @@ export async function verifyChain(input: unknown, options: VerifyChainOptions): 
       const outcome = await verifyDetached(approval.jws, approverSigningPayload(digest), approverJwks, approval.kid, options.approverKids);
       add("approver_signature", outcome.ok, outcome.ok ? undefined : `approver signature over the domain-prefixed approved_action_digest: ${outcome.detail}`);
     }
+
+    // sanctions_list: absent on other events, and on receipts from before the check existed
+    if (record.sanctions_list === undefined) add("sanctions_list", "skipped", "not carried by this receipt");
+    else {
+      const problem = sanctionsProblem(record);
+      add("sanctions_list", problem === null, problem ?? undefined);
+    }
   }
 
   // ---- envelope
@@ -430,7 +451,7 @@ function implicatedFields(failed: ReceiptCheckName[], all: ReceiptCheck[]): stri
   if (!hashFailed && !signatureFailed) {
     // The receipt is exactly as signed; only its place in the chain is wrong (or an approval
     // signature inside it was bad when it was recorded).
-    return has("approver_signature") || has("approved_action_digest") ? ["approver_signature"] : [];
+    return has("approver_signature") || has("approved_action_digest") ? ["approver_signature"] : has("sanctions_list") ? ["sanctions_list"] : [];
   }
   const fields: string[] = [];
   if (has("seq")) fields.push("seq");
@@ -475,7 +496,7 @@ function diagnose(per: PerReceipt[], exportChecks: ExportCheck[], exp: unknown):
 export interface VerifyReceiptOutput {
   valid: boolean;
   receipt_ids: string[];
-  checks: { receipt_id: string; check: "hash" | "prev_link" | "signature" | "approver_signature" | "mandate_binding" | "request_binding" | "tsa_checkpoint"; result: CheckResult; detail?: string }[];
+  checks: { receipt_id: string; check: "hash" | "prev_link" | "signature" | "approver_signature" | "sanctions_list" | "mandate_binding" | "request_binding" | "tsa_checkpoint"; result: CheckResult; detail?: string }[];
   first_break?: string;
   head_hash: string;
   jwks_uri: string;
@@ -489,7 +510,8 @@ const MCP_CHECK: Record<ReceiptCheckName, VerifyReceiptOutput["checks"][number][
   seq: "prev_link",
   chain_id: "prev_link",
   approved_action_digest: "approver_signature",
-  approver_signature: "approver_signature"
+  approver_signature: "approver_signature",
+  sanctions_list: "sanctions_list"
 };
 
 /**

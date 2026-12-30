@@ -50,6 +50,7 @@ export const REASON_CODE_CATALOGUE = [
   { code: "OFAC_CLEAR", kind: "vendor", outcome: null, owner: "WS1", source: "design §2.3 step 4", summary: "Deterministic OFAC snapshot matcher found no match." },
   { code: "OFAC_MATCH", kind: "vendor", outcome: "BLOCK", owner: "WS1", source: "design §2.3 step 4; §2.4 unverified vendor", summary: "Supplier or payee matched the OFAC snapshot; quote rejected." },
   { code: "OFAC_GREY_BAND", kind: "vendor", outcome: "ESCALATE_REVIEW", owner: "WS1", source: "design §2.3 step 4", summary: "Fuzzy OFAC score in the grey band; a human reviews (J4 may assist)." },
+  { code: "OFAC_LIST_UNAVAILABLE", kind: "vendor", outcome: "ESCALATE_REVIEW", owner: "WS1", source: "Chris 28 Dec 2026 (sanctions check)", summary: "No OFAC list, or none read in the last two days, so no name can be cleared; a human reviews." },
   // Split purchases
   { code: "SPLIT_AGGREGATED", kind: "policy", outcome: "BLOCK", owner: "WS1", source: "design §4 split rule; §2.4 split purchase", summary: "Aggregated spend per organisation, payee and category over 14 days crosses a limit the single request would not." },
   { code: "SPLIT_DISGUISED_J2", kind: "jev", outcome: "NEEDS_OWNER", owner: "WS9", source: "design §2.4 disguised split (Jev J2)", summary: "Jev J2 links this request to others with different suppliers or wording; escalated to the owner with the linked requests." },
