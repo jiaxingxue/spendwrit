@@ -59,6 +59,30 @@ describe("an approval over $5,000", () => {
     expect(await t.h.count("passkey_approvals")).toBe(1);
   });
 
+  it("passes the sanctions check too: the receipt shows both, and a newly listed supplier or an old list refuses it before the passkey is used", async () => {
+    const t = await big();
+    const card = await t.buy();
+    const device = await PasskeyDevice.make();
+    await t.register(device);
+    const step_up = await t.answer(card, device);
+    for (const [change, undo, reason_code] of [
+      ["UPDATE sanctions_results SET result = 'match', entries_json = '[900001]'", "UPDATE sanctions_results SET result = 'clear', entries_json = '[]'", "OFAC_MATCH"],
+      ["UPDATE sanctions_results SET result = 'grey_band', entries_json = '[900001]'", "UPDATE sanctions_results SET result = 'clear', entries_json = '[]'", "OFAC_GREY_BAND"],
+      ["UPDATE sanctions_list SET checked_at = replace(checked_at, '2027', '2026')", "UPDATE sanctions_list SET checked_at = replace(checked_at, '2026', '2027')", "OFAC_LIST_UNAVAILABLE"]
+    ] as const) {
+      t.h.d1.db.exec(change);
+      expect((await t.approve(card, step_up)).json).toMatchObject({ reason_code });
+      t.h.d1.db.exec(undo);
+    }
+    expect(await t.h.count("passkey_approvals")).toBe(0);
+    expect((await t.approve(card, step_up)).status).toBe(201);
+    expect(t.h.receipts.records.at(-1)).toMatchObject({ event: "approval_decided", sanctions_list: { status: "current" } });
+    expect(t.h.receipts.records.at(-1)!.checks).toEqual(expect.arrayContaining([
+      { check: "approval.step_up", result: "pass", reason_code: "STEP_UP_PASSKEY_REQUIRED" },
+      { check: "vendor.sanctions_list", result: "pass", reason_code: "OFAC_CLEAR" }
+    ]));
+  });
+
   it("is refused without a passkey, for a manager, and with a device nobody registered; a denial needs none", async () => {
     const t = await big();
     const card = await t.buy();

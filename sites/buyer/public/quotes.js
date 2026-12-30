@@ -84,6 +84,22 @@ export function quotesTable(summary, caption = "All quotes") {
       : null);
 }
 
+const ENTRY = "https://sanctionssearch.ofac.treas.gov/Details.aspx?id=";
+
+/** Which sanctions list the suppliers' names were compared with, how old it is, and any entries to look at. Null when none is recorded. */
+export function sanctionsNote(summary) {
+  const list = summary?.sanctions_list;
+  if (!list) return null;
+  const read = list.checked_at ? day(String(list.checked_at).slice(0, 10)) : null;
+  const named = `the US Treasury's list${list.list_date ? ` of ${day(list.list_date)}` : ""}`;
+  const text = !read ? "Sanctions check: the US Treasury's list has not been loaded yet, so no supplier can be cleared and the owner has to decide."
+    : list.status === "current" ? `Sanctions check: it uses ${named}, last checked with the Treasury on ${read}.`
+    : `Sanctions check: ${named} was last checked with the Treasury on ${read}. That is too long ago to clear a supplier${list.entries?.length ? "." : ", so the owner has to decide."}`;
+  const entries = (Array.isArray(list.entries) ? list.entries : []).filter(Number.isSafeInteger);
+  return el("p", { class: "note", "data-testid": "sanctions-note" }, text,
+    ...(entries.length ? [" Look at ", ...entries.flatMap((n, i) => [...(i ? [", "] : []), el("a", { href: `${ENTRY}${n}`, target: "_blank", rel: "noopener noreferrer" }, `entry ${n}`)]), " on the Treasury's site."] : []));
+}
+
 /** Reason codes in words: why first, then one line of checks that passed. Null when there are none. */
 export function reasonsList(codes, testid) {
   const { why, passed } = explain(codes);

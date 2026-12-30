@@ -30,6 +30,7 @@ import { sha256b64uOf } from "./quotes.js";
 import type { Passkeys, PasskeyUse, StepUpChallenge } from "./passkeys.js";
 import type { ReceiptLog, ReceiptScope } from "./receipts.js";
 import type { Persona } from "./session.js";
+import { sanctionsCheck, unseenEntries, type Screening } from "./sanctions.js";
 import type { SigningKeys } from "./signing-keys.js";
 import { DEFAULT_DEMO_RUN, type Next, type Store } from "./store.js";
 import { validateApprovalAction } from "./validate.js";
@@ -214,8 +215,8 @@ export interface ApprovalsDeps {
   ids: IdSource;
   now: () => number;
   passkeys: Passkeys;
-  /** The rules at the approval stage (AuthorityService.evaluateApproval). */
-  evaluate: (requisition_id: string, approver: { actor_id: Persona["actor_id"]; role: Role }) => Promise<PolicyOutcome>;
+  /** The rules at the approval stage, and the sanctions list they used (AuthorityService.checkApproval). */
+  evaluate: (requisition_id: string, approver: { actor_id: Persona["actor_id"]; role: Role }) => Promise<{ outcome: PolicyOutcome; sanctions?: Screening }>;
 }
 
 function refuse(reason_code: ReasonCode, detail: string, request_id: string): ProblemError {
@@ -277,7 +278,9 @@ export class Approvals {
     if (seen) return seen;
     if (row.status !== "pending") throw new ProblemError("approvalRefused", { request_id, reason_code: CLOSED_REASON[row.status], detail: `This card is already ${row.status}.` });
     if (body.decision_digest !== row.card.gate.decision_digest) throw new ProblemError("approvalRefused", { request_id, reason_code: "PRICE_RISE_RECONFIRM", detail: "The decision changed since this card was shown. Read the card again before deciding." });
-    const passkey = body.decision === "approve" ? await this.mayApprove(persona, row, method, body.step_up, request_id) : null;
+    const allowed = body.decision === "approve" ? await this.mayApprove(persona, row, method, body.step_up, request_id) : null;
+    const passkey = allowed?.passkey;
+    const sanctions = allowed?.sanctions;
 
     const signer = await this.deps.keys.signer("approval");
     if (!signer) throw new ProblemError("misconfigured", { request_id, detail: "This deployment has no approval signing key. Nothing was decided." });
@@ -311,10 +314,12 @@ export class Approvals {
         { check: "approval.separation_of_duties", result: "pass" },
         { check: "approval.decision_digest", result: "pass" },
         ...(passkey ? [{ check: "approval.step_up", result: "pass" as const, reason_code: "STEP_UP_PASSKEY_REQUIRED" as const }] : []),
-        { check: "approval.granted", result: approved ? "pass" : "fail", reason_code: reasons[0]! }
+        { check: "approval.granted", result: approved ? "pass" : "fail", reason_code: reasons[0]! },
+        ...(sanctions ? [sanctionsCheck(sanctions.result)] : [])
       ],
       approved_action_digest: digest,
       approver_signature: signature,
+      ...(sanctions ? { sanctions_list: sanctions.list } : {}),
       versions: policy!.versions,
       recorded_at: at,
       synthetic: true
@@ -345,25 +350,29 @@ export class Approvals {
    * must not hide a change in the rules. Nor must a review for one reason, such as the price, hide a
    * new one, such as a name close to the sanctions list. Last, the passkey, if the card asked for one.
    */
-  private async mayApprove(persona: Persona, row: CardRow, method: "inbox" | "slack", step_up: PasskeyStepUp | undefined, request_id: string): Promise<PasskeyUse | null> {
-    const now = await this.deps.evaluate(row.requisition_id, { actor_id: persona.actor_id, role: persona.role });
+  private async mayApprove(persona: Persona, row: CardRow, method: "inbox" | "slack", step_up: PasskeyStepUp | undefined, request_id: string): Promise<{ passkey: PasskeyUse | null; sanctions?: Screening }> {
+    const { outcome: now, sanctions } = await this.deps.evaluate(row.requisition_id, { actor_id: persona.actor_id, role: persona.role });
     const sod = now.reason_codes.find((c) => c === "SOD_SELF_APPROVAL" || c === "SOD_RECEIVER_CONFLICT");
     if (sod) throw refuse(sod, "Separation of duties: this persona can't approve this purchase.", request_id);
     const award = await this.deps.store.latestDecision(row.requisition_id);
     const then = award?.rules_outcome ?? row.card.gate.outcome;
-    const found = now.reason_codes.find((c) => REVIEW_CODES.has(c) && !award?.reason_codes.includes(c));
+    const added = now.reason_codes.find((c) => REVIEW_CODES.has(c) && !award?.reason_codes.includes(c));
+    if (sanctions?.result === "grey_band") await this.deps.receipts.flush({ org_id: row.org_id, demo_run: row.demo_run });
+    const unseen = !added && sanctions !== undefined && (await unseenEntries(this.deps.store.db, sanctions, { award_of: row.card.request_id }));
+    const found = unseen ? "OFAC_GREY_BAND" : added;
     if (now.outcome === "BLOCK" || RANK[now.outcome] > RANK[then] || found) {
-      throw new ProblemError("approvalRefused", { request_id, reason_code: found ?? now.reason_codes[0] ?? "OUTCOME_UNKNOWN", detail: "The spending rules no longer allow this approval. Nothing was approved." });
+      throw new ProblemError("approvalRefused", { request_id, reason_code: found ?? now.reason_codes[0] ?? "OUTCOME_UNKNOWN", detail: unseen ? "The supplier's name is now close to another entry on the sanctions list than this card shows. Nothing was approved. Deny it and ask for the purchase again to see that entry." : found === "OFAC_LIST_UNAVAILABLE" ? "This supplier's name can't be checked against an up-to-date sanctions list right now. Nothing was approved. Try again later." : "The spending rules no longer allow this approval. Nothing was approved." });
     }
     if (!row.card.gate.step_up_required) {
       if (now.step_up_required) throw new ProblemError("stepUpRequired", { request_id, detail: "The spending rules now ask for the owner's passkey, which this card was not made for. Nothing was approved. It can still be denied." });
-      return null;
+      return { passkey: null, ...(sanctions ? { sanctions } : {}) };
     }
     if (method !== "inbox") throw new ProblemError("stepUpRequired", { request_id, detail: "This approval needs the owner's passkey, so it can only be given on the site." });
     if (persona.role !== "owner" || now.reason_codes.includes("SOLO_COOLING_OFF")) throw new ProblemError("stepUpRequired", { request_id, detail: "Approving your own purchase needs a waiting time that this sandbox does not offer. It can still be denied." });
     // A passkey says who approves, not that anyone asked the supplier about its new payout details.
     if (now.reason_codes.includes("PAYEE_CHANGE_HOLD")) throw new ProblemError("approvalRefused", { request_id, reason_code: "PAYEE_CHANGE_HOLD", detail: "The supplier's payout details changed, and nobody has confirmed the change. Nothing was approved. It can still be denied." });
-    return this.deps.passkeys.verify(persona, row.card.card_id, await cardDigest(row.card), step_up, request_id);
+    const passkey = await this.deps.passkeys.verify(persona, row.card.card_id, await cardDigest(row.card), step_up, request_id);
+    return { passkey, ...(sanctions ? { sanctions } : {}) };
   }
 
   /** A question for the owner's device about this card, while the card is open. It approves nothing. */

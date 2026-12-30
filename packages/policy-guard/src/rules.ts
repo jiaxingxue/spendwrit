@@ -77,6 +77,8 @@ export function evaluateRules(input: PolicyInput, config: PolicyConfig): RuleFin
       codes.push("OFAC_CLEAR");
     } else if (payee.ofac === "grey_band") {
       codes.push("OFAC_GREY_BAND");
+    } else if (payee.ofac === "unavailable") {
+      codes.push("OFAC_LIST_UNAVAILABLE");
     }
     // Payee or bank-detail change: hold until confirmed out of band, and always step up.
     if (payee.payout_details_changed) {

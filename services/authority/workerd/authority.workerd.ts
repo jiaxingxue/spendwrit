@@ -14,6 +14,7 @@ import { base64url } from "../src/ids.js";
 import { signSession } from "../src/session.js";
 import { SLACK_PATH } from "../src/slack.js";
 import { clickBody, signSlack, SLACK_CONFIG } from "../test/slack-support.js";
+import { loadList } from "../test/sanctions-support.js";
 import { migrationStatements } from "../test/sqlite-d1.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -32,13 +33,14 @@ import { randomIds } from "./src/ids.ts";
 import { D1ReceiptLog } from "./src/receipts.ts";
 import { SigningKeys } from "./src/signing-keys.ts";
 import { AuthorityService } from "./src/service.ts";
+import { Sanctions } from "./src/sanctions.ts";
 import { Store } from "./src/store.ts";
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/__test/sod") {
       const { requisition_id, approver, receiver } = await request.json();
-      const service = new AuthorityService({ store: new Store(env.AUTHORITY_DB), engine: createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-test" }), decisions: new NoOpinionDecisionClient(), receipts: new D1ReceiptLog(env.AUTHORITY_DB, new SigningKeys(env, env.AUTHORITY_DB)), suppliers: null, ids: randomIds, now: () => Date.now(), config: JUNIPER_BAKERY_POLICY, runtimeVersion: "authority-test", buyerOrigin: env.BUYER_ORIGIN, supplierTimeoutMs: 1000, jevDeadlineMs: 500 });
+      const service = new AuthorityService({ store: new Store(env.AUTHORITY_DB), engine: createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-test" }), decisions: new NoOpinionDecisionClient(), receipts: new D1ReceiptLog(env.AUTHORITY_DB, new SigningKeys(env, env.AUTHORITY_DB)), suppliers: null, sanctions: new Sanctions({ db: env.AUTHORITY_DB, now: () => Date.now(), fetch: null }), ids: randomIds, now: () => Date.now(), config: JUNIPER_BAKERY_POLICY, runtimeVersion: "authority-test", buyerOrigin: env.BUYER_ORIGIN, supplierTimeoutMs: 1000, jevDeadlineMs: 500 });
       return Response.json(await service.evaluateApproval(requisition_id, approver, receiver));
     }
     return worker.fetch(request, env, ctx);
@@ -72,6 +74,7 @@ async function start(vars: Record<string, string>, outbound?: (url: string, body
   for (const statement of migrationStatements()) {
     await db.prepare(statement).run();
   }
+  await loadList(db as never, Date.now());
   return mf;
 }
 
