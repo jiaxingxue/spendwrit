@@ -2,6 +2,10 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { matchItem } from "../../services/supplier-kit/src/catalogue.js";
+import { CONFIGS } from "../../services/supplier-kit/src/configs.js";
+// @ts-expect-error: plain JavaScript without types.
+import { demoProblems } from "./demo.mjs";
 // @ts-expect-error: plain JavaScript without types.
 import { reportPage } from "./report.mjs";
 // @ts-expect-error: plain JavaScript without types.
@@ -101,5 +105,30 @@ describe("what isn't built", () => {
     expect(served.some((f) => f.endsWith("agent-manifest.json"))).toBe(true);
     const claims = served.filter((f) => /\bACP\b|agentic commerce protocol|\bre-?orders?\b|automatic (?:order|purchase)|open mandate/i.test(readFileSync(join(ROOT, f), "utf8")));
     expect(claims).toEqual([]);
+  });
+});
+
+describe("the runner's stock", () => {
+  it("is what the supplier quotes: an item added for a scenario beats the normal catalogue", () => {
+    type Stock = [string, string, number, string[], string[]][];
+    const wrong: string[] = [];
+    for (const { scenario, plan } of loadSuite() as { scenario: { id: string }; plan: { purchase?: { item?: string; items?: { description: string; requirements?: string[] }[]; requirements?: string[] }; stock?: Record<"a" | "b" | "c", Stock>; unstocked?: Record<string, string[]> } }[]) {
+      for (const [letter, added] of Object.entries(plan.stock ?? {}) as ["a" | "b" | "c", Stock][]) {
+        const catalogue = [...added.map(([sku, title, unit_amount_minor, attributes, keywords]) => ({ sku, title, unit_amount_minor, attributes, keywords })), ...CONFIGS[letter].catalogue.filter((i) => !plan.unstocked?.[letter]?.includes(i.sku))];
+        for (const line of plan.purchase?.items ?? [{ description: plan.purchase!.item!, requirements: plan.purchase!.requirements ?? [] }]) {
+          const quoted = matchItem({ ...CONFIGS[letter], catalogue }, { requirements: [], ...line })?.sku;
+          if (!added.some(([sku]) => sku === quoted)) wrong.push(`${scenario.id}: "${line.description}" is quoted as ${quoted}`);
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("without a sure match for a demo item, says which one", () => {
+    const done = [{ name: "item 1", state: "blocked", expected: "pending_approval", items: ["h1"] }, { name: "paper", state: "declined", expected: "declined", items: ["h2"] }];
+    const answer = (choice: string, sure: boolean) => ({ answers: { item: { choice, sure } } });
+    expect(demoProblems(done, { h1: answer("substitute", true), h2: answer("match", true) })).toEqual(["item 1: the quoted item is not a sure match (substitute)", "item 1: ended blocked, expected pending_approval"]);
+    expect(demoProblems(done.slice(1), { h2: answer("match", false) })).toEqual(["paper: the quoted item is not a sure match (match, unsure)"]);
+    expect(demoProblems(done.slice(1), {})).toEqual(["paper: the quoted item is not a sure match (no answer)"]);
   });
 });
