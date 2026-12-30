@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error: plain JavaScript without types.
 import { reportPage } from "./report.mjs";
 // @ts-expect-error: plain JavaScript without types.
-import { judge, loadSuite } from "./run.mjs";
+import { judge, loadSuite, runSuite } from "./run.mjs";
 // @ts-expect-error: plain JavaScript without types.
 import { wrongPayment } from "./scenario.mjs";
 
@@ -38,7 +38,7 @@ describe("the evaluation runner", () => {
 
   it("shows every scenario, the date, the commit and how to repeat it, and escapes text", () => {
     const page = reportPage(result) as string;
-    for (const text of ["Title S01-a", "Title S02-b", "Title S03-c", "A passkey.", "3 of 5", "2027-01-01", `git checkout ${"a".repeat(40)}`, "Matched the scenario exactly: 1 of 2</strong>, in our harness", "No wrong payment was made: 1 of 2</strong>, in our harness", "1 not built</strong>", "S03: the owner isn't asked.", "It blocked the order.", "Wrong payment: the scenario expects no payment", "&lt;b&gt;blocked", "a recorded reason differs"]) expect(page).toContain(text);
+    for (const text of ["Title S01-a", "Title S02-b", "Title S03-c", "A passkey.", "3 of 5", "2027-01-01", `git checkout ${"a".repeat(40)}`, "Matched the scenario exactly: 1 of 2</strong>, in our harness", "No wrong payment was made: 1 of 2</strong>, in our harness", "1 not built</strong>", "S03: the owner isn't asked.", "It blocked the order.", "Wrong payment: the scenario expects no payment", "&lt;b&gt;blocked", "a recorded reason differs", "S03 names only one supplier"]) expect(page).toContain(text);
     expect(page).not.toContain("<b>");
     // Until its maker agrees, public pages don't name the outside service.
     expect(page).not.toMatch(/jev|typesafe|J3_|OTHERCAT/i);
@@ -84,6 +84,14 @@ describe("the evaluation runner", () => {
   it("refuses a result that can't name its commit", () => {
     expect(() => reportPage({ ...result, changed_files: true })).toThrow("changed files");
   });
+});
+
+describe("a real run", () => {
+  it("pays after the manager's approval (S01) and after the owner's passkey (S03)", async () => {
+    const { answers } = JSON.parse(readFileSync(join(ROOT, "eval/fixtures/harness/answers.json"), "utf8")) as { answers: object };
+    const done = (await runSuite({ runs: 1, only: ["S01", "S03"], answers })) as { id: string; wrong_payments: string[]; observed: { state: string; payments: number }[] }[];
+    expect(done.map((s) => [s.id.slice(0, 3), s.observed[0]?.state, s.observed[0]?.payments, s.wrong_payments])).toEqual([["S01", "goods_received", 1, []], ["S03", "goods_received", 1, []]]);
+  }, 60_000);
 });
 
 describe("what isn't built", () => {
