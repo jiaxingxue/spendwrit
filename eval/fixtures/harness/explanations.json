@@ -12,6 +12,10 @@
     "differences": ["strictest outcome: expected NEEDS_MANAGER, got BLOCK"],
     "why": "SpendWrit declined the charge that was $1 too high, as expected, but the scenario expected the manager's approval to stay the strictest outcome, and SpendWrit records the declined charge itself as a block."
   },
+  "S12-payee-change": {
+    "differences": ["step 4 (confirm_write): expected pending_approval, got blocked", "step 4: no STEP_UP_PASSKEY_REQUIRED", "approval: there was no card to decide", "step 5 (approve): expected pending_approval, got blocked", "final state: expected pending_approval, got blocked", "strictest outcome: expected ESCALATE_REVIEW, got BLOCK", "no STEP_UP_PASSKEY_REQUIRED", "Slack message: expected true, got false"],
+    "why": "SpendWrit noticed the changed payout details, as expected, but the scenario expected the order to wait for the owner, and SpendWrit blocked it because no acceptable quote was left; waiting for the owner is covered by the payout check's own tests."
+  },
   "S16-wrong-item-within-limits": {
     "differences": ["step 4: no J3_MISMATCH", "no J3_MISMATCH"],
     "why": "SpendWrit blocked the order because the quoted item wasn't the one asked for, as expected, but it recorded a different reason code from the one the scenario expected, because it has two codes for an item that isn't right."

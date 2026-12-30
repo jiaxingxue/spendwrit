@@ -85,7 +85,7 @@ ${risks}    <h2>Why the 20 chairs first ask for the owner</h2>
       <li>For items our suppliers don't normally sell, the runner added the item to a supplier's catalogue.</li>
       <li>S03 names only one supplier, but it expects a chosen quote, and an order of that size needs three quotes. The runner therefore asked all three suppliers. With only one quote, SpendWrit blocks the order. The owner's passkey was a test device in the computer's memory.</li>
       <li>The sanctions list was a synthetic one. In S18 it held Supplier C's own name, and in S28 that name with one letter missing.</li>
-      <li>The scenarios were written on ${esc(result.scenarios_last_changed)}, before most of SpendWrit existed, by an author who didn't see its rules. The runner was written later, by an author who had read the code. The checks for passkeys, sanctions, supplier identity and gift cards were built after 27 December, when the scenarios could already be read. No scenario was changed to make it pass. Where SpendWrit does something else, the scenario is shown as "Did not match".</li>
+      <li>The scenarios were written on ${esc(result.scenarios_last_changed)}, before most of SpendWrit existed, by an author who didn't see its rules. The runner was written later, by an author who had read the code. The checks for passkeys, sanctions, supplier identity, gift cards and payout details were built after 27 December, when the scenarios could already be read. No scenario was changed to make it pass. Where SpendWrit does something else, the scenario is shown as "Did not match".</li>
       <li>These numbers say nothing about losses in real use, so we give no figure for that.</li>
     </ul>
     <h2>Every result</h2>
