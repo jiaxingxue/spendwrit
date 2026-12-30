@@ -36,6 +36,11 @@
 /services/authority/src/signing-keys.ts              @jiaxingxue
 /services/authority/src/session.ts                   @jiaxingxue
 /services/supplier-kit/src/keys.ts                   @jiaxingxue
+# The suppliers' public keys, fixed in the code: who counts as a real supplier.
+/services/authority/src/supplier-keys.ts             @jiaxingxue
+# The owner's passkey: which device may approve, and the check of its signature.
+/services/authority/src/passkeys.ts                  @jiaxingxue
+/services/authority/src/webauthn.ts                  @jiaxingxue
 # QuickBooks: the connection and its stored tokens.
 /services/authority/src/quickbooks.ts                @jiaxingxue
 # Stripe clients: they hold the rule that refuses any key that is not a test key.
