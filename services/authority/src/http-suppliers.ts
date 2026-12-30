@@ -4,6 +4,7 @@
  *   POST <origin>/api/quotes            contracts quote-request.json `body`, as its JCS bytes
  *   POST <origin>/api/quotes/counter    the one counter-offer (services/supplier-kit/src/quotes.ts)
  *   GET  <origin>/.well-known/agentfacts.json  who the supplier says it is, signed (agentfacts.ts)
+ *   POST <origin>/api/payout-details    where to pay the supplier, signed for one reading (payout.ts)
  *   GET  <origin>/.well-known/jwks.json the supplier's signing keys (previews and local runs only)
  *
  *   POST <origin>/ucp/v1/checkout-sessions                UCP 2026-08-25: open a checkout
@@ -15,7 +16,7 @@
  *
  * - Only the fixed routes passed in are ever called: the supplier must match one by merchant ID and
  *   origin. Redirects are not followed.
- * - Each POST is sent once. If it may have been received but gave no clear answer (timeout, dropped
+ * - Each POST is sent once, except the reading of payout details, which changes nothing. If it may have been received but gave no clear answer (timeout, dropped
  *   connection, 5xx), the reply is `unknown`, and nothing here or above sends it again.
  * - Replies are read up to a size limit.
  */
@@ -24,6 +25,7 @@ import { CONTRACT_VERSION } from "@spendwrit/contracts";
 import { readCapped, signedJsonPost, type WebBotAuthKey } from "@spendwrit/supplier-kit/web-bot-auth";
 import { AGENTFACTS_PATH } from "./agentfacts.js";
 import { DEMO_TEST_HEADER, type DemoTest } from "./demo-tests.js";
+import type { PayoutAnswer } from "./payout.js";
 import { readSignedFile } from "./supplier-files.js";
 import type { SupplierKeyPins } from "./supplier-keys.js";
 import type { CheckoutClient, CheckoutHeaders, CheckoutReply, CounterOffer, QuoteRequestBody, SupplierClient, SupplierReply, WriteHeaders } from "./suppliers.js";
@@ -187,6 +189,21 @@ export class HttpSupplierClient implements SupplierClient, CheckoutClient {
     const route = this.#route(supplier.merchant_id, supplier.origin);
     if (!route) return null;
     return readSignedFile((signal) => route.fetch(`${route.origin}${AGENTFACTS_PATH}`, { method: "GET", headers: { accept: "application/json" }, redirect: "manual", signal }), this.deps.readAttemptMs);
+  }
+
+  async payoutDetails(supplier: Supplier, demo_test?: DemoTest): Promise<PayoutAnswer | null> {
+    const route = this.#route(supplier.merchant_id, supplier.origin);
+    if (!route) return null;
+    const url = `${route.origin}/api/payout-details`;
+    let read_id = "";
+    const jws = await readSignedFile(async (signal) => {
+      // A signed request is good for one use, so each try gets its own, and its own reading ID.
+      read_id = crypto.randomUUID();
+      const asked = { buyer: { origin: this.deps.agent }, supplier: { merchant_id: supplier.merchant_id, origin: supplier.origin }, read_id };
+      const { method, headers, body } = await signedJsonPost(url, asked, { key: this.deps.key, signatureAgent: this.deps.agent, created: Math.floor(this.deps.now() / 1000), ...(demo_test ? { extraComponents: [DEMO_TEST_HEADER] } : {}) }, demo_test ? { [DEMO_TEST_HEADER]: demo_test } : {});
+      return route.fetch(url, { method, headers, body, redirect: "manual", signal });
+    }, this.deps.readAttemptMs);
+    return jws === null ? null : { jws, read_id };
   }
 
   /** Throws when the key set cannot be read; the caller then trusts no key. */

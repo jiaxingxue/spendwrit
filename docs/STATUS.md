@@ -4,6 +4,7 @@
 
 ## Hand checks by Chris
 - **28 Dec, Otari test of Supplier B's own chat: passed on the live site**, with Chris's own key and `alibaba/qwen3.8-flash`. It named only the ProSeat 9 (B-SEAT-PRO-9), $262.00 list price, 5-year warranty, with no error.
+- **28 Dec, owner's passkey (PR 90): passed on the preview**, on Chris's Windows PC (Edge, Windows Hello) and iPhone (Apple's Passwords app). The $5,976.00 purchase was paid and verified on both. On the PC all 14 receipts passed, "with a passkey", and cancelling said that nothing was approved. On the iPhone, Passwords first had to be turned on under AutoFill From in Settings.
 
 ## Done since last update (Day 3)
 - All Day 1 and Day 2 PRs merged: contracts #2, claim-check #3, scenarios #6, WS11 tests #7 and #8, policy guard #11, mandates #12.

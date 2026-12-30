@@ -1026,3 +1026,144 @@ describe("a visitor's own supplier test (demo-tests.ts)", () => {
     expect(await r.h.count("demo_tests")).toBe(1);
   });
 });
+
+describe("payout details, read again just before payment", () => {
+  const OWNER: Persona = { actor_id: "usr_owner_june", role: "owner", org_id: "org_juniper_bakery" };
+  const NEW = "SYNTHETIC-PAYOUT-C-CHANGED-9999";
+  const TWO = { items: [{ description: "Ergonomic office chairs with lumbar support", quantity: 2, requirements: ["ergonomic", "lumbar support"] }], budget_cap: { amount_minor: 50000, currency: "USD" }, need_by: "2027-01-30" };
+  type Asked = { challenge_id: string; challenge: string };
+  const isPayout = (s: Sent) => s.url.endsWith("/api/payout-details");
+  const newest = async (h: H, requisition_id: string) => (await h.approvals.cards.forRequisition(requisition_id, h.clock.now))!.card as ApprovalCard;
+  const passkeys = new WeakMap<H, PasskeyDevice>();
+  async function confirm(h: H, card: ApprovalCard, run?: string) {
+    const persona = { ...OWNER, ...(run ? { demo_run: run } : {}) };
+    if (!passkeys.has(h)) {
+      const device = await PasskeyDevice.make();
+      await h.call("POST", "/api/passkeys", { persona, body: await device.registration((await h.call("GET", "/api/passkeys/challenge", { persona })).json as unknown as Asked) });
+      passkeys.set(h, device);
+    }
+    const step_up = await passkeys.get(h)!.answer((await h.call("GET", `/api/approvals/${card.card_id}/step-up-challenge`, { persona })).json as unknown as Asked);
+    const done = await h.call("POST", `/api/approvals/${card.card_id}/decision`, { persona, key: requestId(), body: { decision: "approve", decision_digest: card.gate.decision_digest, step_up, payout_change_confirmed: true } });
+    await h.settle();
+    return done;
+  }
+
+  it("changed after the manager approved: nothing is opened, the owner is asked, and it is paid once they confirm", async () => {
+    const p = await awarded();
+    p.kits.a.misbehaviour = new Set(["change_payee"]);
+    expect((await p.approve()).status).toBe(201);
+    expect(await p.status()).toMatchObject({ state: "pending_approval", next: "reviewer", outcome: "ESCALATE_REVIEW", reason_codes: expect.arrayContaining(["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED", "AWARD_BEST_COMPLIANT"]) as unknown });
+    expect(p.sent.filter((s) => s.url.includes("/ucp/"))).toEqual([]);
+    expect(await p.activeSpend()).toBe(1);
+    const held = await newest(p.h, p.requisition_id);
+    expect(held.card_id).not.toBe(p.card.card_id);
+    expect(held).toMatchObject({ award_id: p.card.award_id, signed_fields: p.card.signed_fields, gate: { required_approver_role: "reviewer", step_up_required: true }, payout_change: { before: "SYNTHETIC-PAYOUT-A-0001", now: NEW, test: false } });
+    expect(held.expires_at <= p.card.expires_at).toBe(true);
+    expectSchema("approval-card", { ...held, status: "pending" });
+    expect(p.events().slice(-2)).toEqual(["approval_decided", "approval_requested"]);
+    // Neither the manager's earlier approval nor a new one releases it.
+    expect((await p.h.call("POST", `/api/approvals/${held.card_id}/decision`, { persona: MANAGER, key: requestId(), body: { decision: "approve", decision_digest: held.gate.decision_digest, payout_change_confirmed: true } })).status).toBe(403);
+    await p.h.checkout.start(p.requisition_id);
+    expect(p.sent.filter((s) => s.url.includes("/ucp/"))).toEqual([]);
+
+    expect((await confirm(p.h, held)).status).toBe(201);
+    expect(await p.status()).toMatchObject({ state: "paid" });
+    const signed = p.h.receipts.records.find((r) => r.event === "checkout_signed")!;
+    expect(signed.checks[0]).toEqual({ check: "payout.unchanged", result: "pass" });
+    const approval = p.h.receipts.records.filter((r) => r.event === "approval_decided").at(-1)!;
+    expect(approval.payout_details_digest).toBe(signed.payout_details_digest);
+    expect((await p.h.d1.prepare("SELECT stage, account_ref FROM payout_reads WHERE merchant_id = 'spendwrit-supplier-a' ORDER BY rowid").all()).results).toEqual([
+      { stage: "award", account_ref: "SYNTHETIC-PAYOUT-A-0001" }, { stage: "payment", account_ref: NEW }, { stage: "payment", account_ref: NEW }
+    ]);
+  });
+
+  it("changed for a supplier with a name close to the sanctions list: the new card shows both reasons, and one confirmation covers it", async () => {
+    const p = await awarded({ sanctioned: ["SUPLIER A OFFICE FURNITURES", "SUPLIER B IT EQUIPMENTS", "SUPLIER C GENERAL SUPPLY"] });
+    p.kits.a.misbehaviour = new Set(["change_payee"]);
+    expect((await p.approve(OWNER)).status).toBe(201);
+    expect(await p.status()).toMatchObject({ state: "pending_approval", reason_codes: expect.arrayContaining(["PAYEE_CHANGE_HOLD", "OFAC_GREY_BAND"]) as unknown });
+    expect((await confirm(p.h, await newest(p.h, p.requisition_id))).status).toBe(201);
+    expect(await p.status()).toMatchObject({ state: "paid" });
+  });
+
+  it("changed again after the owner confirmed: the owner is asked again, and the first confirmation is not enough", async () => {
+    const p = await awarded();
+    p.kits.a.misbehaviour = new Set(["change_payee"]);
+    await p.approve();
+    const first = await newest(p.h, p.requisition_id);
+    p.kits.a.misbehaviour = new Set();
+    expect((await confirm(p.h, first)).status).toBe(201);
+    expect(await p.status()).toMatchObject({ state: "pending_approval" });
+    const second = await newest(p.h, p.requisition_id);
+    expect(second.payout_change).toMatchObject({ before: NEW, now: "SYNTHETIC-PAYOUT-A-0001" });
+    expect(p.sent.filter((s) => s.url.includes("/ucp/"))).toEqual([]);
+    expect((await confirm(p.h, second)).status).toBe(201);
+    expect(await p.status()).toMatchObject({ state: "paid" });
+    expect(completes(p.sent)).toHaveLength(1);
+  });
+
+  it("changed on a purchase nobody had to approve: it waits for the owner too, and the denial ends it", async () => {
+    let reads = 0;
+    const p = await awarded({ wire: (send, s) => {
+      if (isPayout(s) && s.url.includes("supplier-a") && ++reads === 2) return Promise.resolve(new Response(null, { status: 503 }));
+      return send();
+    } }, TWO);
+    // The reading before payment failed once, was made once more, and the purchase was paid.
+    expect(await p.status()).toMatchObject({ state: "paid" });
+    expect(reads).toBe(3);
+
+    const q = await rig();
+    const made = (await q.h.call("POST", "/api/requisitions", { key: requestId(), body: TWO })).json!.requisition_id as string;
+    const round = requestId();
+    const start = q.h.checkout.start.bind(q.h.checkout);
+    q.h.checkout.start = async (id, run) => { q.kits.a.misbehaviour = new Set(["change_payee"]); return start(id, run); };
+    await q.h.call("POST", `/api/requisitions/${made}/quote-requests`, { key: round, body: ALL });
+    await q.h.settle();
+    const card = await newest(q.h, made);
+    expect(card).toMatchObject({ payout_change: { now: NEW }, gate: { step_up_required: true } });
+    const status = async () => (await q.h.call("GET", `/api/requests/${round}/status`)).json;
+    expect(await status()).toMatchObject({ state: "pending_approval" });
+    await q.h.call("POST", `/api/approvals/${card.card_id}/decision`, { persona: OWNER, key: requestId(), body: { decision: "deny", decision_digest: card.gate.decision_digest } });
+    expect(await status()).toMatchObject({ state: "denied" });
+    expect(await q.h.count("mandates")).toBe(0);
+  });
+
+  it("not readable, or signed by someone else: nothing is bought, and the reason says so", async () => {
+    for (const answer of [() => new Response(null, { status: 503 }), () => Response.json({ jws: "x.y.z" })]) {
+      let approved = false;
+      const p = await awarded({ wire: async (send, s) => (approved && isPayout(s) ? answer() : send()) });
+      approved = true;
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      await p.approve();
+      expect(await p.status()).toMatchObject({ state: "declined", reason_codes: expect.arrayContaining(["PAYOUT_DETAILS_UNVERIFIED"]) as unknown });
+      expect(p.sent.filter((s) => s.url.includes("/ucp/"))).toEqual([]);
+      expect(await p.activeSpend()).toBe(0);
+    }
+  });
+
+  it("a visitor's own test: Supplier C's change is held and confirmed for that purchase only", async () => {
+    const r = await rig({ demoTests: true });
+    const persona = { ...REQUESTER, demo_run: "run-one" };
+    const FLOUR = { items: [{ description: "Bread flour", quantity: 1, requirements: [] }], budget_cap: { amount_minor: 6000, currency: "USD" }, need_by: "2027-01-30" };
+    const buy = async (test: boolean) => {
+      const id = (await r.h.call("POST", "/api/requisitions", { key: requestId(), body: FLOUR, persona, ...(test ? { headers: { "spendwrit-demo-test": "payout_change" } } : {}) })).json!.requisition_id as string;
+      const round = requestId();
+      await r.h.call("POST", `/api/requisitions/${id}/quote-requests`, { key: round, body: ALL, persona });
+      await r.h.settle();
+      return { id, status: async () => (await r.h.call("GET", `/api/requests/${round}/status`, { persona })).json };
+    };
+    const tested = await buy(true);
+    expect(await tested.status()).toMatchObject({ state: "pending_approval" });
+    expect(r.h.receipts.records.find((x) => x.event === "requisition_created")!.checks).toEqual([{ check: "demo.supplier_c_payout_change_test", result: "pass" }]);
+    const card = await newest(r.h, tested.id);
+    expect(card.payout_change).toMatchObject({ before: "SYNTHETIC-PAYOUT-C-0001", now: NEW, test: true });
+    expect((await confirm(r.h, card, "run-one")).status).toBe(201);
+    expect(await tested.status()).toMatchObject({ state: "paid" });
+    // The next one, without the test, reads the usual details, and they are still the known ones.
+    const normal = await buy(false);
+    expect(await normal.status()).toMatchObject({ state: "paid" });
+    const marked = r.sent.filter((s) => s.headers["spendwrit-demo-test"]);
+    expect(marked.every((s) => isPayout(s) && s.url.includes("supplier-c"))).toBe(true);
+    expect(marked).toHaveLength(2); // before the award and before payment
+  });
+});

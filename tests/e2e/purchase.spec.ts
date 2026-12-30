@@ -177,6 +177,41 @@ test.describe("approver inbox", () => {
     await expect(verifyAssertion(step_up.assertion, { ...known[0]!, sign_count: 0 }, asked.register, site)).rejects.toThrow();
   });
 
+  test("@phone changed payout details: the owner sees both, has to confirm the check, and the answer goes with the passkey's", async ({ page }) => {
+    const device = await page.context().newCDPSession(page);
+    await device.send("WebAuthn.enable");
+    await device.send("WebAuthn.addVirtualAuthenticator", { options: { protocol: "ctap2", transport: "internal", hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } });
+    await isolate(page, [{ text: "Hello." }]);
+    const payout_change = { before: "SYNTHETIC-PAYOUT-C-0001", now: "SYNTHETIC-PAYOUT-C-CHANGED-9999", changed_at: "2027-01-12T16:00:00Z", test: true };
+    const a = await authority(page, { persona: "manager", card: { payout_change, gate: { ...fixture.gate, outcome: "ESCALATE_REVIEW", required_approver_role: "reviewer", step_up_required: true, reason_codes: ["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED"] } } });
+    const common = { rp_id: new URL(BUYER).hostname, timeout_ms: 300_000 };
+    const known: string[] = [];
+    await page.context().route((u) => u.pathname === "/api/passkeys/challenge", (route) => route.fulfill({ json: { ...common, challenge_id: "chl_register_0001", challenge: "cmVnaXN0ZXItY2hhbGxlbmdlLTAwMDAwMDAwMDE", rp_name: "SpendWrit demo", user: { id: "c3BlbmR3cml0", name: "SpendWrit demo owner (synthetic)" }, algorithms: [-7, -257], exclude_credential_ids: known } }));
+    await page.context().route((u) => u.pathname === "/api/passkeys", async (route) => {
+      known.push((route.request().postDataJSON() as Registration).credential_id);
+      await route.fulfill({ status: 201, json: { credential_id: known[0], registered_at: "2027-01-12T17:19:00Z" } });
+    });
+    await page.context().route((u) => u.pathname.endsWith("/step-up-challenge"), (route) => route.fulfill({ json: { ...common, challenge_id: "chl_approve_0001", challenge: "YXBwcm92ZS1jaGFsbGVuZ2UtMDAwMDAwMDAwMDE", demo_authenticator: false, credential_ids: known } }));
+    await page.goto("/");
+    await expect(tid(page, "approval-approve")).toBeDisabled(); // the manager can't release it
+    await expect(tid(page, "approval-why-not")).toContainText("needs the owner");
+    await tid(page, "persona-switch").selectOption("owner");
+    await expect(tid(page, "approval-approve")).toBeEnabled();
+    await expect(tid(page, "approval-payout-before")).toHaveText(payout_change.before);
+    await expect(tid(page, "approval-payout-now")).toHaveText(payout_change.now);
+    await expect(tid(page, "approval-payout-change")).toContainText("Ask the supplier another way");
+    await expect(tid(page, "approval-payout-change")).toContainText("this purchase only");
+    await tid(page, "approval-approve").click();
+    await tid(page, "passkey-register").click();
+    await expect(tid(page, "approval-confirm")).toBeVisible();
+    await expect(tid(page, "approval-confirm")).toBeDisabled();
+    expect(await fits(page)).toBe(true);
+    await tid(page, "approval-payout-confirm").check();
+    await tid(page, "approval-confirm").click();
+    await expect(tid(page, "approval-card")).toHaveAttribute("data-status", "approved");
+    expect(a.decisions.map((d) => d.body)).toEqual([expect.objectContaining({ decision: "approve", payout_change_confirmed: true, step_up: expect.objectContaining({ credential_id: known[0] }) as unknown })]);
+  });
+
   test("@phone once an approved card has left the waiting list, the inbox still says that it was approved and where it is", async ({ page }) => {
     await isolate(page, [{ text: "Hello." }]);
     const a = await authority(page);

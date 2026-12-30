@@ -75,6 +75,14 @@
       "summary": "Supplier AgentFacts signature did not verify; its quote is rejected."
     },
     {
+      "code": "PAYOUT_DETAILS_UNVERIFIED",
+      "kind": "vendor",
+      "outcome": null,
+      "owner": "WS4",
+      "source": "design §4 payee or bank-detail change",
+      "summary": "Supplier's signed payout details could not be read or verified, so nothing is bought from it."
+    },
+    {
       "code": "OFAC_CLEAR",
       "kind": "vendor",
       "outcome": null,

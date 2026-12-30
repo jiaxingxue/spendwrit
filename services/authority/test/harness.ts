@@ -12,6 +12,7 @@ import { createApp } from "../src/app.js";
 import { Checkout } from "../src/checkout.js";
 import { GoodsReceipts } from "../src/goods.js";
 import { NoOpinionDecisionClient } from "../src/decisions.js";
+import { Payouts } from "../src/payout.js";
 import { Passkeys } from "../src/passkeys.js";
 import { base64url, type IdPrefix, type IdSource } from "../src/ids.js";
 import { REFRESH_AFTER_MS, Sanctions } from "../src/sanctions.js";
@@ -124,8 +125,10 @@ export function harness(options: HarnessOptions = {}) {
   });
   const ledger = new InMemoryNonceStore(() => Math.floor(clock.now / 1000));
   const quickbooks = options.quickbooks ? new QuickBooks({ ...options.quickbooks, store, receipts, ids, now: () => clock.now, origin: "https://spendwrit-buyer.pages.dev", sleep: () => new Promise((resolve) => setTimeout(resolve, 1)) }) : null;
-  const checkout = new Checkout({ ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}), store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger, demoTests: options.demoTests ?? false, evaluateAllowance: (id) => service.evaluateAllowance(id), screenSupplier: (supplier) => service.screenSupplier(supplier) });
+  const payouts = new Payouts(d1);
+  const checkout = new Checkout({ ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}), store, receipts, keys: receipts.signingKeys, ids, now: () => clock.now, payments, suppliers: options.checkout ?? null, issuer: "https://spendwrit-buyer.pages.dev", supplierTimeoutMs: options.supplierTimeoutMs ?? 200, ledger, demoTests: options.demoTests ?? false, evaluateAllowance: (id) => service.evaluateAllowance(id), payouts, holdForPayout: (id, expires_at, reading) => service.holdForPayout(id, expires_at, reading), screenSupplier: (supplier) => service.screenSupplier(supplier) });
   const service: AuthorityService = new AuthorityService({
+    payouts,
     store,
     engine: (options.engine ?? ((e) => e))(createPolicyEngine({ authorizer: cedarWasmAuthorizer, runtimeVersion: "authority-0.1.0+test" })),
     decisions: options.decisions ?? new NoOpinionDecisionClient(),
@@ -148,7 +151,7 @@ export function harness(options: HarnessOptions = {}) {
   const secret = base64url(crypto.getRandomValues(new Uint8Array(32)));
   const sessions = hmacSessionResolver(secret, () => Math.floor(clock.now / 1000));
   const passkeys = new Passkeys({ db: d1, ids, now: () => clock.now, site: { origin: "https://spendwrit-buyer.pages.dev" } });
-  const approvals: Approvals = new Approvals({ store, passkeys, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver) => service.checkApproval(id, approver) });
+  const approvals: Approvals = new Approvals({ store, payouts, passkeys, receipts, keys: options.approvalKeys ?? receipts.signingKeys, ids, now: () => clock.now, evaluate: (id, approver, confirmed) => service.checkApproval(id, approver, undefined, confirmed) });
   const slack: SlackApprovals | null = options.slack ? new SlackApprovals({ ...options.slack, db: d1, cards: approvals.cards, approvals, checkout, now: () => clock.now }) : null;
   const app = createApp(service, sessions, null, null, null, null, approvals, checkout, slack, quickbooks, new GoodsReceipts({ store, receipts, ids, now: () => clock.now }), passkeys);
   const schedule = (work: Promise<unknown>) => {

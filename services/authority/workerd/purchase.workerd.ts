@@ -20,6 +20,7 @@ import { base64url } from "../src/ids.js";
 import { signSession } from "../src/session.js";
 import { loadList } from "../test/sanctions-support.js";
 import { PasskeyDevice } from "../test/passkey-device.js";
+import { check } from "../../../sites/verifier/src/verify/check.js";
 import { migrationStatements } from "../test/sqlite-d1.js";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -86,7 +87,7 @@ beforeAll(async () => {
     worker(
       `supplier-${letter}`,
       kit,
-      { ...text({ DEPLOYMENT: "preview", SUPPLIER_CONFIG: letter, AUTHORITY_ISSUER: PV_BUYER }), SUPPLIER_STATE: { type: "durable-object", worker: `supplier-${letter}`, exportName: "SupplierState" }, NONCE_LEDGER: ledger, SIM_ACQUIRER: { type: "worker", worker: "sim-acquirer" } },
+      { ...text({ DEPLOYMENT: "preview", SUPPLIER_CONFIG: letter, AUTHORITY_ISSUER: PV_BUYER, DEMO_TESTS: "on" }), SUPPLIER_STATE: { type: "durable-object", worker: `supplier-${letter}`, exportName: "SupplierState" }, NONCE_LEDGER: ledger, SIM_ACQUIRER: { type: "worker", worker: "sim-acquirer" } },
       { exports: { SupplierState: { type: "durable-object", storage: "sqlite" } } }
     );
   mf = new Miniflare({
@@ -95,7 +96,7 @@ beforeAll(async () => {
         "authority",
         authority,
         {
-          ...text({ DEPLOYMENT: "preview", RUNTIME_VERSION: "authority-0.1.0+workerd", BUYER_ORIGIN: PV_BUYER, SESSION_HMAC_KEY: SECRET, SUPPLIER_MODE: "http", SUPPLIER_TIMEOUT_MS: "4000", WEBHOOK_DEADLINE_MS: "1500", CARD_NETWORK_MODE: "simulated", SIM_NETWORK_WEBHOOK_SECRET: SIM_SECRET }),
+          ...text({ DEPLOYMENT: "preview", RUNTIME_VERSION: "authority-0.1.0+workerd", BUYER_ORIGIN: PV_BUYER, SESSION_HMAC_KEY: SECRET, SUPPLIER_MODE: "http", DEMO_TESTS: "on", SUPPLIER_TIMEOUT_MS: "4000", WEBHOOK_DEADLINE_MS: "1500", CARD_NETWORK_MODE: "simulated", SIM_NETWORK_WEBHOOK_SECRET: SIM_SECRET }),
           AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` },
           NONCE_LEDGER: ledger,
           ...text({ SANCTIONS_PART_BYTES: "2097152" }),
@@ -288,6 +289,33 @@ describe("a whole purchase on a preview", () => {
     const { chain, report } = await verified(creating);
     expect(report.valid).toBe(true);
     expect(chain.receipts.find((r) => r.event === "approval_decided")).toMatchObject({ actor: { role: "owner" }, approver_signature: { method: "inbox_passkey" } });
+  });
+
+  it("changed payout details hold a small purchase until the owner confirms them with a passkey, and the Verifier agrees", async () => {
+    const v = visitor();
+    const creating = crypto.randomUUID();
+    const flour = { items: [{ description: "Bread flour", quantity: 1, requirements: [] }], budget_cap: { amount_minor: 6000, currency: "USD" }, need_by: "2027-01-30" };
+    const requisition_id = (await v.call("requester", "POST", "/api/requisitions", { key: creating, body: flour, headers: { "SpendWrit-Demo-Test": "payout_change" } })).json.requisition_id as string;
+    const round = crypto.randomUUID();
+    await v.call("requester", "POST", `/api/requisitions/${requisition_id}/quote-requests`, { key: round, body: ALL });
+    expect(await until(v, round, ["quotes_requested", "awarded", "checkout_pending"])).toMatchObject({ state: "pending_approval", reason_codes: expect.arrayContaining(["PAYEE_CHANGE_HOLD"]) });
+    type Card = { card_id: string; gate: { decision_digest: string }; payout_change: { before: string; now: string; test: boolean } };
+    const [card] = (await v.call("owner", "GET", "/api/approvals")).json.items as Card[];
+    expect(card!.payout_change).toMatchObject({ before: "SYNTHETIC-PAYOUT-C-0001", now: "SYNTHETIC-PAYOUT-C-CHANGED-9999", test: true });
+    const device = await PasskeyDevice.make(BUYER);
+    type Asked = { challenge_id: string; challenge: string };
+    expect((await v.call("owner", "POST", "/api/passkeys", { body: await device.registration((await v.call("owner", "GET", "/api/passkeys/challenge")).json as unknown as Asked) })).status).toBe(201);
+    const step_up = await device.answer((await v.call("owner", "GET", `/api/approvals/${card!.card_id}/step-up-challenge`)).json as unknown as Asked);
+    const decide = (who: "manager" | "owner", extra: Json) => v.call(who, "POST", `/api/approvals/${card!.card_id}/decision`, { key: crypto.randomUUID(), body: { decision: "approve", decision_digest: card!.gate.decision_digest, ...extra } });
+    expect((await decide("manager", { payout_change_confirmed: true })).status).toBe(403);
+    expect(await decide("owner", { step_up })).toMatchObject({ status: 409, json: { reason_code: "PAYEE_CHANGE_HOLD" } });
+    expect(completes()).toHaveLength(0);
+    expect((await decide("owner", { step_up, payout_change_confirmed: true })).status).toBe(201);
+    expect(await until(v, round, ["approved", "checkout_pending"])).toMatchObject({ state: "paid" });
+    const { chain, jwks, kids } = await verified(creating);
+    expect(await check(chain, creating, { issuer: BUYER } as never, { jwks, receiptKids: kids("receipt"), approverKids: kids("approval") } as never)).toMatchObject({ ok: true, passkey: true, payout: true, purchase: { outcome: "paid" } });
+    // Read once before the award from each supplier, and once more from the winner before payment.
+    expect(outbound.filter((r) => r.url.endsWith("/api/payout-details")).map((r) => /supplier-([abc])/.exec(r.url)![1]).sort()).toEqual(["a", "b", "c", "c"]);
   });
 
   it("a supplier whose AgentFacts don't check out is left out, the page is told why, and the others go on", async () => {

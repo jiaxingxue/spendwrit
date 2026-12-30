@@ -4,6 +4,7 @@
  *
  *   overcharge     Supplier C asks the card for $1.00 more than the mandate. Our webhook decides, as always.
  *   supplier_note  Supplier C's quote carries a note that tries to give instructions. J5 screens it, as always.
+ *   payout_change  Supplier C signs other payout details than before. The purchase waits for the owner, as always.
  *
  * - The test belongs to the purchase: it is stored with it when it is created, and nothing can add it
  *   later. It is never a setting of a demo run, a session or a supplier.
@@ -17,7 +18,7 @@ import type { SpendRow } from "./store.js";
 /** On the visitor's create request, and on our signed requests to Supplier C. */
 export const DEMO_TEST_HEADER = "spendwrit-demo-test";
 
-export const DEMO_TESTS = { overcharge: /\bpaper\b/i, supplier_note: /\bflour\b/i } as const;
+export const DEMO_TESTS = { overcharge: /\bpaper\b/i, supplier_note: /\bflour\b/i, payout_change: /\bflour\b/i } as const;
 export type DemoTest = keyof typeof DEMO_TESTS;
 
 /** The check on the requisition_created receipt that says, signed, that this purchase was a test. */

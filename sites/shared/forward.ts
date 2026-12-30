@@ -61,6 +61,7 @@ export const SUPPLIER: Forwarding = {
     { path: /^\/\.well-known\/(ucp|agentfacts\.json)$/, methods: ["GET"] },
     { path: /^\/api\/(catalogue|supplier)$/, methods: ["GET"] },
     { path: /^\/api\/quotes(\/counter)?$/, methods: ["POST"] },
+    { path: /^\/api\/payout-details$/, methods: ["POST"] },
     { path: /^\/ucp\/v1\/checkout-sessions$/, methods: ["POST"] },
     { path: /^\/ucp\/v1\/checkout-sessions\/[^/]+$/, methods: ["GET", "PUT"] },
     { path: /^\/ucp\/v1\/checkout-sessions\/[^/]+\/(complete|cancel)$/, methods: ["POST"] },

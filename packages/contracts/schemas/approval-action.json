@@ -30,6 +30,7 @@
         }
       }
     },
+    "payout_change_confirmed": { "description": "Required to approve a card that has payout_change: the owner states that they checked the change with the supplier another way. The passkey covers the new details.", "type": "boolean", "const": true },
     "comment": { "description": "Free text for the record; never a decision input.", "type": "string", "maxLength": 500 }
   }
 }

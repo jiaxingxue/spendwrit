@@ -66,6 +66,10 @@
       "description": "SHA-256 (base64url) of the JCS form of the exact action approved: {payee merchant_id, amount, lines, quote_hash, decision_digest}. For a purchase within the requester's limit nobody approved it: this is the exact action the policy allowed, also on its award_made receipt. Required on approval_decided, mandate_issued, card_minted and authorization_decided.",
       "$ref": "common.json#/$defs/sha256_b64u"
     },
+    "payout_details_digest": {
+      "description": "Optional (additive, CONTRACT_CHANGES P-WS4-4). SHA-256 (base64url) of the JCS form of the payout details this step read or confirmed: {merchant_id, account_ref}. On award_made, approval_requested, approval_decided and checkout_signed.",
+      "$ref": "common.json#/$defs/sha256_b64u"
+    },
     "approver_signature": {
       "description": "The approver's signature over approved_action_digest.",
       "type": "object",

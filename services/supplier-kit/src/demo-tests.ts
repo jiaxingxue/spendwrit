@@ -4,6 +4,7 @@
  *
  *   spendwrit-demo-test: overcharge      only on completing a checkout
  *   spendwrit-demo-test: supplier_note   only on a quote request
+ *   spendwrit-demo-test: payout_change   only on a reading of its payout details
  *
  * It counts only on a request the buyer signed with this header among the covered components
  * (admission.ts requires that whenever the header is there), only on Supplier C, and only where
@@ -13,7 +14,7 @@ import type { KitDeps } from "./deps.js";
 import type { MisbehaviourMode } from "./misbehaviour.js";
 
 export const DEMO_TEST_HEADER = "spendwrit-demo-test";
-const MODES = { quote: { supplier_note: "send_injection_note" }, complete: { overcharge: "overcharge" } } as const satisfies Record<string, Record<string, MisbehaviourMode>>;
+const MODES = { quote: { supplier_note: "send_injection_note" }, complete: { overcharge: "overcharge" }, payout: { payout_change: "change_payee" } } as const satisfies Record<string, Record<string, MisbehaviourMode>>;
 
 /** The deps for this one request, or null when its test must be refused. Call after admission. */
 export function forDemoTest(deps: KitDeps, request: Request, step: keyof typeof MODES | null): KitDeps | null {

@@ -28,6 +28,7 @@ import { signedReceiptChains } from "./receipt-chains.js";
 import { ReceiptRoutes } from "./receipt-routes.js";
 import { FILES, PART_BYTES, Sanctions } from "./sanctions.js";
 import { AuthorityService } from "./service.js";
+import { Payouts } from "./payout.js";
 import { Passkeys } from "./passkeys.js";
 import { endDemoRun, PersonaSwitch } from "./persona-switch.js";
 import { hmacSessionResolver } from "./session.js";
@@ -171,7 +172,10 @@ export default {
     const suppliers = await supplierClient(env, keys, issuer, pr);
     const quickBooksConfig = quickBooksConfigFrom(env);
     const quickbooks = quickBooksConfig && new QuickBooks({ config: quickBooksConfig, store, receipts, ids: randomIds, now: () => Date.now(), origin: buyerOrigin, limiter: env.SESSION_LIMITER });
+    const payouts = new Payouts(env.AUTHORITY_DB);
     const checkout = new Checkout({
+      payouts,
+      holdForPayout: (id, expires_at, reading) => service.holdForPayout(id, expires_at, reading),
       store,
       receipts,
       keys,
@@ -188,6 +192,7 @@ export default {
       ledger: env.NONCE_LEDGER ? new NonceLedgerClient(env.NONCE_LEDGER.get(env.NONCE_LEDGER.idFromName(NONCE_LEDGER_NAME) as never)) : null
     });
     const service: AuthorityService = new AuthorityService({
+      payouts,
       store,
       engine: policyEngine(env.RUNTIME_VERSION),
       decisions: decisionClientFor(env, env.DEPLOYMENT, env.AUTHORITY_DB),
@@ -207,7 +212,7 @@ export default {
       onAllowed: (requisition_id) => checkout.start(requisition_id)
     });
     const passkeys = new Passkeys({ db: env.AUTHORITY_DB, ids: randomIds, now: () => Date.now(), site: { origin: issuer } });
-    const approvals: Approvals = new Approvals({ store, passkeys, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver) => service.checkApproval(id, approver) });
+    const approvals: Approvals = new Approvals({ store, payouts, passkeys, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver, confirmed) => service.checkApproval(id, approver, undefined, confirmed) });
     const slackConfig = slackConfigFrom(env);
     const slack: SlackApprovals | null = slackConfig && new SlackApprovals({ config: slackConfig, db: env.AUTHORITY_DB, cards: approvals.cards, approvals, checkout, now: () => Date.now() });
     const nowSeconds = () => Math.floor(Date.now() / 1000);

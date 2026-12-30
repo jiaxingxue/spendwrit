@@ -159,11 +159,12 @@ const B64U = /^[A-Za-z0-9_-]+$/;
 export function validateApprovalAction(value: unknown): Validation<ApprovalAction> {
   const fail = (detail: string) => ({ ok: false as const, detail });
   if (!isRecord(value)) return fail("body must be a JSON object");
-  const extra = onlyKeys(value, ["decision", "decision_digest", "step_up", "comment"], "body");
+  const extra = onlyKeys(value, ["decision", "decision_digest", "step_up", "payout_change_confirmed", "comment"], "body");
   if (extra) return fail(extra);
   if (value.decision !== "approve" && value.decision !== "deny") return fail("decision must be approve or deny");
   if (typeof value.decision_digest !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(value.decision_digest)) return fail("decision_digest must be a base64url SHA-256");
   if (value.comment !== undefined && (typeof value.comment !== "string" || [...value.comment].length > 500)) return fail("comment must be at most 500 characters");
+  if (value.payout_change_confirmed !== undefined && value.payout_change_confirmed !== true) return fail("payout_change_confirmed must be true, or left out");
   if (value.step_up !== undefined) {
     const s = value.step_up;
     if (!isRecord(s) || onlyKeys(s, ["method", "credential_id", "challenge_id", "assertion"], "step_up")) return fail("step_up is malformed");
