@@ -1,5 +1,6 @@
 /** The sanctions check: the matcher, reading the Treasury's files, and what each result does to a purchase. Every listed name is invented. */
 import { describe, expect, it } from "vitest";
+import { MATCHER_VERSION } from "../src/sanctions-match.js";
 import { FILES, Sanctions } from "../src/sanctions.js";
 import { CHAIRS, harness, MANAGER, requestId, STAPLER, T0, type HarnessOptions } from "./harness.js";
 import { compare, loadList, SYNTHETIC_LIST } from "./sanctions-support.js";
@@ -159,6 +160,22 @@ describe("reading the list", () => {
     await t.db.prepare("DELETE FROM sanctions_results WHERE name = ?").bind(A).run();
     t.clock.now += 24 * HOUR;
     expect(await t.sanctions.readPart()).toBe("read");
+  });
+
+  it("compares every name again at once when the rules changed, also halfway through a read", async () => {
+    const t = treasury();
+    await t.run();
+    await t.db.prepare("UPDATE sanctions_list SET source = replace(source, ?, '[1,')").bind(`[${MATCHER_VERSION},`).run();
+    expect(await t.sanctions.readPart()).toBe("read");
+    // By now it has read part of the first file. Then the rules change again.
+    await t.sanctions.readPart();
+    await t.db.prepare("UPDATE sanctions_read SET progress_json = json_set(progress_json, '$.matcher', 1)").run();
+    t.asked.length = 0;
+    expect(await t.sanctions.readPart()).toBe("read");
+    expect(t.asked).toEqual(["bytes=0-0", "bytes=0-0"]);
+    expect(await t.run()).toBe("finished");
+    expect(await t.sanctions.readPart()).toBe("idle");
+    expect((await t.sanctions.screen(A)).result).toBe("match");
   });
 
   it("tells anyone how old the list is and how far a new one has come, and no name", async () => {

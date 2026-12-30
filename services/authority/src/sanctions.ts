@@ -70,6 +70,8 @@ export async function unseenEntries(db: D1DatabaseLike, now: Screening, shown: {
 /** A read in progress, between two parts. */
 interface Progress {
   started_at: string;
+  /** The rules its names were compared by. Other rules start over. */
+  matcher: number;
   file: 0 | 1;
   /** Where the next part of `file` starts: always the start of a line. */
   offset: number;
@@ -174,8 +176,10 @@ export class Sanctions {
       if (!state || state.next_at > iso(now)) return "idle";
       const list = state.checked_at === null ? null : (state as ListRow);
       let p = state.progress_json === null ? null : (JSON.parse(state.progress_json) as Progress);
-      if (p && now - Date.parse(p.started_at) > READ_WITHIN_MS) p = null;
-      if (!p && list && now - Date.parse(list.checked_at) < REFRESH_AFTER_MS) return "idle";
+      if (p && (p.matcher !== MATCHER_VERSION || now - Date.parse(p.started_at) > READ_WITHIN_MS)) p = null;
+      // New rules don't wait for the day to pass.
+      const sameRules = list?.source.startsWith(sourceOf([]).slice(0, -1) + ",");
+      if (!p && list && sameRules && now - Date.parse(list.checked_at) < REFRESH_AFTER_MS) return "idle";
       // One call at a time: only the one whose UPDATE changes the row goes on. It counts as a failure
       // until it is done, so that a call which is cut short waits like any other failure.
       const { failures } = state;
@@ -192,7 +196,7 @@ export class Sanctions {
             await db.batch([db.prepare("UPDATE sanctions_list SET checked_at = ? WHERE id = 1").bind(iso(now)), done(null, 0)]);
             return "unchanged";
           }
-          p = { started_at: iso(now), file: 0, offset: 0, etags, list_date: null, entries: 0, other_names: 0, digest: "", part_bytes: this.deps.part_bytes ?? PART_BYTES, failed_reads: failures, errors: 0, left_out: [], names: names.map((name) => ({ name, same: [], near: [] })) };
+          p = { started_at: iso(now), matcher: MATCHER_VERSION, file: 0, offset: 0, etags, list_date: null, entries: 0, other_names: 0, digest: "", part_bytes: this.deps.part_bytes ?? PART_BYTES, failed_reads: failures, errors: 0, left_out: [], names: names.map((name) => ({ name, same: [], near: [] })) };
           await done(p, failures).run();
           return "read";
         }
