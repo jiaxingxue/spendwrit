@@ -15,6 +15,8 @@ const esc = (text) => String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").
 // The category, and the QuickBooks account chosen from it, are that service's answer too.
 const aboutService = (d) => /^(category|QuickBooks account): |\bJ[1-6]_|_J[1-6]\b|\bJEV_LOW_CONFIDENCE\b/.test(d);
 const unnamed = (text) => String(text).replace(/\bJEV_/g, "OUTSIDE_CHECK_").replace(/\bJev\b/g, "Outside check").replace(/^J[1-6]\b/, "Outside check").replace(/\bJ[1-6]\b/g, "outside check");
+// Every page names the exact version of a protocol (scripts/claim-check.mjs).
+const pinned = (text) => text.replace(/\bUCP\b(?! 2026)/g, "UCP 2026-08-25");
 const ORDER = ["failed", "passed", "not built", "not run"];
 const NAME = { passed: "Matched exactly", failed: "Did not match", "not built": "Not built", "not run": "Not run" };
 const MEANS = {
@@ -26,7 +28,7 @@ export function reportPage(result) {
   if (result.changed_files) throw new Error("this result came from changed files, so it can't name a commit: commit, then run again");
   const { totals, scenarios, runs_each: k, answers } = result;
   const commit = result.commit.slice(0, 7);
-  const say = (text) => esc(unnamed(text));
+  const say = (text) => esc(pinned(unnamed(text)));
   const same = (a, b) => a.length === b.length && a.every((d) => b.includes(d));
   const detail = (s) => {
     if (s.status === "passed") return "As expected.";
@@ -58,6 +60,7 @@ export function reportPage(result) {
       .scroll { overflow-x: auto }
       table { border-collapse: collapse; width: 100%; font-size: .9rem }
       th, td { border: 1px solid #ccc; padding: .4rem .5rem; text-align: left; vertical-align: top }
+      td:last-child { min-width: 17rem }
       td ul { margin: 0; padding-left: 1.1rem }
       .passed { color: #14602b; font-weight: 600 } .failed { color: #a11212; font-weight: 600 }
       code, pre { font-size: .9rem } pre { background: #f4f4f4; padding: .75rem; overflow-x: auto }
@@ -66,9 +69,9 @@ export function reportPage(result) {
   <body>
     <p>SANDBOX, no real money · Synthetic data</p>
     <h1>SpendWrit evaluation</h1>
-    <p>Run on ${esc(result.date)} at commit <a href="${REPO}/tree/${esc(result.commit)}"><code>${esc(commit)}</code></a>. ${scenarios.length} scenarios, ${k} runs each, in our harness.</p>
+    <p>Run on ${esc(result.date)} at commit <a href="${REPO}/tree/${esc(result.commit)}"><code>${esc(commit)}</code></a>. ${scenarios.filter((s) => s.runs > 0).length} of the ${scenarios.length} scenarios ran, ${k} times each, in our harness. The others say why they didn't.</p>
     <h2>Two results</h2>
-    <p>Of the ${scenarios.length} scenarios, ${judged.length} have a result. They are judged in two separate ways:</p>
+    <p>Of the ${scenarios.length} scenarios, ${judged.length} have a result, in our harness. They are judged in two separate ways:</p>
     <ul>
       <li><strong>Matched the scenario exactly: ${totals.passed} of ${judged.length}</strong>, in our harness. Every check held in every run: where the purchase ended, who had to approve, the charges, messages, records and reason codes.</li>
       <li><strong>No wrong payment was made: ${paidRight} of ${judged.length}</strong>, in our harness. Checked from the recorded charges: every approved charge matched the amount and supplier its purchase was awarded, was made once, and had any approval SpendWrit asked for from someone other than the requester, and nothing was paid where the scenario expects no payment. ${paying} of the ${judged.length} made a payment; in the others SpendWrit paid nothing.</li>
