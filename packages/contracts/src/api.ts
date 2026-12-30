@@ -2,7 +2,7 @@ import type { ActorId, Id, IsoDate, ReceiptId, RequestId, Sha256B64u, Supplier, 
 import type { Money } from "./money.js";
 import type { OutcomeLevel } from "./outcome.js";
 import type { ReasonCode } from "./reason-codes.js";
-import type { ReceiptEvent } from "./receipts.js";
+import type { ReceiptEvent, SanctionsList } from "./receipts.js";
 
 export type RequestState =
   | "not_found"
@@ -87,6 +87,8 @@ export interface PurchaseSummary {
   ledger_receipt_id?: ReceiptId;
   /** Absent when the outside decision check did not run or never answered. */
   outside_check_version?: string;
+  /** The sanctions list the chosen supplier was checked against; before a choice, the one behind a quote that isn't clear, or any. */
+  sanctions_list?: SanctionsList;
   contract_version: "1.0.0";
   synthetic: true;
 }

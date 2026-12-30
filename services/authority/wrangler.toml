@@ -67,6 +67,15 @@ SLACK_APPROVER_USER_ID = "U0D07NBUZJS"
 # the Worker secrets QBO_CLIENT_ID, QBO_CLIENT_SECRET and QBO_TOKEN_KEY, and QBO_REALM_ID here: the
 # sandbox company's ID, an identifier. Without all four it is off. Then open /admin/qbo/connect once.
 QBO_REALM_ID = "9341458983505741"
+# How much of the sanctions list one run of the timer reads (src/sanctions.ts): 2 MiB, so a whole read
+# takes 5 minutes. That needs the Workers Paid plan, which this account has. Unset, as on previews, a
+# part is 48 KB for the free plan, and a whole read takes about 2 hours 25 minutes.
+SANCTIONS_PART_BYTES = "2097152"
+
+# Every minute: one part of the US Treasury's sanctions list, when one is due (src/sanctions.ts).
+# On most days that is one short check, and every other minute reads two database rows. Previews inherit it.
+[triggers]
+crons = ["* * * * *"]
 
 [[d1_databases]]
 binding = "AUTHORITY_DB"
@@ -106,6 +115,10 @@ simple = { limit = 240, period = 60 }
 name = "spendwrit-authority-preview"
 workers_dev = false
 preview_urls = false
+
+# Workers Logs, on previews only: they show Cloudflare's own computing time for every run of the timer.
+[env.preview.observability]
+enabled = true
 
 [env.preview.vars]
 DEPLOYMENT = "preview"

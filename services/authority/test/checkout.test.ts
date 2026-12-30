@@ -44,7 +44,12 @@ const isRead = (s: Sent) => s.method === "GET" && s.url.includes("/checkout-sess
 const isComplete = (s: Sent) => s.url.endsWith("/complete");
 const never = (init: RequestInit) => new Promise<Response>((_, reject) => init.signal!.addEventListener("abort", () => reject(new Error("aborted"))));
 
-async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[]; slack?: HarnessOptions["slack"]; quickbooks?: HarnessOptions["quickbooks"]; demoTests?: boolean; decisions?: HarnessOptions["decisions"] } = {}) {
+/** What a new sanctions list can do to a supplier while a purchase is under way. */
+const LISTED = "UPDATE sanctions_results SET result = 'match', entries_json = '[900001]'";
+const CLOSE = "UPDATE sanctions_results SET result = 'grey_band', entries_json = '[900001]'";
+const OLD_LIST = "UPDATE sanctions_list SET checked_at = '2027-01-01T00:00:00Z'";
+
+async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: MisbehaviourMode[]; slack?: HarnessOptions["slack"]; quickbooks?: HarnessOptions["quickbooks"]; demoTests?: boolean; decisions?: HarnessOptions["decisions"]; sanctioned?: HarnessOptions["sanctioned"] } = {}) {
   const key = await makeWbaKey();
   const now = () => Math.floor((h?.clock.now ?? T0) / 1000);
   const sent: Sent[] = [];
@@ -72,7 +77,7 @@ async function rig(options: { wire?: Wire; timeoutMs?: number; misbehaviour?: Mi
     })
   );
   const client = new HttpSupplierClient({ routes, key, agent: BUYER, now: () => h.clock.now, keyCache: new SupplierKeyCache(), pins: null });
-  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000, ...(options.slack ? { slack: options.slack } : {}), ...(options.quickbooks ? { quickbooks: options.quickbooks } : {}), demoTests: options.demoTests ?? false, ...(options.decisions ? { decisions: options.decisions } : {}) });
+  h = harness({ suppliers: client, checkout: client, supplierTimeoutMs: options.timeoutMs ?? 5000, ...(options.sanctioned ? { sanctioned: options.sanctioned } : {}), ...(options.slack ? { slack: options.slack } : {}), ...(options.quickbooks ? { quickbooks: options.quickbooks } : {}), demoTests: options.demoTests ?? false, ...(options.decisions ? { decisions: options.decisions } : {}) });
   // The sim-acquirer's simulated network delivers to this authority's own webhook.
   const authority = { fetch: (url: string, init?: RequestInit) => h.payments.webhook(new Request(new URL(WEBHOOK_PATH, url).href, init), (work) => void work) };
   const network = new SimulatedCardNetwork(authority, SIM_SECRET, () => h.clock.now);
@@ -96,8 +101,8 @@ async function awarded(options: Parameters<typeof rig>[0] = {}, body: object = C
   await h.settle();
   const card = (await h.approvals.cards.forRequisition(requisition_id, h.clock.now))?.card as ApprovalCard;
   const decision = { persona: MANAGER, key: requestId(), body: { decision: "approve", decision_digest: card?.gate.decision_digest } };
-  const approve = async () => {
-    const answer = await h.call("POST", `/api/approvals/${card.card_id}/decision`, decision);
+  const approve = async (persona: Persona = MANAGER) => {
+    const answer = await h.call("POST", `/api/approvals/${card.card_id}/decision`, { ...decision, persona });
     await h.settle();
     await new Promise((resolve) => setTimeout(resolve, 0));
     return answer;
@@ -345,6 +350,39 @@ describe("a checkout that is not what was approved is refused before any mandate
       if (isRead(s)) await h.payments.store.engage("org_juniper_bakery", "usr_owner_jun", "2027-01-13T17:00:00Z", [], "default");
       return answer;
     } }), "KILL_SWITCH_ACTIVE");
+  });
+
+  it.each([
+    ["is on the sanctions list by then", LISTED, "OFAC_MATCH", "current"],
+    ["is close to a listed name by then, which the approver never saw", CLOSE, "OFAC_GREY_BAND", "current"],
+    ["can't be checked again, the list being too old", OLD_LIST, "OFAC_LIST_UNAVAILABLE", "too_old"]
+  ] as const)("the approved supplier %s", async (_, sql, reason_code, status) => {
+    const p = await awarded({ wire: async (send, s, h) => {
+      const answer = await send();
+      if (isRead(s)) h.d1.db.exec(sql);
+      return answer;
+    } });
+    await refused(p, reason_code);
+    expect(p.h.receipts.records.find((r) => r.outcome === "BLOCK")).toMatchObject({ event: "checkout_signed", sanctions_list: { status }, checks: [{ check: "vendor.sanctions_list", result: "fail", reason_code }] });
+    expect((await p.h.call("GET", `/api/requests/${p.round}/purchase`)).json!.sanctions_list).toMatchObject({ status });
+  });
+
+  it("a purchase the owner approved in spite of a close name is paid, unless another entry comes up", async () => {
+    for (const [entry, state] of [[null, "paid"], [900_099, "declined"]] as const) {
+      const p = await awarded({ sanctioned: ["SUPLIER A OFFICE FURNITURES", "SUPLIER B IT EQUIPMENTS", "SUPLIER C GENERAL SUPPLY"], wire: async (send, s, h) => {
+        const answer = await send();
+        if (isRead(s) && entry) h.d1.db.exec(`UPDATE sanctions_results SET entries_json = '[${entry}]'`);
+        return answer;
+      } });
+      expect((await p.approve({ ...MANAGER, actor_id: "usr_owner_jun", role: "owner" })).status).toBe(201);
+      expect(await p.status()).toMatchObject({ state });
+    }
+  });
+
+  it("the sanctions check is on the receipt of the mandate when all is well", async () => {
+    const p = await awarded();
+    await p.approve();
+    expect(p.h.receipts.records.find((r) => r.event === "mandate_issued")).toMatchObject({ sanctions_list: { status: "current" }, checks: expect.arrayContaining([{ check: "vendor.sanctions_list", result: "pass", reason_code: "OFAC_CLEAR" }]) });
   });
 
   it("the kill switch is engaged after the last look, just before the mandate is recorded", async () => {
@@ -638,6 +676,11 @@ describe("a purchase within the requester's limit, which nobody has to approve",
     await notBought(await awarded({ wire: meanwhile("UPDATE org_settings SET kill_switch_active = 1") }, TWO), "KILL_SWITCH_ACTIVE");
     await notBought(await awarded({ wire: meanwhile("UPDATE vendors SET verified = 0") }, TWO), "VENDOR_UNVERIFIED");
     await notBought(await awarded({ wire: meanwhile("UPDATE budgets SET amount_minor = 100") }, TWO), "BUDGET_EXCEEDED");
+  });
+
+  it("a supplier that is on the sanctions list by then, or a list too old to tell, stops it too", async () => {
+    await notBought(await awarded({ wire: meanwhile(LISTED) }, TWO), "OFAC_MATCH");
+    await notBought(await awarded({ wire: meanwhile(OLD_LIST) }, TWO), "OFAC_LIST_UNAVAILABLE");
   });
 
   it("a supplier that raises its price is not paid", async () => {
@@ -1032,6 +1075,15 @@ describe("payout details, read again just before payment", () => {
     expect((await p.h.d1.prepare("SELECT stage, account_ref FROM payout_reads WHERE merchant_id = 'spendwrit-supplier-a' ORDER BY rowid").all()).results).toEqual([
       { stage: "award", account_ref: "SYNTHETIC-PAYOUT-A-0001" }, { stage: "payment", account_ref: NEW }, { stage: "payment", account_ref: NEW }
     ]);
+  });
+
+  it("changed for a supplier with a name close to the sanctions list: the new card shows both reasons, and one confirmation covers it", async () => {
+    const p = await awarded({ sanctioned: ["SUPLIER A OFFICE FURNITURES", "SUPLIER B IT EQUIPMENTS", "SUPLIER C GENERAL SUPPLY"] });
+    p.kits.a.misbehaviour = new Set(["change_payee"]);
+    expect((await p.approve(OWNER)).status).toBe(201);
+    expect(await p.status()).toMatchObject({ state: "pending_approval", reason_codes: expect.arrayContaining(["PAYEE_CHANGE_HOLD", "OFAC_GREY_BAND"]) as unknown });
+    expect((await confirm(p.h, await newest(p.h, p.requisition_id))).status).toBe(201);
+    expect(await p.status()).toMatchObject({ state: "paid" });
   });
 
   it("changed again after the owner confirmed: the owner is asked again, and the first confirmation is not enough", async () => {

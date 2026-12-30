@@ -23,6 +23,7 @@ const RECEIPT_CHECK: Record<string, string> = {
   chain_id: "Belongs to this chain",
   approved_action_digest: "Names the exact purchase allowed",
   approver_signature: "Signature by the approval key",
+  sanctions_list: "Supplier cleared only on a fresh sanctions list",
 };
 const EXPORT_CHECK: Record<string, string> = {
   shape: "Well formed", format: "Format", format_version: "Format version", contract_version: "Contract version", synthetic: "Marked as synthetic data",
@@ -35,6 +36,13 @@ function money(amount: Receipt["amount"]): string {
   if (!amount) return "";
   const format = new Intl.NumberFormat("en-US", { style: "currency", currency: amount.currency });
   return format.format(amount.amount_minor / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
+}
+
+/** The sanctions list a supplier's name was compared with, or null when the receipt carries none. */
+function sanctions(list: Receipt["sanctions_list"]): string | null {
+  if (!list) return null;
+  if (!list.checked_at) return "No sanctions list was available.";
+  return `US Treasury sanctions list${list.list_date ? ` of ${list.list_date}` : ""}, last checked with the Treasury ${when(list.checked_at)}${list.status === "current" ? "" : ", too old to clear a name"}${list.entries?.length ? `. Close or equal to entry ${list.entries.join(", ")}` : ""}.`;
 }
 
 /** A receipt's time in the visitor's own time zone: "30 January 2027, 5:00:12 PM". Anything else as it is. */
@@ -58,6 +66,7 @@ function receiptItem(receipt: Receipt | undefined, index: number, report: ChainV
       receipt?.amount && !bad ? ` · ${money(receipt.amount)}` : null,
       !bad && noApproval(receipt) ? ` · ${NO_APPROVAL}` : null),
     el("p", { class: "note" }, `${receipt?.receipt_id ?? "no ID"} · ${receipt?.recorded_at ? when(String(receipt.recorded_at)) : "no time"} · signed with ${receipt?.signature?.kid ?? "no key"}`, receipt?.card_network_label ? ` · ${receipt.card_network_label}` : null),
+    !bad && receipt?.sanctions_list ? el("p", { class: "note", "data-testid": "verify-sanctions" }, sanctions(receipt.sanctions_list)) : null,
     checkList(checks, RECEIPT_CHECK));
   item.open = bad;
   return item;

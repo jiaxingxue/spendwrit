@@ -8,6 +8,7 @@ import type { Persona } from "../src/session.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY } from "../src/suppliers.js";
 import { CHAIRS, harness, MANAGER, REQUESTER, requestId, STAPLER, T0, type HarnessOptions } from "./harness.js";
 import { PasskeyDevice } from "./passkey-device.js";
+import { loadList } from "./sanctions-support.js";
 import { expectSchema } from "./schemas.js";
 
 const A = SUPPLIER_DIRECTORY["spendwrit-supplier-a"];
@@ -94,8 +95,17 @@ describe("details that changed before the award", () => {
     expect((await t.decide(card, { step_up, payout_change_confirmed: true })).status).toBe(201);
     const receipt = t.h.receipts.records.at(-1)!;
     expectSchema("receipt", receipt);
-    expect(receipt).toMatchObject({ event: "approval_decided", payout_details_digest: await payoutDigest(A.merchant_id, NEW), checks: expect.arrayContaining([{ check: "payout.change_confirmed", result: "pass" }]) as unknown });
+    expect(receipt).toMatchObject({ event: "approval_decided", payout_details_digest: await payoutDigest(A.merchant_id, NEW), sanctions_list: { status: "current" }, checks: expect.arrayContaining([{ check: "payout.change_confirmed", result: "pass" }, { check: "vendor.sanctions_list", result: "pass", reason_code: "OFAC_CLEAR" }]) as unknown });
     expect(await t.h.d1.prepare("SELECT account_ref, is_test, actor_id, receipt_id FROM payout_confirmations").first()).toEqual({ account_ref: NEW, is_test: 0, actor_id: OWNER.actor_id, receipt_id: receipt.receipt_id });
+  });
+
+  it("a supplier on the sanctions list since then is refused, with the change confirmed and the passkey given", async () => {
+    const t = await bought({ faults: "spendwrit-supplier-a:changed_payout" });
+    const { card } = await t.buy();
+    const step_up = await t.answer(card);
+    await loadList(t.h.d1, t.h.clock.now, ["SUPPLIER A OFFICE FURNITURE"]);
+    expect((await t.decide(card, { step_up, payout_change_confirmed: true })).json).toMatchObject({ status: 409, reason_code: "OFAC_MATCH" });
+    expect(await t.h.count("payout_confirmations")).toBe(0);
   });
 
   it("the passkey answers for the details on the card: the same card with others needs a new answer", async () => {

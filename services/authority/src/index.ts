@@ -15,7 +15,7 @@ import { Checkout } from "./checkout.js";
 import type { D1DatabaseLike } from "./d1.js";
 import { decisionClientFor, type DecisionServiceEnv } from "./decision-service.js";
 import { GoodsReceipts } from "./goods.js";
-import { problem } from "./http.js";
+import { json, problem } from "./http.js";
 import { randomIds } from "./ids.js";
 import { HttpSupplierClient, SupplierKeyCache } from "./http-suppliers.js";
 import { isKeyDirectory, keyDirectory } from "./key-directory.js";
@@ -26,6 +26,7 @@ import type { RateLimitEnv } from "./rate-limit.js";
 import { D1ReceiptLog } from "./receipts.js";
 import { signedReceiptChains } from "./receipt-chains.js";
 import { ReceiptRoutes } from "./receipt-routes.js";
+import { FILES, PART_BYTES, Sanctions } from "./sanctions.js";
 import { AuthorityService } from "./service.js";
 import { Payouts } from "./payout.js";
 import { Passkeys } from "./passkeys.js";
@@ -34,6 +35,7 @@ import { hmacSessionResolver } from "./session.js";
 import { SigningKeys, type SigningKeyEnv } from "./signing-keys.js";
 import { SlackApprovals, slackConfigFrom, type SlackEnv } from "./slack.js";
 import { Store } from "./store.js";
+import { headOverTls } from "./treasury.js";
 import { pinsFor } from "./supplier-keys.js";
 import { FixtureSupplierClient, SUPPLIER_DIRECTORY, type SupplierClient } from "./suppliers.js";
 
@@ -58,6 +60,10 @@ export interface Env extends PaymentsEnv, SigningKeyEnv, RateLimitEnv, SlackEnv,
   SUPPLIER_A?: Fetcher;
   SUPPLIER_B?: Fetcher;
   SUPPLIER_C?: Fetcher;
+  /** Stands in for the Treasury's server in the workerd tests. Never bound in a deployment. */
+  TREASURY?: Fetcher;
+  /** Bytes of the sanctions list that one run of the timer reads. Unset: the free plan's size (sanctions.ts). */
+  SANCTIONS_PART_BYTES?: string;
   /** The NonceLedger Durable Object of services/nonce-ledger. Optional: D1 is what refuses a used nonce. */
   NONCE_LEDGER?: { idFromName(name: string): unknown; get(id: never): DurableObjectStubLike };
   /** Worker secret (never in wrangler config): base64url HMAC key for persona session cookies. */
@@ -113,7 +119,22 @@ async function supplierClient(env: Env, keys: SigningKeys, agent: HttpsOrigin, p
   return new HttpSupplierClient({ routes, key: { keyid: key.kid, privateKey: key.privateKey }, agent, now: () => Date.now(), keyCache: supplierKeys, pins: pinsFor(env.DEPLOYMENT) });
 }
 
+const sanctionsFor = (env: Env) => new Sanctions({
+  db: env.AUTHORITY_DB,
+  now: () => Date.now(),
+  part_bytes: Number(env.SANCTIONS_PART_BYTES) || PART_BYTES,
+  fetch: (url, init) => {
+    if (!FILES.includes(url as (typeof FILES)[number])) return fetch(url, init);
+    return env.TREASURY ? env.TREASURY.fetch(url, init) : headOverTls(url, init.headers as Record<string, string>, init.signal!);
+  }
+});
+
 export default {
+  /** The one-minute timer (wrangler.toml, [triggers]): a part of the sanctions list, when one is due. */
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    await sanctionsFor(env).readPart();
+  },
+
   async fetch(request: Request, env: Env, ctx: ExecutionContextLike): Promise<Response> {
     if (!/^https:\/\/[a-z0-9.-]+(?::[0-9]{1,5})?$/.test(env.BUYER_ORIGIN ?? "") || !env.RUNTIME_VERSION) {
       return problem("misconfigured", { detail: "BUYER_ORIGIN or RUNTIME_VERSION is missing" });
@@ -140,12 +161,14 @@ export default {
     if (payments.isWebhook(request)) {
       return payments.webhook(request, (work) => ctx.waitUntil(work));
     }
+    if (request.method === "GET" && new URL(request.url).pathname === "/api/sanctions-list") return json(await sanctionsFor(env).status());
     if (isKeyDirectory(request)) return keyDirectory(request, keys);
     const buyerOrigin = env.BUYER_ORIGIN as HttpsOrigin;
     const pr = previewPr(request.url, buyerOrigin, env.DEPLOYMENT);
     const issuer = atPreview(buyerOrigin, pr);
     const timeout = Number(env.SUPPLIER_TIMEOUT_MS ?? "8000");
     const supplierTimeoutMs = Number.isSafeInteger(timeout) && timeout >= 100 && timeout <= 20000 ? timeout : 8000;
+    const sanctions = sanctionsFor(env);
     const suppliers = await supplierClient(env, keys, issuer, pr);
     const quickBooksConfig = quickBooksConfigFrom(env);
     const quickbooks = quickBooksConfig && new QuickBooks({ config: quickBooksConfig, store, receipts, ids: randomIds, now: () => Date.now(), origin: buyerOrigin, limiter: env.SESSION_LIMITER });
@@ -165,6 +188,7 @@ export default {
       demoTests: env.DEMO_TESTS === "on",
       ...(quickbooks ? { onPaid: (id: string) => quickbooks.sync(id) } : {}),
       evaluateAllowance: (id) => service.evaluateAllowance(id),
+      screenSupplier: (supplier) => service.screenSupplier(supplier),
       ledger: env.NONCE_LEDGER ? new NonceLedgerClient(env.NONCE_LEDGER.get(env.NONCE_LEDGER.idFromName(NONCE_LEDGER_NAME) as never)) : null
     });
     const service: AuthorityService = new AuthorityService({
@@ -174,6 +198,7 @@ export default {
       decisions: decisionClientFor(env, env.DEPLOYMENT, env.AUTHORITY_DB),
       receipts,
       suppliers,
+      sanctions,
       ids: randomIds,
       now: () => Date.now(),
       config: JUNIPER_BAKERY_POLICY,
@@ -187,7 +212,7 @@ export default {
       onAllowed: (requisition_id) => checkout.start(requisition_id)
     });
     const passkeys = new Passkeys({ db: env.AUTHORITY_DB, ids: randomIds, now: () => Date.now(), site: { origin: issuer } });
-    const approvals: Approvals = new Approvals({ store, payouts, passkeys, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver, confirmed) => service.evaluateApproval(id, approver, undefined, confirmed) });
+    const approvals: Approvals = new Approvals({ store, payouts, passkeys, receipts, keys, ids: randomIds, now: () => Date.now(), evaluate: (id, approver, confirmed) => service.checkApproval(id, approver, undefined, confirmed) });
     const slackConfig = slackConfigFrom(env);
     const slack: SlackApprovals | null = slackConfig && new SlackApprovals({ config: slackConfig, db: env.AUTHORITY_DB, cards: approvals.cards, approvals, checkout, now: () => Date.now() });
     const nowSeconds = () => Math.floor(Date.now() / 1000);

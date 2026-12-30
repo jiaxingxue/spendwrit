@@ -33,6 +33,7 @@ import {
   type IdentityCheck,
   type J2Request,
   type Money,
+  type OfacResult,
   type OutcomeLevel,
   type Party,
   type PolicyEngine,
@@ -43,6 +44,7 @@ import {
   type ReasonCode,
   type ReceiptCheck,
   type ReceiptId,
+  type SanctionsList,
   type Requisition,
   type RequestState,
   type RequestStatus,
@@ -63,6 +65,7 @@ import { verifyAgentFacts } from "./agentfacts.js";
 import { applicableVolumeRule, counteredLines, revisionHonoursCounter, sha256b64uOf, verifySignedQuote, type QuoteExpectation } from "./quotes.js";
 import { payoutDigest, type PayoutAnswer, type PayoutReading, type Payouts } from "./payout.js";
 import { purchaseSummary } from "./purchase-summary.js";
+import { OFAC_CODE, sanctionsCheck, type Sanctions, type Screening } from "./sanctions.js";
 import type { ReceiptDraft, ReceiptLog, ReceiptScope, StageCondition } from "./receipts.js";
 import { awardDigest, WITHIN_LIMIT, withinLimit, type AwardFacts } from "./allowance.js";
 import { ApprovalStore, buildCard, cardDigest, type StoredCard } from "./approvals.js";
@@ -81,6 +84,7 @@ export interface AuthorityDeps {
   receipts: ReceiptLog;
   /** Null where no supplier client is configured (production until WS6 lands). */
   suppliers: SupplierClient | null;
+  sanctions: Pick<Sanctions, "screen">;
   ids: IdSource;
   /** Milliseconds since the epoch. */
   now: () => number;
@@ -220,7 +224,7 @@ interface QuoteAssessment {
   codes: ReasonCode[];
   checks: ReceiptCheck[];
   answers: JevAnswer[];
-  vendor: VendorRow | null;
+  vendor: Payee | null;
   /** What the supplier's AgentFacts showed, and the file. Null until the quote itself is verified. */
   identity: IdentityCheck | null;
   agentfacts_jws: string | null;
@@ -244,6 +248,11 @@ const noteFor = (requisition: Requisition) => `Asked for: ${requisition.items.ma
 function changeOn({ details }: PayoutReading, test: boolean): NonNullable<StoredCard["payout_change"]> {
   return { before: details!.known_ref, now: details!.account_ref, changed_at: details!.changed_at, test };
 }
+
+/** A registered supplier with what the sanctions list says about its name now. */
+type Payee = Omit<VendorRow, "ofac"> & { ofac: OfacResult; list: SanctionsList };
+/** The strictest first. A person's own finding is never softened by the list, nor the other way round. */
+const OFAC_STRICTEST: readonly OfacResult[] = ["match", "grey_band", "unavailable", "clear"];
 
 export class AuthorityService {
   constructor(private readonly deps: AuthorityDeps) {}
@@ -280,6 +289,18 @@ export class AuthorityService {
 
   private async scopeOf(requisition: Pick<Requisition, "org_id" | "requisition_id">): Promise<ReceiptScope> {
     return { org_id: requisition.org_id, demo_run: await this.store.demoRunOf(requisition.requisition_id) };
+  }
+
+  /** Null for a supplier that isn't registered. `signed_name` is the name on its quote, if there is one. */
+  private async payee(merchant_id: string, signed_name?: string): Promise<Payee | null> {
+    const vendor = await this.store.vendor(merchant_id);
+    if (!vendor) return null;
+    const screened: Screening[] = [];
+    for (const name of new Set([vendor.name, signed_name ?? vendor.name])) screened.push(await this.deps.sanctions.screen(name));
+    const ofac = OFAC_STRICTEST.find((r) => r === vendor.ofac || screened.some((s) => s.result === r))!;
+    const same = screened.filter((s) => s.result === ofac);
+    const entries = [...new Set(same.flatMap((s) => s.list.entries ?? []))].slice(0, 5);
+    return { ...vendor, ofac, list: { ...(same[0] ?? screened[0]!).list, ...(entries.length > 0 ? { entries } : {}) } };
   }
 
   private versions(outcome?: PolicyOutcome): PolicyOutcome["versions"] {
@@ -626,9 +647,9 @@ export class AuthorityService {
     a.final_total = payload.totals.total.amount_minor;
     a.final_hash = verdict.quote_hash;
 
-    // Vendor registry: verified vendor, OFAC snapshot. Its AgentFacts flag can only switch a supplier
+    // Vendor registry: verified vendor, and its name against the sanctions list. Its AgentFacts flag can only switch a supplier
     // off: the supplier's own signed file, read during this round, has to check out as well.
-    const listed = await this.store.vendor(qr.supplier.merchant_id);
+    const listed = await this.payee(qr.supplier.merchant_id, payload.supplier.name);
     a.agentfacts_jws = await agentFacts;
     const identity = await verifyAgentFacts(a.agentfacts_jws, keys, qr.supplier, verdict.kid, this.deps.now());
     a.identity = identity.result;
@@ -645,11 +666,13 @@ export class AuthorityService {
     } else {
       a.codes.push("VENDOR_VERIFIED");
     }
-    if (vendor?.ofac === "match") {
-      a.codes.push("OFAC_MATCH");
-      compliant = false;
-    }
     a.checks.push({ check: "vendor.verified", result: vendor?.verified && vendor.agentfacts_valid ? "pass" : "fail" });
+    if (vendor) {
+      // A match makes the quote unusable. Anything else that isn't clear is for a person, if this quote wins.
+      if (vendor.ofac === "match") compliant = false;
+      if (vendor.ofac !== "clear") a.codes.push(OFAC_CODE[vendor.ofac]);
+      a.checks.push(sanctionsCheck(vendor.ofac));
+    }
 
     // Where it wants to be paid, compared with what this buyer last accepted. Changed details don't
     // make a quote unusable: they make the award wait for the owner.
@@ -914,6 +937,7 @@ export class AuthorityService {
         ...(a.payload ? { amount: money(a.final_total, requisition.budget_cap.currency) } : {}),
         reason_codes: [...new Set(a.codes)],
         checks: a.checks,
+        ...(a.vendor ? { sanctions_list: a.vendor.list } : {}),
         versions: this.versions(precheck),
         recorded_at: at
       }));
@@ -932,6 +956,7 @@ export class AuthorityService {
         checks: [{ check: "award.best_compliant", result: "pass", reason_code: "AWARD_BEST_COMPLIANT" }, { check: "policy.award", result: decision.outcome === "BLOCK" ? "fail" : "pass" }, cashLikeCheck(cash_like_item), ...(allowed ? [WITHIN_LIMIT] : [])],
         ...(allowed ? { approved_action_digest: await awardDigest(award as unknown as AwardFacts) } : {}),
         ...(payout_details_digest ? { payout_details_digest } : {}),
+        sanctions_list: best!.vendor!.list,
         versions: decision.versions,
         recorded_at: at
       }));
@@ -978,7 +1003,7 @@ export class AuthorityService {
     const scope = await this.scopeOf(requisition);
     const quote = await this.store.db.prepare("SELECT COALESCE(revised_jws, jws) AS jws FROM quotes WHERE requisition_id = ? AND merchant_id = ? AND compliant = 1").bind(requisition_id, award.supplier.merchant_id).first<{ jws: string }>();
     // The engine names a decision after its request, stage and second, which may all be those of the first.
-    const rules = { ...(await this.evaluateAwarded(requisition_id, "award", { payout_changed: true })), decision_id: this.deps.ids.next("dec") };
+    const rules = { ...(await this.evaluateAwarded(requisition_id, "award", { payout_changed: true })).outcome, decision_id: this.deps.ids.next("dec") };
     // What the outside check and the price check said about this purchase still counts.
     const decision = await applyJev(rules, [], { strictOwner, extraCodes: before.reason_codes.filter((c) => EXPLAINS.has(c) || c === "PRICE_UNREASONABLE"), precheck: before });
     if (decision.outcome === "BLOCK") return decision;
@@ -1115,7 +1140,7 @@ export class AuthorityService {
     const org_id = this.deps.config.org_id;
     let payee: PolicyInput["payee"];
     if (proposal.merchant_id !== undefined) {
-      const vendor = await this.store.vendor(proposal.merchant_id);
+      const vendor = await this.payee(proposal.merchant_id);
       if (!vendor) {
         throw new ProblemError("notFound", { detail: `${proposal.merchant_id} is not in the vendor registry.` });
       }
@@ -1155,6 +1180,17 @@ export class AuthorityService {
    * with the approver from the session.
    */
   async evaluateApproval(requisition_id: string, approver: Party, receiver?: Party, payout_confirmed = false): Promise<PolicyOutcome> {
+    return (await this.checkApproval(requisition_id, approver, receiver, payout_confirmed)).outcome;
+  }
+
+  /** What the sanctions list says about a chosen supplier now, asked again right before it is paid. One that is no longer registered can't be cleared. */
+  async screenSupplier(supplier: Pick<Supplier, "merchant_id" | "name">): Promise<Screening> {
+    const vendor = await this.payee(supplier.merchant_id, supplier.name);
+    return vendor ? { result: vendor.ofac, list: vendor.list } : { result: "unavailable", list: { source: "OFAC_SDN", status: "missing" } };
+  }
+
+  /** The same, with what the sanctions list said, for the approval's receipt. */
+  async checkApproval(requisition_id: string, approver: Party, receiver?: Party, payout_confirmed = false): Promise<{ outcome: PolicyOutcome; sanctions?: Screening }> {
     return this.evaluateAwarded(requisition_id, "approval", { approver, payout_confirmed, ...(receiver ? { receiver } : {}) });
   }
 
@@ -1164,10 +1200,10 @@ export class AuthorityService {
    * Read-only.
    */
   async evaluateAllowance(requisition_id: string): Promise<PolicyOutcome> {
-    return this.evaluateAwarded(requisition_id, "award", {});
+    return (await this.evaluateAwarded(requisition_id, "award", {})).outcome;
   }
 
-  private async evaluateAwarded(requisition_id: string, stage: "award" | "approval", { payout_changed, payout_confirmed, ...parties }: { approver?: Party; receiver?: Party; payout_changed?: boolean; payout_confirmed?: boolean }): Promise<PolicyOutcome> {
+  private async evaluateAwarded(requisition_id: string, stage: "award" | "approval", { payout_changed, payout_confirmed, ...parties }: { approver?: Party; receiver?: Party; payout_changed?: boolean; payout_confirmed?: boolean }): Promise<{ outcome: PolicyOutcome; sanctions?: Screening }> {
     const found = await this.store.getRequisition(requisition_id);
     const award = (await this.store.getAward(requisition_id)) as { request_id: string; total: Money; quote_hash: string; supplier: Supplier; lines: QuoteLine[] } | null;
     if (!found || !award) {
@@ -1175,11 +1211,11 @@ export class AuthorityService {
     }
     const requisition = found.requisition;
     const at = this.nowIso();
-    const vendor = await this.store.vendor(award.supplier.merchant_id);
+    const vendor = await this.payee(award.supplier.merchant_id, award.supplier.name);
     const demo_run = await this.store.demoRunOf(requisition_id);
     const changed = payout_changed ?? (await this.deps.payouts.changed({ org_id: requisition.org_id, demo_run }, requisition_id, award.supplier.merchant_id));
     const compliantCount = await this.store.compliantQuoteCount(requisition_id);
-    return this.evaluateEach(await this.store.categoriesOf(requisition), async (category) => {
+    const outcome = await this.evaluateEach(await this.store.categoriesOf(requisition), async (category) => {
       const ctx = await this.policyContext(requisition.org_id, demo_run, category, at, requisition_id, award.supplier.merchant_id);
       const input: PolicyInput = {
         request_id: award.request_id,
@@ -1201,5 +1237,6 @@ export class AuthorityService {
       };
       return input;
     });
+    return { outcome, ...(vendor ? { sanctions: { result: vendor.ofac, list: vendor.list } } : {}) };
   }
 }

@@ -18,6 +18,7 @@ import { parseChainExport, verifyChain, type Jwks } from "@spendwrit/receipts";
 import { STEP_UP } from "../payments/test/helpers.js";
 import { base64url } from "../src/ids.js";
 import { signSession } from "../src/session.js";
+import { loadList } from "../test/sanctions-support.js";
 import { PasskeyDevice } from "../test/passkey-device.js";
 import { check } from "../../../sites/verifier/src/verify/check.js";
 import { migrationStatements } from "../test/sqlite-d1.js";
@@ -97,12 +98,15 @@ beforeAll(async () => {
         {
           ...text({ DEPLOYMENT: "preview", RUNTIME_VERSION: "authority-0.1.0+workerd", BUYER_ORIGIN: PV_BUYER, SESSION_HMAC_KEY: SECRET, SUPPLIER_MODE: "http", DEMO_TESTS: "on", SUPPLIER_TIMEOUT_MS: "4000", WEBHOOK_DEADLINE_MS: "1500", CARD_NETWORK_MODE: "simulated", SIM_NETWORK_WEBHOOK_SECRET: SIM_SECRET }),
           AUTHORITY_DB: { type: "d1", id: `authority-${crypto.randomUUID()}` },
-          NONCE_LEDGER: ledger
+          NONCE_LEDGER: ledger,
+          ...text({ SANCTIONS_PART_BYTES: "2097152" }),
+          TREASURY: { type: "worker", worker: "treasury" }
         },
         {},
         { "cedar_wasm_bg.wasm": { type: "wasm", contents: WASM } }
       ),
       worker("sim-acquirer", sim, { ...text({ DEPLOYMENT: "preview", CARD_NETWORK_MODE: "simulated", SIM_NETWORK_WEBHOOK_SECRET: SIM_SECRET }), AUTHORITY: { type: "worker", worker: "authority" } }),
+      worker("treasury", `export default { fetch: (q) => q.headers.get("user-agent") ? new Response(null, { status: 302, headers: { location: q.url.replace("sanctionslistservice.ofac.treas.gov", "synthetic-storage.s3.amazonaws.com") } }) : new Response("no", { status: 403 }) };`, {}),
       worker("nonce-ledger", nonces, {}, { exports: { NonceLedger: { type: "durable-object", storage: "sqlite" } } }),
       supplier("a"),
       supplier("b"),
@@ -112,6 +116,7 @@ beforeAll(async () => {
   await mf.ready;
   const db = await mf.getD1Database("AUTHORITY_DB", "authority");
   for (const statement of migrationStatements()) await db.prepare(statement).run();
+  await loadList(db as never, Date.now());
 }, 120_000);
 
 afterAll(async () => {
@@ -395,5 +400,35 @@ describe("a whole purchase on a preview", () => {
     expect(seen).toMatchObject({ charge: { status: "declined" }, card: { state: "open" } });
     // Once the purchase has ended without an answer, the card is ended too.
     expect(await one("SELECT state FROM payment_cards WHERE card_ref = ?", seen.token!)).toEqual({ state: "revoked" });
+  });
+
+  it("reads the Treasury's list again on its timer, part by part, once it is a day old", async () => {
+    const day = new Date(Date.now() - 25 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
+    await (await db()).prepare(`UPDATE sanctions_list SET checked_at = '${day}'`).run();
+    // Invented entries, as many as the real list needs to be believed.
+    const rows = (n: number, line: (i: number) => string) => `${Array.from({ length: n }, (_, i) => `${line(i + 1)}\r\n`).join("")}\u001a`;
+    const files: Record<string, string> = {
+      SDN: rows(12_000, (i) => `${i},"SYNTHETIC ENTRY ${i}",-0- ,"SYNTH",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- `),
+      ALT: rows(6_000, (i) => `${i},${i},"aka","OTHER SYNTHETIC NAME ${i}",-0- `)
+    };
+    intercept = async (request, deliver) => {
+      const file = files[/^https:\/\/synthetic-storage\.s3\.amazonaws\.com\/api\/PublicationPreview\/exports\/(SDN|ALT)\.CSV$/.exec(request.url)?.[1] ?? ""];
+      if (file === undefined) return deliver();
+      const [first, last] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.range!)!.slice(1).map(Number) as [number, number];
+      const part = file.slice(first, last + 1);
+      return new Response(part, { status: 206, headers: { etag: `"${file.length}"`, "content-range": `bytes ${first}-${first + part.length - 1}/${file.length}`, "last-modified": "Fri, 18 Dec 2026 16:32:31 GMT" } });
+    };
+    // Opening the page or buying reads nothing from the Treasury.
+    await visitor().call(null, "POST", "/api/session", { body: { role: "requester" }, headers: { origin: BUYER } });
+    expect(outbound.filter((r) => new URL(r.url).hostname === "synthetic-storage.s3.amazonaws.com")).toEqual([]);
+    const authority = await mf.getWorker("authority");
+    const list = () => one("SELECT entries, other_names, list_date, checked_at FROM sanctions_list");
+    // In parts of the live site's size: one run to start, and one for each file.
+    for (let i = 0; i < 3; i++) await authority.scheduled({ cron: "* * * * *" });
+    expect(await list()).toMatchObject({ entries: 12_000, other_names: 6_000, list_date: "2026-12-18" });
+    const { status, json } = await visitor().call(null, "GET", "/api/sanctions-list");
+    expect({ status, json }).toMatchObject({ status: 200, json: { status: "current", age_minutes: 0, entries: 12_000, failures: 0 } });
+    // And a purchase goes through on it.
+    expect((await purchase(visitor())).status.state).toBe("paid");
   });
 });

@@ -194,6 +194,9 @@ export const policyInputChairsAward = {
   evaluated_at: T.awarded
 } satisfies PolicyInput;
 
+/** No usable sanctions list: a person has to look (P-WS4-5). */
+export const policyInputChairsAwardNoList = { ...policyInputChairsAward, payee: { ...policyInputChairsAward.payee, ofac: "unavailable" } } satisfies PolicyInput;
+
 export const policyInputFlour = {
   request_id: REQUEST_IDS.flour,
   requisition_id: requisitionFlour.requisition_id,
@@ -713,7 +716,7 @@ const APPROVED_ACTION_DIGEST = sha256b64u(
   jcs({ merchant_id: SUPPLIER_A.merchant_id, amount: usd(478080), lines: approvalCardChairs.signed_fields.lines, quote_hash: AWARD_QUOTE_HASH, decision_digest: policyOutcomeChairsAward.decision_digest })
 );
 
-export const receiptChain = chain([
+const receiptChainBodies: ReceiptBody[] = [
   {
     receipt_id: "rcpt_chairs_0001",
     request_id: REQUEST_IDS.chairs,
@@ -759,7 +762,27 @@ export const receiptChain = chain([
     recorded_at: T.approved,
     synthetic: true
   }
-]);
+];
+export const receiptChain = chain(receiptChainBodies);
+
+/** quote_received for a supplier whose synthetic name is close to a synthetic list entry (P-WS4-5), as the next link after receiptApproval. Not part of receiptChain. */
+export const receiptQuoteNearSanctions = chain([
+  ...receiptChainBodies,
+  {
+    receipt_id: "rcpt_quote_near_0001",
+    request_id: REQUEST_IDS.quotes,
+    event: "quote_received",
+    actor: { actor_id: PEOPLE.authority, role: "system" },
+    subject: { requisition_id: requisitionChairs.requisition_id },
+    amount: usd(478080),
+    reason_codes: ["VENDOR_VERIFIED", "OFAC_GREY_BAND"],
+    checks: [{ check: "vendor.verified", result: "pass" }, { check: "vendor.sanctions_list", result: "fail", reason_code: "OFAC_GREY_BAND" }],
+    sanctions_list: { source: "OFAC_SDN", status: "current", list_date: "2027-01-11", checked_at: "2027-01-12T06:00:00Z", digest: sha256b64u("900001 SYNTHETIC SDN ENTRY 0001"), entries: [900001] },
+    versions: VERSIONS,
+    recorded_at: T.approved,
+    synthetic: true
+  }
+]).at(-1) as Receipt;
 
 export const receiptGenesis = receiptChain[0] as Receipt;
 export const receiptApproval = receiptChain[2] as Receipt;
@@ -1172,7 +1195,7 @@ export const VALID_FIXTURES = {
   money: moneyExamples,
   "reason-codes": { catalogue: reasonCodeCatalogueDocument },
   requisition: { "chairs-assisted": requisitionChairs, "flour-autonomous": requisitionFlour },
-  "policy-input": { "chairs-precheck": policyInputChairsPrecheck, "chairs-award": policyInputChairsAward, "flour-autonomous": policyInputFlour },
+  "policy-input": { "chairs-precheck": policyInputChairsPrecheck, "chairs-award": policyInputChairsAward, "chairs-award-no-sanctions-list": policyInputChairsAwardNoList, "flour-autonomous": policyInputFlour },
   "policy-outcome": { "chairs-precheck": policyOutcomeChairsPrecheck, "chairs-award": policyOutcomeChairsAward, "split-blocked": policyOutcomeSplitBlocked, "flour-autonomous": policyOutcomeFlour },
   "quote-request": { "chairs-supplier-a": quoteRequestChairsA },
   "signed-quote": { "chairs-supplier-a": signedQuoteChairsA, "chairs-supplier-b": signedQuoteChairsB },
@@ -1192,7 +1215,7 @@ export const VALID_FIXTURES = {
   },
   "authorize-request": { "chairs-supplier-a": authorizeRequestChairs },
   "webhook-decision": { "chairs-approved": webhookApproved, "overcharge-declined": webhookOverchargeDeclined, "timeout-declined-by-default": webhookTimeoutDeclined, "chairs-approved-simulated-network": webhookApprovedSimulatedNetwork },
-  receipt: { "genesis-requisition-created": receiptGenesis, "approval-decided": receiptApproval, "authorization-decided-simulated-network": receiptAuthorizationSimulatedNetwork },
+  receipt: { "genesis-requisition-created": receiptGenesis, "approval-decided": receiptApproval, "authorization-decided-simulated-network": receiptAuthorizationSimulatedNetwork, "quote-near-sanctions-entry": receiptQuoteNearSanctions },
   "chain-export": { "chairs-judge-path": chainExportJudgePath },
   "decision-request": { j1: decisionRequestJ1, "j2-split": decisionRequestJ2, j3: decisionRequestJ3, j5: decisionRequestJ5 },
   "decision-response": { "j3-match": decisionResponseJ3Match, "j2-split-intent": decisionResponseJ2Split, unavailable: decisionResponseUnavailable },
