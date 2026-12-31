@@ -59,4 +59,4 @@ Each row is deliberately marked so the checker skips it.
 ## Re-check dates
 
 - 2 May 2027: `draft-ietf-webbotauth-httpsig-protocol-01` expires. Re-check its status and update this file and `versions.json`.
-- Done 28 Dec 2026: the key directory -00 individual draft expired. The working group draft above replaces it, and the code already follows that draft. The description in `packages/contracts/schemas/quote-request.json` still names -00 (`docs/CONTRACT_CHANGES.md`, P3).
+- Re-checked 30 Dec 2026: the key directory -00 individual draft expired on 28 Dec. The working group draft above replaces it, and the code already follows that draft. The description in `packages/contracts/schemas/quote-request.json` still names -00 (`docs/CONTRACT_CHANGES.md`, P3).
