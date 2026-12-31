@@ -84,12 +84,12 @@ export function quotesNotNow(latest) {
 
 /** The same for the quotes button of case `n` in step 6: it asks only for that case's own purchase, and only while it is the newest. */
 export function caseQuotesNotNow(n, latest) {
-  const first = "Press this case's first button, then confirm the request in the write dialog.";
+  const first = "Send this case's request from this box and confirm it in the write dialog.";
   if (!latest) return `There is no request yet. ${first}`;
   if (latest.state === null || (!latest.test && !latest.summary)) return "The request's status could not be read, so nothing was sent. Try again in a moment.";
   if (!CASES[n](latest)) return `The newest request is not this case's, so nothing was sent. ${first}`;
   if (latest.state === "blocked") return "The policy blocked this request, so there are no quotes to ask for. Purchase status shows why.";
-  if (!latest.quoted && latest.state === "prechecked" && !latest.inChat) return "The page was reloaded, so the assistant no longer knows this request. Press Reset demo, then start this case again.";
+  if (!latest.quoted && latest.state === "prechecked" && !latest.inChat) return "The page was reloaded, so the assistant no longer knows this request. " + (n === 6 || n === 7 ? "Press Reset demo, then start again with step 1." : "Press Reset demo, then start this case again.");
   return quotesNotNow(latest);
 }
 

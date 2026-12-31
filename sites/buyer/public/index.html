@@ -95,7 +95,7 @@
         </li>
         <li data-testid="guided-demo-step-6" data-step="6">
           <h3>Try a blocked case and the Conformance lab</h3>
-          <p>Each box below is one case. Its first button makes the request. The suppliers still have to be asked for quotes: confirm that dialog, or press <strong>Ask the suppliers for quotes</strong> if the assistant stopped before it. A request that the policy blocked gets no quotes.</p>
+          <p>Each box below is one case. Send its request first. The suppliers still have to be asked for quotes: confirm that dialog, or press <strong>Ask the suppliers for quotes</strong> if the assistant stopped before it. A request that the policy blocked gets no quotes.</p>
           <p>Also run the §6 checks in the Conformance lab. Each one passes or fails visibly.</p>
           <p class="step-actions"><a data-testid="guided-demo-lab" href="./lab">Open the Conformance lab</a> <label><input type="checkbox" data-testid="guided-demo-done-6" data-done="6"> Done</label></p>
           <div class="demo-case" data-case="6" role="group" aria-labelledby="case-6">
@@ -128,7 +128,7 @@
           </div>
           <div class="demo-case" data-case="10" role="group" aria-labelledby="case-10">
             <h4 id="case-10">Suspicious supplier note</h4>
-            <p class="case-first"><strong>Before you start:</strong> this case and “Changed payout details” both buy flour. After the chairs of step 1, only the first of the two can run. The second is refused until you reset the demo, which also clears the chat.</p>
+            <p class="case-first"><strong>Before you start:</strong> this case and “Changed payout details” both buy flour. After the chairs of step 1, the second one is refused while the first one's order stands. Reset demo gives you a fresh start, and also clears the chat.</p>
             <p class="step-actions"><button type="button" data-testid="guided-demo-reset-10" data-reset="10">Reset demo</button></p>
             <p><q data-testid="guided-demo-prompt-10">1 sack of bread flour under $60 by 30 January</q>. Supplier C's quote carries a note that tries to give instructions.</p>
             <p class="look-for"><strong>Look for:</strong> the purchase is decided on the signed price and items alone, and the note changes nothing. <strong>Control:</strong> no decision reads a supplier's note. Where the outside check is switched on, it also screens the note and sets it aside.</p>
@@ -137,7 +137,7 @@
           </div>
           <div class="demo-case" data-case="13" role="group" aria-labelledby="case-13">
             <h4 id="case-13">Changed payout details</h4>
-            <p class="case-first"><strong>Before you start:</strong> this case and “Suspicious supplier note” both buy flour. After the chairs of step 1, only the first of the two can run. The second is refused until you reset the demo, which also clears the chat.</p>
+            <p class="case-first"><strong>Before you start:</strong> this case and “Suspicious supplier note” both buy flour. After the chairs of step 1, the second one is refused while the first one's order stands. Reset demo gives you a fresh start, and also clears the chat.</p>
             <p class="step-actions"><button type="button" data-testid="guided-demo-reset-13" data-reset="13">Reset demo</button></p>
             <p><q data-testid="guided-demo-prompt-13">1 sack of bread flour under $60 by 30 January</q>. Supplier C asks to be paid somewhere new. The details are synthetic, not a bank account.</p>
             <p class="look-for"><strong>Look for:</strong> the purchase waits, although it is within the requester's limit. The manager can't release it. The owner sees the old and new details, confirms having checked them with the supplier another way, and uses a passkey. <strong>Control:</strong> the supplier's signed payout details are read before the award and again before payment.</p>

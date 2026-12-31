@@ -207,7 +207,7 @@
 .demo-case h4 { margin: 0 0 4px; font-size: 1rem; }
 .demo-case .case-first { padding: 8px 10px; background: var(--field); border-radius: 6px; }
 .demo-case .case-result { font-weight: 600; }
-.demo-case .case-result:empty { display: none; }
+.demo-case .case-result:empty { margin: 0; }
 .desk .step-actions label { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; }
 .desk .step-actions input { width: 20px; height: 20px; accent-color: var(--sw-green); }
 .desk .guided-steps button[data-run] { max-width: 100%; padding-block: 8px; color: #fff; text-align: left; background: var(--sw-green); border-color: var(--sw-green); }

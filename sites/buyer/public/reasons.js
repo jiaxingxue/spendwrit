@@ -103,7 +103,7 @@ const DECIDED = {
   STEP_UP_PASSKEY_REQUIRED: "This approval needed the owner's passkey.",
   PRICE_UNREASONABLE: "The unit price is outside the usual range for this kind of item, so a person had to check it.",
   PRICE_RISE_RECONFIRM: "The price or the decision changed, so it had to be confirmed again.",
-  PAYEE_CHANGE_HOLD: "The supplier's payout details changed, so this waited for the owner to confirm the change.",
+  PAYEE_CHANGE_HOLD: "The supplier's payout details changed, and only the owner can confirm such a change.",
   J4_OFAC_GREY_BAND_REVIEW: "A sanctions check could not be cleared automatically, so a person had to check it.",
   JEV_LOW_CONFIDENCE: "An automatic check was not sure enough, so the owner had to look at it.",
   JEV_UNAVAILABLE: "An automatic check did not answer, so a person had to approve this.",

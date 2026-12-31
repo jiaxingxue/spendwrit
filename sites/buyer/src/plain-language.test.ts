@@ -90,7 +90,7 @@ describe("wording once the approval is decided", () => {
 
   it("a paid order with changed payout details says that the owner confirmed them", () => {
     const q = { ...summary.quotes[0], payout_check: "changed" };
-    expect(explain(["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED", "APPROVAL_GRANTED"])).toMatchObject({ why: [expect.stringMatching(/waited for the owner/), "This approval needed the owner's passkey."], next: null });
+    expect(explain(["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED", "APPROVAL_GRANTED"])).toMatchObject({ why: [expect.stringMatching(/only the owner can confirm/), "This approval needed the owner's passkey."], next: null });
     expect(quoteResult(q, summary, "approved")).toBe("Chosen: the lowest usable quote. Its payout details changed, and the owner confirmed them.");
     for (const no of ["denied", "expired"]) expect(quoteResult(q, summary, no)).toMatch(/changed and were not confirmed\.$/);
     expect([decisionOf(["APPROVAL_GRANTED"]), decisionOf(["APPROVAL_DENIED"]), decisionOf(["APPROVAL_EXPIRED"]), decisionOf(["PAYEE_CHANGE_HOLD"]), decisionOf(undefined)]).toEqual(["approved", "denied", "expired", null, null]);
