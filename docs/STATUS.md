@@ -50,8 +50,8 @@ New with the deploy of 30 Dec:
 The README and the evaluation page say more about most of these.
 
 ## Next
-- **Fri 1 Jan, 11 PM PT:** the display fixes from Chris's live checks are merged. They change no purchase rule, check or receipt.
-- **Sat 2 Jan:** a second deploy with those fixes, approved by Chris, after its own Treasury check.
+- **By Fri 1 Jan, 11 PM PT:** merge the display fixes from Chris's live checks. They must change no purchase rule, check or receipt.
+- **Sat 2 Jan:** a second deploy, with those fixes, approved by Chris, after its own Treasury check.
 - **Sun 3 Jan:** code freeze and tag `v1.0-rc1`. After it, the sealed hold-out labels are revealed (`eval/holdout/PLAN.md`).
 - **Mon 4 Jan:** Chris tests an own model key in Chrome and Safari.
 - **Still open:** Chris confirms the data-use terms of the outside AI decision service.
