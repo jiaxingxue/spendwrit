@@ -23,9 +23,19 @@ New with the deploy of 30 Dec:
 
 **First sanctions list:** loaded on 30 Dec between 7:09 and 7:13 PM PT, in about 4 minutes with no failed attempt. The list is dated 18 December 2026 and has 19,635 entries and 20,245 other names. `GET /api/sanctions-list` shows its age.
 
-**Purchases checked on the live site so far were on earlier versions:** 2 chairs ($498.00, no approval) on `0434156`, 20 chairs ($4,780.80, manager) and a reworded split purchase, which was blocked, on `23553de`. After the deploy of 30 Dec, the smoke tests passed, and the suppliers' identity files and the evaluation page are online. The new purchase steps are still to be checked live.
+**Checked on the live site:** all of Chris's checks of 30 Dec on `fc77070` passed (next section). Earlier checks that weren't part of that round: 2 chairs ($498.00, no approval) on `0434156`, and a reworded split purchase, which was blocked, on `23553de`.
 
 ## Hand checks by Chris
+- **30 Dec, the live site at `fc77070`: all passed.**
+  - 20 chairs: approved in Slack, paid, and entered in QuickBooks.
+  - Goods received: confirmed.
+  - The Verifier: the receipts, and the test that changes one cent.
+  - The $1.00 overcharge: declined.
+  - The suspicious supplier note: set aside.
+  - Changed payout details: released with the owner's passkey. Approving a purchase over $5,000 with it is recorded only on the preview (below).
+  - A gift card: denied by the owner.
+  - The evaluation page.
+  - Only display problems were found, on the Buyer Desk and in the Verifier. Their fixes are planned for the deploy of 2 Jan.
 - **28 Dec, Otari test of Supplier B's own chat: passed on the live site**, with Chris's own key and `alibaba/qwen3.8-flash`. It named only the ProSeat 9 (B-SEAT-PRO-9), $262.00 list price, 5-year warranty, with no error.
 - **28 Dec, owner's passkey (PR 90): passed on the preview**, on Chris's Windows PC (Edge, Windows Hello) and iPhone (Apple's Passwords app). The $5,976.00 purchase was paid and verified on both. On the PC all 14 receipts passed, "with a passkey", and cancelling said that nothing was approved. On the iPhone, Passwords first had to be turned on under AutoFill From in Settings.
 
@@ -40,8 +50,8 @@ New with the deploy of 30 Dec:
 The README and the evaluation page say more about most of these.
 
 ## Next
-- **Live checks of what is new,** started by Chris now that the first sanctions list has loaded.
-- **Sat 2 Jan:** a second deploy, only if something changes, with its own Treasury check.
+- **By Fri 1 Jan, 11 PM PT:** merge the display fixes from Chris's live checks. They must change no purchase rule, check, receipt or chain.
+- **Sat 2 Jan:** a second deploy with those fixes, after its own Treasury check and once Chris approves it.
 - **Sun 3 Jan:** code freeze and tag `v1.0-rc1`. After it, the sealed hold-out labels are revealed (`eval/holdout/PLAN.md`).
 - **Mon 4 Jan:** Chris tests an own model key in Chrome and Safari.
 - **Still open:** Chris confirms the data-use terms of the outside AI decision service.
