@@ -24,7 +24,7 @@ Source of truth for every protocol claim in docs, site copy and the Devpost text
 | JWS | RFC 7515 | Supplier-signed checkout and quotes, receipts | Quotes are signed as JWS per RFC 7515. |
 | JCS | RFC 8785 | Canonical JSON for digests | Digests use JCS per RFC 8785. |
 | OAuth RAR | RFC 9396 | Open mandate payload, in the `packages/mandates` library only: no site or service issues or uses one | Automatic reorders are not built. |
-| HTTP Message Signatures with Web Bot Auth | RFC 9421; Web Bot Auth -01; key directory -00 (individual draft, expires 28 Dec 2026) | Buyer back end to supplier requests; supplier admission | Requests are signed per RFC 9421 with Web Bot Auth -01; this proves identity, not authority. |
+| HTTP Message Signatures with Web Bot Auth | RFC 9421; Web Bot Auth -01 (`draft-ietf-webbotauth-httpsig-protocol-01`, expires 2 May 2027), which also covers the key directory | Buyer back end to supplier requests; supplier admission | Requests are signed per RFC 9421 with Web Bot Auth -01; this proves identity, not authority. |
 | MCP | 2026-07-28 | Remote read-only server at `<buyer>/mcp` | The authority server speaks MCP 2026-07-28, read-only. |
 | A2A | 1.0.x Agent Card | Static card per supplier | Each supplier publishes an A2A 1.0.x Agent Card. |
 | RFC 3161 TSA | RFC 3161 (Should) | Daily receipt-chain checkpoint | If shipped, a daily RFC 3161 checkpoint anchors the receipt chain. |
@@ -58,4 +58,5 @@ Each row is deliberately marked so the checker skips it.
 
 ## Re-check dates
 
-- 28 Dec 2026: the Web Bot Auth key directory -00 individual draft expires. Re-check its status that day and update this file and `versions.json`.
+- 2 May 2027: `draft-ietf-webbotauth-httpsig-protocol-01` expires. Re-check its status and update this file and `versions.json`.
+- Re-checked 30 Dec 2026: the key directory -00 individual draft expired on 28 Dec. The working group draft above replaces it, and the code already follows that draft. The description in `packages/contracts/schemas/quote-request.json` still names -00 (`docs/CONTRACT_CHANGES.md`, P3).

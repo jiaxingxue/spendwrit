@@ -2,8 +2,8 @@
   "$comment": "Acronym mentions (UCP, ACP, MCP, AP2, A2A) are case-insensitive but skip identifier-like uses (ucp_x, /mcp/, a2a.json, @mcp). Pinned protocol versions (hand-off pack section 6). Read by scripts/claim-check.mjs. mentionRegexes identify a mention (flags in 'flags'); requiredVersionPattern must appear in the same sentence when pinRequired is true. status: used | should | not_used.",
   "reviewDates": [
     {
-      "item": "Web Bot Auth key directory -00 individual draft expires",
-      "date": "2026-12-28",
+      "item": "Web Bot Auth draft-ietf-webbotauth-httpsig-protocol-01 expires",
+      "date": "2027-05-02",
       "action": "re-check the draft status and update the matrix"
     }
   ],
@@ -101,8 +101,8 @@
     },
     {
       "id": "web-bot-auth",
-      "name": "Web Bot Auth (architecture/signatures -01, key directory -00, individual draft)",
-      "version": "-01 / directory -00",
+      "name": "Web Bot Auth (draft-ietf-webbotauth-httpsig-protocol-01, which also covers the key directory)",
+      "version": "-01",
       "mentionRegexes": ["Web Bot Auth"],
       "flags": "i",
       "requiredVersionPattern": "(?<!\\d)-0[01](?!\\d)|draft-?01",
