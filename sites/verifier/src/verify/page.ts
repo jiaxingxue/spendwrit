@@ -84,8 +84,9 @@ function receiptList(receipts: Receipt[], verdict: Verdict): HTMLElement[] {
   if (verdict.own.length === 0 || others.length === 0) return items.map((x) => x.node);
   const start = receipts.indexOf(verdict.own[0]!);
   const later = receipts.some((r, i) => i > start && r.event === "requisition_created" && !verdict.own.includes(r));
+  const when = !later ? "Earlier" : items.slice(0, start).some((x) => !x.own) ? "Earlier and later" : "Later";
   return [...items.filter((x) => x.own).map((x) => x.node),
-    el("details", { class: "verify-earlier", "data-testid": "verify-earlier" }, el("summary", {}, `${later ? "Earlier and later" : "Earlier"} purchases in this demo run (${others.length} receipt${others.length === 1 ? "" : "s"})`),
+    el("details", { class: "verify-earlier", "data-testid": "verify-earlier" }, el("summary", {}, `${when} purchases in this demo run (${others.length} receipt${others.length === 1 ? "" : "s"})`),
       el("p", { class: "note" }, "These were checked too: each receipt is linked to the one before it."), ...others)];
 }
 

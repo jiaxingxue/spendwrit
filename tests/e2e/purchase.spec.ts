@@ -717,8 +717,8 @@ test.describe("the independent Verifier", () => {
   test.afterEach(({ page }) => page.context().unrouteAll({ behavior: "ignoreErrors" }));
   test.beforeEach(() => expect(DEPLOYED, "SPENDWRIT_VERIFIER_URL must be set").not.toBe(""));
 
-  async function open(page: Page, ending: Ending = "paid", id = CREATE_ID, earlier = false) {
-    const { chain, jwks } = await purchaseChain(BUYER_KEYS, ending, PRODUCTION ? "buyer" : "preview-buyer", "inbox", undefined, false, undefined, undefined, earlier);
+  async function open(page: Page, ending: Ending = "paid", id = CREATE_ID, earlier = false, later = false) {
+    const { chain, jwks } = await purchaseChain(BUYER_KEYS, ending, PRODUCTION ? "buyer" : "preview-buyer", "inbox", undefined, false, undefined, undefined, earlier, later);
     if (LOCAL) await page.context().route(`${VERIFIER}/**`, async (route) => route.fulfill({ response: await route.fetch({ url: route.request().url().replace(VERIFIER, DEPLOYED.replace(/\/$/, "")) }) }));
     await page.context().route((u) => u.origin === VERIFIER && u.pathname.startsWith("/api/"), (route) => (route.request().url().endsWith(`?request_id=${CREATE_ID}`) || route.request().url().endsWith(`?request_id=${QUOTE_ID}`) ? route.fulfill({ json: chain }) : route.fulfill({ status: 404, json: {} })));
     await page.context().route(`${BUYER_KEYS}/.well-known/jwks.json`, (route) => route.fulfill({ json: jwks, headers: { "access-control-allow-origin": "*" } }));
@@ -763,6 +763,12 @@ test.describe("the independent Verifier", () => {
     await expect(all.nth(8)).toContainText("0 · requisition created");
     await expect(all.nth(8)).toBeVisible();
     expect(await fits(page)).toBe(true);
+    // A purchase begun while this one was still going on is not called an earlier one.
+    for (const [before, title] of [[false, "Later"], [true, "Earlier and later"]] as const) {
+      await page.goto("about:blank");
+      await open(page, "stopped", CREATE_ID, before, true);
+      await expect(earlier.locator("summary").first()).toContainText(`${title} purchases in this demo run`);
+    }
   });
 
   test("a genuine chain of a purchase that was stopped never says paid", async ({ page }) => {
