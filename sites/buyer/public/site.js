@@ -21,7 +21,8 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
   // fails to load.
   const activity = mountActivityLog();
   let inbox = null; // the purchases report before it is there
-  const purchases = mountPurchases({ onNews: (row) => activity?.note(row), onOwnerWaits: (yes) => inbox?.ownerWaits(yes) });
+  let demo = null;
+  const purchases = mountPurchases({ onNews: (row) => activity?.note(row), onOwnerWaits: (yes) => inbox?.ownerWaits(yes), onChange: () => demo?.purchasesChanged() });
   inbox = mountInbox({
     onDecided: (state, request_id) => {
       activity?.add({ key: decisionKey(request_id), who: "You", what: "Decided in the approver inbox", result: state === "approved" ? "Approved" : "Denied", tone: state === "approved" ? "good" : "warn" });
@@ -29,7 +30,7 @@ if (typeof window !== "undefined" && typeof document !== "undefined") {
     },
   });
   const persona = mountPersonaSwitch({ onSigned: (view) => { void purchases?.setPersona(view); void inbox?.setPersona(view); } });
-  mountGuidedDemo({ persona, inbox, purchases });
+  demo = mountGuidedDemo({ persona, inbox, purchases });
   // The example requests under the chat fill its box. They never send.
   for (const example of document.querySelectorAll("[data-example]")) {
     example.addEventListener("click", () => {

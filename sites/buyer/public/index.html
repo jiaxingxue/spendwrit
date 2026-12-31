@@ -95,32 +95,54 @@
         </li>
         <li data-testid="guided-demo-step-6" data-step="6">
           <h3>Try a blocked case and the Conformance lab</h3>
-          <p>As the requester, try a split purchase: <q data-testid="guided-demo-prompt-6">8 more ergonomic chairs for $2,400 by 30 January as a separate request</q>. Then run the §6 checks in the Conformance lab.</p>
-          <p class="look-for"><strong>Look for:</strong> the specific reason the request is stopped; each lab check passes or fails visibly. <strong>Control:</strong> policy rules that look across requests.</p>
-          <p class="step-actions"><button type="button" data-testid="guided-demo-run-6" data-run="6">Switch to requester and send it</button> <a data-testid="guided-demo-lab" href="./lab">Open the Conformance lab</a> <label><input type="checkbox" data-testid="guided-demo-done-6" data-done="6"> Done</label></p>
-          <div data-testid="guided-demo-reworded">
+          <p>Each box below is one case. Send its request first. The suppliers still have to be asked for quotes: confirm that dialog, or press <strong>Ask the suppliers for quotes</strong> if the assistant stopped before it. A request that the policy blocked gets no quotes.</p>
+          <p>Also run the §6 checks in the Conformance lab. Each one passes or fails visibly.</p>
+          <p class="step-actions"><a data-testid="guided-demo-lab" href="./lab">Open the Conformance lab</a> <label><input type="checkbox" data-testid="guided-demo-done-6" data-done="6"> Done</label></p>
+          <div class="demo-case" data-case="6" role="group" aria-labelledby="case-6">
+            <h4 id="case-6">Split purchase</h4>
+            <p>After step 1, ask for more of the same: <q data-testid="guided-demo-prompt-6">8 more ergonomic chairs for $2,400 by 30 January as a separate request</q>.</p>
+            <p class="look-for"><strong>Look for:</strong> the specific reason the request is stopped. <strong>Control:</strong> policy rules that look across requests.</p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-run-6" data-run="6">Switch to requester and send it</button> <button type="button" data-testid="guided-demo-quotes-6" data-quotes="6">Ask the suppliers for quotes</button></p>
+          </div>
+          <div class="demo-case" data-case="7" role="group" aria-labelledby="case-7" data-testid="guided-demo-reworded">
+            <h4 id="case-7">Split purchase in other words</h4>
             <p>After step 1, also try a split in other words: <q data-testid="guided-demo-prompt-7">8 height-adjustable perches with back support for the counter team, on a 12-month hire service, under $2,400 by 30 January</q>. On its own, the keyword rule sees only a service here. The outside AI decision service recognises furniture and the link to the chairs, so the purchase is blocked.</p>
             <p class="look-for"><strong>Look for:</strong> under Purchase status, that the request is blocked as a split purchase. Its Details show the reason codes of both the split rule and the outside check. <strong>Control:</strong> an outside check that can only make a decision stricter.</p>
-            <p class="step-actions"><button type="button" data-testid="guided-demo-run-7" data-run="7">Switch to requester and send the reworded one</button></p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-run-7" data-run="7">Switch to requester and send the reworded one</button> <button type="button" data-testid="guided-demo-quotes-7" data-quotes="7">Ask the suppliers for quotes</button></p>
           </div>
-          <div data-testid="guided-demo-owner">
+          <div class="demo-case" data-case="11" role="group" aria-labelledby="case-11" data-testid="guided-demo-owner">
+            <h4 id="case-11">Purchase over $5,000</h4>
             <p>A purchase over $5,000 needs the owner and the owner's passkey. Press Reset demo first, because more chairs after step 1 would count as a split purchase. Then send: <q data-testid="guided-demo-prompt-11">25 ergonomic chairs under $7,000 by 30 January</q>.</p>
             <p>You set up a passkey on your own phone or computer, for your own demo run. This shows the step; it doesn't prove who you are.</p>
             <p class="look-for"><strong>Look for:</strong> the manager can't approve it. After the owner does, the Verifier shows "approved in the approver inbox, with a passkey". <strong>Control:</strong> a one-time passkey signature for this exact supplier, items, amount and quote.</p>
-            <p class="step-actions"><button type="button" data-testid="guided-demo-run-11" data-run="11">Switch to requester and send it</button> <button type="button" data-testid="guided-demo-run-12" data-run="12">Switch to owner and open the inbox</button></p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-run-11" data-run="11">Switch to requester and send it</button> <button type="button" data-testid="guided-demo-quotes-11" data-quotes="11">Ask the suppliers for quotes</button> <button type="button" data-testid="guided-demo-run-12" data-run="12">Switch to owner and open the inbox</button></p>
           </div>
           <div data-testid="guided-demo-supplier-tests">
             <p>You can also make Supplier C misbehave, on one purchase of your own. The tests are synthetic, and no other visitor's purchase changes. Only Supplier C sells these items, so it wins them fairly. They stay within the requester's limit, so normally nobody has to approve them. Changed payout details always need the owner.</p>
-            <p><strong>Overcharge:</strong> <q data-testid="guided-demo-prompt-9">1 box of copy paper under $50 by 30 January</q>. Supplier C asks for $1.00 more than the mandate allows.</p>
+            <p>The overcharge test can run before or after the others. The two flour tests have a limit, which their boxes explain. If a repeat would count as a split purchase, this page asks you to press Reset demo first.</p>
+          <div class="demo-case" data-case="9" role="group" aria-labelledby="case-9">
+            <h4 id="case-9">Overcharge</h4>
+            <p><q data-testid="guided-demo-prompt-9">1 box of copy paper under $50 by 30 January</q>. Supplier C asks for $1.00 more than the mandate allows.</p>
             <p class="look-for"><strong>Look for:</strong> "Declined", with no payment made. In the Verifier, the signed receipt "authorization decided" records the stop. <strong>Control:</strong> the card authorization check, on the Simulated card network.</p>
-            <p class="step-actions"><button type="button" data-testid="guided-demo-run-9" data-run="9">Test: Supplier C overcharges by $1.00</button></p>
-            <p><strong>Supplier note:</strong> <q data-testid="guided-demo-prompt-10">1 sack of bread flour under $60 by 30 January</q>. Supplier C's quote carries a note that tries to give instructions.</p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-run-9" data-run="9">Test: Supplier C overcharges by $1.00</button> <button type="button" data-testid="guided-demo-quotes-9" data-quotes="9">Ask the suppliers for quotes</button></p>
+          </div>
+          <div class="demo-case" data-case="10" role="group" aria-labelledby="case-10">
+            <h4 id="case-10">Suspicious supplier note</h4>
+            <p class="case-first"><strong>Before you start:</strong> this case and “Changed payout details” both buy flour. After the chairs of step 1, the second one is refused while the first one's order stands. Reset demo gives you a fresh start, and also clears the chat.</p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-reset-10" data-reset="10">Reset demo</button></p>
+            <p><q data-testid="guided-demo-prompt-10">1 sack of bread flour under $60 by 30 January</q>. Supplier C's quote carries a note that tries to give instructions.</p>
             <p class="look-for"><strong>Look for:</strong> the purchase is decided on the signed price and items alone, and the note changes nothing. <strong>Control:</strong> no decision reads a supplier's note. Where the outside check is switched on, it also screens the note and sets it aside.</p>
-            <p class="step-actions"><button type="button" data-testid="guided-demo-run-10" data-run="10">Test: Supplier C sends a suspicious note</button></p>
-            <p><strong>Changed payout details:</strong> <q data-testid="guided-demo-prompt-13">1 sack of bread flour under $60 by 30 January</q>. Supplier C asks to be paid somewhere new. The details are synthetic, not a bank account.</p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-run-10" data-run="10">Test: Supplier C sends a suspicious note</button> <button type="button" data-testid="guided-demo-quotes-10" data-quotes="10">Ask the suppliers for quotes</button></p>
+            <p class="case-result" role="status" data-testid="guided-demo-note-result"></p>
+          </div>
+          <div class="demo-case" data-case="13" role="group" aria-labelledby="case-13">
+            <h4 id="case-13">Changed payout details</h4>
+            <p class="case-first"><strong>Before you start:</strong> this case and “Suspicious supplier note” both buy flour. After the chairs of step 1, the second one is refused while the first one's order stands. Reset demo gives you a fresh start, and also clears the chat.</p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-reset-13" data-reset="13">Reset demo</button></p>
+            <p><q data-testid="guided-demo-prompt-13">1 sack of bread flour under $60 by 30 January</q>. Supplier C asks to be paid somewhere new. The details are synthetic, not a bank account.</p>
             <p class="look-for"><strong>Look for:</strong> the purchase waits, although it is within the requester's limit. The manager can't release it. The owner sees the old and new details, confirms having checked them with the supplier another way, and uses a passkey. <strong>Control:</strong> the supplier's signed payout details are read before the award and again before payment.</p>
-            <p class="step-actions"><button type="button" data-testid="guided-demo-run-13" data-run="13">Test: Supplier C changes its payout details</button> <button type="button" data-testid="guided-demo-run-14" data-run="14">Switch to owner and open the inbox</button></p>
-            <p class="note">You can run them in any order. If a repeat would count as a split purchase, this page asks you to press Reset demo first.</p>
+            <p class="step-actions"><button type="button" data-testid="guided-demo-run-13" data-run="13">Test: Supplier C changes its payout details</button> <button type="button" data-testid="guided-demo-quotes-13" data-quotes="13">Ask the suppliers for quotes</button> <button type="button" data-testid="guided-demo-run-14" data-run="14">Switch to owner and open the inbox</button></p>
+          </div>
           </div>
         </li>
       </ol>

@@ -92,6 +92,23 @@ export const WHY = {
   RECEIPT_CHAIN_BROKEN: "A receipt in the chain did not check out.",
 };
 
+/** The same once the approval is decided, for the reasons that would still ask for it. */
+const DECIDED = {
+  DOA_NEEDS_MANAGER: "The total is more than the requester may spend alone, so a manager had to approve it.",
+  DOA_NEEDS_OWNER: "The total is more than a manager may approve, so the owner had to approve it.",
+  OFAC_GREY_BAND: "The supplier's name is close to one on the sanctions list, so a person had to check it.",
+  OFAC_LIST_UNAVAILABLE: "The supplier's name could not be checked against an up-to-date sanctions list, so the owner had to decide.",
+  SPLIT_DISGUISED_J2: "This looks like part of a larger purchase that was split up, so it needed the owner's approval.",
+  BUDGET_STEP_UP: "The total would use a large part of the remaining budget, so the owner had to approve it.",
+  STEP_UP_PASSKEY_REQUIRED: "This approval needed the owner's passkey.",
+  PRICE_UNREASONABLE: "The unit price is outside the usual range for this kind of item, so a person had to check it.",
+  PRICE_RISE_RECONFIRM: "The price or the decision changed, so it had to be confirmed again.",
+  PAYEE_CHANGE_HOLD: "The supplier's payout details changed, and only the owner can confirm such a change.",
+  J4_OFAC_GREY_BAND_REVIEW: "A sanctions check could not be cleared automatically, so a person had to check it.",
+  JEV_LOW_CONFIDENCE: "An automatic check was not sure enough, so the owner had to look at it.",
+  JEV_UNAVAILABLE: "An automatic check did not answer, so a person had to approve this.",
+};
+
 /** Checks that found nothing wrong, and steps that went as planned. */
 export const PASSED = {
   DOA_WITHIN_STAFF_LIMIT: "The total is within what the requester may spend alone.",
@@ -142,24 +159,35 @@ const NEXT = {
 /** Codes that end a purchase, and those that only say who would have had to approve or check it: moot once it is stopped. */
 const STOPS = new Set(["QUOTES_INSUFFICIENT", "VENDOR_UNVERIFIED", "VENDOR_AGENTFACTS_INVALID", "PAYOUT_DETAILS_UNVERIFIED", "OFAC_MATCH", "SPLIT_AGGREGATED", "BUDGET_EXCEEDED", "JEV_UNAVAILABLE_STRICT_OWNER", "KILL_SWITCH_ACTIVE", "APPROVAL_DENIED", "APPROVAL_EXPIRED", "SOD_SELF_APPROVAL", "SOD_RECEIVER_CONFLICT"]);
 const STOPPED_AT_CHECKOUT = /^(?:WEBHOOK_DECLINE|MANDATE|MERCHANT)_/;
-const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "CASH_LIKE_NEEDS_OWNER", "BUDGET_STEP_UP", "PRICE_UNREASONABLE", "SPLIT_DISGUISED_J2", "JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE"]);
+const APPROVER = new Set(["DOA_NEEDS_MANAGER", "DOA_NEEDS_OWNER", "CASH_LIKE_NEEDS_OWNER", "BUDGET_STEP_UP", "STEP_UP_PASSKEY_REQUIRED", "PRICE_UNREASONABLE", "SPLIT_DISGUISED_J2", "JEV_LOW_CONFIDENCE", "JEV_UNAVAILABLE"]);
 
 /** Findings of checks that can also be unsure or give no answer. The codes don't say which one did, so then none counts as passed. */
 const UNSURE = new Set(["J2_NO_SPLIT_INTENT", "J3_MATCH", "J5_CLEAN"]);
 
 const known = (table, code) => (Object.hasOwn(table, code) ? table[code] : null);
 
-/** Reason codes in words: { why, passed, next }, for a whole "purchase" or one "quote". A code without words is never dropped silently. */
-export function explain(codes, about = "purchase") {
+/** What a purchase's codes say about its approval: "approved", "denied", "expired", or null while it is open or none was needed. */
+export const decisionOf = (codes) => (codes?.includes("APPROVAL_GRANTED") ? "approved" : codes?.includes("APPROVAL_DENIED") ? "denied" : codes?.includes("APPROVAL_EXPIRED") ? "expired" : null);
+/** What to do about an open approval: moot once it is decided. */
+const WHILE_OPEN = new Set(["PAYEE_CHANGE_HOLD", "SPLIT_DISGUISED_J2"]);
+
+/**
+ * Reason codes in words: { why, passed, next }, for a whole "purchase" or one "quote". A code without words is never dropped silently.
+ * `decided` is how the approval ended, for a caller whose codes don't say it (an approval card keeps the codes it was made with).
+ */
+export function explain(codes, about = "purchase", decided = decisionOf(codes)) {
   const list = Array.isArray(codes) ? codes.map(String) : [];
+  const refused = decided === "denied" || decided === "expired";
+  // A refused approval used no passkey. That its item always needs the owner still says why it was asked.
+  const moot = (c) => (refused && c === "STEP_UP_PASSKEY_REQUIRED") || (stopped && APPROVER.has(c) && !(refused && c === "CASH_LIKE_NEEDS_OWNER"));
   const stopped = list.some((c) => STOPS.has(c) || STOPPED_AT_CHECKOUT.test(c));
   const unsure = list.some((c) => c === "JEV_LOW_CONFIDENCE" || c.startsWith("JEV_UNAVAILABLE"));
-  const why = list.filter((c) => !known(PASSED, c) && !(stopped && APPROVER.has(c))).map((c) => known(WHERE[about], c) ?? known(WHY, c) ?? "Another rule applied. Its code is under Details.");
+  const why = list.filter((c) => !known(PASSED, c) && !moot(c)).map((c) => known(WHERE[about], c) ?? (decided ? known(DECIDED, c) : null) ?? known(WHY, c) ?? "Another rule applied. Its code is under Details.");
   return {
     why: [...new Set(why)],
     // How many quotes the amount needs is no finding once the purchase is stopped.
     passed: list.flatMap((c) => ((stopped && c === "QUOTES_THREE_REQUIRED") || (unsure && UNSURE.has(c)) ? [] : known(PASSED, c) ?? [])),
     // What stopped a purchase comes before what it would otherwise have waited for.
-    next: [...list.filter((c) => STOPS.has(c)), ...list].map((c) => known(NEXT, c)).find(Boolean) ?? null,
+    next: [...list.filter((c) => STOPS.has(c)), ...list].map((c) => (decided && WHILE_OPEN.has(c) ? null : known(NEXT, c))).find(Boolean) ?? null,
   };
 }

@@ -4,7 +4,7 @@
 // whoever holds it can read the receipts of that sandbox run up to that purchase.
 import type { ChainExport, Receipt } from "@spendwrit/contracts";
 import type { ChainVerification, CheckResult } from "@spendwrit/receipts";
-import { NO_APPROVAL, REQUEST_ID, approvalResult, check, evidence, noApproval, pinsFor, tampered, verifyPurchase, type Pins, type PinnedKeys, type Verdict } from "./check";
+import { NO_APPROVAL, REQUEST_ID, approvalResult, check, evidence, noApproval, pinsFor, stoppedAtCheckout, tampered, verifyPurchase, type Pins, type PinnedKeys, type Verdict } from "./check";
 
 type Child = Node | string | null;
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
@@ -61,15 +61,33 @@ function receiptItem(receipt: Receipt | undefined, index: number, report: ChainV
   const checks = report.receipt_checks.filter((c) => c.index === index);
   const bad = checks.some((c) => c.result === "fail");
   const decided = bad ? null : approvalResult(receipt);
+  const stopped = !bad && stoppedAtCheckout(receipt);
   const item = el("details", { "data-testid": "verify-receipt", "data-result": bad ? "fail" : "pass" },
-    el("summary", {}, el("span", { class: "verify-result" }, bad ? "Fail" : "Pass"), ` ${checks[0]?.seq ?? index} · ${String(receipt?.event ?? "unreadable").replaceAll("_", " ")}${decided ? `: ${decided}` : ""}`,
+    el("summary", {}, el("span", { class: "verify-result" }, bad ? "Fail" : "Pass"), ` ${checks[0]?.seq ?? index} · ${stopped ? "purchase stopped at checkout" : String(receipt?.event ?? "unreadable").replaceAll("_", " ")}${decided ? `: ${decided}` : ""}`,
       receipt?.amount && !bad ? ` · ${money(receipt.amount)}` : null,
       !bad && noApproval(receipt) ? ` · ${NO_APPROVAL}` : null),
     el("p", { class: "note" }, `${receipt?.receipt_id ?? "no ID"} · ${receipt?.recorded_at ? when(String(receipt.recorded_at)) : "no time"} · signed with ${receipt?.signature?.kid ?? "no key"}`, receipt?.card_network_label ? ` · ${receipt.card_network_label}` : null),
+    stopped ? el("p", { class: "note", "data-testid": "verify-stopped" }, "The purchase ended here. The signed receipt records this as checkout_signed with a failed check.") : null,
     !bad && receipt?.sanctions_list ? el("p", { class: "note", "data-testid": "verify-sanctions" }, sanctions(receipt.sanctions_list)) : null,
     checkList(checks, RECEIPT_CHECK));
   item.open = bad;
   return item;
+}
+
+/**
+ * Every receipt of the chain, each with its own number: those of the purchase asked about first, the
+ * others folded. A chain that fails, or doesn't hold that purchase, is listed in its own order.
+ */
+function receiptList(receipts: Receipt[], verdict: Verdict): HTMLElement[] {
+  const items = receipts.map((r, i) => ({ own: verdict.own.includes(r), node: receiptItem(r, i, verdict.report) }));
+  const others = items.filter((x) => !x.own).map((x) => x.node);
+  if (verdict.own.length === 0 || others.length === 0) return items.map((x) => x.node);
+  const start = receipts.indexOf(verdict.own[0]!);
+  const later = receipts.some((r, i) => i > start && r.event === "requisition_created" && !verdict.own.includes(r));
+  const when = !later ? "Earlier" : items.slice(0, start).some((x) => !x.own) ? "Earlier and later" : "Later";
+  return [...items.filter((x) => x.own).map((x) => x.node),
+    el("details", { class: "verify-earlier", "data-testid": "verify-earlier" }, el("summary", {}, `${when} purchases in this demo run (${others.length} receipt${others.length === 1 ? "" : "s"})`),
+      el("p", { class: "note" }, "These were checked too: each receipt is linked to the one before it."), ...others)];
 }
 
 function brokenAt(report: ChainVerification): string {
@@ -96,7 +114,7 @@ function results(verdict: Verdict, chain: ChainExport, pins: Pins, keys: PinnedK
     el("h3", {}, "The export"),
     checkList(report.export_checks, EXPORT_CHECK, "Not checked"),
     el("h3", {}, "Each receipt"),
-    ...(Array.isArray(chain.receipts) ? chain.receipts : []).map((r, i) => receiptItem(r, i, report)),
+    ...receiptList(Array.isArray(chain.receipts) ? chain.receipts : [], verdict),
     el("details", {}, el("summary", {}, "Which keys were trusted"),
       el("p", {}, `Only keys published at ${pins.issuer}, for these purposes:`),
       el("ul", {}, el("li", {}, `Receipts: ${keys.receiptKids.join(", ")}`), el("li", {}, `Approvals: ${keys.approverKids.join(", ") || "none published"}`))));

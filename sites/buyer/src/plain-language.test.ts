@@ -10,7 +10,7 @@ import { when } from "../public/dom.js";
 // @ts-expect-error plain browser module without types
 import { day, itemsText, quoteResult, readPurchase, sanctionsNote } from "../public/quotes.js";
 // @ts-expect-error plain browser module without types
-import { explain, outcomeText, PASSED, personText, WHY } from "../public/reasons.js";
+import { decisionOf, explain, outcomeText, PASSED, personText, WHY } from "../public/reasons.js";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Any = any;
@@ -67,6 +67,33 @@ describe("reason codes in words", () => {
     expect(explain(["SPLIT_AGGREGATED", "QUOTES_THREE_REQUIRED", "VENDOR_VERIFIED"]).passed).toEqual(["The supplier is verified."]);
     // The two J3 codes may only be about a losing quote, so they don't tell that the purchase stopped.
     for (const { code, outcome } of codes) if (outcome === "BLOCK" && !code.startsWith("J3_")) expect(explain([code, "QUOTES_THREE_REQUIRED"]).passed, code).toEqual([]);
+  });
+});
+
+describe("wording once the approval is decided", () => {
+  it("asks for nothing any more, whatever the reason was", () => {
+    // SOLO_COOLING_OFF is a standing rule, and this sandbox never lets such an approval through.
+    for (const code of Object.keys(WHY).filter((c) => c !== "SOLO_COOLING_OFF")) for (const decided of ["approved", "denied", "expired"]) {
+      const { why, next } = explain([code], "purchase", decided);
+      expect(why.join(" "), code).not.toMatch(/\b(?:has to|needs the owner's passkey|needs the owner's approval|waits until)\b/);
+      if (["PAYEE_CHANGE_HOLD", "SPLIT_DISGUISED_J2"].includes(code)) expect(next, code).toBeNull();
+    }
+  });
+
+  it("a denied gift card says why the owner was asked, and no longer asks for a passkey", () => {
+    const codes = ["CASH_LIKE_NEEDS_OWNER", "DOA_NEEDS_MANAGER", "STEP_UP_PASSKEY_REQUIRED"];
+    expect(explain(codes).why).toHaveLength(3);
+    expect(explain([...codes, "APPROVAL_DENIED"]).why).toEqual([WHY.CASH_LIKE_NEEDS_OWNER, WHY.APPROVAL_DENIED]);
+    // On the approval card, whose codes don't say how it ended.
+    expect(explain(codes, "purchase", "denied").why).toEqual([WHY.CASH_LIKE_NEEDS_OWNER, expect.stringMatching(/had to approve it/)]);
+  });
+
+  it("a paid order with changed payout details says that the owner confirmed them", () => {
+    const q = { ...summary.quotes[0], payout_check: "changed" };
+    expect(explain(["PAYEE_CHANGE_HOLD", "STEP_UP_PASSKEY_REQUIRED", "APPROVAL_GRANTED"])).toMatchObject({ why: [expect.stringMatching(/only the owner can confirm/), "This approval needed the owner's passkey."], next: null });
+    expect(quoteResult(q, summary, "approved")).toBe("Chosen: the lowest usable quote. Its payout details changed, and the owner confirmed them.");
+    for (const no of ["denied", "expired"]) expect(quoteResult(q, summary, no)).toMatch(/changed and were not confirmed\.$/);
+    expect([decisionOf(["APPROVAL_GRANTED"]), decisionOf(["APPROVAL_DENIED"]), decisionOf(["APPROVAL_EXPIRED"]), decisionOf(["PAYEE_CHANGE_HOLD"]), decisionOf(undefined)]).toEqual(["approved", "denied", "expired", null, null]);
   });
 });
 

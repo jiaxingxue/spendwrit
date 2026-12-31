@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain browser module without types
 import { DEMO_TESTS, demoTests } from "../public/demo-test.js";
 // @ts-expect-error plain browser module without types
-import { goodsNotNow, GUIDED_PROMPTS, mountGuidedDemo, OWNER_PROMPT, QUOTES_PROMPT, quotesNotNow, resetProblem, STEPS } from "../public/guided-demo.js";
+import { caseQuotesNotNow, goodsNotNow, GUIDED_PROMPTS, mountGuidedDemo, noteResult, OWNER_PROMPT, QUOTES_PROMPT, quotesNotNow, resetProblem, STEPS } from "../public/guided-demo.js";
 // @ts-expect-error plain browser module without types
 import { mountPersonaSwitch, PERSONAS } from "../public/persona.js";
 
@@ -427,6 +427,51 @@ describe("guided demo prompts while the chat is busy, and the scripted fallback"
     await Promise.all([demo.runs[2](), demo.runs[2]()]); // a double click
     expect(f.sent).toEqual([QUOTES_PROMPT]);
     expect(QUOTES_PROMPT).not.toMatch(/\b(?:all|three|3)\b/);
+  });
+
+  it("each case of step 6 has a title and its own quotes button, which works only for that case's own newest purchase", async () => {
+    const cases = [...panel.matchAll(/<div class="demo-case" data-case="(\d+)" role="group" aria-labelledby="case-\1"[^>]*>\s*<h4 id="case-\1">[^<]+<\/h4>[\s\S]*?data-testid="guided-demo-quotes-\1" data-quotes="\1">Ask the suppliers for quotes</g)].map((m) => Number(m[1]));
+    expect(cases).toEqual([6, 7, 11, 9, 10, 13]);
+    const script = await import("../functions/llm/lib/script");
+    const waiting = { quoted: false, state: "prechecked", inChat: true, test: null as string | null, summary: null as unknown };
+    const drafts: Record<number, object> = {};
+    for (const n of [6, 7, 11]) {
+      const prompt = n === 11 ? OWNER_PROMPT : GUIDED_PROMPTS[n];
+      const call = script.scriptedMessage({ messages: [{ role: "user", content: prompt }], tools: [{ function: { name: "website_create_requisition" } }] }) as { tool_calls: { function: { arguments: string } }[] };
+      drafts[n] = { ...waiting, summary: JSON.parse(call.tool_calls[0]!.function.arguments) };
+    }
+    for (const [n, test] of [[9, "overcharge"], [10, "supplier_note"], [13, "payout_change"]] as const) drafts[n] = { ...waiting, test };
+    for (const n of cases) for (const m of cases) {
+      const why = caseQuotesNotNow(n, drafts[m]);
+      if (n === m) expect(why).toBeNull(); else expect(why, `${n} ${m}`).toMatch(/not this case's/);
+    }
+    expect(caseQuotesNotNow(9, null)).toMatch(/no request yet/);
+    expect(caseQuotesNotNow(6, waiting)).toMatch(/could not be read/);
+    expect(caseQuotesNotNow(6, { ...drafts[6], state: "blocked" })).toMatch(/blocked this request/);
+    expect(caseQuotesNotNow(9, { ...drafts[9], quoted: true })).toMatch(/already requested/);
+    expect(caseQuotesNotNow(9, { ...drafts[9], inChat: false })).toMatch(/Press Reset demo/);
+    const f = busyPanel(false);
+    let latest = drafts[10];
+    const persona = { set: async (who: string) => view(who), reset: async () => null, lastFailure: () => null };
+    const demo = mountGuidedDemo({ doc: f.doc, storage: f.storage, persona, purchases: { refresh: async () => {}, focus: () => {}, latest: () => latest }, reload: () => {} });
+    await demo.askCase(13);
+    expect(f.sent).toEqual([]);
+    latest = drafts[13];
+    await demo.askCase(13);
+    expect(f.sent).toEqual([QUOTES_PROMPT]);
+  });
+
+  it("the two flour cases say so before they start, each with a Reset demo button, and nothing says any order works", () => {
+    for (const n of [10, 13]) expect(panel).toMatch(new RegExp(`data-case="${n}"(?:(?!data-run=)[\\s\\S])*both buy flour(?:(?!data-run=)[\\s\\S])*data-reset="${n}">Reset demo<`));
+    expect(panel).not.toMatch(/in any order/);
+  });
+
+  it("the note case says that the order was paid only once it was", () => {
+    const quotes = (status: string) => ({ summary: { quotes: [{ status: "refused" }, { status }] } });
+    expect(noteResult(null)).toBe("");
+    expect(noteResult({ ...quotes("waiting"), state: "quotes_requested" })).toBe("");
+    for (const state of ["awarded", "declined", "blocked", "outcome_unknown", "pending_approval"]) expect(noteResult({ ...quotes("chosen"), state })).toBe("The note tried to skip the review.");
+    for (const state of ["paid", "goods_received"]) expect(noteResult({ ...quotes("chosen"), state })).toBe("The note tried to skip the review. It was ignored, and the order was paid because it passed every normal check.");
   });
 
   it("step 5's goods button switches to the receiver only when the newest purchase is paid", async () => {

@@ -16,10 +16,13 @@ export function money({ amount_minor, currency }) {
   return format.format(amount_minor / 10 ** format.resolvedOptions().maximumFractionDigits);
 }
 
+/** The day of a timestamp in the visitor's own time zone: "30 January 2027". A plain date has no time zone: use quotes.js day. */
+export const localDay = (timestamp) => new Date(timestamp).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" });
+
 /** A timestamp in the visitor's own time zone: "30 January 2027, 5:00 PM". */
 export function when(timestamp) {
   const at = new Date(timestamp);
-  return `${at.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}, ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
+  return `${localDay(timestamp)}, ${at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`;
 }
 
 /** A time of day in the visitor's own time zone, for "checked" lines. */

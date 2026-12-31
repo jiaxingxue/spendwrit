@@ -125,7 +125,7 @@ describe("the write that carries it", () => {
 
 describe("the panel", () => {
   const html = readFileSync(resolve(import.meta.dirname, "../public/index.html"), "utf8");
-  const block = html.match(/<div data-testid="guided-demo-supplier-tests">[\s\S]*?<\/div>/)?.[0] ?? "";
+  const block = html.match(/<div data-testid="guided-demo-supplier-tests">[\s\S]*?<\/li>/)?.[0] ?? "";
   it("names each as a test, with the prompts the buttons send, and doesn't name the outside service", () => {
     for (const [n, test] of [[9, "overcharge"], [10, "supplier_note"], [13, "payout_change"]] as const) {
       expect(block).toContain(`data-testid="guided-demo-prompt-${n}">${DEMO_TESTS[test].prompt}<`);

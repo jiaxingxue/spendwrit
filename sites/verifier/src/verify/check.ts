@@ -84,6 +84,12 @@ export function approvalResult(r: Receipt | undefined): string | null {
   return [r.outcome === "BLOCK" ? "denied" : "approved", Object.hasOwn(WHERE, method) ? WHERE[method] : null].filter(Boolean).join(" ");
 }
 
+/**
+ * The purchase was stopped at the checkout, before anything could be paid. The contract has no event of its
+ * own for that: the buyer records it as a checkout_signed receipt that refuses, or whose check failed.
+ */
+export const stoppedAtCheckout = (r: Receipt | undefined): boolean => r?.event === "checkout_signed" && (r.outcome === "BLOCK" || r.checks.some((c) => c.result === "fail"));
+
 /** The receipts of the purchase this request created; none if no receipt names it. */
 function ownReceipts(receipts: readonly Receipt[], request_id: string): Receipt[] {
   const requisition = receipts.find((r) => r.event === "requisition_created" && r.request_id === request_id)?.subject.requisition_id;
@@ -191,7 +197,7 @@ function outcomeOf(receipts: readonly Receipt[], request_id: string): (PurchaseS
   // An approval wins over a later refusal, such as a second charge on the same card.
   if (has("authorization_decided", false)) return { outcome: "unknown", text: "The card authorization was approved, but no signed order is recorded for this request yet.", networks, own };
   if (has("authorization_decided", true)) return { outcome: "not_paid", text: "Declined: the card authorization was refused. No payment was made.", networks, own };
-  if (has("checkout_signed", true)) return { outcome: "not_paid", text: "Stopped at checkout. No payment was made.", networks, own };
+  if (own.some(stoppedAtCheckout)) return { outcome: "not_paid", text: "Stopped at checkout. No payment was made.", networks, own };
   if (has("approval_decided", true)) return { outcome: "not_paid", text: "Denied by the approver. No payment was made.", networks, own };
   // The list can hold other purchases of the same run, paid ones too: say which request this is about.
   if (own.some((r) => (r.event === "precheck_decided" || r.event === "award_made") && r.outcome === "BLOCK")) return { outcome: "not_paid", text: "Blocked by policy. No payment was made for this request.", networks, own };
@@ -208,6 +214,8 @@ export interface Verdict {
   bound: boolean;
   report: ChainVerification;
   purchase: PurchaseSummary | null;
+  /** The receipts of that purchase, out of the chain. Empty when the chain fails or doesn't hold it. */
+  own: Receipt[];
 }
 
 export async function check(chain: unknown, request_id: string, pins: Pins, keys: PinnedKeys): Promise<Verdict> {
@@ -220,7 +228,7 @@ export async function check(chain: unknown, request_id: string, pins: Pins, keys
   const own = purchase ? ownReceipts(receipts!, request_id) : [];
   const passkey = ownersPasskey(own);
   const payout = payoutConfirmed(own, receipts!);
-  return { ok: report.valid && purchase !== null && passkey !== false && payout !== false, passkey, payout, bound: purchase !== null, report, purchase };
+  return { ok: report.valid && purchase !== null && passkey !== false && payout !== false, passkey, payout, bound: purchase !== null, report, purchase, own };
 }
 
 export async function verifyPurchase(request_id: string, pins: Pins, fetcher: Fetch): Promise<{ chain: unknown; keys: PinnedKeys; verdict: Verdict }> {
