@@ -269,7 +269,7 @@ The buyer site's tests fail if only some of these are done. `JEV_API_KEY` can st
 | `DecisionClient` (contracts) | `JEV_MODE` picks it (`src/decision-service.ts`): `live` in production, `off` on previews, `recorded` for tests | J1, J2, J3 and J5 are connected |
 | `SupplierClient` (`src/suppliers.ts`) | `HttpSupplierClient` with `SUPPLIER_MODE = "http"` (below); `FixtureSupplierClient` with `"fixtures"` (preview and local only, refused in production) | In place; production runs `"http"` against the live supplier sites |
 | Vendor registry (`vendors` table) | Seeded synthetic rows | AgentFacts check |
-| Sanctions list (`src/sanctions.ts`) | Each supplier's name compared with the US Treasury's OFAC SDN list, by a one-minute timer that reads the list in parts (below). No list, or one older than 47 hours: a person decides | Built; not live until it is deployed and the first list is read |
+| Sanctions list (`src/sanctions.ts`) | Each supplier's name compared with the US Treasury's OFAC SDN list, by a one-minute timer that reads the list in parts (below). No list, or one older than 47 hours: a person decides | Built; live since 30 Dec 2026, when the first list was read |
 
 ### How the sanctions list is read
 
