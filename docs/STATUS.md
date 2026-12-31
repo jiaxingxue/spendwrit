@@ -32,7 +32,7 @@ New with the deploy of 30 Dec:
   - The Verifier: the receipts, and the test that changes one cent.
   - The $1.00 overcharge: declined.
   - The suspicious supplier note: set aside.
-  - Changed payout details: released with the owner's passkey.
+  - Changed payout details: released with the owner's passkey. Approving a purchase over $5,000 with it is recorded only on the preview (below).
   - A gift card: denied by the owner.
   - The evaluation page.
   - Only display problems were found, on the Buyer Desk and in the Verifier. Their fixes are planned for the deploy of 2 Jan.
@@ -50,8 +50,8 @@ New with the deploy of 30 Dec:
 The README and the evaluation page say more about most of these.
 
 ## Next
-- **By Fri 1 Jan, 11 PM PT:** merge the display fixes from Chris's live checks. They must change no purchase rule, check or receipt.
-- **Sat 2 Jan:** a second deploy, with those fixes, approved by Chris, after its own Treasury check.
+- **By Fri 1 Jan, 11 PM PT:** merge the display fixes from Chris's live checks. They must change no purchase rule, check, receipt or chain.
+- **Sat 2 Jan:** a second deploy with those fixes, after its own Treasury check and once Chris approves it.
 - **Sun 3 Jan:** code freeze and tag `v1.0-rc1`. After it, the sealed hold-out labels are revealed (`eval/holdout/PLAN.md`).
 - **Mon 4 Jan:** Chris tests an own model key in Chrome and Safari.
 - **Still open:** Chris confirms the data-use terms of the outside AI decision service.
