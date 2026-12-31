@@ -203,6 +203,11 @@
 .desk .guided-steps li.is-done h3::after { content: " done"; font-weight: 400; color: var(--sw-muted); }
 .desk .guided-steps h3 { line-height: 28px; }
 .desk .guided-steps .step-actions { margin-top: 10px; }
+.demo-case { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.demo-case h4 { margin: 0 0 4px; font-size: 1rem; }
+.demo-case .case-first { padding: 8px 10px; background: var(--field); border-radius: 6px; }
+.demo-case .case-result { font-weight: 600; }
+.demo-case .case-result:empty { display: none; }
 .desk .step-actions label { display: inline-flex; gap: 8px; align-items: center; min-height: 44px; }
 .desk .step-actions input { width: 20px; height: 20px; accent-color: var(--sw-green); }
 .desk .guided-steps button[data-run] { max-width: 100%; padding-block: 8px; color: #fff; text-align: left; background: var(--sw-green); border-color: var(--sw-green); }
@@ -246,6 +251,7 @@
   .desk .quotes [data-status="chosen"] { background: var(--berry-soft); box-shadow: 0 0 0 6px var(--berry-soft); }
   .desk .quotes [data-status="chosen"] :is(th, td) { background: none; box-shadow: none; }
   .desk .guided-demo { padding-inline: 16px; }
+  .demo-case { margin-left: -42px; }
   .purchase-guide { padding: 16px; }
   .purchase-guide li { padding-left: 40px; }
   .purchase-guide li strong { position: static; display: block; }

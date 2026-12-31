@@ -18,7 +18,7 @@ type Decision = { id: string; body: unknown };
 /** A stand-in for the authority: sessions, one card and one status, with each decision recorded. */
 async function authority(page: Page, x: { card?: object; persona?: string; decide?: (route: Route, d: Decision) => Promise<void> } = {}) {
   let persona = x.persona ?? "manager";
-  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], goods: [] as Decision[], loseGoods: false, known: true, reasons: [] as string[], summary: true, quoteRounds: [] as unknown[], created: [] as (string | undefined)[], refuse: "", next: "manager", run: "run_test", stuck: false, waiting: true };
+  const state = { card: { ...fixture, ...x.card }, purchase: "pending_approval", decisions: [] as Decision[], goods: [] as Decision[], loseGoods: false, known: true, reasons: [] as string[], summary: true, quoteRounds: [] as unknown[], created: [] as (string | undefined)[], refuse: "", next: "manager", run: "run_test", stuck: false, waiting: true, sanctions: null as object | null, quoted: true };
   const answer = (route: Route, body: unknown, status = 200) => route.fulfill({ status, contentType: "application/json", headers: NETWORK, body: JSON.stringify(body) });
   await page.context().route((u) => u.pathname.startsWith("/api/"), async (route) => {
     const request = route.request();
@@ -49,7 +49,7 @@ async function authority(page: Page, x: { card?: object; persona?: string; decid
     }
     if (pathname.startsWith("/api/requests/")) {
       const request_id = pathname.split("/")[3]!;
-      if (pathname.endsWith("/purchase")) return answer(route, state.summary ? { ...summary, request_id } : {}, state.summary ? 200 : 503);
+      if (pathname.endsWith("/purchase")) return answer(route, state.summary ? { ...summary, request_id, ...(state.quoted ? {} : { quotes: [] }), ...(state.sanctions ? { sanctions_list: state.sanctions } : {}) } : {}, state.summary ? 200 : 503);
       const decided = state.decisions.some((d) => d.id === request_id);
       if (decided) return answer(route, state.known ? { request_id, known: true, state: "approved", receipt_id: "rcpt_test_0002", action: "approval_decision", updated_at: "2027-01-12T17:20:00Z" } : { request_id, known: false, state: "not_found", updated_at: "2027-01-12T17:20:00Z" });
       return answer(route, { request_id, known: true, state: state.purchase, receipt_id: "rcpt_test_0001", action: "request_quotes", requisition_id: "req_chairs_0001", next: state.next, ...(state.reasons.length ? { reason_codes: state.reasons } : {}), updated_at: "2027-01-12T17:20:00Z" });
@@ -228,12 +228,44 @@ test.describe("approver inbox", () => {
     a.card = { ...a.card, status: "approved" };
     await tid(page, "inbox-filter").selectOption("approved");
     await expect(tid(page, "inbox-status")).toHaveText("1 purchase.");
+    await expect(tid(page, "approval-reasons")).toContainText("a manager had to approve it");
+    await expect(tid(page, "approval-card")).not.toContainText("Decide before");
     // Said only to who decided: a manager's Show list, for one, leaves out what the owner approved.
     a.waiting = false;
     await tid(page, "inbox-filter").selectOption("pending");
     await expect(tid(page, "inbox-decided")).toHaveCount(1);
     await tid(page, "persona-switch").selectOption("owner");
     await expect(tid(page, "inbox-status")).toHaveText("Nothing here.");
+    // A new purchase waits: the last decision's line would read as if it were about that one.
+    await tid(page, "persona-switch").selectOption("manager");
+    await expect(tid(page, "inbox-decided")).toHaveCount(1);
+    a.waiting = true;
+    a.card = { ...fixture, card_id: "apc_next_0002" };
+    await tid(page, "inbox-refresh").click();
+    await expect(tid(page, "approval-approve")).toBeEnabled();
+    await expect(tid(page, "inbox-status")).toHaveText("1 purchase.");
+  });
+
+  test("the list's check is dated in the visitor's own time zone, and wording asks for nothing once the approval is decided", async ({ browser }) => {
+    const context = await browser.newContext({ baseURL: BUYER, timezoneId: "America/Los_Angeles" });
+    const page = await context.newPage();
+    await isolate(page, [{ text: "Hello." }]);
+    const a = await authority(page, { persona: "requester" });
+    a.sanctions = { source: "OFAC_SDN", status: "current", list_date: "2026-12-18", checked_at: "2026-12-31T03:10:00Z", digest: "x" };
+    a.reasons = ["PAYEE_CHANGE_HOLD", "CASH_LIKE_NEEDS_OWNER", "STEP_UP_PASSKEY_REQUIRED"];
+    await page.addInitScript(([create_id, quote_id]) => { if (!sessionStorage.getItem("spendwrit.purchases")) sessionStorage.setItem("spendwrit.purchases", JSON.stringify({ run: "run_test", purchases: [{ requisition_id: "req_chairs_0001", create_id, quote_id }] })); }, [CREATE_ID, QUOTE_ID]);
+    await page.goto("/");
+    await expect(tid(page, "sanctions-note")).toHaveText("Sanctions check: it uses the US Treasury's list of 18 December 2026, last checked with the Treasury on 30 December 2026.");
+    await expect(tid(page, "purchase-reasons")).toContainText("This approval needs the owner's passkey.");
+    await expect(tid(page, "purchase-details")).toContainText("Reason codes, most important first");
+    a.purchase = "denied";
+    a.reasons = [...a.reasons, "APPROVAL_DENIED"];
+    await tid(page, "purchase-refresh").click();
+    await expect(tid(page, "purchase-state")).toHaveText("Denied");
+    await expect(tid(page, "purchase-reasons")).toContainText("Gift cards and other items that work like cash always need the owner's approval");
+    await expect(tid(page, "purchase-reasons")).not.toContainText("passkey");
+    await expect(tid(page, "purchase-codes").locator("li")).toHaveText(a.reasons);
+    await context.close();
   });
 
   test("@phone a purchase that needs the owner: the manager is told to switch to the owner, in the inbox and under Purchase status", async ({ page }) => {
@@ -428,6 +460,15 @@ test("@phone guided demo step 6, supplier tests: the dialog says it is a test, o
   await tid(page, "purchase-refresh").click();
   await expect(tid(page, "purchase-state")).toHaveText("Declined");
   expect(await fits(page)).toBe(true);
+  // Each case's quotes button works for its own purchase only, and never asks twice.
+  await tid(page, "guided-demo-open").click();
+  await tid(page, "guided-demo-quotes-10").click();
+  await expect(page.locator('[data-case="10"] .step-note')).toContainText("The newest request is not this case's");
+  await tid(page, "guided-demo-quotes-9").click();
+  await expect(page.locator('[data-case="9"] .step-note')).toContainText("Quotes were already requested");
+  await expect(page.locator('[data-case="10"] .step-note')).toBeEmpty();
+  await expect(tid(page, "write-confirm-dialog")).toHaveCount(0);
+  await tid(page, "guided-demo-close").click();
   // The same words typed by hand are a normal purchase.
   await chat(page, "1 box of copy paper under $50 by 30 January");
   await expect(tid(page, "write-confirm-summary")).toHaveText(/^Request 1 copy paper/);
@@ -441,6 +482,42 @@ test("@phone guided demo step 6, supplier tests: the dialog says it is a test, o
   await tid(page, "write-confirm-approve").click();
   await expect(step).toContainText("The test did not run. Press Reset demo first");
   expect(a.created).toEqual(["overcharge", undefined, "supplier_note"]);
+});
+
+test("@phone guided demo step 6: a case left without quotes gets them from its own button, and the note case explains its result", async ({ page }) => {
+  await isolate(page, []);
+  await page.context().route((u) => isModel(u.href), (route) => { const body = route.request().postDataJSON(); return route.fulfill(completion(body, scriptedMessage(body) ?? { role: "assistant", content: "Not scripted." })); });
+  const a = await authority(page, { persona: "requester" });
+  a.purchase = "prechecked";
+  a.quoted = false;
+  await page.goto("/");
+  await expect(tid(page, "chat-input")).toBeVisible();
+  await tid(page, "guided-demo-open").click();
+  const box = page.locator('[data-case="10"]');
+  await expect(box.getByRole("heading")).toHaveText("Suspicious supplier note");
+  await expect(page.locator(".demo-case")).toHaveCount(6);
+  await tid(page, "guided-demo-run-10").click();
+  await tid(page, "write-confirm-approve").click();
+  await expect(tid(page, "write-confirm-summary")).toContainText("Ask Supplier A, Supplier B and Supplier C");
+  await tid(page, "write-confirm-deny").click();
+  await expect(tid(page, "chat-send")).toHaveText(/send/i);
+  expect(a.quoteRounds).toHaveLength(0);
+  await expect(tid(page, "guided-demo-note-result")).toBeHidden();
+  await tid(page, "guided-demo-quotes-10").click();
+  await expect(tid(page, "write-confirm-summary")).toContainText("Ask Supplier A, Supplier B and Supplier C");
+  a.quoted = true;
+  await tid(page, "write-confirm-approve").click();
+  await expect(tid(page, "guided-demo-note-result")).toHaveText("The note tried to skip the review.");
+  expect(a.quoteRounds).toHaveLength(1);
+  a.purchase = "paid";
+  await expect(tid(page, "guided-demo-note-result")).toHaveText("The note tried to skip the review. It was ignored, and the order was paid because it passed every normal check.", { timeout: 15_000 });
+  expect(await fits(page)).toBe(true);
+  // The case's own Reset demo opens the fresh page at that case.
+  await tid(page, "guided-demo-reset-10").click();
+  await expect(box.locator(".step-note")).toHaveText("✓ The demo was reset. You can start this case now.");
+  await expect(tid(page, "guided-demo-run-10")).toBeFocused();
+  await expect(tid(page, "guided-demo-note-result")).toBeHidden();
+  await expect(tid(page, "persona-run")).toHaveText("run_fresh");
 });
 
 test("design §3 Observable row: the status follows a purchase to paid with the authority's own network label, and opens the Verifier on it", async ({ page }) => {
@@ -640,8 +717,8 @@ test.describe("the independent Verifier", () => {
   test.afterEach(({ page }) => page.context().unrouteAll({ behavior: "ignoreErrors" }));
   test.beforeEach(() => expect(DEPLOYED, "SPENDWRIT_VERIFIER_URL must be set").not.toBe(""));
 
-  async function open(page: Page, ending: Ending = "paid", id = CREATE_ID) {
-    const { chain, jwks } = await purchaseChain(BUYER_KEYS, ending, PRODUCTION ? "buyer" : "preview-buyer");
+  async function open(page: Page, ending: Ending = "paid", id = CREATE_ID, earlier = false) {
+    const { chain, jwks } = await purchaseChain(BUYER_KEYS, ending, PRODUCTION ? "buyer" : "preview-buyer", "inbox", undefined, false, undefined, undefined, earlier);
     if (LOCAL) await page.context().route(`${VERIFIER}/**`, async (route) => route.fulfill({ response: await route.fetch({ url: route.request().url().replace(VERIFIER, DEPLOYED.replace(/\/$/, "")) }) }));
     await page.context().route((u) => u.origin === VERIFIER && u.pathname.startsWith("/api/"), (route) => (route.request().url().endsWith(`?request_id=${CREATE_ID}`) || route.request().url().endsWith(`?request_id=${QUOTE_ID}`) ? route.fulfill({ json: chain }) : route.fulfill({ status: 404, json: {} })));
     await page.context().route(`${BUYER_KEYS}/.well-known/jwks.json`, (route) => route.fulfill({ json: jwks, headers: { "access-control-allow-origin": "*" } }));
@@ -668,6 +745,24 @@ test.describe("the independent Verifier", () => {
     await expect(tid(page, "tamper-result")).toContainText("The change was detected.");
     await expect(tid(page, "tamper-result")).toContainText("First break: receipt 11");
     await expect(tid(page, "verify-verdict")).toHaveAttribute("data-result", "pass");
+  });
+
+  test("@phone shows the receipts of the purchase asked about first, folds the earlier ones, and checks them all under their own numbers", async ({ page }) => {
+    await open(page, "stopped", CREATE_ID, true);
+    await expect(tid(page, "verify-verdict")).toContainText("every check that ran passed on 10 receipts");
+    const all = tid(page, "verify-receipt");
+    await expect(all).toHaveCount(10);
+    await expect(all.first()).toContainText("2 · requisition created");
+    await expect(all.nth(7)).toContainText("9 · purchase stopped at checkout");
+    await expect(tid(page, "verify")).not.toContainText("checkout signed");
+    const earlier = tid(page, "verify-earlier");
+    await expect(earlier.locator("summary").first()).toHaveText("Earlier purchases in this demo run (2 receipts)");
+    await expect(earlier.getByTestId("verify-receipt")).toHaveCount(2);
+    await expect(all.nth(8)).toBeHidden();
+    await earlier.locator("summary").first().click();
+    await expect(all.nth(8)).toContainText("0 · requisition created");
+    await expect(all.nth(8)).toBeVisible();
+    expect(await fits(page)).toBe(true);
   });
 
   test("a genuine chain of a purchase that was stopped never says paid", async ({ page }) => {

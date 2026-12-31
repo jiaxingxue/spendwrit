@@ -15,7 +15,7 @@
 // the supplier another way. The page can't check that; the authority records who said it.
 /* global document, fetch, crypto, setInterval, setTimeout */
 import { el, money, readStatus, requestJson, when } from "./dom.js";
-import { chosenQuote, codeList, day, quotesTable, readPurchase, reasonsList, sanctionsNote } from "./quotes.js";
+import { chosenQuote, CODES_LABEL, codeList, day, quotesTable, readPurchase, reasonsList, sanctionsNote } from "./quotes.js";
 import { answer as answerWithPasskey, askAbout, askToRegister, passkeyProblem, passkeysWork, register } from "./passkey.js";
 import { outcomeText, personText } from "./reasons.js";
 
@@ -92,13 +92,13 @@ function dates(purchase) {
 }
 
 /** What the supplier's payout details were, and what they are now. */
-function payoutChange({ before, now, test }) {
+function payoutChange({ before, now, test }, decided) {
   return el("div", { class: "card-confirm", "data-testid": "approval-payout-change" },
     el("p", {}, el("strong", {}, "The supplier's payout details changed.")),
     el("dl", { class: "card-facts" },
       field("Before", el("code", { "data-testid": "approval-payout-before" }, before)),
       field("Now", el("code", { "data-testid": "approval-payout-now" }, now))),
-    el("p", {}, "Someone may be posing as the supplier. Ask the supplier another way, such as a phone number you already had. Don't use contact details from the quote."),
+    el("p", {}, decided === "approved" ? "The owner confirmed that they checked this change with the supplier another way." : decided ? "This change was not confirmed." : "Someone may be posing as the supplier. Ask the supplier another way, such as a phone number you already had. Don't use contact details from the quote."),
     el("p", { class: "note" }, "These are synthetic references, not bank accounts.", test ? " You asked for this change as a test, so it counts for this purchase only." : ""));
 }
 
@@ -106,6 +106,7 @@ function payoutChange({ before, now, test }) {
 function facts(card, purchase) {
   const s = card.signed_fields;
   const g = card.gate;
+  const decided = card.status === "pending" ? null : card.status;
   return [
     el("p", { class: "card-amount" }, el("strong", { "data-testid": "approval-amount" }, money(s.amount)), " to ", el("span", { "data-testid": "approval-payee" }, theirs(s.payee.name))),
     el("div", { class: "card-table" }, el("table", { "data-testid": "approval-lines" },
@@ -115,12 +116,12 @@ function facts(card, purchase) {
     el("dl", { class: "card-facts" },
       ...(purchase ? dates(purchase) : []),
       field("Policy result", el("span", { "data-testid": "approval-outcome" }, outcomeText(g.outcome))),
-      field("Why", reasonsList(g.reason_codes, "approval-reasons") ?? "No reason was recorded."),
+      field("Why", reasonsList(g.reason_codes, "approval-reasons", decided) ?? "No reason was recorded."),
       field("Requested by", el("span", { "data-testid": "approval-requester" }, personText(g.requester_id))),
-      field("Decide before", when(card.expires_at))),
-    ...(card.payout_change ? [payoutChange(card.payout_change)] : []),
-    sanctionsNote(purchase),
-    ...(purchase ? [quotesTable(purchase), el("p", { class: "note", "data-testid": "approval-scope" }, "The date needed and the other quotes are background. You approve only the supplier, items and amount that the supplier signed.")] : [el("p", { class: "note", "data-testid": "approval-no-quotes" }, "The other quotes and the date needed could not be loaded. Select Refresh to try again before you decide.")]),
+      decided ? null : field("Decide before", when(card.expires_at))),
+    ...(card.payout_change ? [payoutChange(card.payout_change, decided)] : []),
+    sanctionsNote(purchase, decided),
+    ...(purchase ? [quotesTable(purchase, decided), el("p", { class: "note", "data-testid": "approval-scope" }, decided ? "The date needed and the other quotes are background. The decision was only about the supplier, items and amount that the supplier signed." : "The date needed and the other quotes are background. You approve only the supplier, items and amount that the supplier signed.")] : [el("p", { class: "note", "data-testid": "approval-no-quotes" }, `The other quotes and the date needed could not be loaded. Select Refresh to try again${decided ? "" : " before you decide"}.`)]),
     el("details", { class: "card-note", "data-testid": "approval-note" }, el("summary", {}, NOTE_LABEL), el("p", {}, theirs(String(card.agent_note?.text ?? "") || "The agent left no note."))),
     el("details", { class: "card-note", "data-testid": "approval-details" }, el("summary", {}, "Details"),
       el("dl", { class: "card-facts" },
@@ -129,7 +130,7 @@ function facts(card, purchase) {
         field("Item codes", ...s.lines.flatMap((l, i) => [...(i ? [el("br")] : []), theirs(l.sku)])),
         field("Quote hash", el("code", { "data-testid": "approval-quote-hash" }, s.quote_hash)),
         field("Signing key", el("code", {}, s.signer_kid)),
-        field("Reason codes", codeList(g.reason_codes, "approval-codes")),
+        field(CODES_LABEL, codeList(g.reason_codes, "approval-codes")),
         purchase?.outside_check_version ? field("Outside check version", el("code", { "data-testid": "approval-check-version" }, purchase.outside_check_version)) : null)),
   ];
 }
@@ -153,7 +154,8 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
   const sent = new Map(); // card → its item, while a sent decision has no known result: kept through every redraw
   let drawn = "";
   let caption = { text: "" }; // the line above the cards; `count` is set while it is about the waiting ones
-  let decided = null; // the last decision made here, said to who made it until the next one: its card leaves the waiting list
+  let decided = null; // the last decision made here, said to who made it until the next one or a new waiting purchase: its card leaves the waiting list
+  let waiting = new Set(); // the cards last listed as waiting
   let ownerWaiting = false; // a purchase of this tab waits for the owner, and the manager's list leaves it out
 
   function cardItem(card, purchase) {
@@ -161,8 +163,9 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     const heading = `approval-${card.card_id}`;
     const result = el("div", { role: "status", "data-testid": "approval-result" });
     const actions = el("div", { class: "card-actions" });
+    let about = facts(card, purchase).filter(Boolean);
     const item = el("li", { class: "approval-card", "data-testid": "approval-card", "data-status": card.status, "aria-labelledby": heading },
-      el("h3", { id: heading }, STATUS[card.status] ?? card.status), ...facts(card, purchase), actions, result);
+      el("h3", { id: heading }, STATUS[card.status] ?? card.status), ...about, actions, result);
     if (card.status !== "pending") return item;
 
     const say = (tone, ...text) => { result.dataset.tone = tone; result.replaceChildren(el("p", {}, ...text)); };
@@ -170,9 +173,12 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     const finish = (state) => {
       item.dataset.status = state;
       item.querySelector("h3").textContent = STATUS[state];
+      for (const node of about) node.remove();
+      about = facts({ ...card, status: state }, purchase).filter(Boolean);
+      actions.before(...about);
       actions.replaceChildren();
       say(state === "approved" ? "good" : "plain", state === "approved" ? "Approved. The authority now does the checkout; follow it under Purchase status." : "Denied. Nothing will be bought.");
-      decided = { state, by: decider, amount: money(card.signed_fields.amount), payee: card.signed_fields.payee.name };
+      decided = { state, by: decider, amount: money(card.signed_fields.amount), payee: card.signed_fields.payee.name, waiting: new Set([...waiting, card.card_id]) };
       onDecided(state, card.request_id);
     };
 
@@ -334,6 +340,11 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     // Only for the cards that can be shown. Background only, so a slow or failed read never holds a card back for long.
     const purchases = await Promise.all(items.map((card) => (readable(card) ? readPurchase(api, card.request_id, Math.min(timeoutMs, 5000)) : null)));
     if (mine !== latest || (quiet && inUse())) return;
+    if ((filter?.value ?? "pending") === "pending") {
+      waiting = new Set(items.filter((card) => card?.status === "pending").map((card) => card.card_id));
+      // Another purchase waits now: the last decision's line above it would read as if it were about that one.
+      if (decided?.by === persona.actor_id && [...waiting].some((id) => !decided.waiting.has(id))) { decided = null; tell(); }
+    }
     const now = JSON.stringify([persona, items, purchases]);
     if (quiet && now === drawn) return; // unchanged: keep the focus, an open note and any message
     // The authority's own word on a card settles a decision that got no answer here.
@@ -354,7 +365,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     refresh,
     setPersona(view) {
       // Another run, or this one was reset. No session at all (null) says nothing about the run.
-      if (view && run !== null && view.demo_run !== run) { sent.clear(); decided = null; }
+      if (view && run !== null && view.demo_run !== run) { sent.clear(); decided = null; waiting = new Set(); }
       if (view) run = view.demo_run;
       persona = view;
       return refresh();
@@ -362,6 +373,7 @@ export function mountInbox({ doc = document, api = (...a) => fetch(...a), newId 
     ownerWaits(yes) {
       if (yes === ownerWaiting) return;
       ownerWaiting = yes;
+      if (yes) decided = null;
       if (caption.count !== undefined) tell();
     },
     focus() { const h = root.querySelector("h2"); h?.scrollIntoView({ block: "start" }); h?.focus(); },

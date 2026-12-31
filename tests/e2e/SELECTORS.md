@@ -34,6 +34,9 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 | `guided-demo-start` | "Start the guided demo" on the first screen: opens the same panel |
 | `guided-demo-owner`, `guided-demo-run-11`, `guided-demo-run-12` | Step 6's purchase over $5,000: 11 sends the request, 12 switches to the owner and opens the approvals |
 | `guided-demo-supplier-tests`, `guided-demo-run-9`, `guided-demo-run-10`, `guided-demo-run-13`, `guided-demo-run-14`, `purchase-test` | Step 6's three supplier tests (overcharge, supplier note, changed payout details and its switch to the owner), and the label on a purchase that was one. The write dialog of a test starts with "Test:" |
+| `guided-demo-quotes-6`, `-7`, `-9`, `-10`, `-11`, `-13` | Step 6: asks for quotes on that case's own purchase, only while it is the newest and waits for them. Each case is a `.demo-case` box with `data-case`; what its buttons did is said in the box |
+| `guided-demo-reset-10`, `guided-demo-reset-13` | Reset demo inside the two cases that buy flour; the fresh page opens at that case |
+| `guided-demo-note-result` | The note case's result; it says that the order was paid only once it was |
 | `verify-test` | Verifier: the signed receipts say the purchase was a supplier test |
 | `chat-examples` | Example requests under the empty chat. Each fills `chat-input` and sends nothing |
 | `agents-row`, `agents-own`, `agents-suppliers`, `agents-supplier`, `agent`, `agents-now` | The agents under the chat: this desk's own, then one group per supplier whose call has started. Each `agent` has `data-state` `ready`, `working`, `waiting` (it handed over), `finished` or `stopped`, also in words. `agents-now` tells a screen reader who works |
@@ -51,6 +54,7 @@ and verifier URLs go in `SPENDWRIT_SUPPLIER_{A,B,C}_URL` and `SPENDWRIT_VERIFIER
 | `goods`, `goods-waiting`, `goods-received`, `goods-request-id`, `goods-confirm`, `goods-cancel`, `goods-check-status`, `goods-result` | Goods received, on a paid purchase. `goods-waiting` is what everyone but the receiver sees; `goods-received` opens the confirmation and `goods-confirm` sends it, once. `guided-demo-run-8` (step 5) switches to the receiver and sends nothing |
 | `verify-request-id`, `verify-run`, `verify-status`, `verify-again` | Verifier: the request ID that created the purchase, what the check found and when, and a new check |
 | `verify-payout` | Verifier: the owner confirmed changed payout details before the purchase went on |
+| `verify-earlier`, `verify-stopped` | Verifier: the receipts of earlier purchases, folded below those of the purchase asked about, with their own numbers; and the note on a receipt that stopped a purchase at checkout |
 | `verify-passkey` | Verifier: whether the owner's passkey was needed and given |
 | `verify-download`, `verify-nothing-stored` | Saves the receipts, public keys, result and time of the check as one file; the note that this site stores no receipts and no results |
 | `verify-verdict`, `verify-outcome`, `verify-receipt` | `data-result="pass"` only if every check passed and the chain holds that request; what the receipts record (`data-outcome` `paid`, `not_paid`, `unknown`); one per receipt |

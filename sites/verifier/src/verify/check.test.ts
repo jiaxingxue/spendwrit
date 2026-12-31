@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { POLICY_ALLOWANCE_STATEMENT } from "@spendwrit/contracts";
 import { CREATE_ID, QUOTE_ID, purchaseChain, type Ending, type Held, type Unheld } from "../../../../tests/support/purchase-chain";
-import { approvalResult, check, evidence, loadKeys, pinsFor, summarize, tampered, verifyPurchase, type Pins } from "./check";
+import { approvalResult, check, stoppedAtCheckout, evidence, loadKeys, pinsFor, summarize, tampered, verifyPurchase, type Pins } from "./check";
 
 const PREVIEW = "https://pr-16.spendwrit-pv-verifier.pages.dev";
 const BUYER = "https://pr-16.spendwrit-pv-buyer.pages.dev";
@@ -217,4 +217,16 @@ describe("one purchase", () => {
     const { jwks } = await purchaseChain(BUYER);
     await expect(verifyPurchase(QUOTE_ID, pins, async (url) => (url.startsWith("/api") ? new Response("{}", { status: 404 }) : Response.json(jwks)))).rejects.toThrow(/request that created the purchase/);
   });
+});
+
+it("knows which receipts belong to the purchase asked about, and which one stopped it", async () => {
+  const { chain, jwks } = await purchaseChain(BUYER, "stopped", "preview-buyer", "inbox", undefined, false, undefined, undefined, true);
+  const { verdict } = await verifyPurchase(CREATE_ID, pins, server(chain, jwks).fetcher);
+  expect(verdict.ok).toBe(true);
+  expect(verdict.own.map((r) => r.seq)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+  expect(verdict.own.filter(stoppedAtCheckout)).toEqual([verdict.own.at(-1)]);
+  const paid = await purchaseChain(BUYER);
+  expect(paid.chain.receipts.some(stoppedAtCheckout)).toBe(false);
+  const edited = tampered(chain)!;
+  expect((await verifyPurchase(CREATE_ID, pins, server(edited.chain, jwks).fetcher)).verdict.own).toEqual([]);
 });

@@ -8,8 +8,8 @@
 import { clock, el, money, readStatus } from "./dom.js";
 import { DEMO_TEST_HEADER, DEMO_TESTS } from "./demo-test.js";
 import { goodsControl } from "./goods.js";
-import { chosenQuote, codeList, day, itemsText, quotesTable, readPurchase, reasonsList, sanctionsNote } from "./quotes.js";
-import { explain } from "./reasons.js";
+import { chosenQuote, CODES_LABEL, codeList, day, itemsText, quotesTable, readPurchase, reasonsList, sanctionsNote } from "./quotes.js";
+import { decisionOf, explain } from "./reasons.js";
 
 const SAVED = "spendwrit.purchases";
 const KEEP = 5;
@@ -187,15 +187,16 @@ function details(p, status, summary, open) {
   return el("details", { class: "purchase-details", "data-testid": "purchase-details", ...(open ? { open: "" } : {}) }, el("summary", {}, "Details"),
     el("dl", { class: "card-facts" },
       ...ids.map(([n, v]) => el("div", {}, el("dt", {}, n), el("dd", {}, el("code", {}, v)))),
-      codes.length ? el("div", {}, el("dt", {}, "Reason codes"), el("dd", {}, codeList(codes, "purchase-codes"))) : null));
+      codes.length ? el("div", {}, el("dt", {}, CODES_LABEL), el("dd", {}, codeList(codes, "purchase-codes"))) : null));
 }
 
 /**
  * Wire the panel. `onNews` gets an activity row for each approval, denial, payment and goods confirmation this page sees happen.
  * `onOwnerWaits` gets true while a purchase in this tab waits for the owner, which the manager's inbox doesn't list.
+ * `onChange` is called after every redraw, for whoever shows something about `latest()`.
  * Returns { setPersona(view), refresh(), latest(), focus() }, or null when the page has none.
  */
-export function mountPurchases({ doc = document, win = window, api = (...a) => fetch(...a), storage = sessionStorage, onNews = () => {}, onOwnerWaits = () => {} } = {}) {
+export function mountPurchases({ doc = document, win = window, api = (...a) => fetch(...a), storage = sessionStorage, onNews = () => {}, onOwnerWaits = () => {}, onChange = () => {} } = {}) {
   const root = doc.querySelector('[data-testid="purchase-status"]');
   if (!root) return null;
   const list = root.querySelector('[data-testid="purchase-list"]');
@@ -240,6 +241,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
       const now = s.status ?? null;
       const summary = s.summary ?? null;
       const { next } = explain(now?.reason_codes);
+      const decided = decisionOf(now?.reason_codes);
       const open = s.item.querySelector("details")?.open === true;
       s.item.dataset.tone = view.tone;
       s.item.dataset.state = now?.state ?? "unread";
@@ -253,9 +255,9 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
         summary?.ledger_receipt_id ? el("p", { "data-testid": "purchase-ledger" }, "Entered in the QuickBooks sandbox company as a purchase order and a bill.") : null,
         waits ? s.goods.node : null,
         view.step === null ? null : el("ol", { class: "purchase-steps", "aria-label": "Progress" }, ...STEPS.map((name, i) => el("li", { "data-step": i < view.step || view.tone === "good" ? "done" : i === view.step ? "current" : "later", ...(i === view.step ? { "aria-current": "step" } : {}) }, name === "Approval" && withinLimit(now) ? "No approval needed" : name))),
-        quotesTable(summary),
+        quotesTable(summary, decided),
         reasonsList(now?.reason_codes, "purchase-reasons"),
-        sanctionsNote(summary),
+        sanctionsNote(summary, decided),
         next && view.tone !== "good" ? el("p", { "data-testid": "purchase-next" }, el("strong", {}, "What you can do: "), next) : null,
         p.create_id && verifierHome && now?.known ? el("p", {}, el("a", { "data-testid": "purchase-verifier", href: verifierLink(verifierHome, p.create_id), target: "_blank", rel: "noopener noreferrer" }, "Check its receipts in the Verifier")) : null,
         details(p, now, summary, open),
@@ -269,6 +271,7 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
     const items = purchases.map((p) => seen.get(key(p)).item);
     if (items.some((item, i) => list.children[i] !== item)) list.replaceChildren(...items);
     for (const link of verifiers) link.href = purchases[0]?.create_id ? verifierLink(verifierHome, purchases[0].create_id) : verifierHome;
+    onChange();
   }
 
   /** Say when the list was last read, and never call a failed read up to date. */
@@ -333,11 +336,11 @@ export function mountPurchases({ doc = document, win = window, api = (...a) => f
   draw();
   return {
     refresh,
-    /** The newest purchase, for the guided demo: { quoted, state (null: not read), inChat }, or null when there is none. */
-    latest() {
-      const p = purchases[0];
+    /** The newest purchase, or the newest of one supplier test, for the guided demo: { quoted, state (null: not read), inChat, test, summary }, or null when there is none. */
+    latest(test) {
+      const p = test ? purchases.find((one) => one.test === test) : purchases[0];
       const s = p && seen.get(key(p));
-      return p ? { quoted: !!p.quote_id, state: (s?.stale ? null : s?.status?.state) ?? null, inChat: created.has(p.create_id) } : null;
+      return p ? { quoted: !!p.quote_id, state: (s?.stale ? null : s?.status?.state) ?? null, inChat: created.has(p.create_id), test: p.test ?? null, summary: s?.summary ?? null } : null;
     },
     setPersona(view) {
       if (!view) { role = null; draw(); return undefined; }

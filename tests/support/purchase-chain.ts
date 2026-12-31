@@ -16,7 +16,7 @@ export type Held = "confirmed" | "waiting" | "skipped" | "not confirmed" | "othe
 /** The supplier's payout details differ between the award and the payment, and the purchase itself was never held. */
 export type Unheld = "never confirmed" | "confirmed on another purchase" | "confirmed there by a manager" | "reason only" | "nothing changed";
 
-export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer", method: "inbox" | "slack" | "inbox_passkey" = "inbox", test?: string, passkeyNeeded = false, held?: Held, unheld?: Unheld) {
+export async function purchaseChain(issuer: `https://${string}`, ending: Ending = "paid", prefix = "preview-buyer", method: "inbox" | "slack" | "inbox_passkey" = "inbox", test?: string, passkeyNeeded = false, held?: Held, unheld?: Unheld, earlier = false) {
   const [receipt, approval, mandate] = await Promise.all([generateEs256KeyPair(), generateEs256KeyPair(), generateEs256KeyPair()]);
   const kid = { receipt: `${prefix}-receipt-test`, approval: `${prefix}-approval-test`, mandate: `${prefix}-mandate-test` };
   const jwks = buildJwks([await exportPublicJwk(mandate.publicKey, { kid: kid.mandate }), await exportPublicJwk(receipt.publicKey, { kid: kid.receipt }), await exportPublicJwk(approval.publicKey, { kid: kid.approval })]);
@@ -35,6 +35,8 @@ export async function purchaseChain(issuer: `https://${string}`, ending: Ending 
   const mandated = { subject: { mandate_id: "mdc_chairs_0001" }, approved_action_digest: DIGEST } as Partial<ReceiptDraft>;
   const network = { card_network: "simulated", card_network_label: "Simulated card network" } as Partial<ReceiptDraft>;
 
+  // Another purchase of the same demo run, before this one.
+  if (earlier) for (const event of ["requisition_created", "precheck_decided"] as const) await add(event, { request_id: "5b6c7d8e-9f0a-4b1c-8d2e-3f4a5b6c7d8e", subject: { requisition_id: "req_other_0002" } });
   await add("requisition_created", { request_id: CREATE_ID, amount: { amount_minor: 600000, currency: "USD" }, ...(test ? { checks: [{ check: test, result: "pass" }] } : {}) });
   await add("precheck_decided", { request_id: CREATE_ID });
   await add("quotes_requested");

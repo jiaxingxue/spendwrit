@@ -1,7 +1,7 @@
 // The purchase summary (contracts purchase-summary.json) as the purchase status and the approval
 // card show it: the items, the date needed and every supplier's quote. Display only: an approval
 // still carries only the card's own decision digest.
-import { el, money, requestJson } from "./dom.js";
+import { el, localDay, money, requestJson } from "./dom.js";
 import { explain } from "./reasons.js";
 
 const isMoney = (m) => Number.isSafeInteger(m?.amount_minor) && m.amount_minor >= 0 && /^[A-Z]{3}$/.test(m?.currency ?? "");
@@ -29,10 +29,12 @@ export const chosenQuote = (summary) => summary?.quotes.find((q) => q.status ===
 
 const SET_ASIDE = "J5_INJECTION_QUARANTINED";
 
-/** Why a quote won or lost, in words. A note that was set aside is said apart: it is never the reason. */
-export function quoteResult(quote, summary) {
+const MOVED = { approved: "Its payout details changed, and the owner confirmed them.", denied: "Its payout details changed and were not confirmed.", expired: "Its payout details changed and were not confirmed." };
+
+/** Why a quote won or lost, in words. A note that was set aside is said apart: it is never the reason. `decided` as in reasons.js explain. */
+export function quoteResult(quote, summary, decided = null) {
   const note = quote.reason_codes?.includes(SET_ASIDE) ? " Its note looked like instructions to the software, so it was set aside." : "";
-  const moved = quote.status === "chosen" && quote.payout_check === "changed" ? " Its payout details changed, so the owner has to confirm them first." : "";
+  const moved = quote.status === "chosen" && quote.payout_check === "changed" ? ` ${MOVED[decided] ?? "Its payout details changed, so the owner has to confirm them first."}` : "";
   return result(quote, summary) + moved + note;
 }
 
@@ -79,16 +81,16 @@ function result(quote, summary) {
 }
 
 /** Every supplier's quote as a table, or null when none was asked for. */
-export function quotesTable(summary, caption = "All quotes") {
+export function quotesTable(summary, decided = null) {
   if (!summary?.quotes.length) return null;
   return el("div", { class: "card-table" }, el("table", { class: "quotes", "data-testid": "quotes" },
-    el("caption", {}, caption),
+    el("caption", {}, "All quotes"),
     el("thead", {}, el("tr", {}, ...["Supplier", "Total", "Delivery by", "Result"].map((h) => el("th", { scope: "col" }, h)))),
     el("tbody", {}, ...summary.quotes.map((q) => el("tr", { "data-testid": "quote", "data-status": q.status },
       el("th", { scope: "row" }, el("bdi", {}, q.supplier.name)),
       el("td", { "data-label": "Total" }, isMoney(q.total) ? money(q.total) : "None"),
       el("td", { "data-label": "Delivery by" }, q.delivery_by ? day(q.delivery_by) : "None"),
-      el("td", { "data-label": "Result" }, quoteResult(q, summary)))))),
+      el("td", { "data-label": "Result" }, quoteResult(q, summary, decided)))))),
     summary.quotes.some((q) => q.identity_check === "valid")
       ? el("p", { class: "note", "data-testid": "identity-note" }, "Supplier identity: each usable quote came with an identity file, signed with the key held for that supplier. Suppliers sign it themselves, so no independent company vouches for them.")
       : null);
@@ -97,27 +99,30 @@ export function quotesTable(summary, caption = "All quotes") {
 const ENTRY = "https://sanctionssearch.ofac.treas.gov/Details.aspx?id=";
 
 /** Which sanctions list the suppliers' names were compared with, how old it is, and any entries to look at. Null when none is recorded. */
-export function sanctionsNote(summary) {
+export function sanctionsNote(summary, decided = null) {
   const list = summary?.sanctions_list;
   if (!list) return null;
-  const read = list.checked_at ? day(String(list.checked_at).slice(0, 10)) : null;
+  const read = list.checked_at ? localDay(list.checked_at) : null; // a moment, unlike the list's own date
+  const owner = decided ? "the owner had to decide" : "the owner has to decide";
   const named = `the US Treasury's list${list.list_date ? ` of ${day(list.list_date)}` : ""}`;
-  const text = !read ? "Sanctions check: the US Treasury's list has not been loaded yet, so no supplier can be cleared and the owner has to decide."
+  const text = !read ? decided ? `Sanctions check: the US Treasury's list had not been loaded yet, so no supplier could be cleared and ${owner}.` : `Sanctions check: the US Treasury's list has not been loaded yet, so no supplier can be cleared and ${owner}.`
     : list.status === "current" ? `Sanctions check: it uses ${named}, last checked with the Treasury on ${read}.`
-    : `Sanctions check: ${named} was last checked with the Treasury on ${read}. That is too long ago to clear a supplier${list.entries?.length ? "." : ", so the owner has to decide."}`;
+    : `Sanctions check: ${named} was last checked with the Treasury on ${read}. That is too long ago to clear a supplier${list.entries?.length ? "." : `, so ${owner}.`}`;
   const entries = (Array.isArray(list.entries) ? list.entries : []).filter(Number.isSafeInteger);
   return el("p", { class: "note", "data-testid": "sanctions-note" }, text,
     ...(entries.length ? [" Look at ", ...entries.flatMap((n, i) => [...(i ? [", "] : []), el("a", { href: `${ENTRY}${n}`, target: "_blank", rel: "noopener noreferrer" }, `entry ${n}`)]), " on the Treasury's site."] : []));
 }
 
 /** Reason codes in words: why first, then one line of checks that passed. Null when there are none. */
-export function reasonsList(codes, testid) {
-  const { why, passed } = explain(codes);
+export function reasonsList(codes, testid, decided) {
+  const { why, passed } = explain(codes, "purchase", decided);
   if (!why.length && !passed.length) return null;
   return el("div", { class: "reasons", "data-testid": testid },
     why.length ? el("ul", {}, ...why.map((w) => el("li", {}, w))) : null,
     passed.length ? el("p", { class: "note" }, `Also checked: ${passed.join(" ")}`) : null);
 }
 
+/** The label of the codes under "Details". They keep the authority's order. */
+export const CODES_LABEL = "Reason codes, most important first";
 /** Codes, for "Details". */
-export const codeList = (codes, testid) => el("ul", { class: "card-codes", "aria-label": "Reason codes", ...(testid ? { "data-testid": testid } : {}) }, ...codes.map((c) => el("li", {}, String(c))));
+export const codeList = (codes, testid) => el("ul", { class: "card-codes", "aria-label": CODES_LABEL, ...(testid ? { "data-testid": testid } : {}) }, ...codes.map((c) => el("li", {}, String(c))));
